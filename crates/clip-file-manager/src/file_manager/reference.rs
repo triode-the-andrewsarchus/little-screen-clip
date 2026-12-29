@@ -1,6 +1,27 @@
 //! The same passive content is used in a row, on a board and in the reader.
 //! Active actions live only in the reader and selected attachment controls.
 mod engraving;
+mod inspection;
+pub(super) use inspection::Inspector;
+
+pub(super) fn inspect(
+    file: &mut std::fs::File,
+    ext: &str,
+    token: &AtomicBool,
+    companions: Option<&DocumentResources>,
+) -> Result<PreviewData, String> {
+    let mut doc = clip_file_formats::inspection::read(file, ext, token)?;
+    if let Some(root) = companions {
+        doc.report.check_media(root, token);
+    }
+    if token.load(Ordering::Relaxed) {
+        return Err("Preview cancelled".into());
+    }
+    let mut data = PreviewData::new(String::new(), doc.report.title.clone(), Icon::Text);
+    data.image = doc.image;
+    data.payload = PreviewPayload::Reference(Arc::new(Content::Inspection(Box::new(doc.report))));
+    Ok(data)
+}
 use super::{
     canvas::{Offline, Playback},
     media::{PreviewData, PreviewPayload},
@@ -38,11 +59,35 @@ fn sprite(bytes: Vec<u8>, token: &AtomicBool) -> Result<reference::Preview, Stri
     }
     reference::sprite::decode(&output.stdout).ok_or_else(|| "Invalid sprite preview".into())
 }
+fn read_inspection(
+    path: &Path,
+    ext: &str,
+    token: &AtomicBool,
+    focus: Option<CompanionScope>,
+) -> Result<PreviewData, String> {
+    let mut file =
+        little_clip_core::file_source::open_regular_file(path, true).map_err(|e| e.to_string())?;
+    let source = little_clip_core::file_source::FileSource::capture_file(&file)?;
+    let companions = if matches!(focus, Some(CompanionScope::Local))
+        && matches!(ext, "rpp" | "als" | "dawproject")
+    {
+        path.parent()
+            .and_then(|p| DocumentResources::in_directory(p).ok())
+    } else {
+        None
+    };
+    let data = inspect(&mut file, ext, token, companions.as_ref())?;
+    source.check()?;
+    Ok(data)
+}
 fn read(
     path: &Path,
     token: &AtomicBool,
-    focused: bool,
+    focus: Option<CompanionScope>,
 ) -> Result<(PreviewData, Option<engraving::Engraving>), String> {
+    if let Some(ext) = little_clip_core::file_format::inspection_extension(path) {
+        return read_inspection(path, &ext, token, focus).map(|data| (data, None));
+    }
     let (bytes, source) =
         little_clip_core::file_source::read_file_snapshot_with_source(path, 32 * 1024 * 1024)
             .map_err(|e| e.to_string())?;
@@ -53,7 +98,7 @@ fn read(
     let mut engraving = None;
     let doc = if sprite_file {
         sprite(bytes, token)?
-    } else if focused && is_score(path) && bytes.len() <= 4 << 20 {
+    } else if focus.is_some() && is_score(path) && bytes.len() <= 4 << 20 {
         let preview = reference::parse(path, &bytes).unwrap_or_else(|error| reference::Preview {
             title: "Score".to_owned(),
             content: Content::Lines(vec![(
@@ -77,7 +122,7 @@ fn read(
     Ok((data, engraving))
 }
 pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
-    read(path, token, false)
+    read(path, token, None)
         .map(|(data, _)| data)
         .unwrap_or_else(|e| PreviewData::new(String::new(), e, Icon::Text))
 }
@@ -119,6 +164,7 @@ pub(super) fn paint(ui: &Ui, mut rect: Rect, ready: &Ready, c: WorkbenchColors) 
     };
     match content.as_ref() {
         Content::Swatches(_) | Content::Chart | Content::Sprite(_) => {}
+        Content::Inspection(report) => inspection::strip(ui, rect, report, c),
         Content::Score(notes) => staff(ui, rect, notes, c.text_primary),
         Content::Lines(rows) | Content::Html(rows, _) => {
             for (key, value) in rows {
@@ -132,7 +178,7 @@ pub(super) fn paint(ui: &Ui, mut rect: Rect, ready: &Ready, c: WorkbenchColors) 
         }
         Content::Playlist(tracks) => {
             for (i, t) in tracks.iter().enumerate() {
-                if !row(&(i + 1).to_string(), &t.label) {
+                if !row(&t.number.map_or(i + 1, usize::from).to_string(), &t.label) {
                     break;
                 }
             }
@@ -140,18 +186,24 @@ pub(super) fn paint(ui: &Ui, mut rect: Rect, ready: &Ready, c: WorkbenchColors) 
     }
 }
 #[derive(Default)]
-pub(super) struct Player(Option<Playback>, Option<usize>);
+pub(super) struct Player {
+    playback: Option<(usize, Playback)>,
+    selection: Option<usize>,
+}
 impl Player {
     pub fn select(&mut self, index: usize) {
-        self.1 = Some(index);
+        if self.selection != Some(index) {
+            self.stop();
+        }
+        self.selection = Some(index);
     }
     pub fn retain_selection(&mut self, index: Option<usize>, ctx: &egui::Context) {
-        if self.1 != index || self.0.as_mut().is_some_and(|p| !p.poll(ctx)) {
+        if self.selection != index || self.playback.as_mut().is_some_and(|(_, p)| !p.poll(ctx)) {
             self.stop();
         }
     }
     pub fn stop(&mut self) {
-        self.0 = None;
+        self.playback = None;
     }
     pub fn show(
         &mut self,
@@ -160,7 +212,7 @@ impl Player {
         folder: &Path,
         root: Option<Arc<DocumentResources>>,
     ) {
-        if let Some(player) = &mut self.0 {
+        if let Some((_, player)) = &mut self.playback {
             if player.poll(ui.ctx()) {
                 ui.horizontal(|ui| player.controls(ui));
             } else {
@@ -176,9 +228,18 @@ impl Player {
                 for (index, track) in tracks.iter().enumerate() {
                     let path = folder.join(&track.source);
                     let name = path.to_str().unwrap_or("");
-                    let active = self.0.as_ref().is_some_and(|p| p.name == name);
+                    let active = self
+                        .playback
+                        .as_ref()
+                        .is_some_and(|(playing, _)| *playing == index);
                     let local = !name.is_empty()
                         && root.is_some()
+                        && !track.source.contains('\\')
+                        && track
+                            .source
+                            .split('/')
+                            .next()
+                            .is_none_or(|part| !part.contains(':'))
                         && little_clip_core::audio::is_audio_path(&path)
                         && path.components().all(|part| match part {
                             std::path::Component::Normal(s) => {
@@ -196,7 +257,7 @@ impl Player {
                         } else {
                             "—"
                         },
-                        index + 1,
+                        track.number.map_or(index + 1, usize::from),
                         track.label
                     );
                     if ui
@@ -204,10 +265,9 @@ impl Player {
                         .on_hover_text(&track.source)
                         .clicked()
                     {
-                        self.0 = root
-                            .as_ref()
-                            .filter(|_| !active)
-                            .map(|dir| Playback::start(name, dir.clone()));
+                        self.playback = root.as_ref().filter(|_| !active).map(|dir| {
+                            (index, Playback::start_span(name, dir.clone(), track.span))
+                        });
                     }
                 }
             });
@@ -216,6 +276,7 @@ impl Player {
 pub(super) struct Viewer {
     ready: Ready,
     root: Option<Arc<DocumentResources>>,
+    inspector: Inspector,
     player: Player,
     offline: Offline,
     link: super::canvas::Shortcut,
@@ -224,7 +285,7 @@ pub(super) struct Viewer {
 }
 impl Viewer {
     pub fn load(path: &Path, token: &AtomicBool, scope: CompanionScope) -> Result<Self, String> {
-        let (data, engraving) = read(path, token, true)?;
+        let (data, engraving) = read(path, token, Some(scope))?;
         let root = if matches!(scope, CompanionScope::Local)
             && matches!(
                 data.reference().map(AsRef::as_ref),
@@ -238,6 +299,7 @@ impl Viewer {
         };
         Ok(Self {
             engraving,
+            inspector: Default::default(),
             ready: Ready::new(data),
             root,
             player: Player::default(),
@@ -264,6 +326,7 @@ impl Viewer {
             return;
         };
         match content.as_ref() {
+            Content::Inspection(report) => self.inspector.show(ui, &self.ready, report, palette),
             Content::Sprite(_) => self.sprite.show(ui, &self.ready, content),
             Content::Swatches(_) | Content::Chart => {
                 let rect = ui.available_rect_before_wrap().shrink(8.0);

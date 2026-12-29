@@ -50,6 +50,7 @@ pub(super) struct Interaction {
     show_spectrum: bool,
     offline: Offline,
     sprite: files::reference::AnimationControls,
+    inspector: files::reference::Inspector,
 }
 use files::navigation::Plane;
 fn held(file: &File) -> PathBuf {
@@ -80,6 +81,7 @@ impl Interaction {
             show_spectrum: false,
             offline: Offline::default(),
             sprite: Default::default(),
+            inspector: Default::default(),
         }
     }
     fn poll(&mut self, ctx: &egui::Context) {
@@ -250,6 +252,10 @@ impl Interaction {
         if let Some(cards::Card::Record(r)) = parent.assets.cards.get(&self.name) {
             use clip_file_formats::reference::Content;
             match r.reference() {
+                Some(Content::Inspection(report)) => {
+                    self.inspector.show(ui, &r.ready, report, palette);
+                    return;
+                }
                 Some(content @ (Content::Score(_) | Content::Lines(_) | Content::Html(_, _))) => {
                     files::reference::reader(ui, &r.ready, content, &mut self.offline);
                     return;

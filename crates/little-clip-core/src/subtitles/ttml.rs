@@ -126,18 +126,7 @@ pub(super) fn parse(source: &str, cancel: &AtomicBool) -> Result<Vec<Cue>, Strin
             return Err("TTML cancelled or too many cues".into());
         }
         let (start_ms, end_ms) = clock.bounds(p)?;
-        let mut text = String::new();
-        for n in p.descendants().skip(1) {
-            if n.has_tag_name((TT, "p")) {
-                return Err("Nested TTML paragraph".into());
-            }
-            if n.has_tag_name((TT, "br")) {
-                text.push('\n')
-            }
-            if n.is_text() {
-                text.push_str(n.text().unwrap_or(""))
-            }
-        }
+        let text = paragraph_text(p)?;
         let pos = p.range().start;
         line += source.as_bytes()[at..pos]
             .iter()
@@ -161,6 +150,22 @@ pub(super) fn parse(source: &str, cancel: &AtomicBool) -> Result<Vec<Cue>, Strin
         return Err("No timed TTML paragraphs".into());
     }
     Ok(cues)
+}
+
+fn paragraph_text(p: Node<'_, '_>) -> Result<String, String> {
+    let mut text = String::new();
+    for n in p.descendants().skip(1) {
+        if n.has_tag_name((TT, "p")) {
+            return Err("Nested TTML paragraph".into());
+        }
+        if n.has_tag_name((TT, "br")) {
+            text.push('\n')
+        }
+        if n.is_text() {
+            text.push_str(n.text().unwrap_or(""))
+        }
+    }
+    Ok(text)
 }
 
 #[cfg(test)]

@@ -8,10 +8,16 @@ use crate::{
         video_playback::{AudioMode, Session, Span},
     },
 };
+use clip_file_formats::reference::TrackSpan;
 use rodio::Source;
 
+enum AudioSelection {
+    Whole,
+    Chapter(Option<Duration>),
+}
+
 enum Input {
-    Audio(Box<audio_preview::AudioDecoder>),
+    Audio(Box<audio_preview::AudioDecoder>, AudioSelection),
     Video(Box<media::VideoMetadata>),
 }
 
@@ -27,13 +33,37 @@ pub(in crate::file_manager) struct Playback {
     state: State,
 }
 
-fn open(sources: &DocumentResources, name: &str, token: &AtomicBool) -> Result<Input, String> {
+fn open(
+    sources: &DocumentResources,
+    name: &str,
+    span: Option<TrackSpan>,
+    token: &AtomicBool,
+) -> Result<Input, String> {
     let file = sources.open_reference(name).map_err(|e| e.to_string())?;
     if little_clip_core::audio::is_audio_path(Path::new(name)) {
         let input = little_clip_core::audio::audio_input_from_file(file, token)?;
-        let decoder =
+        let mut decoder =
             audio_preview::decode_audio_source(input.stream).map_err(|e| e.to_string())?;
-        return Ok(Input::Audio(Box::new(decoder)));
+        let selection = if let Some(span) = span {
+            let duration = decoder.total_duration();
+            let end = match (span.end, duration) {
+                (Some(end), Some(duration)) => Some(end.min(duration)),
+                (end, duration) => end.or(duration),
+            };
+            if end.is_some_and(|end| end <= span.start) {
+                return Err("Cue track starts outside its audio file".into());
+            }
+            if !span.start.is_zero() {
+                decoder.try_seek(span.start).map_err(|e| e.to_string())?;
+            }
+            AudioSelection::Chapter(end.map(|end| end - span.start))
+        } else {
+            AudioSelection::Whole
+        };
+        return Ok(Input::Audio(Box::new(decoder), selection));
+    }
+    if span.is_some() {
+        return Err("Cue track requires a supported audio file".into());
     }
     let path = PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
     let metadata = media::inspect_video_header(&path, token)?;
@@ -45,13 +75,25 @@ fn open(sources: &DocumentResources, name: &str, token: &AtomicBool) -> Result<I
 impl Input {
     fn play(self, ctx: &egui::Context) -> State {
         match self {
-            Self::Audio(decoder) => {
+            Self::Audio(decoder, selection) => {
                 let Some(player) = crate::ui_ext::new_shared_audio_player() else {
                     return State::Error("No audio output device available".into());
                 };
-                let duration = decoder.total_duration();
-                player.append(*decoder);
-                State::Audio(player, duration)
+                match selection {
+                    AudioSelection::Whole => {
+                        let duration = decoder.total_duration();
+                        player.append(*decoder);
+                        State::Audio(player, duration)
+                    }
+                    AudioSelection::Chapter(limit) => {
+                        if let Some(length) = limit {
+                            player.append((*decoder).take_duration(length));
+                        } else {
+                            player.append(*decoder);
+                        }
+                        State::Audio(player, None)
+                    }
+                }
             }
             Self::Video(meta) => State::Video(Box::new(Session::new(
                 &meta,
@@ -68,9 +110,16 @@ impl Input {
 
 impl Playback {
     pub fn start(name: &str, sources: Arc<DocumentResources>) -> Self {
+        Self::start_span(name, sources, None)
+    }
+    pub fn start_span(
+        name: &str,
+        sources: Arc<DocumentResources>,
+        span: Option<TrackSpan>,
+    ) -> Self {
         let key = name.to_owned();
         let task = Task::start(&VIDEOS, Duration::from_secs(15), move |token| {
-            open(&sources, &key, token)
+            open(&sources, &key, span, token)
         });
         Self {
             name: name.to_owned(),
@@ -250,16 +299,17 @@ mod tests {
         .unwrap();
         let sources = DocumentResources::in_directory(dir.path()).unwrap();
         let token = AtomicBool::new(false);
-        let Input::Video(video) = open(&sources, "movie.mp4", &token).unwrap() else {
+        let Input::Video(video) = open(&sources, "movie.mp4", None, &token).unwrap() else {
             panic!("wrong media type")
         };
         assert!(video.duration_ms > 0);
-        let Input::Audio(mut decoder) = open(&sources, "sound.wav", &token).unwrap() else {
+        let Input::Audio(mut decoder, _) = open(&sources, "sound.wav", None, &token).unwrap()
+        else {
             panic!("wrong media type")
         };
         assert!(decoder.next().is_some());
-        assert!(open(&sources, "../sound.wav", &token).is_err());
-        assert!(open(&sources, "movie.mp4", &AtomicBool::new(true)).is_err());
+        assert!(open(&sources, "../sound.wav", None, &token).is_err());
+        assert!(open(&sources, "movie.mp4", None, &AtomicBool::new(true)).is_err());
     }
 
     #[test]
@@ -283,11 +333,33 @@ mod tests {
             cards::load(&mut file, name, 128, &token, None),
             Some(Output::Card(Card::Wave(peaks, _))) if peaks.iter().any(|peak| *peak > 0.1)
         ));
-        let Input::Audio(mut decoder) = open(&sources, name, &token).unwrap() else {
+        let Input::Audio(mut decoder, _) = open(&sources, name, None, &token).unwrap() else {
             panic!("wrong media type")
         };
         assert_eq!(decoder.sample_rate().get(), 352_800);
         decoder.try_seek(Duration::from_millis(20)).unwrap();
         assert!(decoder.take(1000).any(|sample| sample.abs() > 0.1));
+    }
+
+    #[test]
+    fn cue_playback_uses_the_selected_chapter_and_its_confined_source() {
+        let (dir, _) = little_clip_core::audio::test_support::generate_fixture_wav("sound", 1.0);
+        let sources = DocumentResources::in_directory(dir.path()).unwrap();
+        let token = AtomicBool::new(false);
+        let span = TrackSpan {
+            start: Duration::from_millis(200),
+            end: Some(Duration::from_millis(400)),
+        };
+        let Input::Audio(decoder, AudioSelection::Chapter(Some(duration))) =
+            open(&sources, "sound.wav", Some(span), &token).unwrap()
+        else {
+            panic!("expected a bounded audio chapter")
+        };
+        assert_eq!(duration, Duration::from_millis(200));
+        let samples = duration.as_secs_f32()
+            * decoder.sample_rate().get() as f32
+            * f32::from(decoder.channels().get());
+        assert!(((*decoder).take_duration(duration).count() as f32 - samples).abs() < 10.0);
+        assert!(open(&sources, "../sound.wav", Some(span), &token).is_err());
     }
 }

@@ -95,7 +95,9 @@ pub(super) fn load(
     let source = FileSource::capture_file(file).ok()?;
     let path = Path::new(name);
     let held = std::path::PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
-    let result = if little_clip_core::minecraft::is_map_file(path) {
+    let result = if let Some(ext) = file_format::inspection_extension(path) {
+        records::inspect(file, &ext, edge, token)?
+    } else if little_clip_core::minecraft::is_map_file(path) {
         let world = little_clip_core::minecraft::World::open_pinned(
             source.path(),
             file.try_clone().ok()?,

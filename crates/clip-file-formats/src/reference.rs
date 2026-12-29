@@ -1,6 +1,7 @@
 //! Passive document previews. Parsing never follows URLs, opens playlist entries
 //! or evaluates embedded scripts. Only a user-selected local track can play.
 mod colors;
+mod cue;
 pub mod score;
 pub mod sprite;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -16,8 +17,16 @@ pub struct Preview {
 pub struct Track {
     pub label: String,
     pub source: String,
+    pub number: Option<u8>,
+    pub span: Option<TrackSpan>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TrackSpan {
+    pub start: std::time::Duration,
+    pub end: Option<std::time::Duration>,
 }
 pub enum Content {
+    Inspection(Box<crate::inspection::Report>),
     Lines(Vec<(String, String)>),
     Html(Vec<(String, String)>, Option<std::sync::Arc<str>>),
     Link(String),
@@ -54,6 +63,7 @@ impl Content {
                 colors.capacity() * size_of::<Swatch>()
                     + colors.iter().map(|v| v.name.capacity()).sum::<usize>()
             }
+            Self::Inspection(report) => report.heap_bytes(),
             Self::Chart => 0,
             Self::Score(notes) => notes.capacity() * size_of::<score::Mark>(),
             Self::Sprite(anim) => anim.heap_bytes(),
@@ -117,6 +127,7 @@ pub fn parse(path: &Path, bytes: &[u8]) -> Result<Preview, String> {
         ),
         "htm" | "html" | "xhtml" => html(text),
         "m3u" | "m3u8" | "pls" | "xspf" | "asx" => playlist(&ext, text),
+        "cue" => cue::parse(text),
         _ => Err("Unknown preview format".into()),
     }
 }
@@ -260,6 +271,8 @@ fn track(src: &str, label: Option<&str>) -> Track {
     Track {
         source: src.into(),
         label: label.chars().take(160).collect(),
+        number: None,
+        span: None,
     }
 }
 fn m3u(text: &str) -> Vec<Track> {

@@ -82,6 +82,40 @@ pub enum Format {
     IqCapture,
     Eda,
 }
+/// Formats whose readers can inspect one already-open file, including large
+/// weights and packages that should not be copied to a Canvas workspace.
+pub fn inspection_extension(path: &Path) -> Option<Cow<'_, str>> {
+    lowercase_extension(path).filter(|ext| is_inspection(ext))
+}
+fn is_inspection(ext: &str) -> bool {
+    matches!(
+        ext,
+        "dbc"
+            | "har"
+            | "mbox"
+            | "mht"
+            | "mhtml"
+            | "fcstd"
+            | "mscz"
+            | "ged"
+            | "pgn"
+            | "safetensors"
+            | "gguf"
+            | "onnx"
+            | "als"
+            | "rpp"
+            | "dawproject"
+            | "bwproject"
+            | "fits"
+            | "xisf"
+            | "arrow"
+            | "feather"
+            | "parquet"
+            | "duckdb"
+            | "ddb"
+    )
+}
+
 impl Format {
     /// Returns the shared filename hint without reading or admitting the source.
     pub fn for_path(path: &Path) -> Option<Self> {
@@ -91,10 +125,11 @@ impl Format {
             "epub" | "cbz" | "cbt" | "cb7" | "cbr" | "fb2" => Some(Self::Book),
             "eml" => Some(Self::Mail),
             "ics" => Some(Self::Calendar),
+            ext if is_inspection(ext) => Some(Self::Reference),
             "musicxml" | "mxl" | "abc" | "ly" | "ily" | "gpl" | "ase" | "act" | "pal" | "cube"
             | "aseprite" | "vcf" | "vcard" | "url" | "webloc" | "m3u" | "m3u8" | "pls" | "xspf"
-            | "asx" | "gdoc" | "gsheet" | "gslides" | "gdraw" | "gform" | "html" | "htm"
-            | "xhtml" => Some(Self::Reference),
+            | "asx" | "cue" | "gdoc" | "gsheet" | "gslides" | "gdraw" | "gform" | "html"
+            | "htm" | "xhtml" => Some(Self::Reference),
             "canvas" => Some(Self::JsonCanvas),
             "base" => Some(Self::ObsidianBase),
             ext if CartridgeKind::for_extension(ext).is_some() => Some(Self::Cartridge),

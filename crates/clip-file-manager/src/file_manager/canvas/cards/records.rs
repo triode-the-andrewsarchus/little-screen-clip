@@ -8,7 +8,7 @@ use files::{
 };
 
 pub(in crate::file_manager::canvas) struct Record {
-    entry: Entry,
+    entry: Option<Entry>,
     format: Option<Format>,
     pub(in crate::file_manager::canvas) ready: Ready,
     image: Option<ColorImage>,
@@ -39,7 +39,7 @@ pub(super) fn load(path: &Path, format: Format, edge: u32, token: &AtomicBool) -
     {
         return pixels(image, edge);
     }
-    record(entry, Some(format), data, edge)
+    record(Some(entry), Some(format), data, edge)
 }
 
 pub(super) fn binary(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
@@ -48,7 +48,7 @@ pub(super) fn binary(path: &Path, edge: u32, token: &AtomicBool) -> Option<Outpu
     data.text = doc.section_list();
     data.image = files::binary_strip::render(data.binary()?, edge, edge / 2, token);
     data.payload = PreviewPayload::Empty;
-    record(snapshot(path)?, None, data, edge)
+    record(Some(snapshot(path)?), None, data, edge)
 }
 
 fn snapshot(path: &Path) -> Option<Entry> {
@@ -59,8 +59,13 @@ fn snapshot(path: &Path) -> Option<Entry> {
     Some(files::filesystem::read_entry(child, false))
 }
 
+pub(super) fn inspect(file: &mut File, ext: &str, edge: u32, token: &AtomicBool) -> Option<Output> {
+    let data = files::reference::inspect(file, ext, token, None).ok()?;
+    record(None, Some(Format::Reference), data, edge)
+}
+
 fn record(
-    entry: Entry,
+    entry: Option<Entry>,
     format: Option<Format>,
     mut data: PreviewData,
     edge: u32,
@@ -153,7 +158,10 @@ impl Record {
         child.disable();
         child.set_opacity(1.);
         let columns = ListColumns::canvas(rect);
-        let entry = &self.entry;
+        let Some(entry) = &self.entry else {
+            files::reference::paint(&child, rect, &self.ready, colors);
+            return;
+        };
         let ready = Some(&self.ready);
         match self.format {
             Some(format) if format.is_engineering() => {

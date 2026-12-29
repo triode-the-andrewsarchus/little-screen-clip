@@ -288,3 +288,94 @@ fn confined_studios_identify_real_attachments_and_reject_an_escaped_base() {
     put("rack.vcv",br#"{"version":"2.6.0","modules":[{"id":1,"plugin":"Fundamental","model":"VCO","pos":[0,0]}],"cables":[]}"#);
     assert!(matches!(load("rack.vcv").unwrap(), View::Rack(_)));
 }
+
+#[test]
+fn focused_archive_and_book_readers_retain_their_private_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let token = AtomicBool::new(false);
+    let root = Arc::new(DocumentResources::in_directory(dir.path()).unwrap());
+    for (fixture, name) in [
+        ("comic.cbt", "comic.cbt"),
+        ("comic.cb7", "comic.cb7"),
+        ("comic.cbr", "comic.cbr"),
+        (
+            "../../../clip-file-formats/tests/fixtures/harbor.fb2",
+            "harbor.fb2",
+        ),
+        ("comic.cbr", "book.rar"),
+        ("comic.cb7", "book.7z"),
+    ] {
+        let source = dir.path().join(name);
+        std::fs::copy(fixtures.join(fixture), &source).unwrap();
+        let mut file = File::open(&source).unwrap();
+        assert!(cards::accepts(&source), "{name}");
+        assert!(
+            cards::load(&mut file, name, 128, &token, None).is_some(),
+            "{name}"
+        );
+        let view = open(root.clone(), name, "", vec![], &token).unwrap();
+        std::fs::remove_file(source).unwrap();
+        let snapshot = match &view {
+            View::Book(_, dir) if fixture == name || name.ends_with(".fb2") => {
+                dir.path().join(name)
+            }
+            View::Archive(_, dir) if name.ends_with(".rar") || name.ends_with(".7z") => {
+                dir.path().join(name)
+            }
+            _ => panic!("wrong focused view for {name}"),
+        };
+        assert!(snapshot.is_file());
+        drop(view);
+        assert!(!snapshot.exists());
+    }
+}
+
+#[test]
+fn structured_records_reach_strips_readers_and_inline_canvas_controls() {
+    use clip_file_formats::reference::Content;
+    let dir = tempfile::tempdir().unwrap();
+    let root = Arc::new(DocumentResources::in_directory(dir.path()).unwrap());
+    let token = AtomicBool::new(false);
+    for (name, text) in [
+        ("match.pgn", "1. e4 e5 2. Nf3 *"),
+        (
+            "family.ged",
+            "0 HEAD\n0 @I1@ INDI\n1 NAME Kit /Hill/\n0 TRLR",
+        ),
+        (
+            "sensor.dbc",
+            "VERSION \"Synthetic\"\n\nNS_ :\n\nBS_:\n\nBU_: Console\n\nBO_ 291 ConsoleReading: 8 Console\n SG_ Signal : 16|8@1+ (1,0) [0|255] \"dB\" Console\n",
+        ),
+        (
+            "project.rpp",
+            "<REAPER_PROJECT 0.1\n <TRACK\n NAME Demo\n >\n>",
+        ),
+    ] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        let data = files::reference::load(&path, &token);
+        let Some(Content::Inspection(strip)) = data.reference().map(AsRef::as_ref) else {
+            panic!("Missing {name} strip: {}", data.detail);
+        };
+        assert!(!strip.rows.is_empty(), "{name}");
+        files::reference::Viewer::load(&path, &token, CompanionScope::Local).unwrap();
+        assert!(cards::accepts(&path), "{name}");
+        let Some(cards::Output::Card(cards::Card::Record(card))) =
+            cards::load(&mut File::open(&path).unwrap(), name, 128, &token, None)
+        else {
+            panic!("Missing {name} card");
+        };
+        let Some(Content::Inspection(canvas)) = card.reference() else {
+            panic!("Missing {name} controls")
+        };
+        assert_eq!(canvas.rows.len(), strip.rows.len());
+        assert!(
+            matches!(
+                open(root.clone(), name, "", vec![], &token),
+                Ok(View::Preview)
+            ),
+            "{name}"
+        );
+    }
+}
