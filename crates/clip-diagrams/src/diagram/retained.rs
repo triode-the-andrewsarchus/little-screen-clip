@@ -46,6 +46,34 @@ pub fn prepare_preview(svg: &str) -> Result<Svg, String> {
     prepare_viewport(svg, false)
 }
 
+/// Outline text in standalone SVG artwork with the same bundled fonts and
+/// resource policy as the diagram renderer. Already outlined artwork keeps
+/// its original structure and viewport.
+///
+/// # Errors
+///
+/// Rejects invalid or oversized documents and unsupported image references.
+pub fn outline_document(svg: &str) -> Result<Cow<'_, str>, String> {
+    let document = super::svg_document(svg)?;
+    if !document.descendants().any(|node| node.has_tag_name("text")) {
+        return Ok(Cow::Borrowed(svg));
+    }
+    let (tree, warnings) = super::parse_svg(
+        svg,
+        super::default_fonts(),
+        "Noto Sans CJK JP",
+        super::ImagePolicy::EmbeddedRaster,
+    )?;
+    if let Some(warning) = warnings.into_iter().next() {
+        return Err(warning);
+    }
+    let outlined = tree.to_string(&usvg::WriteOptions::default());
+    if outlined.len() > super::MAX_SVG {
+        return Err("SVG glyph outlines exceed the vector budget".into());
+    }
+    Ok(Cow::Owned(outlined))
+}
+
 fn prepare_viewport(svg: &str, expand_export_planes: bool) -> Result<Svg, String> {
     let document = super::svg_document(svg)?;
     if document.descendants().any(|node| node.has_tag_name("text")) {

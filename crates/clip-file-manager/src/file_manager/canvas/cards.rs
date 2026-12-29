@@ -149,7 +149,7 @@ fn load_named(
             files::pdf_strip::load_page(held, 1, edge, token).image?,
             edge,
         ),
-        "svg" => {
+        "svg" | "svgz" => {
             let bytes = crate::file_source::read_file_snapshot(held, 8 * 1024 * 1024).ok()?;
             pixels(ImageThumbnail::generate_from_svg(&bytes, edge, edge)?, edge)
         }

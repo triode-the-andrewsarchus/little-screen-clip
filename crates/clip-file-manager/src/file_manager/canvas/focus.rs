@@ -147,8 +147,28 @@ impl Interaction {
                     let (clip, rect) = self.plane.region(ui, scene.size());
                     ui.painter_at(clip)
                         .rect_filled(rect, 0., egui::Color32::WHITE);
-                    if let Err(e) = scene.paint(ui, clip, rect, Default::default()) {
-                        ui.weak(e);
+                    if scene.paint(ui, clip, rect, Default::default()).is_err() {
+                        // Headless hosts have no native vector surface. Keep the
+                        // board preview and the same pan and zoom transform.
+                        if let Some(tex) = parent.assets.texture(&self.name) {
+                            display(ui, tex, clip, rect);
+                        } else if parent.assets.is_pending(&self.name) {
+                            parent.assets.schedule(
+                                ui.ctx(),
+                                &parent.scene,
+                                parent.scene.fit(clip),
+                                clip,
+                                Some(self.index),
+                            );
+                        } else {
+                            ui.painter_at(clip).text(
+                                clip.center(),
+                                egui::Align2::CENTER_CENTER,
+                                "Drawing unavailable",
+                                egui::FontId::proportional(14.),
+                                egui::Color32::DARK_GRAY,
+                            );
+                        }
                     }
                 }
                 View::Fragment(md) => {
@@ -285,11 +305,7 @@ fn open(
         _ if !sub.is_empty() && assets::Kind::of(name) == Some(assets::Kind::Note) => {
             fragment(&file, sub, token)?
         }
-        b"svg" => {
-            let bytes = crate::file_source::read_file_snapshot(&held(&file), 8 << 20)?;
-            let text = std::str::from_utf8(&bytes).map_err(|_| "Unsupported SVG encoding")?;
-            View::Vector(files::diagram_strip::vector_scene(text)?)
-        }
+        b"svg" | b"svgz" => drawing(&file)?,
         _ if little_clip_core::audio::is_audio_path(path) => {
             View::Audio(files::music::preview::load(&held(&file), true, token).spectrum)
         }
@@ -300,6 +316,14 @@ fn open(
         return Err("Cancelled".into());
     }
     Ok(result)
+}
+
+fn drawing(file: &File) -> Result<View, String> {
+    let bytes = crate::file_source::read_file_snapshot(&held(file), 8 << 20)?;
+    let markup = little_clip_core::svg_image::document(&bytes)?;
+    let text = std::str::from_utf8(&markup).map_err(|_| "Unsupported SVG encoding")?;
+    let outlined = clip_studios::retained::outline_document(text)?;
+    Ok(View::Vector(files::diagram_strip::vector_scene(&outlined)?))
 }
 
 fn studio(file: &mut File, name: &Path, token: &AtomicBool) -> Result<View, String> {

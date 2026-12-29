@@ -100,7 +100,7 @@ fn double_click_and_escape_return_to_the_unchanged_parent_camera() {
 #[test]
 fn focused_svg_and_map_load_against_held_resources() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("figure.svg"),r#"<svg width="120" height="80" xmlns="http://www.w3.org/2000/svg"><rect width="40" height="50" fill="blue"/></svg>"#).unwrap();
+    std::fs::write(dir.path().join("figure.svg"),r#"<svg width="120" height="80" xmlns="http://www.w3.org/2000/svg"><rect width="40" height="50" fill="blue"/><text x="8" y="32">Label</text></svg>"#).unwrap();
     std::fs::write(
         dir.path().join("route.geojson"),
         r#"{"type":"LineString","coordinates":[[3,4],[5,6]]}"#,
