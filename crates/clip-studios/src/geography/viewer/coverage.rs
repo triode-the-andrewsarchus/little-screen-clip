@@ -841,7 +841,7 @@ mod tests {
         let progress = AtomicUsize::new(0);
         let map = Arc::new(site.simulate(&BasemapAssets::default(), &cancel).unwrap());
         let small = Plot::new(map.clone(), Link::default(), 32, &cancel, &progress).unwrap();
-        assert_eq!(small.image.size, [32, 32]);
+        assert_eq!(small.image.resolution(), [32, 32]);
         assert_eq!(progress.load(Ordering::Relaxed), site.rays() * 2);
         let full = Plot::new(map, Link::default(), 2048, &cancel, &progress).unwrap();
         assert_eq!(full.fraction, small.fraction);

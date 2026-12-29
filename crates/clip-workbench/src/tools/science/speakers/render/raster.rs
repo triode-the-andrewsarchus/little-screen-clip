@@ -124,7 +124,7 @@ impl<'a> Canvas<'a> {
         if det.abs() < 1e-5 || self.cancel.load(Ordering::Relaxed) {
             return;
         }
-        let [w, h] = self.pixels.size;
+        let [w, h] = self.pixels.resolution();
         let min = a.pos.inf(&b.pos).inf(&c.pos);
         let max = a.pos.sup(&b.pos).sup(&c.pos);
         let x0 = min.x.floor().max(0.) as usize;
@@ -156,7 +156,7 @@ impl<'a> Canvas<'a> {
                 let attr = a.attr + du * bu + dv * bv;
                 if let Some(rgb) = self.shade(attr, surface) {
                     self.depth[i] = z;
-                    self.pixels.pixels[i] =
+                    self.pixels.pixels_mut()[i] =
                         Color32::from_rgb(rgb.x as u8, rgb.y as u8, rgb.z as u8);
                 }
             }

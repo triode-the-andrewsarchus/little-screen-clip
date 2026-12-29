@@ -227,7 +227,7 @@ fn streaming_gif_advances_and_terminates_when_tile_retires() {
     let task = std::thread::spawn(move || animation.stream(file, tx, &AtomicBool::new(false)));
     for expected in [[255, 0, 0, 255], [0, 255, 0, 255], [255, 0, 0, 255]] {
         let frame = rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert_eq!(frame.0.pixels[0].to_array(), expected);
+        assert_eq!(frame.0[(0, 0)].to_array(), expected);
     }
     drop(rx);
     assert!(task.join().unwrap().is_none());

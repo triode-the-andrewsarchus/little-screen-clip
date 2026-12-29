@@ -122,7 +122,7 @@ impl Layer {
             if let Some(item) = self.textures.get_mut(name)
                 && item.texture.byte_size() <= left
                 && (item.native
-                    || item.texture.size().into_iter().max().unwrap_or(0) >= edge as usize)
+                    || item.texture.resolution().into_iter().max().unwrap_or(0) >= edge as usize)
             {
                 left -= item.texture.byte_size();
                 item.last_view = self.generation;

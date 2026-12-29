@@ -391,10 +391,10 @@ impl Viewer {
         ui.label(&ready.data.detail);
         if let Some(texture) = &ready.texture {
             let available = ui.available_size();
-            let scale = (available.x / texture.size_vec2().x)
-                .min(available.y / texture.size_vec2().y)
+            let scale = (available.x / texture.resolution_vec2().x)
+                .min(available.y / texture.resolution_vec2().y)
                 .max(0.0);
-            ui.image((texture.id(), texture.size_vec2() * scale));
+            ui.image((texture.id(), texture.resolution_vec2() * scale));
         } else {
             let lines: Vec<_> = ready.data.text.lines().collect();
             egui::ScrollArea::both().show_rows(ui, 18.0, lines.len(), |ui, range| {

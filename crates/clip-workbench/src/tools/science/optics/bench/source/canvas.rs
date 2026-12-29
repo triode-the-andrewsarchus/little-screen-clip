@@ -166,7 +166,7 @@ impl Editor {
             let Some((_, texture, _)) = p.guides.iter().find(|v| v.0 == g) else {
                 return;
             };
-            (texture.id(), texture.size_vec2())
+            (texture.id(), texture.resolution_vec2())
         } else {
             self.pipeline
                 .analyzer

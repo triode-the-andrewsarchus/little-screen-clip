@@ -146,7 +146,7 @@ impl Viewer {
         let p = ui.painter().with_clip_rect(ui.clip_rect().intersect(panel));
         p.rect_filled(panel, 8., colors.recessed);
         if self.plain {
-            let pixels = texture.size_vec2();
+            let pixels = texture.resolution_vec2();
             let size = pixels * (panel.size() / pixels).min_elem();
             p.image(
                 texture.id(),

@@ -44,7 +44,7 @@ impl Preview {
         }
         if view == View::Total {
             self.pending = None;
-            return (r.texture.id(), r.texture.size_vec2());
+            return (r.texture.id(), r.texture.resolution_vec2());
         }
         if self.visible.as_ref().is_none_or(|(v, _)| *v != key) {
             ui.ctx().request_repaint_after(Duration::from_millis(16));
@@ -66,7 +66,7 @@ impl Preview {
             .as_ref()
             .filter(|v| v.0.0 == view)
             .map_or(&r.texture, |v| &v.1);
-        (texture.id(), texture.size_vec2())
+        (texture.id(), texture.resolution_vec2())
     }
 }
 

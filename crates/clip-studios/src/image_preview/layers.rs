@@ -347,7 +347,7 @@ impl Inspector {
                 egui::TextureOptions::LINEAR,
             )
         });
-        let native = texture.size_vec2();
+        let native = texture.resolution_vec2();
         let preview_height = if document.summary.profile.is_some() {
             40.0
         } else {

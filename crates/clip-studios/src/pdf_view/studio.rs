@@ -362,7 +362,7 @@ impl PdfEditorState {
                 ui,
                 response.rect,
                 page_rect,
-                texture.size(),
+                texture.resolution(),
                 detail::DetailSource {
                     path: &self.path,
                     check: &self.read_check,

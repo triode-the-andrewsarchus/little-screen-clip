@@ -222,7 +222,7 @@ fn paint_strip_contents(
     );
 
     if let Some(tex) = texture {
-        let tex_size = tex.size_vec2();
+        let tex_size = tex.resolution_vec2();
         if tex_size.x > 0.0 && tex_size.y > 0.0 {
             let scale = (thumb_rect.width() / tex_size.x).min(thumb_rect.height() / tex_size.y);
             let drawn = Rect::from_center_size(thumb_rect.center(), tex_size * scale);
@@ -1171,7 +1171,7 @@ struct RasterView<'a> {
 impl<'a> RasterView<'a> {
     fn new(rect: Rect, state: &'a ViewerState) -> Option<Self> {
         let texture = state.raster.texture()?;
-        let size = texture.size_vec2();
+        let size = texture.resolution_vec2();
         let (drawn, scale) = fit_preview(rect, size, state.zoom, state.pan);
         Some(Self {
             texture,
@@ -1183,7 +1183,7 @@ impl<'a> RasterView<'a> {
     fn mapping(&self, bounds: [f64; 4], y_down: bool) -> Option<RasterMapping> {
         RasterMapping::new(
             self.drawn,
-            self.texture.size().map(|dim| dim as u32),
+            self.texture.resolution().map(|dim| dim as u32),
             bounds,
             y_down,
         )

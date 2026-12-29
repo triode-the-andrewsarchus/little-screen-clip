@@ -565,7 +565,7 @@ fn paint_photo(
         .get(photo.preview_id)
         .and_then(|r| r.texture.as_ref())
     {
-        let size = texture.size_vec2();
+        let size = texture.resolution_vec2();
         let scale = (image_rect.width() / size.x).min(image_rect.height() / size.y);
         ui.painter().image(
             texture.id(),

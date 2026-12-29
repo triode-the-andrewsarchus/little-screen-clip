@@ -304,7 +304,7 @@ fn pdf_zoom_keeps_the_overview_texture_and_shared_raster() {
     let ctx = egui::Context::default();
     let base = upload_page(&mut state, 1, &ctx);
     assert_eq!(
-        state.pages[0].texture.as_ref().unwrap().size(),
+        state.pages[0].texture.as_ref().unwrap().resolution(),
         [1200, 1600]
     );
     let overview = Arc::clone(state.pages[0].raster.as_ref().unwrap());

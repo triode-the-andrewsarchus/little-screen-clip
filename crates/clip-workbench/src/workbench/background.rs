@@ -474,7 +474,7 @@ mod tests {
         app.config.workbench.appearance = appearance.toggled();
         release.send(()).unwrap();
         wait_for_mirror(&mut app);
-        assert_ne!(app.mirror_texture.as_ref().unwrap().size(), [1, 1]);
+        assert_ne!(app.mirror_texture.as_ref().unwrap().resolution(), [1, 1]);
         assert_eq!(
             app.renderer.as_ref().unwrap().config.workbench.appearance,
             appearance.toggled()

@@ -543,7 +543,7 @@ mod tests {
         });
         let frame = h.state().preview.ready_frame().unwrap();
         assert_eq!(frame.pixels, original);
-        assert_eq!(frame.delta.as_ref().unwrap().texture.size(), [33, 33]);
+        assert_eq!(frame.delta.as_ref().unwrap().texture.resolution(), [33, 33]);
     }
 
     #[test]

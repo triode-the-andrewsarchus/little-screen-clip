@@ -591,7 +591,7 @@ mod format_tests {
                 std::thread::sleep(Duration::from_millis(10));
             }
             assert!(player.frame_position_ms.unwrap() < metadata.duration_ms);
-            let size = player.texture.as_ref().unwrap().size();
+            let size = player.texture.as_ref().unwrap().resolution();
             assert!(size[0] <= 96 && size[1] <= 54);
             drop(player);
             assert!(media::video_preview(&path).is_some());

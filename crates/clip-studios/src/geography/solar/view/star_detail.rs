@@ -132,7 +132,10 @@ impl Budget {
             *self = Self::default();
             return;
         }
-        let (now, refresh) = ctx.input(|input| (input.time, input.predicted_dt));
+        let (now, refresh) = ctx.input(|input| {
+            let hz = input.viewport().monitor_refresh_rate.filter(|&hz| hz > 0.);
+            (input.time, hz.map_or(input.predicted_dt, f32::recip))
+        });
         let target = refresh.clamp(1.0 / 120.0, 1.0 / 60.0);
         if refresh < 1.0 / 120.0 {
             ctx.request_repaint_after_secs(target);

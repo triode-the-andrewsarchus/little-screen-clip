@@ -1523,7 +1523,7 @@ fn category_and_duration_exclusions_render_only_faint_soft_density() {
     let atlas = uploads
         .iter()
         .find_map(|(_, delta)| match &delta.image {
-            egui::ImageData::Color(image) if image.size == [64, 32] => Some(image),
+            egui::ImageData::Color(image) if image.resolution() == [64, 32] => Some(image),
             _ => None,
         })
         .unwrap();

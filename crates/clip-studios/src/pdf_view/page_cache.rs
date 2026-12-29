@@ -56,7 +56,7 @@ impl PdfEditorState {
         }) else {
             return current_texture;
         };
-        let bytes = job.ready.as_ref()?.pixels.len() * 4;
+        let bytes = job.ready.as_ref()?.pixels().len() * 4;
         if !self.make_texture_room(bytes, page_num) {
             ctx.request_repaint();
             return current_texture;

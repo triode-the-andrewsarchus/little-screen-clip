@@ -47,7 +47,8 @@ pub(super) fn show(
         && let Some(texture) = texture
     {
         let bounds = super::ui::preview_popup_bounds(ui, thumbnail).min(vec2(640.0, 480.0));
-        if let Some(size) = super::ui::fitted_preview_size(bounds, texture.size_vec2(), false) {
+        if let Some(size) = super::ui::fitted_preview_size(bounds, texture.resolution_vec2(), false)
+        {
             super::ui::preview_popup(
                 ui,
                 egui::Id::unique(("blend-thumbnail-hover", &entry.path)),

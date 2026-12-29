@@ -545,7 +545,7 @@ mod tests {
         assert!(
             names
                 .iter()
-                .all(|n| viewer.assets.textures[n].size() == [16, 10])
+                .all(|n| viewer.assets.textures[n].resolution() == [16, 10])
         );
         let restricted = Viewer::load(&path, &cancel, CompanionScope::SourceOnly).unwrap();
         assert!(!restricted.assets.loading());
@@ -584,7 +584,7 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(3));
             }
             let texture = viewer.assets.texture("photo.png").unwrap();
-            (texture.size(), texture.id())
+            (texture.resolution(), texture.id())
         };
         let away = pos2(3000., 0.);
         let first = refine(Pos2::ZERO, Spacious);

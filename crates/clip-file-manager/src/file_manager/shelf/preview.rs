@@ -648,7 +648,7 @@ const DEFAULT_BUDGET: (usize, usize) = (512, 128 * 1024 * 1024);
 fn retained_bytes(ready: &Ready) -> usize {
     let handle_bytes = |h: &Option<egui::TextureHandle>| -> usize {
         h.as_ref().map_or(0, |t| {
-            let [w, h] = t.size();
+            let [w, h] = t.resolution();
             w.saturating_mul(h).saturating_mul(4)
         })
     };

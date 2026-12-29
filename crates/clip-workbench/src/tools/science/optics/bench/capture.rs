@@ -317,7 +317,7 @@ impl Capture {
                 let shot = self.shots[i].clone();
                 if let Some(shot) = &shot {
                     let preview = &shot.preview[self.options.linear as usize];
-                    let size = preview.size_vec2();
+                    let size = preview.resolution_vec2();
                     let scale = (r.shrink(1.).size() / size).min_elem();
                     egui::Image::new(preview)
                         .paint_at(ui, egui::Rect::from_center_size(r.center(), size * scale));

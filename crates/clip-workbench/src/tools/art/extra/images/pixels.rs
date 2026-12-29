@@ -151,7 +151,7 @@ impl Studio {
             }
             if let Some(texture) = ready {
                 self.draw(main, rect, &texture);
-                self.export(ui, files, key, texture.size());
+                self.export(ui, files, key, texture.resolution());
             }
         });
     }
@@ -351,8 +351,8 @@ impl Studio {
     }
     fn draw(&self, ui: &mut Ui, rect: Rect, texture: &TextureHandle) {
         let n = 1 + self.repeat * 2;
-        let scale = (rect.size() / texture.size_vec2()).min_elem() / n as f32;
-        let size = texture.size_vec2() * scale;
+        let scale = (rect.size() / texture.resolution_vec2()).min_elem() / n as f32;
+        let size = texture.resolution_vec2() * scale;
         let base = rect.center() - size * (n as f32 * 0.5);
         let uv = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
         for x in 0..n {
@@ -361,11 +361,11 @@ impl Studio {
                 ui.painter().image(texture.id(), r, uv, Color32::WHITE);
                 if self.grid && scale >= 3. {
                     let stroke = (1., Color32::from_black_alpha(90));
-                    for x in 1..texture.size()[0] {
+                    for x in 1..texture.resolution()[0] {
                         ui.painter()
                             .vline(r.left() + x as f32 * scale, r.y_range(), stroke);
                     }
-                    for y in 1..texture.size()[1] {
+                    for y in 1..texture.resolution()[1] {
                         ui.painter()
                             .hline(r.x_range(), r.top() + y as f32 * scale, stroke);
                     }

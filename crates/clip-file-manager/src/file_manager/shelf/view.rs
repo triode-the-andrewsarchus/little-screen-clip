@@ -1025,11 +1025,11 @@ fn paint_compact_card(
 fn paint_media(ui: &Ui, rect: Rect, ready: Option<&Ready>, colors: WorkbenchColors) {
     let painter = ui.painter_at(rect);
     if let Some(texture) = ready.and_then(|ready| ready.texture.as_ref()) {
-        let scale =
-            (rect.width() / texture.size_vec2().x).min(rect.height() / texture.size_vec2().y);
+        let scale = (rect.width() / texture.resolution_vec2().x)
+            .min(rect.height() / texture.resolution_vec2().y);
         painter.image(
             texture.id(),
-            Rect::from_center_size(rect.center(), texture.size_vec2() * scale),
+            Rect::from_center_size(rect.center(), texture.resolution_vec2() * scale),
             Rect::from_min_max(egui::Pos2::ZERO, pos2(1.0, 1.0)),
             egui::Color32::WHITE,
         );

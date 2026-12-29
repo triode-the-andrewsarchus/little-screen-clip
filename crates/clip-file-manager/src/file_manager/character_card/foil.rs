@@ -131,7 +131,7 @@ pub(super) fn paint(p: &Painter, rect: Rect, texture: &TextureHandle, name: &str
 
 fn art(p: &Painter, plane: &Plane, texture: &TextureHandle, end: f32) {
     let frame = Rect::from_min_max(pos2(0.05, 0.04), pos2(0.95, end));
-    let pixels = texture.size_vec2();
+    let pixels = texture.resolution_vec2();
     let aspect = frame.aspect_ratio() * ASPECT / pixels.x * pixels.y;
     let visible = vec2(aspect.min(1.0), aspect.recip().min(1.0));
     let uv = Rect::from_min_size(

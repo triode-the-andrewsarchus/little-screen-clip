@@ -805,7 +805,10 @@ fn paint_gallery_tile(
             } else {
                 None
             };
-            let tex = ready.texture.as_ref().map(|t| (t.id(), t.size_vec2()));
+            let tex = ready
+                .texture
+                .as_ref()
+                .map(|t| (t.id(), t.resolution_vec2()));
             let meta = ready
                 .data
                 .photo_metadata

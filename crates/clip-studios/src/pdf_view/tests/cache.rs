@@ -14,7 +14,7 @@ fn shared_page_raster_keeps_png_alive_until_last_resource_drops() {
     assert!(raster_directory.exists());
     let decoded =
         decode_page_png(std::fs::read(&raster_path).unwrap(), PAGE_DETAIL_MAX_DIM).unwrap();
-    assert_eq!(decoded.size, [16, 16]);
+    assert_eq!(decoded.resolution(), [16, 16]);
 
     drop(raster);
     assert!(!raster_directory.exists());
@@ -224,9 +224,9 @@ fn oversized_raster_decode_bounds_published_pixel_memory() {
     let state = raster_state(1, PAGE_DETAIL_MAX_DIM + 1);
     let raster_path = state.pages[0].raster.as_ref().unwrap().path();
     let image = decode_page_png(std::fs::read(raster_path).unwrap(), PAGE_DETAIL_MAX_DIM).unwrap();
-    assert_eq!(image.size, [PAGE_DETAIL_MAX_DIM as usize; 2]);
+    assert_eq!(image.resolution(), [PAGE_DETAIL_MAX_DIM as usize; 2]);
     assert_eq!(
-        image.pixels.len() * 4,
+        image.pixels().len() * 4,
         PAGE_DETAIL_MAX_DIM as usize * PAGE_DETAIL_MAX_DIM as usize * 4
     );
 }
@@ -312,7 +312,10 @@ fn selecting_thumbnail_renders_full_page_and_reuses_it_after_eviction() {
         .render_width = 360;
     let thumbnail_path = state.pages[1].raster.as_ref().unwrap().path().to_owned();
     let thumbnail_id = upload_page(&mut state, 2, &ctx);
-    assert_eq!(state.pages[1].texture.as_ref().unwrap().size(), [16, 16]);
+    assert_eq!(
+        state.pages[1].texture.as_ref().unwrap().resolution(),
+        [16, 16]
+    );
 
     state.selected_page = Some(2);
     assert_eq!(state.ensure_page_texture(2, &ctx), Some(thumbnail_id));
@@ -321,7 +324,10 @@ fn selecting_thumbnail_renders_full_page_and_reuses_it_after_eviction() {
     let full_raster = Arc::clone(state.pages[1].raster.as_ref().unwrap());
     assert_eq!(full_raster.render_width, PAGE_RASTER_MAX_DIM);
     assert_eq!(full_raster.dimensions(), (1200, 400));
-    assert_eq!(state.pages[1].texture.as_ref().unwrap().size(), [1200, 400]);
+    assert_eq!(
+        state.pages[1].texture.as_ref().unwrap().resolution(),
+        [1200, 400]
+    );
     assert_ne!(full_raster.path(), thumbnail_path);
     assert!(thumbnail_path.exists());
     assert!(resident_textures(&state).1 <= PAGE_TEXTURE_BYTE_LIMIT);
@@ -335,7 +341,10 @@ fn selecting_thumbnail_renders_full_page_and_reuses_it_after_eviction() {
         state.pages[1].raster.as_ref().unwrap(),
         &full_raster
     ));
-    assert_eq!(state.pages[1].texture.as_ref().unwrap().size(), [1200, 400]);
+    assert_eq!(
+        state.pages[1].texture.as_ref().unwrap().resolution(),
+        [1200, 400]
+    );
 }
 
 #[test]
@@ -360,7 +369,7 @@ fn evicted_page_reselection_reuploads_original_raster() {
         });
     assert_eq!(std::fs::read(source_path).unwrap(), source);
     let texture = state.pages[1].texture.as_ref().unwrap();
-    assert_eq!(texture.size(), [16, 16]);
+    assert_eq!(texture.resolution(), [16, 16]);
     let upload = uploads
         .iter()
         .rev()
@@ -370,7 +379,7 @@ fn evicted_page_reselection_reuploads_original_raster() {
         egui::ImageData::Color(image) => {
             assert!(
                 image
-                    .pixels
+                    .pixels()
                     .iter()
                     .all(|pixel| *pixel == egui::Color32::from_rgb(23, 45, 67))
             );

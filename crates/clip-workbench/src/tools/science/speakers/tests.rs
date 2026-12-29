@@ -256,7 +256,7 @@ fn rendered_assembly_has_depth_distinct_views_and_an_interruptible_cutaway() {
     view.reset(true);
     view.explode = 0.65;
     let cutaway = render(&g, view, Finish::Birch, [360, 300], &false.into()).unwrap();
-    let count = |image: &egui::ColorImage| image.pixels.iter().filter(|c| c.a() == 255).count();
+    let count = |image: &egui::ColorImage| image.pixels().iter().filter(|c| c.a() == 255).count();
     assert!(count(&cutaway) > 3000);
     assert!(count(&cutaway) < count(&before));
     assert!(render(&g, view, Finish::Graphite, [330, 220], &true.into()).is_err());
@@ -572,7 +572,7 @@ fn preview_limits_both_duct_shapes_at_the_inside_of_the_slope() {
             ..Camera::default()
         };
         let draw = |body| render(body, view, Finish::Walnut, [360, 300], &false.into()).unwrap();
-        assert_eq!(draw(&g).pixels, draw(&clipped).pixels);
+        assert_eq!(draw(&g).pixels(), draw(&clipped).pixels());
     }
 }
 

@@ -102,7 +102,7 @@ impl Page {
         }
         let tile = scene.tiles[self.index].rect;
         let area = Rect::from_min_max(view.point(tile.min), view.point(tile.max));
-        let pt = (pointer - area.min) / area.size() * tex.size_vec2();
+        let pt = (pointer - area.min) / area.size() * tex.resolution_vec2();
         if click || wheel != 0. {
             let _ = self.input.try_send(Action {
                 x: pt.x,

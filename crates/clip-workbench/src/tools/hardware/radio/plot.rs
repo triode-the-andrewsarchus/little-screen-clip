@@ -42,8 +42,10 @@ impl Plot {
         // Preserve RF time if the GUI skips a delivery.
         let rows = (frame.number.saturating_sub(self.last) as usize).clamp(1, ROWS);
         self.last = frame.number;
-        image.pixels.copy_within(..w * (ROWS - rows), rows * w);
-        image.pixels[w..rows * w].fill(Color32::from_gray(20));
+        image
+            .pixels_mut()
+            .copy_within(..w * (ROWS - rows), rows * w);
+        image.pixels_mut()[w..rows * w].fill(Color32::from_gray(20));
         self.bins.resize(w, -110.);
         for (i, b) in self.bins.iter_mut().enumerate() {
             let peak = values[i * n / w..(i + 1) * n / w]
@@ -51,7 +53,7 @@ impl Plot {
                 .copied()
                 .fold(-120., f32::max);
             *b = peak.max(*b - 2.5);
-            image.pixels[i] = heat(peak);
+            image.pixels_mut()[i] = heat(peak);
         }
         if let Some(t) = &mut self.texture {
             t.set(image.clone(), Default::default());

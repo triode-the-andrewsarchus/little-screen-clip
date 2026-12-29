@@ -495,8 +495,8 @@ fn raster_swap_reuses_previews_and_the_on_demand_overlay() {
     assert_eq!(state.compute_start_time, compute_started);
     state.wait_for_completion();
     let result = state.image_result.clone().expect("image diff result");
-    let forward = state.raster_overlay[0].as_ref().unwrap().pixels[0];
-    let reversed = state.raster_overlay[1].as_ref().unwrap().pixels[0];
+    let forward = state.raster_overlay[0].as_ref().unwrap().pixels()[0];
+    let reversed = state.raster_overlay[1].as_ref().unwrap().pixels()[0];
     assert_ne!(forward.r(), forward.g());
     assert_eq!(
         reversed,

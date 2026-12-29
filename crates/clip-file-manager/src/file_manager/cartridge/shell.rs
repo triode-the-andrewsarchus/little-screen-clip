@@ -113,7 +113,7 @@ impl Case<'_> {
     fn label(&self, area: Rect, art: Option<&TextureHandle>, sky: Color) {
         let painter = self.p.with_clip_rect(area.intersect(self.p.clip_rect()));
         if let Some(texture) = art {
-            let image = texture.size_vec2();
+            let image = texture.resolution_vec2();
             let scale = (area.width() / image.x).min(area.height() / image.y);
             let fit = Rect::from_center_size(area.center(), image * scale);
             painter.rect_filled(area, 0., DARK);

@@ -337,6 +337,6 @@ fn units(field: &Map) -> &str {
 
 fn picture(ui: &mut Ui, pic: &TextureHandle) -> egui::Response {
     let max = ui.available_size().max(egui::vec2(8., 8.));
-    let scale = (max / pic.size_vec2()).min_elem();
-    ui.add(egui::Image::new(pic).fit_to_exact_size(pic.size_vec2() * scale))
+    let scale = (max / pic.resolution_vec2()).min_elem();
+    ui.add(egui::Image::new(pic).fit_to_exact_size(pic.resolution_vec2() * scale))
 }

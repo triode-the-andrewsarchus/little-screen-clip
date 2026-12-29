@@ -214,7 +214,7 @@ impl Art {
     }
     fn open(&mut self, ctx: &Context, image: ColorImage, pos: Pos2) {
         let limit = ctx.input(|i| i.max_texture_side);
-        if image.size.into_iter().max().unwrap_or(0) > limit {
+        if image.resolution().into_iter().max().unwrap_or(0) > limit {
             self.error = Some(format!(
                 "This screen exceeds the GPU texture limit of {limit} px. Select one display."
             ));
@@ -228,7 +228,7 @@ impl Art {
             .with_active(true)
             .with_always_on_top()
             .with_position(pos / scale)
-            .with_inner_size(image.source_size / scale)
+            .with_inner_size(image.source_size() / scale)
             .with_fullscreen(true);
         let image = Arc::new(image);
         let state = Arc::new(Mutex::new(Overlay::new(

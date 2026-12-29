@@ -71,7 +71,7 @@ fn place_glyph(image: &mut ColorImage, mask: &[u8], stride: usize, x: i64, y: i6
     for (i, opacity) in mask.iter().copied().enumerate() {
         let px = (x + (i % stride) as i64) as usize;
         let py = (y + (i / stride) as i64) as usize;
-        if px < image.size[0] && py < image.size[1] {
+        if px < image.width() && py < image.height() {
             let old = image[(px, py)].a();
             image[(px, py)] = Color32::from_white_alpha(old.max(opacity));
         }
@@ -115,7 +115,6 @@ pub(super) fn render(sample: Sample, cancel: &AtomicBool) -> Result<Preview, Str
         .clamp(1., 768.) as usize;
     let ascent = metrics.map_or(px, |m| m.ascent).clamp(0., spacing as f32);
     let max_lines = ((720. * sample.scale) as usize / spacing).clamp(1, 6);
-    let mut image = ColorImage::filled([width, max_lines * spacing], Color32::TRANSPARENT);
     let mut missing: Vec<_> = sample
         .text
         .chars()
@@ -127,6 +126,7 @@ pub(super) fn render(sample: Sample, cancel: &AtomicBool) -> Result<Preview, Str
         shaper.shape(s).length.max(0.)
     });
     let lines = rows.len().min(max_lines);
+    let mut image = ColorImage::filled([width, lines * spacing], Color32::TRANSPARENT);
     let mut longest = 0f32;
     for (i, text) in rows.iter().take(lines).enumerate() {
         if cancel.load(Ordering::Relaxed) {
@@ -136,9 +136,6 @@ pub(super) fn render(sample: Sample, cancel: &AtomicBool) -> Result<Preview, Str
         draw(&mut image, &line, font, px, (i * spacing) as f32 + ascent)?;
         longest = longest.max(line.length);
     }
-    image.size[1] = spacing * lines;
-    image.pixels.truncate(width * image.size[1]);
-    image.source_size.y = image.size[1] as f32;
     Ok(Preview {
         texture: sample
             .ctx

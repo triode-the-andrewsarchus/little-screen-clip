@@ -1422,7 +1422,7 @@ mod tests {
         assert_ne!(frame.linear.dimensions(), (80, 80));
         let delta = frame.delta.unwrap();
         assert_eq!(
-            delta.texture.size(),
+            delta.texture.resolution(),
             [
                 frame.linear.width() as usize,
                 frame.linear.height() as usize

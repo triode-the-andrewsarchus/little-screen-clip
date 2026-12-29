@@ -176,7 +176,7 @@ mod tests {
             sampled: false,
         };
         let image = Image::prepare(waterfall, false);
-        assert_eq!(image.pixels.size, [3, 2]);
+        assert_eq!(image.pixels.resolution(), [3, 2]);
         let rect = Rect::from_min_size(pos2(20.0, 30.0), vec2(300.0, 200.0));
         assert_eq!(image_rect(&image.data, rect, &(0..16)), rect);
         for (position, time_row, bin) in [(pos2(70.0, 80.0), 0, 0), (pos2(270.0, 180.0), 1, 2)] {
@@ -184,7 +184,7 @@ mod tests {
             assert_eq!(point.spectrum.samples.start, time_row as u64 * 8);
             assert_eq!(point.bin, bin);
             assert_eq!(
-                image.pixels.pixels[time_row * 3 + bin],
+                image.pixels.pixels()[time_row * 3 + bin],
                 tone(
                     point.spectrum.bins_dbfs[bin],
                     (image.low_dbfs, image.high_dbfs)

@@ -259,7 +259,7 @@ mod tests {
         for (i, rgb) in [(0, [0, 170, 255]), (2, [255, 0, 128]), (3, [188, 0, 255])] {
             let [r, g, b] = rgb;
             assert_eq!(
-                sheet.frames[i].as_ref().unwrap().image.pixels[33],
+                sheet.frames[i].as_ref().unwrap().image.pixels()[33],
                 Color32::from_rgb(r, g, b)
             );
         }

@@ -177,8 +177,11 @@ impl Pages {
             );
             let symbol = image_box.shrink(8.0);
             if let Some(texture) = self.cache.get(id).and_then(|ready| ready.texture.as_ref())
-                && let Some(size) =
-                    super::ui::fitted_preview_size(image_box.size(), texture.size_vec2(), true)
+                && let Some(size) = super::ui::fitted_preview_size(
+                    image_box.size(),
+                    texture.resolution_vec2(),
+                    true,
+                )
             {
                 let image = egui::Rect::from_center_size(image_box.center(), size);
                 ui.painter().image(
@@ -253,7 +256,7 @@ impl Pages {
                     (screen.height() - 80.0).clamp(1.0, 480.0),
                 );
                 if let Some(size) =
-                    super::ui::fitted_preview_size(bounds, texture.size_vec2(), true)
+                    super::ui::fitted_preview_size(bounds, texture.resolution_vec2(), true)
                 {
                     ui.add(egui::Image::new(texture).fit_to_exact_size(size));
                 }

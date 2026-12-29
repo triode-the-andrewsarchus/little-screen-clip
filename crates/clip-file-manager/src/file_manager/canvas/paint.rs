@@ -442,7 +442,7 @@ impl Tile {
     }
 
     fn image(&self, p: &Painter, area: Rect, texture: &TextureHandle) {
-        let size = texture.size_vec2();
+        let size = texture.resolution_vec2();
         let ratio = area.size() / size;
         let tint = if self.group {
             Color32::from_white_alpha(136)

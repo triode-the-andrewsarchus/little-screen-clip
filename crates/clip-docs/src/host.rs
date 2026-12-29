@@ -121,6 +121,9 @@ fn frame(
     for item in ctx.tessellate(output.shapes, ppp) {
         let mesh = match item.primitive {
             Primitive::Mesh(mesh) => mesh,
+            // Embedded native views have no surface behind the sandboxed
+            // guide. Keep its normal background where egui would cut a hole.
+            Primitive::Clear(_) => continue,
             Primitive::Callback(_) => {
                 let Viewport::Graphics(render) = viewport else {
                     continue;

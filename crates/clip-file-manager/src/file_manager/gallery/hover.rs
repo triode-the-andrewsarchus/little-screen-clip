@@ -108,7 +108,7 @@ impl GalleryHover {
         self.animation
             .texture()
             .or_else(|| self.cache.get(id).and_then(|ready| ready.texture.as_ref()))
-            .map(|t| (t.id(), t.size_vec2()))
+            .map(|t| (t.id(), t.resolution_vec2()))
             .or(fallback)
     }
 }

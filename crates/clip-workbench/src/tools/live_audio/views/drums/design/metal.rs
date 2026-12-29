@@ -97,7 +97,7 @@ pub(in super::super) fn render(
     let mut grain = 42u32;
     let mut image = ColorImage::filled([side; 2], Color32::TRANSPARENT);
     let axis = |i: usize| (2. * i as f32 + 1.) / side as f32 - 1.;
-    for (y, row) in image.pixels.chunks_exact_mut(side).enumerate() {
+    for (y, row) in image.pixels_mut().chunks_exact_mut(side).enumerate() {
         if cancel() {
             return None;
         }

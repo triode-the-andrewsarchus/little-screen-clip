@@ -158,7 +158,7 @@ fn compare(
 ) -> Option<Rgb> {
     let (bounds, r) =
         ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
-    let size = art.original.size_vec2();
+    let size = art.original.resolution_vec2();
     let rect = Rect::from_center_size(
         bounds.center(),
         size * (bounds.width() / size.x).min(height / size.y),
