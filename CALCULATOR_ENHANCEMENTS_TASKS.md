@@ -155,10 +155,10 @@ Integrate the workbench's existing CODATA physical constants into symbolic calcu
 
 Support offline calendar date and time arithmetic in plain text inputs with a user-configurable date format.
 
-- [ ] Add a configurable input/display date format preference (e.g., ISO `YYYY-MM-DD`, US `MM/DD/YYYY`, EU `DD/MM/YYYY`, optional `HH:MM[:SS]` and numeric/UTC offsets) in calculator settings (`panel.rs` / persisted config).
-- [ ] Disambiguate date literals (such as `2026-12-29` under ISO mode) cleanly from ordinary subtraction (`2026 - 12 - 29`) based on format matching and delimiter shape without breaking arithmetic.
-- [ ] Support `now` / `today`, date + duration (`2026-12-29 + 45 days`, `2026-12-29 + 3 weeks`), date differences (`2027-01-01 - 2026-12-29` → `3 days`), and local/UTC offset conversions (`... to UTC`) offline using pure calendar math (no network calls).
-- [ ] Add unit tests covering ISO/US/EU date parsing, leap years, duration addition/subtraction, date subtraction vs integer subtraction, and timezone offset conversions.
+- [x] Add a configurable input/display date format preference (e.g., ISO `YYYY-MM-DD`, US `MM/DD/YYYY`, EU `DD/MM/YYYY`, optional `HH:MM[:SS]` and numeric/UTC offsets) in calculator settings (`panel.rs` / persisted config).
+- [x] Disambiguate date literals (such as `2026-12-29` under ISO mode) cleanly from ordinary subtraction (`2026 - 12 - 29`) based on format matching and delimiter shape without breaking arithmetic.
+- [x] Support `now` / `today`, date + duration (`2026-12-29 + 45 days`, `2026-12-29 + 3 weeks`), date differences (`2027-01-01 - 2026-12-29` → `3 days`), and local/UTC offset conversions (`... to UTC`) offline using pure calendar math (no network calls).
+- [x] Add unit tests covering ISO/US/EU date parsing, leap years, duration addition/subtraction, date subtraction vs integer subtraction, and timezone offset conversions.
 
 ---
 

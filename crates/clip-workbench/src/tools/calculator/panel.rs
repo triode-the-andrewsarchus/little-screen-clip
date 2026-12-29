@@ -108,6 +108,8 @@ impl Format {
 struct Saved {
     #[serde(default)]
     enabled: bool,
+    #[serde(default)]
+    date_format: super::datetime::DateFormat,
     rows: Vec<(String, String)>,
 }
 type HistorySnapshot = (Option<FileSource>, Saved);
@@ -177,6 +179,9 @@ impl Saved {
 }
 
 impl Panel {
+    pub fn date_format(&self) -> super::datetime::DateFormat {
+        self.saved.date_format
+    }
     pub fn inserting(&self) -> bool {
         matches!(self.tab, Tab::Constants | Tab::Units)
     }
@@ -420,6 +425,20 @@ impl Panel {
                             .range(1..=500)
                             .suffix(" digits"),
                     );
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Date format:");
+                    let before = self.saved.date_format;
+                    for fmt in [
+                        super::datetime::DateFormat::Iso,
+                        super::datetime::DateFormat::Us,
+                        super::datetime::DateFormat::Eu,
+                    ] {
+                        ui.selectable_value(&mut self.saved.date_format, fmt, fmt.label());
+                    }
+                    if self.saved.date_format != before {
+                        self.dirty = self.ready;
+                    }
                 });
                 ui.weak("Formatting applies to approximate values. Changing digits preserves the exact result and engine precision.");
             }
@@ -852,7 +871,14 @@ fn load_merges_early_rows_only_when_saving_was_enabled() {
         } else {
             vec![]
         };
-        panel.finish_load(None, Saved { enabled, rows });
+        panel.finish_load(
+            None,
+            Saved {
+                enabled,
+                rows,
+                ..Default::default()
+            },
+        );
         assert_eq!(panel.dirty, enabled);
         if enabled {
             assert_eq!(panel.saved.rows.len(), 256);
@@ -876,6 +902,7 @@ fn erase_follows_an_accepted_first_write_using_its_revision() {
     panel.saved = Saved {
         enabled: true,
         rows: vec![("1".into(), "1".into())],
+        ..Default::default()
     };
     let first = panel.saved.clone();
     let dest = path.clone();

@@ -1,5 +1,6 @@
 //! Standard calculator. The tape owns immutable input snapshots and worker replies.
 mod check;
+pub(super) mod datetime;
 pub(super) mod expression;
 mod latex;
 pub(super) mod modifiers;
@@ -27,6 +28,7 @@ struct CachedAnalysis {
 struct CachedPlain {
     prompt: String,
     scope_version: u64,
+    date_format: datetime::DateFormat,
     interpretation: expression::PlainInterpretation,
 }
 
@@ -331,6 +333,45 @@ impl Calculator {
         Ok(graph)
     }
     fn submit(&mut self) -> Result<()> {
+        if !latex::effective_is_latex(&self.prompt, self.input_mode)
+            && let Some(date_res) = datetime::try_eval(&self.prompt, self.panel.date_format())
+        {
+            let ev = date_res?;
+            let mut ans = Answer::default();
+            ans.plain = ev.result.clone();
+            ans.latex = Some(format!(r"\text{{{}}}", ev.result));
+            ans.check = Check::Passed;
+            let row_idx = self.tape.len() + 1;
+            self.scroll_to_latest = true;
+            self.selected = self.tape.len();
+            self.tape.push(Row {
+                text: std::mem::take(&mut self.prompt),
+                input_latex: None,
+                input: Input {
+                    target: PlotTarget::New,
+                    expr: expression::Expr("date".into(), vec![]),
+                    binding: None,
+                    func_binding: None,
+                    unit_output: None,
+                    post: modifiers::PostProcess::default(),
+                    lowered: ev.expanded,
+                },
+                graph: None,
+                states: vec![State::Done(ans)],
+                vote: Vote::Single,
+                input_preview: Preview::default(),
+                preview: Preview::default(),
+            });
+            let _ = row_idx;
+            self.panel.record(self.tape.last().unwrap());
+            self.cached_analysis = None;
+            self.cached_plain = None;
+            self.prompt_preview = Preview::default();
+            self.latex_preview_content_height = 0.0;
+            self.history = None;
+            self.focus = true;
+            return Ok(());
+        }
         let mut states = vec![];
         let (mut input, input_latex) = if latex::effective_is_latex(&self.prompt, self.input_mode) {
             let analysis = latex::analyze(&self.prompt, &self.scope);
@@ -701,12 +742,29 @@ impl Calculator {
             });
     }
     fn current_plain_interpretation(&mut self) -> &expression::PlainInterpretation {
-        let valid = self
-            .cached_plain
-            .as_ref()
-            .is_some_and(|c| c.prompt == self.prompt && c.scope_version == self.scope_version);
+        let df = self.panel.date_format();
+        let valid = self.cached_plain.as_ref().is_some_and(|c| {
+            c.prompt == self.prompt && c.scope_version == self.scope_version && c.date_format == df
+        });
         if !valid {
-            let interpretation = if let Some(body) = plot::overlay_command(&self.prompt) {
+            let interpretation = if let Some(date_res) = datetime::try_eval(&self.prompt, df) {
+                match date_res {
+                    Ok(ev) => expression::PlainInterpretation {
+                        expanded: Some(format!("{} → {}", ev.expanded, ev.result)),
+                        notes: ev.notes,
+                        approx: None,
+                        error: None,
+                        incomplete: false,
+                    },
+                    Err(e) => expression::PlainInterpretation {
+                        expanded: None,
+                        notes: vec![format!("Date ({})", df.label())],
+                        approx: None,
+                        error: Some(e),
+                        incomplete: false,
+                    },
+                }
+            } else if let Some(body) = plot::overlay_command(&self.prompt) {
                 match plot::overlay_args(body) {
                     Ok((target, function)) => {
                         let mut interp = self.scope.interpret_plain(&format!("plot {function}"));
@@ -729,6 +787,7 @@ impl Calculator {
             self.cached_plain = Some(CachedPlain {
                 prompt: self.prompt.clone(),
                 scope_version: self.scope_version,
+                date_format: df,
                 interpretation,
             });
         }
@@ -1723,5 +1782,18 @@ mod tests {
 
         calc.fill(String::new());
         assert!(calc.cached_plain.is_none());
+    }
+
+    #[test]
+    fn date_arithmetic_submits_deterministically_and_preserves_integer_subtraction() {
+        let mut calc = Calculator::default();
+        calc.prompt = "2027-01-01 - 2026-12-29".into();
+        calc.submit().unwrap();
+        assert_eq!(calc.tape.len(), 1);
+        assert_eq!(calc.tape[0].answers().next().unwrap().plain, "3 days");
+
+        // Spaced hyphens stay ordinary arithmetic (2026 - 12 - 29 = 1985).
+        let math = calc.scope.compile("2026 - 12 - 29").unwrap();
+        assert_eq!(check::value(&math.expr, "", 0.0), Some(1985.0));
     }
 }
