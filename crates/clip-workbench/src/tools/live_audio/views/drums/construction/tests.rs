@@ -9,7 +9,8 @@ fn edits_coalesce_and_only_the_latest_live_request_can_replace_the_audible_blank
     let d = Design::from_piece(kit.pieces[CRASH]);
     let mut designs = BTreeMap::from([(CRASH, d)]);
     let advance = |b: &mut Builder, k: &Kit, designs: &_, time| {
-        let _ = ctx.run_ui(
+        clip_ui::test_support::run_ui(
+            &ctx,
             egui::RawInput {
                 time: Some(time),
                 ..Default::default()
@@ -62,7 +63,8 @@ fn previewing_a_shape_never_installs_it_until_selected_and_switching_back_reuses
     let kit = Kit::default();
     let start = std::time::Instant::now();
     let step = |b: &mut Builder, designs: &_| {
-        let _ = ctx.run_ui(
+        clip_ui::test_support::run_ui(
+            &ctx,
             egui::RawInput {
                 time: Some(start.elapsed().as_secs_f64()),
                 ..Default::default()

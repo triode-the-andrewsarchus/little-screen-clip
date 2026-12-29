@@ -6,6 +6,14 @@
 
 mod lifecycle;
 
+// Real ONNX sessions share the process memory governor. Keep each test's
+// complete sequence of loads and inferences together, including SAM's pair.
+#[cfg(test)]
+fn native_model_test_guard() -> std::sync::MutexGuard<'static, ()> {
+    static MODELS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    MODELS.lock().unwrap_or_else(|error| error.into_inner())
+}
+
 use crate::icons::Icon;
 
 /// Process a thumbnail batch in order, checking its per-run cancellation token

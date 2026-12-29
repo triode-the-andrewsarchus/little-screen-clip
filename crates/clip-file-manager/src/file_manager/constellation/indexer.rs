@@ -614,6 +614,9 @@ mod tests {
 
     #[test]
     fn unavailable_audio_fails_analysis_instead_of_publishing_partial_results() {
+        if little_clip_core::drives::isolated_policy_test_dir().is_none() {
+            return;
+        }
         let root = tempfile::tempdir().unwrap();
         let (sender, _) = mpsc::channel();
         assert!(

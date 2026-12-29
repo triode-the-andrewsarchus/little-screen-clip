@@ -473,7 +473,7 @@ fn graph_history_shortcuts_restore_a_split_and_its_selection() {
             ],
             ..Default::default()
         };
-        let _ = ctx.run_ui(input, |ui| editor.history_controls(ui));
+        clip_ui::test_support::run_ui(&ctx, input, |ui| editor.history_controls(ui));
     };
     for (key, shift) in [(Key::Y, false), (Key::Z, true)] {
         press(&mut editor, Key::Z, false);

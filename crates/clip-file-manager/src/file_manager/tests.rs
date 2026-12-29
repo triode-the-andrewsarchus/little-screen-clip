@@ -30,39 +30,13 @@ use std::time::Instant;
 
 mod native_policy;
 
-// Run policy consumers in a disposable process: never mutate the test runner's
-// environment or point it at the user's live exclusion registry.
 pub(super) fn with_drive_policy(test: impl FnOnce(&Path)) {
-    const FIXTURE: &str = "LITTLE_CLIP_INDEX_POLICY_TEST";
-    if let Some(directory) = std::env::var_os(FIXTURE) {
+    if let Some(directory) = little_clip_core::drives::isolated_policy_test_dir() {
         if std::env::var_os("LITTLE_CLIP_POLICY_DAEMON_TEST").is_some() {
             native_policy::ready();
         }
-        test(Path::new(&directory));
-        return;
+        test(&directory);
     }
-    let directory = tempfile::tempdir().unwrap();
-    let thread = std::thread::current();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            thread.name().unwrap(),
-            "--nocapture",
-            "--test-threads=1",
-        ])
-        .env(FIXTURE, directory.path())
-        .env(
-            "LITTLE_CLIP_DRIVE_STATE_DIR",
-            directory.path().join("state"),
-        )
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "Isolated policy fixture failed: {}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 pub(super) fn write_drive_policy(excluded: Vec<PathBuf>) {
@@ -781,13 +755,28 @@ fn address_completion_renders_after_a_scrolled_path_and_leaves_other_edits_liter
     let long = "long-folder".repeat(15);
     std::fs::create_dir_all(temp.path().join(&long).join("child")).unwrap();
     let (mut manager, _jobs, ctx) = rendered(temp.path());
-    press(&mut manager, &ctx, Key::L, Modifiers::CTRL);
+    let check = |output: egui::FullOutput| {
+        let (hint, clip) = address_hint(&output, "ild/").expect("visible completion");
+        let right = hint.pos.x + hint.galley.mesh_bounds.right();
+        assert!(
+            right <= clip.right(),
+            "hint ends at {right} in {clip:?} at {}×",
+            ctx.zoom_factor()
+        );
+    };
     let draft = format!("{}/{long}/ch", display_path(temp.path()));
-    frame(&mut manager, &ctx, vec![Event::Text(draft.clone())]);
-    wait_for_address_hint(&mut manager, &ctx, "ild/");
-    let output = frame(&mut manager, &ctx, vec![]);
-    let (hint, clip) = address_hint(&output, "ild/").unwrap();
-    assert!(hint.pos.x + hint.galley.mesh_bounds.right() <= clip.right());
+    for text in [format!("{long}/ch"), draft.clone()] {
+        press(&mut manager, &ctx, Key::L, Modifiers::CTRL);
+        frame(&mut manager, &ctx, vec![Event::Text(text)]);
+        check(wait_for_address_hint(&mut manager, &ctx, "ild/"));
+        for zoom in [1.25, 1.5, 0.9, 1.0] {
+            ctx.set_zoom_factor(zoom);
+            // egui first rescales the previous viewport. The next frame
+            // restores the fixed test window and can start scrolling again.
+            check(frame(&mut manager, &ctx, vec![]));
+            check(frame(&mut manager, &ctx, vec![]));
+        }
+    }
 
     press(&mut manager, &ctx, Key::ArrowLeft, Modifiers::NONE);
     assert!(address_hint(&frame(&mut manager, &ctx, vec![]), "ild/").is_none());

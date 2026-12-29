@@ -128,6 +128,9 @@ mod tests {
 
     #[test]
     fn forbidden_membership_does_not_remove_public_paths_or_their_shared_vector() {
+        if little_clip_core::drives::isolated_policy_test_dir().is_none() {
+            return;
+        }
         let fixture = TestFixture::new();
         let path = fixture.root.path.join(".mozilla/profile.txt");
         let db = &fixture.store.connection;

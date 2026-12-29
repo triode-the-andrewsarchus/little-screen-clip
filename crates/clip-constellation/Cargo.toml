@@ -11,5 +11,8 @@ serde.workspace = true
 rusqlite.workspace = true
 realfft = "3.5.1"
 
+[dev-dependencies]
+little-clip-core = { path = "../little-clip-core", features = ["test-support"] }
+
 [lints]
 workspace = true

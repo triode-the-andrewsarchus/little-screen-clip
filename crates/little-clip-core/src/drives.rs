@@ -971,6 +971,37 @@ pub fn state_directory() -> PathBuf {
         })
 }
 
+/// Runs the current test in a child with a private drive registry. The parent
+/// owns the temporary directory and returns `None` after checking the child.
+/// Only the child gets a fixture path, so worker threads see the same policy
+/// without changing environment variables in the parallel test runner.
+#[cfg(feature = "test-support")]
+pub fn isolated_policy_test_dir() -> Option<PathBuf> {
+    const FIXTURE: &str = "LITTLE_CLIP_INDEX_POLICY_TEST";
+    if let Some(directory) = std::env::var_os(FIXTURE) {
+        return Some(directory.into());
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let thread = std::thread::current();
+    let name = thread.name().expect("named test thread");
+    let output = crate::CommandRequest::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture", "--test-threads=1"])
+        .env(FIXTURE, directory.path())
+        .env(
+            "LITTLE_CLIP_DRIVE_STATE_DIR",
+            directory.path().join("state"),
+        )
+        .run()
+        .expect("run isolated policy test");
+    assert!(
+        output.status.success() && output.stdout_lossy().contains("1 passed"),
+        "Isolated policy test {name} failed: {}{}",
+        output.stdout_lossy(),
+        output.stderr_lossy()
+    );
+    None
+}
+
 mod index_policy;
 pub use index_policy::{
     IndexContext, IndexPolicy, IndexPolicyRevision, index_excluded, index_policy,

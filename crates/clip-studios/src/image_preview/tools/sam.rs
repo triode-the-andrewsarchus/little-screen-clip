@@ -550,6 +550,7 @@ mod tests {
 
     #[test]
     fn test_native_sam_inference_if_models_present() {
+        let _guard = crate::image_preview::tools::native_model_test_guard();
         let enc_name = MOBILE_SAM_ENCODER_MODEL_NAME;
         let dec_name = MOBILE_SAM_DECODER_MODEL_NAME;
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
