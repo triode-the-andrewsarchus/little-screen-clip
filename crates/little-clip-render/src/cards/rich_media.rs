@@ -258,11 +258,8 @@ impl ScreenRenderer {
                 ny * cos_x - (-nx * sin_y + nz * cos_y) * sin_x,
                 ny * sin_x + (-nx * sin_y + nz * cos_y) * cos_x,
             )
-            .normalize();
-
-            if rotated_normal.z <= 0.02 {
-                continue;
-            }
+            .normalize()
+            .facing_viewer();
 
             let (p1x, p1y, p1z) = transform_v(tri.v1);
             let (p2x, p2y, p2z) = transform_v(tri.v2);

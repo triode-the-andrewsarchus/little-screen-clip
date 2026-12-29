@@ -424,6 +424,18 @@ mod tests {
             let beacon = model(&format!("beacon.{ext}"));
             assert!(beacon.triangles.len() > 20);
             assert!(beacon.size.y > 3.4, "{ext}: {:?}", beacon.size);
+            if matches!(ext, "x3d" | "wrl") {
+                let tip = beacon
+                    .triangles
+                    .iter()
+                    .flat_map(|t| [t.v1, t.v2, t.v3])
+                    .filter(|p| p.y > 3.59)
+                    .collect::<Vec<_>>();
+                assert!(
+                    !tip.is_empty() && tip.iter().all(|p| p.x.hypot(p.z) < 0.001),
+                    "inverted roof in {ext}"
+                );
+            }
             assert!(
                 beacon
                     .triangles

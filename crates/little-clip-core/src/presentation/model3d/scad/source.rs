@@ -219,6 +219,30 @@ fn token_kind(s: &str, rest: &str) -> TokenKind {
     }
 }
 
+fn signature(rest: &str) -> String {
+    let mut depth = 0usize;
+    let mut signature = String::new();
+    for token in TOKEN.find_iter(&rest[..rest.floor_char_boundary(rest.len().min(4096))]) {
+        let part = token.as_str();
+        match part {
+            "{" | ";" | "}" => break,
+            "(" => depth += 1,
+            ")" => depth = depth.saturating_sub(1),
+            _ if part.starts_with("//") || part.starts_with("/*") => continue,
+            _ => (),
+        }
+        if part == "," {
+            signature.push_str(", ");
+        } else {
+            signature.extend(part.chars().take(192));
+        }
+        if signature.len() >= 192 || (part == ")" && depth == 0) {
+            break;
+        }
+    }
+    signature
+}
+
 impl Script {
     pub(super) fn parse(text: &str) -> Result<Self, String> {
         let mut script = Self {
@@ -227,10 +251,11 @@ impl Script {
             parameters: vec![],
             tokens: vec![],
             resources: vec![],
+            missing: vec![],
             resource_error: None,
         };
         let (mut depth, mut start, mut group) = (0usize, None, String::new());
-        let (mut line, mut prev, mut custom) = (1, 0, true);
+        let (mut line, mut prev, mut directive) = (1, 0, false);
         for m in TOKEN.find_iter(text) {
             if script.tokens.len() >= 150_000 {
                 return Err("OpenSCAD source has too many tokens".into());
@@ -243,11 +268,12 @@ impl Script {
             let kind = token_kind(m.as_str(), &text[m.end()..]);
             script.tokens.push((m.range(), kind));
             if kind == TokenKind::Comment {
-                if let Some(g) = m
-                    .as_str()
-                    .strip_prefix("/*")
-                    .and_then(|s| s.trim().strip_prefix('['))
-                    .and_then(|s| s.split_once(']'))
+                if depth == 0
+                    && let Some(g) = m
+                        .as_str()
+                        .strip_prefix("/*")
+                        .and_then(|s| s.trim().strip_prefix('['))
+                        .and_then(|s| s.split_once(']'))
                 {
                     group = g.0.trim().chars().take(96).collect();
                 }
@@ -255,26 +281,18 @@ impl Script {
             }
             match m.as_str() {
                 "module" | "function" if script.symbols.len() < 256 => {
-                    let rest = &text[m.end()..];
-                    let signature = rest
-                        .split(['{', ';', '\n'])
-                        .next()
-                        .unwrap_or_default()
-                        .trim()
-                        .chars()
-                        .take(192)
-                        .collect();
+                    start = None;
+                    let signature = signature(&text[m.end()..]);
                     script.symbols.push(Symbol {
                         signature,
                         line,
                         depth,
                         function: m.as_str() == "function",
                     });
-                    custom = false;
                 }
                 "{" => {
+                    start = None;
                     depth += 1;
-                    custom = false;
                 }
                 "}" => depth = depth.saturating_sub(1),
                 ";" => {
@@ -285,9 +303,12 @@ impl Script {
                         script.parameters.push(p);
                     }
                 }
-                "include" | "use" => start = None,
-                ">" if custom => start = None,
-                _ if custom => {
+                "include" | "use" => {
+                    start = None;
+                    directive = true;
+                }
+                ">" if directive => directive = false,
+                _ if depth == 0 && !directive => {
                     start.get_or_insert(m.start());
                 }
                 _ => (),

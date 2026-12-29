@@ -12,7 +12,7 @@ fn fixture(name: &str) -> PathBuf {
 fn e57_samples_each_transformed_scan_with_rgb_and_intensity() {
     let data = fs::read(fixture("atrium.e57")).unwrap();
     let model = Model3d::load_bytes(&data, "e57", "Hall".into()).unwrap();
-    let cloud = model.details.cloud.unwrap();
+    let mut cloud = model.details.cloud.unwrap();
     assert_eq!(model.format, ModelFormat::E57);
     assert!(cloud.has_rgb && cloud.has_intensity && !cloud.has_classification);
     assert_eq!(cloud.stations.len(), 2);
@@ -21,6 +21,12 @@ fn e57_samples_each_transformed_scan_with_rgb_and_intensity() {
     assert_eq!(marks[right].start - marks[0].start, Vec3::new(4., 0., 0.));
     assert_eq!(marks[0].color, Some([255, 200, 100]));
     assert!(cloud.stations[0].info.contains("Synthetic lidar"));
+    assert_eq!(cloud.channels(None), (true, true));
+    cloud.stations[1].has_rgb = false;
+    cloud.stations[0].has_intensity = false;
+    assert_eq!(cloud.channels(None), (false, false));
+    assert_eq!(cloud.channels(Some(0)), (true, false));
+    assert_eq!(cloud.channels(Some(1)), (false, true));
     assert!(scans(io::Cursor::new(&data), true, &AtomicBool::new(true)).is_err());
     let mut corrupt = data;
     corrupt[2048] ^= 0x80;
@@ -126,4 +132,22 @@ fn colmap_reloading_one_file_invalidates_the_whole_strip_set() {
     let after = snapshot();
     assert_eq!(before.revision, after.revision);
     assert_ne!(before.scene_revision(), after.scene_revision());
+}
+
+#[test]
+fn fixed_chunks_have_disjoint_aligned_samples() {
+    for (count, budget) in [
+        (249_999, 240_000),
+        (250_001, 240_000),
+        (100_000_001, 32_000),
+        (500_000, 12_000),
+    ] {
+        let runs = sample_windows(count, budget, 32, 50_000).collect::<Vec<_>>();
+        assert!(runs.iter().all(|r| r.start % 50_000 == 0 && r.end <= count));
+        assert!(runs.windows(2).all(|r| r[0].end <= r[1].start));
+        assert_eq!(runs.iter().map(|r| r.end - r.start).sum::<u64>(), budget);
+        if count < 300_000 {
+            assert_eq!(runs.last().unwrap().end, count);
+        }
+    }
 }

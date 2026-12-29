@@ -44,6 +44,7 @@ fn paged_jobs_decode_equivalent_layers_and_real_thumbnail_colors() {
         let mut pixels = Vec::new();
         for page in [1, 7, 14] {
             let report = layer(page).unwrap();
+            assert!(report.summary.contains("Mask preview 160 × 100 px"));
             let Visual::Frames(frame) = report.visual else {
                 panic!()
             };

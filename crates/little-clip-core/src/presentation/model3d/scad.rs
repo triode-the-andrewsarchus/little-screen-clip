@@ -25,6 +25,7 @@ pub struct Script {
     pub parameters: Vec<Parameter>,
     pub tokens: Vec<(std::ops::Range<usize>, TokenKind)>,
     resources: Vec<(String, Vec<u8>)>,
+    pub missing: Vec<String>,
     resource_error: Option<String>,
 }
 
@@ -35,6 +36,11 @@ impl Script {
 
     pub(super) fn retained_bytes(&self) -> usize {
         self.source.capacity()
+            + self
+                .missing
+                .iter()
+                .map(|s| size_of::<String>() + s.capacity())
+                .sum::<usize>()
             + self.tokens.capacity() * size_of::<(std::ops::Range<usize>, TokenKind)>()
             + self
                 .resources
@@ -61,14 +67,18 @@ impl Script {
         let mut remaining = MAX_TOTAL;
         let mut queue = source::references(&self.source, Path::new(""))?;
         while let Some(key) = queue.pop() {
-            if self.resources.iter().any(|(n, _)| n == &key) {
+            if self.resources.iter().any(|(n, _)| n == &key) || self.missing.contains(&key) {
                 continue;
             }
-            if cancel.load(Ordering::Relaxed) || self.resources.len() >= MAX_RESOURCES {
+            if cancel.load(Ordering::Relaxed)
+                || self.resources.len() + self.missing.len() >= MAX_RESOURCES
+            {
                 return Err("OpenSCAD cancelled or too many local resources".into());
             }
-            let mut file =
-                open(&key).ok_or_else(|| format!("Missing or unavailable local file {key}"))?;
+            let Some(mut file) = open(&key) else {
+                self.missing.push(key);
+                continue;
+            };
             let revision = super::pinned_revision(&file).ok_or("Missing OpenSCAD companion")?;
             let is_script = key.to_ascii_lowercase().ends_with(".scad");
             let bytes = inputs::bounded(
@@ -115,6 +125,10 @@ impl Script {
         let info = &mut data.details;
         info.scad = Some(Arc::clone(self));
         info.scad_error = error;
+        if !self.missing.is_empty() {
+            info.add("Missing files", self.missing.join(", "));
+            info.properties.rotate_right(1);
+        }
         info.add("Parameters", self.parameters.len().to_string());
         info.add(
             "Modules",

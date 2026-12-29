@@ -23,11 +23,11 @@ pub(super) enum Metadata {
     },
     Mesh {
         summary: String,
-        preview_count: usize,
+        preview_count: String,
         properties: String,
         dimensions: [f32; 3],
         units: &'static str,
-        colored: bool,
+        color: &'static str,
         z_up: bool,
     },
 }
@@ -201,9 +201,40 @@ fn mesh_renderer(mesh: &Model3d, palette: &AppPalette) -> (Renderer, Metadata) {
         size: mesh.size,
         max_dimension: mesh.max_dimension,
     };
+    let marks = &preview.details.marks;
+    let (preview_count, color) = if let Some(cloud) = &mesh.details.cloud {
+        let points = marks.iter().filter(|m| m.end.is_none()).count();
+        let count = if cloud.cameras {
+            format!("{points} points · {} camera edges", marks.len() - points)
+        } else {
+            format!("{points} points")
+        };
+        let label = if cloud.channels(None).0 {
+            "Point RGB"
+        } else if cloud.has_rgb {
+            "RGB + elevation"
+        } else {
+            "Elevation"
+        };
+        (count, label)
+    } else {
+        let colored = mesh.triangles.iter().any(|t| t.color.is_some())
+            || mesh.details.marks.iter().any(|m| m.color.is_some());
+        let label = if !colored {
+            "Single color"
+        } else if mesh.triangles.is_empty() {
+            "Source colors"
+        } else {
+            "Material colors"
+        };
+        (
+            (preview.thumbnail_triangles.len() + marks.len()).to_string(),
+            label,
+        )
+    };
     let metadata = Metadata::Mesh {
         summary: mesh.summary(),
-        preview_count: preview.thumbnail_triangles.len() + preview.details.marks.len(),
+        preview_count,
         properties: mesh
             .details
             .properties
@@ -214,11 +245,7 @@ fn mesh_renderer(mesh: &Model3d, palette: &AppPalette) -> (Renderer, Metadata) {
             .join("\n"),
         dimensions: [mesh.size.x, mesh.size.y, mesh.size.z],
         units: mesh.format.units(),
-        colored: mesh
-            .triangles
-            .iter()
-            .any(|triangle| triangle.color.is_some())
-            || mesh.details.marks.iter().any(|mark| mark.color.is_some()),
+        color,
         z_up: mesh.format.z_up(),
     };
     let mut rasterizer = little_clip_render::ScreenRenderer::fallback(Default::default());
@@ -286,5 +313,46 @@ fn cancelled(token: &AtomicBool) -> Result<(), String> {
         Err("Scene preview cancelled".into())
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(name: &str) -> Model3d {
+        Model3d::load_file(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../little-clip-core/tests/fixtures/models")
+                .join(name),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn camera_edges_are_separate_from_preview_points() {
+        let (_, metadata) = mesh_renderer(&fixture("colmap/images.txt"), &AppPalette::default());
+        let Metadata::Mesh {
+            preview_count,
+            color,
+            ..
+        } = metadata
+        else {
+            panic!()
+        };
+        assert_eq!(preview_count, "1680 points · 72 camera edges");
+        assert_eq!(color, "Point RGB");
+    }
+
+    #[test]
+    fn all_four_views_show_a_single_sided_face() {
+        let (mut renderer, _) = mesh_renderer(&fixture("face.ply"), &AppPalette::default());
+        for view in 0..4 {
+            let image = render(&mut renderer, camera(view, 0.), [192, 108], &false.into())
+                .unwrap()
+                .image;
+            let bg = image.get_pixel(0, 0);
+            assert!(image.pixels().any(|pixel| pixel != bg), "angle {view}");
+        }
     }
 }

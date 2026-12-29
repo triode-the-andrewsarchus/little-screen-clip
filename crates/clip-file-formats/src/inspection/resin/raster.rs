@@ -164,10 +164,10 @@ impl Grid {
         &self,
         data: &mut std::slice::Iter<'_, u8>,
         enc: Encoding,
-        mask: &mut [u16],
+        mask: &mut [u8],
         cancel: &AtomicBool,
     ) -> Result<(), String> {
-        let (mut end, mut sample, mut dest) = (0, 0, 0);
+        let mut end = 0;
         while end < self.source_len {
             if cancel.load(Ordering::Relaxed) {
                 return Err("Layer cancelled".into());
@@ -176,14 +176,21 @@ impl Grid {
             if n == 0 || n > self.source_len - end {
                 return Err("Invalid resin mask run".into());
             }
+            let mut at = end;
             end += n;
-            while sample < end {
-                mask[dest] += u16::from(gray);
-                dest += 1;
-                sample += self.stride;
-                if dest.is_multiple_of(self.width) {
-                    sample = (dest / self.width) * self.source_width * self.stride;
+            // Pool the brightest exposure of every covered tile, including
+            // partial tiles on the right and bottom. Split runs at row edges.
+            while gray != 0 && at < end {
+                let row = at / self.source_width;
+                let x = at % self.source_width;
+                let span = (end - at).min(self.source_width - x);
+                let base = (row / self.stride) * self.width;
+                let first = base + x / self.stride;
+                let last = base + (x + span).div_ceil(self.stride);
+                for cell in &mut mask[first..last] {
+                    *cell = (*cell).max(gray);
                 }
+                at += span;
             }
         }
         Ok(())
@@ -199,15 +206,22 @@ pub(super) fn mask(
 ) -> Result<Picture, String> {
     let grid = Grid::new(job)?;
     let planes = match job.encoding {
-        Encoding::Pws(n) if n > 16 => return Err("Too many anti-aliasing planes".into()),
+        Encoding::Pws(n) if !(1..=16).contains(&n) => {
+            return Err("Too many anti-aliasing planes".into());
+        }
         Encoding::Pws(n) => n as u16,
         _ => 1,
     };
     let bytes = payload(file, offset, len, 16 << 20)?;
     let mut data = bytes.iter();
     let mut mask = vec![0; grid.width * grid.height];
+    let mut plane = vec![0u8; mask.len()];
     for _ in 0..planes {
-        grid.plane(&mut data, job.encoding, &mut mask, cancel)?;
+        plane.fill(0);
+        grid.plane(&mut data, job.encoding, &mut plane, cancel)?;
+        for (total, &level) in mask.iter_mut().zip(&plane) {
+            *total += u16::from(level);
+        }
     }
     let mut rgba = Vec::with_capacity(mask.len() * 4);
     for sample in mask {
@@ -219,4 +233,61 @@ pub(super) fn mask(
         height: grid.height,
         rgba,
     })
+}
+
+#[test]
+fn reduction_keeps_thin_features_and_partial_tiles() {
+    let grid = Grid {
+        stride: 2,
+        width: 3,
+        height: 2,
+        source_width: 5,
+        source_len: 15,
+    };
+    let mut mask = [0; 6];
+    // Entire second row exposed, plus bottom right pixel.
+    grid.plane(
+        &mut [5, 133, 4, 129].iter(),
+        Encoding::Photon,
+        &mut mask,
+        &false.into(),
+    )
+    .unwrap();
+    assert_eq!(mask, [255, 255, 255, 0, 0, 255]);
+    mask.fill(0);
+    grid.plane(
+        &mut [0, 4, 0, 0, 8, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0].iter(),
+        Encoding::Ctb,
+        &mut mask,
+        &false.into(),
+    )
+    .unwrap();
+    assert_eq!(mask, [9, 0, 17, 0, 0, 0]);
+}
+
+#[test]
+fn ctb_single_exposed_row_survives_either_alignment() {
+    let grid = Grid {
+        stride: 2,
+        width: 1024,
+        height: 512,
+        source_width: 2048,
+        source_len: 2048 * 1024,
+    };
+    for row in [511, 512] {
+        let mut data = Vec::new();
+        for (value, n) in [
+            (0x80, row * 2048u32),
+            (0xff, 2048),
+            (0x80, (1023 - row) * 2048),
+        ] {
+            let [_, a, b, c] = n.to_be_bytes();
+            data.extend([value, a | 0xc0, b, c]);
+        }
+        let mut mask = vec![0; grid.width * grid.height];
+        grid.plane(&mut data.iter(), Encoding::Ctb, &mut mask, &false.into())
+            .unwrap();
+        assert_eq!(mask.iter().filter(|&&level| level == 255).count(), 1024);
+        assert_eq!(mask[(row as usize / 2) * grid.width], 255);
+    }
 }

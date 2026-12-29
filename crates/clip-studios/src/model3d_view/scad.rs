@@ -91,6 +91,15 @@ impl Controls {
     }
 
     fn panel(&mut self, ui: &mut egui::Ui, script: &Script) {
+        if !script.missing.is_empty() {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                format!(
+                    "Incomplete preview · {} missing files (see Outline)",
+                    script.missing.len()
+                ),
+            );
+        }
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.page, Page::Customize, "Parameters");
             ui.selectable_value(&mut self.page, Page::Outline, "Outline");
@@ -183,6 +192,13 @@ impl Controls {
                 }
                 if script.symbols.is_empty() {
                     ui.weak("No declarations");
+                }
+                if !script.missing.is_empty() {
+                    ui.separator();
+                    ui.strong("Missing or unavailable");
+                    for name in &script.missing {
+                        ui.label(name);
+                    }
                 }
                 if script.references().next().is_some() {
                     ui.separator();

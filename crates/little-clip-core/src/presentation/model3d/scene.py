@@ -147,8 +147,27 @@ def material(scene, record):
     return color, scene.tile(source)
 
 
-def assimp_mesh(scene, mesh, matrix, materials):
+def inverted_x3d_cone(points):
+    # Assimp emits a collapsed bottom ring for Cone. Detect its repeated
+    # on-axis vertices and opposite circular rim before any node transforms.
+    if len(points) < 12:
+        return False
+    y = points[:, 1]
+    half = y.max()
+    if half <= 0 or not np.all(np.abs(y) == half):
+        return False
+    radius = np.hypot(points[:, 0], points[:, 2])
+    tip = radius[y < 0]
+    rim = radius[radius > 0]
+    return (len(tip) >= 3 and not tip.any() and len(rim) >= 3
+            and np.allclose(rim, rim[0], atol=0, rtol=2e-5))
+
+
+def assimp_mesh(scene, mesh, matrix, materials, x3d):
     points = np.asarray(mesh["vertices"]).reshape(-1, 3)
+    if x3d and inverted_x3d_cone(points):
+        # Rotate around local X, preserving winding and the parent transform.
+        points[:, 1:] *= -1
     faces = np.array([face for face in mesh["faces"] if len(face) == 3], dtype=int)
     color, tile = materials[mesh["materialindex"]]
     uv = None
@@ -168,6 +187,7 @@ def legacy(scene, path):
     scene.detail("Meshes", len(data["meshes"]))
     scene.detail("Materials", len(data["materials"]))
     materials = [material(scene, m) for m in data["materials"]]
+    has_cones = path.suffix == ".x3d" and b"<Cone" in path.read_bytes()
 
     def visit(node, parent, depth):
         matrix = parent @ np.array(node["transformation"]).reshape(4, 4)
@@ -176,7 +196,7 @@ def legacy(scene, path):
             scene.detail(f"Level {depth}", label)
         start = scene.count
         for index in node.get("meshes", []):
-            assimp_mesh(scene, data["meshes"][index], matrix, materials)
+            assimp_mesh(scene, data["meshes"][index], matrix, materials, has_cones)
         for child in node.get("children", []):
             visit(child, matrix, depth + 1)
         if label.startswith("IfcBuildingStorey"):

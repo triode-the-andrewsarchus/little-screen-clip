@@ -262,6 +262,7 @@ fn bvh_poses_follow_channel_order_and_parent_transforms() {
 #[test]
 fn robot_display_layers_and_joint_limits_affect_descendants() {
     let arm = load("urdf", fixture!("arm.urdf")).unwrap();
+    assert_eq!(arm.summary(), "3 links");
     let rig = arm.details.rig.unwrap();
     assert_eq!(rig.joints.len(), 3);
     assert!(rig.visual && rig.collision);
@@ -274,6 +275,7 @@ fn robot_display_layers_and_joint_limits_affect_descendants() {
     assert!((moved.positions[2].x - 0.72).abs() < 0.001);
 
     let lift = load("sdf", fixture!("lab.sdf")).unwrap();
+    assert_eq!(lift.summary(), "2 links");
     let rig = lift.details.rig.unwrap();
     assert!(rig.joints[1].linear);
     let p = rig.pose(0, &[0., 1.], true, false, None).positions[1];

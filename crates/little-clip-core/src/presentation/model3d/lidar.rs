@@ -52,6 +52,8 @@ pub struct Station {
     /// Geometry belonging to this station. For cameras this covers the frustum
     /// edges alone, leaving the reconstructed points visible for context.
     pub marks: std::ops::Range<usize>,
+    pub has_rgb: bool,
+    pub has_intensity: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -70,6 +72,20 @@ pub struct Cloud {
 }
 
 impl Cloud {
+    /// Only offer channels shared by every visible scan.
+    pub fn channels(&self, station: Option<usize>) -> (bool, bool) {
+        if self.cameras || self.stations.is_empty() {
+            return (self.has_rgb, self.has_intensity);
+        }
+        if let Some(scan) = station.and_then(|i| self.stations.get(i)) {
+            return (scan.has_rgb, scan.has_intensity);
+        }
+        (
+            self.stations.iter().all(|s| s.has_rgb),
+            self.stations.iter().all(|s| s.has_intensity),
+        )
+    }
+
     pub fn sample_count(&self) -> usize {
         self.attributes.len()
     }
@@ -400,21 +416,20 @@ pub(super) fn read(
         let mut decoder = LasZipDecompressor::new(&mut reader, vlr).map_err(err)?;
         // Fixed-size LAZ chunks allow direct seeks without decompressing
         // unknown numbers of preceding records inside a chunk.
-        let skip = if chunk == u32::MAX {
-            1
-        } else {
-            (header.count / u64::from(chunk)).clamp(1, if preview { 8 } else { 32 })
+        let alignment = match chunk {
+            0 => return Err("Invalid LAZ chunk size".into()),
+            u32::MAX => header.count,
+            n => u64::from(n),
         };
-        samples.stream(&header, token, skip, |window, data| {
+        let limit = if preview { 8 } else { 32 };
+        samples.stream(&header, token, limit, alignment, |window, data| {
             if let Some(at) = window {
-                decoder
-                    .seek(at / u64::from(chunk) * u64::from(chunk))
-                    .map_err(err)?;
+                decoder.seek(at).map_err(err)?;
             }
             decoder.decompress_one(data).map_err(err)
         })?;
     } else {
-        samples.stream(&header, token, 1024, |window, data| {
+        samples.stream(&header, token, 1024, 1, |window, data| {
             if let Some(at) = window {
                 reader
                     .seek(SeekFrom::Start(header.start + at * header.len as u64))
@@ -424,6 +439,39 @@ pub(super) fn read(
         })?;
     }
     samples.finish(header)
+}
+
+// Partition whole chunks before assigning record quotas. Reserve the last
+// partial chunk when most records fit, so the tail survives small reductions.
+fn sample_windows(
+    count: u64,
+    budget: u64,
+    limit: u64,
+    chunk: u64,
+) -> impl Iterator<Item = std::ops::Range<u64>> {
+    let chunks = count.div_ceil(chunk);
+    let windows = if count == budget {
+        1
+    } else {
+        chunks.min(limit).min(budget)
+    };
+    let mut remaining = budget;
+    (0..windows).map(move |i| {
+        let start = i * chunks / windows * chunk;
+        let end = ((i + 1) * chunks / windows * chunk).min(count);
+        let runs = windows - i;
+        let quota = if runs > 1 && budget > count / 2 && chunks == windows {
+            let tail = count - (chunks - 1) * chunk;
+            (remaining - tail) / (runs - 1)
+        } else {
+            remaining / runs
+        };
+        let take = quota
+            .max(remaining.saturating_sub(count - end))
+            .min(end - start);
+        remaining -= take;
+        start..start + take
+    })
 }
 
 struct Samples {
@@ -471,18 +519,14 @@ impl Samples {
         h: &Header,
         token: &AtomicBool,
         windows: u64,
+        alignment: u64,
         mut next: impl FnMut(Option<u64>, &mut [u8]) -> Result<()>,
     ) -> Result<()> {
         let budget = (self.cap as u64).min(h.count);
-        let windows = if h.count <= budget {
-            1
-        } else {
-            windows.min(budget)
-        };
         let mut record = vec![0; h.len];
-        for run in 0..windows {
-            let start = run * h.count / windows;
-            let n = (run + 1) * budget / windows - run * budget / windows;
+        for window in sample_windows(h.count, budget, windows, alignment) {
+            let start = window.start;
+            let n = window.end - start;
             for i in 0..n {
                 if token.load(Ordering::Relaxed) {
                     return Err("LiDAR read cancelled".into());
@@ -492,7 +536,7 @@ impl Samples {
                 {
                     return Ok(());
                 }
-                next((i == 0 && run > 0).then_some(start), &mut record)?;
+                next((i == 0 && start > 0).then_some(start), &mut record)?;
                 self.add(h, &record)?;
             }
         }

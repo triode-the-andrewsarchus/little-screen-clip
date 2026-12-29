@@ -344,6 +344,11 @@ impl Vec3 {
         (self.x * self.x + self.y * self.y + self.z * self.z).sqrt()
     }
 
+    /// Orient a view-space surface normal for two-sided lighting.
+    pub fn facing_viewer(self) -> Vec3 {
+        if self.z < 0.0 { self.scale(-1.) } else { self }
+    }
+
     /// Returns unit length vector in same direction, or Z-up fallback if zero length.
     pub fn normalize(self) -> Vec3 {
         let l = self.length();
@@ -802,7 +807,9 @@ impl Model3d {
             // The immutable viewer can reuse its captured companions. A fresh
             // open must collect their current revisions again.
             && model.details.scad_error.is_none()
-            && model.details.scad.as_ref().is_none_or(|s|s.references().next().is_none())
+            && model.details.scad.as_ref().is_none_or(|s| {
+                s.missing.is_empty() && s.references().next().is_none()
+            })
             && let Some(identity) = identity
         {
             let mut guard = MODEL_CACHE.lock().unwrap_or_else(|p| p.into_inner());
@@ -967,7 +974,13 @@ impl Model3d {
             return cloud.summary();
         }
         if let Some(rig) = &self.details.rig {
-            return format!("{} joints", rig.joints.len());
+            let kind = if matches!(self.format, ModelFormat::Urdf | ModelFormat::Sdf) {
+                "link"
+            } else {
+                "joint"
+            };
+            let count = rig.joints.len();
+            return format!("{count} {kind}{}", if count == 1 { "" } else { "s" });
         }
         let primitive = if self.format == ModelFormat::Ply {
             "points"

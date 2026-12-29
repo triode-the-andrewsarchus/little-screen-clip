@@ -52,10 +52,43 @@ fn scad_solid_flat_and_pinned_module_variation() {
     let mut file = tempfile::tempfile().unwrap();
     std::io::Write::write_all(&mut file, b"module panel(){square(8);}").unwrap();
     let data = read(
-        b"use <lib/case.scad>\npanel();",
-        |_| file.try_clone().ok(),
+        b"use <lib/case.scad>\nuse <missing.scad>\npanel();",
+        |name| (name == "lib/case.scad").then(|| file.try_clone().unwrap()),
         &cancel,
     )
     .unwrap();
+    assert_eq!(
+        data.details.scad.as_ref().unwrap().missing,
+        ["missing.scad"]
+    );
     assert_eq!(data.details.marks.len(), 4, "{:?}", data.details.scad_error);
+}
+
+#[test]
+fn signature_and_scope_survive_multiline_declarations() {
+    let s = Script::parse("width=3;\nfunction f(x=abs(-1))=x+1;\nheight=4;\nmodule\n brick(size) { local=1; }\nlength=7;").unwrap();
+    assert_eq!(s.symbols[0].signature, "f(x=abs(-1))");
+    assert_eq!(s.symbols[1].signature, "brick(size)");
+    assert_eq!(
+        s.parameters
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect::<Vec<_>>(),
+        ["width", "height", "length"]
+    );
+}
+
+#[test]
+fn missing_files_do_not_discard_other_snapshots() {
+    let mut script = Script::parse("use <ok.scad>\nuse <missing.scad>\nbrick();").unwrap();
+    let mut file = tempfile::tempfile().unwrap();
+    std::io::Write::write_all(&mut file, b"module brick(){cube(4);}").unwrap();
+    script
+        .collect(
+            |name| (name == "ok.scad").then(|| file.try_clone().unwrap()),
+            &false.into(),
+        )
+        .unwrap();
+    assert_eq!(script.references().collect::<Vec<_>>(), ["ok.scad"]);
+    assert_eq!(script.missing, ["missing.scad"]);
 }

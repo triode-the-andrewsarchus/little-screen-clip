@@ -25,6 +25,12 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Geometry, String> {
     }
     let mut mesh = Geometry::default();
     let mut vertices = Vec::new();
+    // Keep local mesh placements intact for robot parts and other assemblies.
+    let mut origin = header
+        .elements
+        .get("face")
+        .filter(|f| f.count > 0)
+        .map(|_| glam::DVec3::ZERO);
     let mut remaining = MAX_VERTICES + MAX_FACETS;
     for (kind, def) in &header.elements {
         validate(def)?;
@@ -34,11 +40,14 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Geometry, String> {
         for _ in 0..def.count {
             let row = record(&parser, &mut data, def, header.encoding)?;
             match kind.as_str() {
-                "vertex" => vertices.push(point(&row)?),
+                "vertex" => vertices.push(point(&row, &mut origin)?),
                 "face" => face(&mut mesh, &vertices, &row)?,
                 _ => (),
             }
         }
+    }
+    if let Some(offset) = origin.filter(|p| *p != glam::DVec3::ZERO) {
+        mesh.details.add("Local origin", offset.to_string());
     }
     mesh.details.add("Vertices", vertices.len().to_string());
     if mesh.triangles.is_empty() {
@@ -91,16 +100,20 @@ fn rgb(row: &DefaultElement) -> Option<[u8; 3]> {
     let channel = |key| row.get(key).and_then(Property::to_u8_color_lossy);
     Some([channel("red")?, channel("green")?, channel("blue")?])
 }
-fn point(row: &DefaultElement) -> Result<Mark, String> {
-    let axis = |key| {
-        coordinate(
-            row.get(key)
-                .and_then(Property::to_f32_lossy)
-                .ok_or("Missing PLY coordinate")?,
-        )
+fn point(row: &DefaultElement, origin: &mut Option<glam::DVec3>) -> Result<Mark, String> {
+    let axis = |key| match row.get(key) {
+        Some(Property::Double(v)) => Ok(*v),
+        Some(Property::Int(v)) => Ok(f64::from(*v)),
+        Some(Property::UInt(v)) => Ok(f64::from(*v)),
+        other => other
+            .and_then(Property::to_f32_lossy)
+            .map(f64::from)
+            .ok_or("Missing PLY coordinate"),
     };
+    let p = glam::DVec3::new(axis("x")?, axis("y")?, axis("z")?);
+    let [x, y, z] = (p - *origin.get_or_insert(p)).as_vec3().to_array();
     Ok(Mark {
-        start: Vec3::new(axis("x")?, axis("y")?, axis("z")?),
+        start: Vec3::new(coordinate(x)?, coordinate(y)?, coordinate(z)?),
         end: None,
         color: rgb(row),
     })
@@ -128,4 +141,12 @@ fn face(mesh: &mut Geometry, vertices: &[Mark], row: &DefaultElement) -> Result<
 fn average(a: [u8; 3], b: [u8; 3], c: [u8; 3]) -> [f32; 4] {
     let avg = |i: usize| (a[i] as f32 + b[i] as f32 + c[i] as f32) / (255. * 3.);
     [avg(0), avg(1), avg(2), 1.]
+}
+
+#[test]
+fn doubles_are_centered_before_conversion() {
+    let data = parse(b"ply\nformat ascii 1.0\nelement vertex 3\nproperty double x\nproperty double y\nproperty double z\nend_header\n4000000 0 0\n4000000.05 0 0\n4000000.10 0 0\n").unwrap();
+    for (mark, x) in data.details.marks.iter().zip([0., 0.05, 0.1]) {
+        assert!((mark.start.x - x).abs() < 1e-6);
+    }
 }

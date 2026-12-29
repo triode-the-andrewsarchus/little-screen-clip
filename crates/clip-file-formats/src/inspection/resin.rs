@@ -240,7 +240,12 @@ impl Job {
         };
         report.row("Job", report.summary.clone(), "");
         report.summary = format!("Layer {} / {} · {info}", index + 1, self.layers);
-        raster::mask(file, offset, size, self, cancel)
+        let image = raster::mask(file, offset, size, self, cancel)?;
+        report.summary.push_str(&format!(
+            " · Mask preview {} × {} px",
+            image.width, image.height
+        ));
+        Ok(image)
     }
 }
 
@@ -271,7 +276,10 @@ pub(super) fn page(
             Err(_) => {
                 let image = job.layer(file, 0, &mut report, cancel)?;
                 job.describe_summary(&mut report);
-                report.summary += " · first layer";
+                report.summary.push_str(&format!(
+                    " · first layer preview {} × {} px",
+                    image.width, image.height
+                ));
                 image
             }
         }

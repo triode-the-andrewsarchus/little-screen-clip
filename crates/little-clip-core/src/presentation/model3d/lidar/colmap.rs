@@ -311,6 +311,8 @@ fn frustum(sample: &mut Samples, image: &Image, cam: Option<&Camera>, size: f64)
         label: format!("{}  {:.80}", image.id, image.name),
         info: format!("Center {:.4} · {intrinsics}", image.center),
         marks: first..marks.len(),
+        has_rgb: sample.cloud.has_rgb,
+        has_intensity: false,
     });
     Ok(())
 }

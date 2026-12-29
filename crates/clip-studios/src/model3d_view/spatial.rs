@@ -27,13 +27,17 @@ impl Controls {
                     return;
                 }
                 ui.label("Point color");
-                if cloud.has_rgb {
+                let (rgb, intensity) = cloud.channels(self.station);
+                if self.color == CloudColor::Intensity && !intensity {
+                    self.color = CloudColor::Elevation;
+                }
+                if rgb {
                     ui.selectable_value(&mut self.color, CloudColor::Source, "RGB");
                 } else if self.color == CloudColor::Source {
                     self.color = CloudColor::Elevation;
                 }
                 ui.selectable_value(&mut self.color, CloudColor::Elevation, "Elevation");
-                if cloud.has_intensity {
+                if intensity {
                     ui.selectable_value(&mut self.color, CloudColor::Intensity, "Intensity");
                 }
                 if cloud.has_classification {

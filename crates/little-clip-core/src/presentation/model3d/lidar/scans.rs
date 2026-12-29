@@ -106,6 +106,10 @@ impl Samples {
                 label,
                 info,
                 marks: start..end,
+                has_rgb: self.cloud.attributes[start..end]
+                    .iter()
+                    .any(|a| a.rgb.is_some()),
+                has_intensity: scan.has_intensity(),
             });
         }
         Ok(())
