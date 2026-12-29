@@ -56,6 +56,18 @@ Tracker playback needs FFmpeg with libopenmpt. For 7z and RAR previews,
 install Python 3 and libarchive. STEP and IGES need Open CASCADE DRAW
 (`DRAWEXE` or `occt-draw`, including its resources) and bubblewrap.
 
+OpenSCAD previews use the OpenSCAD command line and bubblewrap. Install
+`openscad` or point `LITTLE_CLIP_OPENSCAD_ROOT` at a trusted absolute prefix
+containing `bin/openscad` and any private libraries under `lib`. Local builds also check
+`target/openscad/usr` if the system executable is missing. Source and
+parameter inspection still work without the renderer.
+
+Static scene previews use bubblewrap, Python 3, NumPy and Pillow. For
+IFC, COLLADA, 3DS and X3D install the Assimp CLI (`assimp` on Arch or
+`assimp-utils` on Ubuntu). VRML 2 uses VTK Python bindings (`vtk` on Arch
+or `python3-vtk9` on Ubuntu). USD uses the `pxr` bindings from OpenUSD
+or the `usd-core` wheel in the optional module directory below.
+
 For DjVu, XPS and dotLottie previews, install the readers you need
 (`ddjvu` and `djvused`, `xpstopng`, or `libtlottie.so`). These readers use
 bubblewrap and system Python with Pillow. Package inspection uses libarchive.

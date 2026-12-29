@@ -532,20 +532,20 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.stl`
       - [ ] Solid header title / 80-byte binary header text
     - [x] `.ply` — ordinary ASCII and binary polygon meshes, RGB points and point clouds. Gaussian PLY uses the separate splat viewer.
-    - [ ] `.wrl` — VRML model (Low Priority)
-    - [ ] `.x3d` — X3D model (Low Priority)
-    - [ ] `.3ds`
-    - [ ] `.dae`
+    - [x] `.wrl` — static VRML 2 shapes, diffuse colors and supported textures through VTK.
+    - [x] `.x3d`, `.3ds`, `.dae` — static XML X3D, 3D Studio and COLLADA geometry, transforms, selectable parts, material colors and supported local textures through Assimp.
+      - [ ] Animation and interactive scene behavior.
     - [x] `.fbx` — static FBX scenes using ufbx, with model strips and orbit views.
     - [x] `.iges`, `.igs` — tessellated faces through Open CASCADE DRAW and bubblewrap.
     - [x] `.step`, `.stp` — STEP model faces through the same isolated CAD converter.
-      - [ ] Header section metadata (`FILE_DESCRIPTION`, `FILE_NAME`, `FILE_SCHEMA`, author, organization, timestamp)
-    - [x] `.dxf` — ASCII points, lines, arcs, circles, polyline chords and faces.
-      - [ ] Block inserts, dimensions, binary DXF and exact curved polyline segments.
+      - [x] Header section metadata (`FILE_DESCRIPTION`, `FILE_NAME`, `FILE_SCHEMA`, author, organization, timestamp)
+    - [x] `.dxf` — ASCII points, lines, faces, circles, arcs, ellipses, polyline bulges, transformed block arrays and saved dimension blocks. Curves use chords of at most 5°.
+      - [ ] Binary DXF, dimension text and arbitrary extrusion axes.
     - [ ] `.dwg` — AutoCAD drawing
-    - [ ] `.usd`, `.usdz`
-    - [ ] `.usda` — Universal Scene Description ASCII
-      - [ ] Layer metadata (`metersPerUnit`, `upAxis`, `defaultPrim`, `doc`, `comment`)
+    - [x] `.usd`, `.usda`, `.usdc`, `.usdz` — static OpenUSD scene at the start time. Inspect prim paths, mesh cages, basic solids, diffuse colors, available textures and packed USDZ maps.
+      - [x] Layer metadata (`metersPerUnit`, `upAxis`, `defaultPrim`, `doc`, `comment`)
+      - [ ] Animated playback, subdivision, complex shader graphs and external resources for standalone USDC.
+    - Scene conversion runs offline in bubblewrap. The input limit is 96 MiB with up to one million triangles and 16 texture tiles. See the [optional readers](../README.md#optional-file-readers).
     - [x] `.blend` — embedded Blender thumbnail in Files and Canvas
       - [ ] Native Blender scene import and editing
     - [x] `.bvh` — Biovision Hierarchy skeleton in Files and Canvas. The orbit viewer plays and scrubs motion frames and shows the hierarchy, offsets, timing and selected joint’s channel curves.
@@ -564,10 +564,12 @@ Select two to eight ordinary files and choose **File → Compare selected files*
         - [x] Component names, types and saved property values from `Document.xml`.
           - [ ] Parametric feature dependencies and recomputation.
         - [x] Embedded preview render (`thumbnails/Thumbnail.png`)
-      - [ ] `.scad` — OpenSCAD programmatic 3D CAD script
-        - [ ] Module definitions, parameters, and customizer variable annotations
-      - [ ] `.ifc` — Industry Foundation Classes (ISO 16739 open BIM)
-        - [ ] Header section (schema version, project name), building storeys, structural spaces, IFC entity counts
+      - [x] `.scad` — isolated OpenSCAD rendering to a solid mesh or flat DXF, shared by Files and Canvas. Inspect highlighted source, jump to module and function declarations, adjust top-level literals and reset the preview without writing the script.
+        - [x] Groups, descriptions, ranges, choices, booleans, text and short numeric vectors. Up to 128 controls in a 1 MiB script. Local literal references can supply up to 32 files totaling 16 MiB.
+        - [ ] Computed import paths, system libraries, saved parameter presets and source editing.
+      - [x] `.ifc` — static IFC meshes and selectable building storeys where available through Assimp.
+        - [x] Schema, project name, building storey and space counts, total entity count.
+        - [ ] Full BIM property sets and semantic relationships.
       - [ ] `.sldprt`, `.sldasm`, `.slddrw` — SolidWorks Part, Assembly, and Drawing
         - [ ] Summary info (mass properties, configuration count, embedded thumbnail)
       - [ ] `.ipt`, `.iam` — Autodesk Inventor Part and Assembly
@@ -576,10 +578,11 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [x] `.las`, `.laz` — LAS 1.0–1.4 and chunked LASzip. Files and Canvas stream a bounded sample. The viewer varies point density with zoom, movement and memory headroom. Color by elevation, intensity, classification or available RGB.
         - [x] Source point count, XYZ bounds, local origin, returns, WKT or inline EPSG keys from variable-length records and GPS time range of sampled points.
         - [ ] Extended projection records, full-survey GPS statistics and spatially indexed refinement. Variable-size LAZ chunks currently use a prefix sample.
-      - [ ] `.e57` — ASTM E57 3D imaging and point cloud standard
-        - [ ] XML metadata header (coordinate system, camera calibrations, point count), binary scan streams
+      - [x] `.e57` — posed point samples, scan selection, RGB, intensity and elevation. Samples prefixes from up to 32 scans per strip and 128 in the viewer.
+        - [ ] Complete scan streaming, camera calibrations and associated photographs.
     - [ ] Photogrammetry and Structure from Motion (SfM)
-      - [ ] COLMAP reconstruction data (`cameras.bin`/`cameras.txt`, `images.bin`/`images.txt`, `points3D.bin`/`points3D.txt`; camera poses, intrinsics, extrinsics, and sparse/dense reconstruction data)
+      - [x] COLMAP sparse reconstruction from matching `cameras`, `images` and `points3D` files in text or binary form. Bounded to 1,024 camera definitions, 2,048 poses and up to 240,000 sampled points. Inspect poses and approximate frustums without opening photographs.
+        - [ ] Dense reconstruction and lens distortion correction.
     - [ ] Robotics and simulation description
       - [x] `.urdf` — Robot link trees with joint limits, axis controls, mass and inertia. Files and Canvas show box, cylinder, sphere and local STL or PLY wireframes. Toggle visual and collision layers independently in the viewer.
       - [x] `.sdf` — Embedded robot models in SDF worlds, link poses, sensor types and the same geometry and joint controls as URDF. Revolute, continuous and prismatic joints move. Other joints retain their rest poses.
@@ -616,18 +619,17 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.plt`, `.hpgl` — plotter / HPGL
 - [ ] 3D printing and fabrication
   - [x] `.3mf` — 3D Manufacturing Format build geometry, component instances, colors and plate previews.
-    - [x] Saved document and slicer metadata where present, including material and print information.
+    - [x] Saved document, project and plate settings from supported slicer profiles. Includes printer, material, nozzle, layer height and saved time or usage estimates where available.
     - [ ] Complete per-slicer settings and print statistics across vendors.
   - [x] `.amf` — plain and ZIP-packaged models with material colors.
     - [ ] AMF constellation transforms.
   - [x] `.gcode`, `.gco` — read-only program-coordinate toolpaths with XY/XZ/YZ projections, travel/extrusion colors, progress scrubbing, source-line selection, pan/zoom, bounded clickable folder previews and guarded rename
     - [ ] Machine simulation, macros, subprograms, rotary axes, cutter compensation, canned cycles and non-XY arcs. Literal G0/G1/G2/G3, G20/G21, G90/G91, G92 and M82/M83 are interpreted; unsupported instructions stop a clearly qualified partial preview. Initial origin is assumed zero; homing paths are omitted. Input: 16 MiB / 500,000 lines / 200,000 drawing intervals. No machine connection or command execution.
-    - [ ] Slicer generator comments (slicer name/version, print time, filament used, layer height, nozzle/bed temperatures, layer count)
+    - [x] Slicer generator comments (slicer name/version, print time, filament used, layer height, nozzle/bed temperatures, layer count)
   - [ ] Resin (SLA / DLP / LCD) 3D printing sliced packages
-    - [ ] `.ctb` — ChituBox resin print file
-      - [ ] Header metadata (resolution, layer height, exposure time, bottom exposure time, lift speed, layer count, embedded preview images)
-    - [ ] `.pws`, `.pwma`, `.photon` — Anycubic Photon resin print file
-      - [ ] Layer parameters, print duration, embedded preview thumbnail
+    - [x] `.ctb` — ChituBox job settings, embedded previews and layer selection. Protected masks are unavailable.
+    - [x] `.pws`, `.pwma`, `.photon` — Photon Workshop and Photon previews, job and lift settings, exposure, print duration and layer selection. Photon shows the primary exposure plane.
+      - [x] Bounded on-demand decoding of one layer at a time, with up to 16 MiB of encoded data and a 1,536 pixel preview edge.
     - [ ] `.fdg` — Formlabs Form 2/3 print file
   - [ ] `.ppd` — PostScript Printer Description
 - [ ] Technical diagrams, schematics, and diagram-as-code

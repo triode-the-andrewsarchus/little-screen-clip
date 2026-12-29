@@ -22,6 +22,20 @@ SCENES = ROOT / 'crates/little-clip-scene/tests/fixtures'
 DIAGRAMS = ROOT / 'docs/examples/diagrams'
 
 SAMPLES = {
+    'openscad': CORE / 'models/flange.scad',
+    'ifc': CORE / 'models/tower.ifc',
+    'usd': CORE / 'models/lantern.usda',
+    'usdz': CORE / 'models/lantern.usdz',
+    'collada': CORE / 'models/beacon.dae',
+    'studio-mesh': CORE / 'models/beacon.3ds',
+    'vrml': CORE / 'models/beacon.wrl',
+    'x3d': CORE / 'models/beacon.x3d',
+    'e57': CORE / 'models/atrium.e57',
+    'colmap': CORE / 'models/colmap/points3D.txt',
+    'resin': FORMATS / 'reef.ctb',
+    'photon': FORMATS / 'reef.photon',
+    'pwma': FORMATS / 'reef.pwma',
+    'print-package': CORE / 'models/flange.3mf',
     'maxpatch': FORMATS / 'harbor.maxpat',
     'illustration': FORMATS / 'harbor.clip',
     'sketch': FORMATS / 'harbor.sketch',
@@ -347,18 +361,18 @@ def new_media_examples(sample, audio):
                    '    TITLE "High range"\n    INDEX 01 00:02:00\n')
     shutil.copyfile(audio, cue.with_name('sweep.wav'))
     sample('fitness', 'lookout.fit').write_bytes(activity_recording())
-    with ZipFile(sample('print-package', 'marker.3mf'), 'w') as archive:
-        archive.writestr('3D/3dmodel.model', '''<model unit="millimeter"><metadata name="Title">Pier marker</metadata>
-<resources><object id="1"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="24" y="0" z="0"/>
-<vertex x="0" y="18" z="0"/><vertex x="7" y="7" z="12"/></vertices><triangles>
-<triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="1" v3="3"/>
-<triangle v1="1" v2="2" v3="3"/><triangle v1="2" v2="0" v3="3"/>
-</triangles></mesh></object></resources><build><item objectid="1"/></build></model>''')
-    sample('cad-drawing', 'marker.dxf').write_text('0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n8\nOutline\n'
-        '70\n1\n10\n0\n20\n0\n10\n24\n20\n0\n10\n24\n20\n18\n10\n0\n20\n18\n'
-        '0\nCIRCLE\n8\nDrill\n10\n12\n20\n9\n40\n3\n0\nENDSEC\n0\nEOF\n')
     shutil.copyfile(FILES / 'comic.cb7', sample('packed-archives', 'field-notes.7z'))
     sample('compressed-stream', 'notices.txt.xz').write_bytes(lzma.compress(TEXT['text'][1].encode()))
+
+
+def model_examples(paths, sample):
+    for companion in ('cameras.txt', 'images.txt'):
+        shutil.copyfile(SAMPLES['colmap'].with_name(companion), paths['colmap'].with_name(companion))
+    with ZipFile(CORE / 'models/box-cad.zip') as models:
+        sample('step', 'box.step').write_bytes(models.read('box.step'))
+    sample('cad-drawing', 'marker.dxf').write_text('0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n8\nOutline\n'
+        '70\n1\n10\n0\n20\n0\n42\n0.32\n10\n24\n20\n0\n10\n24\n20\n18\n10\n0\n20\n18\n'
+        '0\nCIRCLE\n8\nDrill\n10\n12\n20\n9\n40\n3\n0\nENDSEC\n0\nEOF\n')
 
 
 def asset_examples(sample):
@@ -412,6 +426,7 @@ def samples(root):
         shutil.copyfile(source, sample(key, source.name))
     shutil.copyfile(ROOT / 'crates/little-clip-core/LICENSE-dadaspec', sample('license', 'LICENSE.md'))
     shutil.copyfile(FORMATS / 'harbor.vtf', paths['valvematerials'].with_suffix('.vtf'))
+    model_examples(paths, sample)
     asset_examples(sample)
     reading_room(sample)
     cartridge_examples(sample)

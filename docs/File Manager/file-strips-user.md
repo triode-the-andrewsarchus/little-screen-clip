@@ -146,14 +146,28 @@ Each row fits its subject into the available space. Use the dimensions and units
 | [Hammer maps](strip:hammer) | .vmf | Inspect the world and entity brushes. The plan shows the underlying brush geometry for displaced surfaces. |
 | [Valve materials](strip:valvematerials) | .vmt | Read shader parameters and inspect the base texture when its VTF file is available beneath the material folder. |
 | [Valve packages](strip:valvepackages) | .vpk | Open the directory file to search paths and read sizes, archive numbers and stored checksums. |
-| [3D meshes](strip:mesh) | .stl .obj .gltf .glb .fbx .ply .vrm .step .stp .iges .igs | Orbit views of the scene. GLB and PLY content determine the renderer. STEP and IGES require the isolated CAD helper. |
+| [OpenSCAD](strip:openscad) | .scad | Orbit a solid, change its parameters and follow the outline to the original script. Try the [flange example](../Studios/spatial-user.md#openscad). |
+| [Building models](strip:ifc) | .ifc | Open the model to isolate a storey or see the whole building. |
+| [USD scenes](strip:usd) | .usd .usda .usdc | Inspect the static geometry, part paths and stage properties. |
+| [Packaged USD](strip:usdz) | .usdz | Orbit the scene and inspect available embedded textures. |
+| [COLLADA](strip:collada) | .dae | Compare transformed parts of the saved scene. |
+| [3D Studio](strip:studio-mesh) | .3ds | Inspect the static mesh, material colors and parts. |
+| [VRML](strip:vrml) | .wrl | Browse VRML 2 shapes and their saved colors. |
+| [X3D](strip:x3d) | .x3d | Orbit the static XML scene and isolate a part. |
+| [Laser scans](strip:e57) | .e57 | Compare sampled scans by position, elevation, intensity or saved color. |
+| [Camera reconstruction](strip:colmap) | cameras, images and points3D (.txt or .bin) | Orbit the sparse cloud and inspect the viewing directions of the cameras. Keep companion files together. |
+| [STEP](strip:step) | .step .stp | Check dimensions and open the details for the schema, author and source system. Requires the isolated CAD helper. |
+| [3D meshes](strip:mesh) | .stl .obj .gltf .glb .fbx .ply .vrm .iges .igs | Orbit views of the scene. GLB and PLY content determine the renderer. IGES requires the isolated CAD helper. |
 | [Gaussian scenes](strip:gaussian) | .ply .splat .sog .spz .glb | Orbit previews for supported splat data. |
+| [ChituBox](strip:resin) | .ctb | Review print settings and step through readable exposure masks. Protected layers retain the job overview. |
+| [Anycubic Photon](strip:photon) | .photon | Compare the saved preview with the primary exposure plane for a selected layer. |
+| [Photon Workshop](strip:pwma) | .pws .pwma | Scrub the layers and inspect exposure and lift settings. |
 | [Print packages](strip:print-package) | .3mf .amf | Mesh previews with saved units and available print metadata. |
-| [CAD drawings](strip:cad-drawing) | .dxf | Geometry from supported ASCII DXF entities. |
+| [CAD drawings](strip:cad-drawing) | .dxf | Follow outlines, curved polylines, block instances and saved dimension geometry in ASCII drawings. |
 | [FreeCAD packages](strip:cad-package) | .fcstd | Saved thumbnail and feature properties from the project package. |
 | [Blender](strip:blender) | .blend | Saved preview when embedded in the project. |
 | [Wavefront materials](strip:materials) | .mtl | Material library samples. |
-| [G-code](strip:toolpath) | .gcode .gco | Toolpath preview. |
+| [G-code](strip:toolpath) | .gcode .gco | Inspect the toolpath and read the slicer’s reported time, material and temperatures when available. |
 | [GIS layers](strip:gis) | .osm .gpkg .shp .shx .dbf .prj | Inspect local vector layers and feature properties. Keep shapefile companions together. |
 | [Geographic data](strip:maps) | .gpx .geojson .rctrk .poi .kml .kmz .tcx | Tracks, shapes or points of interest. KML links and overlays stay offline. TCX tracks show gaps where GPS positions are missing. |
 | [Fitness activities](strip:fitness) | .fit | Activity track and recorded sensor values where available. |

@@ -16,6 +16,30 @@ from threading import Lock, Timer
 from time import monotonic
 
 
+def model_readers(command, target, name):
+    if name not in {'viewer-openscad', 'viewer-ifc', 'viewer-usdz'}:
+        return
+    # These readers start a second, isolated conversion process. Expose only
+    # the executables and trusted runtime used by the selected example.
+    command.extend(['--ro-bind', '/usr/bin/bwrap', '/usr/bin/bwrap'])
+    if name == 'viewer-openscad':
+        default = '/usr' if Path('/usr/bin/openscad').is_file() else target / 'openscad/usr'
+        prefix = Path(os.environ.get('LITTLE_CLIP_OPENSCAD_ROOT', default))
+        command.extend(['--ro-bind', '/usr/bin/sh', '/usr/bin/sh',
+                        '--ro-bind', '/usr/bin/cat', '/usr/bin/cat',
+                        '--ro-bind-try', prefix / 'bin/openscad', '/cad/bin/openscad',
+                        '--setenv', 'LITTLE_CLIP_OPENSCAD_ROOT', '/cad'])
+        if prefix != Path('/usr'):
+            command.extend(['--ro-bind-try', prefix / 'lib', '/cad/lib'])
+        return
+    packages = Path(os.environ.get('LITTLE_CLIP_TABLE_PACKAGES', target / 'table-packages'))
+    command.extend(['--ro-bind', '/usr/bin/python3', '/usr/bin/python3',
+                    '--ro-bind-try', '/usr/bin/assimp', '/usr/bin/assimp'])
+    if packages.is_dir():
+        command.extend(['--ro-bind', packages, '/packages',
+                        '--setenv', 'LITTLE_CLIP_TABLE_PACKAGES', '/packages'])
+
+
 def screen_command(target, key, path):
     """Keep native controls away from the desktop, network and personal files."""
     name = key.removeprefix('screen-')
@@ -42,6 +66,7 @@ def screen_command(target, key, path):
         folder = path if path.is_dir() else path.parent
         command.extend(['--ro-bind', folder, '/Examples'])
         command.extend(['--setenv', 'PATH', '/bin'])
+        model_readers(command, target, name)
         if name == 'viewer-video':
             worker = '/bin/clip-media-worker'
             command.extend(['--ro-bind', target / 'debug/clip-media-worker', worker,
