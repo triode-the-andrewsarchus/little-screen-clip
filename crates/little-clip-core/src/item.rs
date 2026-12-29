@@ -136,6 +136,7 @@ pub fn image_extension_for_mime(mime: &str) -> Option<&'static str> {
         "image/heic" => Some("heic"),
         "image/jxl" => Some("jxl"),
         "application/x-krita" => Some("kra"),
+        "image/openraster" => Some("ora"),
         "image/x-pcx" | "image/pcx" => Some("pcx"),
         "image/x-xcf" | "image/x-gimp" => Some("xcf"),
         "image/vnd.adobe.photoshop" | "image/x-photoshop" => Some("psd"),
@@ -188,7 +189,7 @@ pub fn image_reader<'a>(
     let source = if bytes.starts_with(b"PK\x03\x04") {
         std::borrow::Cow::Owned(crate::kra_image::composite(bytes).map_err(|error| {
             image::ImageError::Decoding(image::error::DecodingError::new(
-                image::error::ImageFormatHint::Name("Krita document".into()),
+                image::error::ImageFormatHint::Name("Layered image".into()),
                 error,
             ))
         })?)
@@ -277,7 +278,7 @@ fn image_mime_matches_bytes(mime: &str, bytes: &[u8]) -> bool {
     let signature = match mime {
         "image/x-pcx" | "image/pcx" => Some(bytes.first() == Some(&0x0a)),
         "image/x-xcf" | "image/x-gimp" => Some(bytes.starts_with(b"gimp xcf ")),
-        "application/x-krita" => Some(bytes.starts_with(b"PK\x03\x04")),
+        "application/x-krita" | "image/openraster" => Some(bytes.starts_with(b"PK\x03\x04")),
         "image/vnd.adobe.photoshop" | "image/x-photoshop" => Some(bytes.starts_with(b"8BPS\0\x01")),
         "image/jxl" => {
             Some(bytes.starts_with(b"\xff\x0a") || bytes.starts_with(b"\0\0\0\x0cJXL \r\n\x87\n"))
@@ -1462,6 +1463,7 @@ pub fn is_image_path(p: &Path) -> bool {
                 | "jpg2"
                 | "psd"
                 | "kra"
+                | "ora"
                 | "xcf"
                 | "pcx"
                 | "jpf"
@@ -1489,6 +1491,7 @@ pub fn guess_image_mime(p: &Path) -> String {
         "jxl" => "image/jxl".to_string(),
         "psd" => "image/vnd.adobe.photoshop".to_string(),
         "kra" => "application/x-krita".to_string(),
+        "ora" => "image/openraster".to_string(),
         "xcf" => "image/x-xcf".to_string(),
         "pcx" => "image/x-pcx".to_string(),
         "jp2" | "jpg2" => "image/jp2".to_string(),

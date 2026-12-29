@@ -38,6 +38,9 @@ layered fixture and its source bounds. These fixtures share the repository licen
 `thumbnail.psd` adds a resource-1036 RGB JPEG of the same composite, generated
 by Pillow, to test previewing with a budget smaller than a full canvas decode.
 
+`layered.ora` is a hand-authored OpenRaster ZIP of two solid color panels,
+a hidden offset layer, a group, a saved composite and a 16 × 8 thumbnail.
+
 `layered.kra` and `flat.kra` were saved by Krita 6.0.4.1 from owned RGB panels,
 using an isolated offscreen command-line conversion. `scripts/kra_fixture.py`
 recreates their source artwork (native UUIDs and archive metadata may vary). The

@@ -583,7 +583,7 @@ mod tests {
     #[test]
     fn photo_extensions_use_the_gallery_and_preserve_transparency() {
         for ext in [
-            "psd", "kra", "xcf", "heic", "avif", "jxl", "jp2", "tiff", "exr", "nef", "svgz",
+            "psd", "kra", "ora", "xcf", "heic", "avif", "jxl", "jp2", "tiff", "exr", "nef", "svgz",
             "blend", "ttf",
         ] {
             assert!(cards::accepts(Path::new(&format!("file.{ext}"))), "{ext}");
@@ -601,6 +601,19 @@ mod tests {
         };
         assert_eq!(image.resolution(), [20, 12]);
         assert_eq!(image[(0, 0)].to_array(), [100, 0, 0, 128]);
+
+        let name = "art.ora";
+        let path = folder.path().join(name);
+        std::fs::write(
+            &path,
+            include_bytes!("../../../little-clip-core/tests/fixtures/layered.ora"),
+        )
+        .unwrap();
+        let mut file = std::fs::File::open(path).unwrap();
+        assert!(matches!(
+            cards::load(&mut file, name, 16, &AtomicBool::new(false), None),
+            Some(cards::Output::Pixels(image)) if image.resolution() == [16, 8]
+        ));
     }
 
     #[test]

@@ -53,6 +53,14 @@ mod tests {
                 .as_slice(),
                 false,
             ),
+            (
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../little-clip-core/tests/fixtures/layered.ora"
+                ))
+                .as_slice(),
+                false,
+            ),
         ] {
             let mut state = ImagePreviewState::from_bytes_with_meta(
                 bytes.to_vec(),

@@ -1,4 +1,5 @@
-//! Bounded Krita saved composites and read-only source document information.
+//! Bounded Krita and OpenRaster composites and read-only layer metadata.
+mod openraster;
 use crate::image_document::{Layer, Summary};
 use crate::zip_content::entry;
 use std::io::Cursor;
@@ -7,12 +8,21 @@ use zip::ZipArchive;
 const MAX_BYTES: usize = 64 * 1024 * 1024;
 const MAX_XML: usize = 2 * 1024 * 1024;
 
-fn archive(bytes: &[u8]) -> Result<ZipArchive<Cursor<&[u8]>>, String> {
+enum Format {
+    Krita,
+    OpenRaster,
+}
+
+type Archive<'a> = ZipArchive<Cursor<&'a [u8]>>;
+
+fn archive(bytes: &[u8]) -> Result<(Archive<'_>, Format), String> {
     let mut archive = crate::zip_content::archive(bytes)?;
-    if entry(&mut archive, "mimetype", 64)? != b"application/x-krita" {
-        return Err("Archive is not a Krita document".into());
-    }
-    Ok(archive)
+    let format = match entry(&mut archive, "mimetype", 64)?.as_slice() {
+        b"application/x-krita" => Format::Krita,
+        b"image/openraster" if archive.index_for_name("stack.xml").is_some() => Format::OpenRaster,
+        _ => return Err("Expected a Krita or OpenRaster document".into()),
+    };
+    Ok((archive, format))
 }
 
 /// Returns the saved full-resolution PNG, without developing native layer tiles.
@@ -20,7 +30,7 @@ fn archive(bytes: &[u8]) -> Result<ZipArchive<Cursor<&[u8]>>, String> {
 /// # Errors
 /// Returns an error for invalid, oversized or composite-free documents.
 pub fn composite(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    png_entry(&mut archive(bytes)?, "mergedimage.png", MAX_BYTES)
+    png_entry(&mut archive(bytes)?.0, "mergedimage.png", MAX_BYTES)
 }
 
 /// Returns the saved thumbnail, when available within a small decode budget.
@@ -28,17 +38,18 @@ pub fn thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
     if !bytes.starts_with(b"PK\x03\x04") {
         return None;
     }
-    png_entry(&mut archive(bytes).ok()?, "preview.png", 4 * 1024 * 1024).ok()
+    let (mut archive, format) = archive(bytes).ok()?;
+    let path = match format {
+        Format::Krita => "preview.png",
+        Format::OpenRaster => "Thumbnails/thumbnail.png",
+    };
+    png_entry(&mut archive, path, 4 * 1024 * 1024).ok()
 }
 
-fn png_entry(
-    archive: &mut ZipArchive<Cursor<&[u8]>>,
-    name: &str,
-    limit: usize,
-) -> Result<Vec<u8>, String> {
+fn png_entry(archive: &mut Archive<'_>, name: &str, limit: usize) -> Result<Vec<u8>, String> {
     let bytes = entry(archive, name, limit)?;
     if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return Err(format!("Krita {name} is not a PNG"));
+        return Err(format!("{name} is not a PNG"));
     }
     Ok(bytes)
 }
@@ -50,8 +61,15 @@ fn png_entry(
 /// # Errors
 /// Returns an error for malformed or oversized source metadata.
 pub fn inspect(bytes: &[u8]) -> Result<Summary, String> {
-    let xml = entry(&mut archive(bytes)?, "maindoc.xml", MAX_XML)?;
-    let mut reader = quick_xml::Reader::from_reader(xml.as_slice());
+    let (mut archive, format) = archive(bytes)?;
+    match format {
+        Format::Krita => inspect_krita(&entry(&mut archive, "maindoc.xml", MAX_XML)?),
+        Format::OpenRaster => openraster::inspect(&entry(&mut archive, "stack.xml", MAX_XML)?),
+    }
+}
+
+fn inspect_krita(xml: &[u8]) -> Result<Summary, String> {
+    let mut reader = quick_xml::Reader::from_reader(xml);
     let mut summary = None;
     let mut nesting = 0usize;
     let mut layer_depths = Vec::new();

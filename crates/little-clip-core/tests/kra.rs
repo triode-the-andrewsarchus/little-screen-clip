@@ -7,7 +7,11 @@ use std::io::{Cursor, Read, Write};
 const LAYERED: &[u8] = include_bytes!("fixtures/layered.kra");
 
 fn changed(name: &str, replacement: Option<&[u8]>) -> Vec<u8> {
-    let mut source = zip::ZipArchive::new(Cursor::new(LAYERED)).unwrap();
+    rewrite(LAYERED, name, replacement)
+}
+
+fn rewrite(input: &[u8], name: &str, replacement: Option<&[u8]>) -> Vec<u8> {
+    let mut source = zip::ZipArchive::new(Cursor::new(input)).unwrap();
     let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for index in 0..source.len() {
         let mut file = source.by_index(index).unwrap();
@@ -118,4 +122,48 @@ fn native_krita_limits_and_archive_identity_are_enforced() {
         .unwrap();
     excessive[end + 10..end + 12].copy_from_slice(&9000u16.to_le_bytes());
     assert!(kra_image::composite(&excessive).is_err());
+}
+
+#[test]
+fn openraster_uses_the_saved_composite_and_preserves_stack_properties() {
+    let bytes = include_bytes!("fixtures/layered.ora");
+    let thumb = kra_image::thumbnail(bytes).unwrap();
+    assert_eq!(
+        image_reader(&thumb, None)
+            .unwrap()
+            .into_dimensions()
+            .unwrap(),
+        (16, 8)
+    );
+    let pixels = image_reader(bytes, Some("image/openraster"))
+        .unwrap()
+        .decode()
+        .unwrap()
+        .to_rgba8();
+    assert_eq!(pixels.dimensions(), (64, 32));
+    assert_eq!(pixels.get_pixel(63, 31).0, [180, 60, 40, 255]);
+    let summary = kra_image::inspect(bytes).unwrap();
+    assert_eq!(summary.dimensions, pixels.dimensions());
+    assert_eq!(summary.layers.len(), 4);
+    assert!(summary.layers[0].group);
+    let hidden = &summary.layers[2];
+    assert_eq!(hidden.depth, 1);
+    assert_eq!(hidden.offset, Some((-8, -4)));
+    assert_eq!(hidden.opacity, Some(128));
+    assert_eq!(hidden.visible, Some(false));
+    assert_eq!(hidden.blend_mode, "svg:multiply");
+    assert_eq!(summary.layers[3].depth, 0);
+    assert_eq!(summary.layers[3].opacity, Some(255));
+    let without_thumbnail = rewrite(bytes, "Thumbnails/thumbnail.png", None);
+    assert!(ImageThumbnail::generate(&without_thumbnail, 16, 16).is_some());
+    assert!(kra_image::composite(&rewrite(bytes, "mergedimage.png", None)).is_err());
+    for malformed in [
+        r#"<image w="16" h="8"/>"#,
+        r#"<image w="0" h="8"><stack/></image>"#,
+        r#"<!DOCTYPE image [<!ENTITY x SYSTEM "file:///no">]><image w="1" h="1"><stack/></image>"#,
+    ] {
+        assert!(
+            kra_image::inspect(&rewrite(bytes, "stack.xml", Some(malformed.as_bytes()))).is_err()
+        );
+    }
 }

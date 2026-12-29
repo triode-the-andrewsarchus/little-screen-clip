@@ -139,7 +139,10 @@ fn raster(
     cancelled: &AtomicBool,
 ) -> Option<ImageThumbnail> {
     let limits = crate::item::raster_preview_limits();
-    if matches!(mime, "image/vnd.adobe.photoshop" | "application/x-krita") {
+    if matches!(
+        mime,
+        "image/vnd.adobe.photoshop" | "application/x-krita" | "image/openraster"
+    ) {
         if cancelled.load(Ordering::Relaxed) {
             return None;
         }
