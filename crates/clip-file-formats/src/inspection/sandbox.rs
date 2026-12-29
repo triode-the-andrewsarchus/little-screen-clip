@@ -1,23 +1,7 @@
 use super::*;
 use little_clip_core::CommandRequest;
 use rustix::process::Resource;
-use std::{path::PathBuf, time::Duration};
-
-fn packages() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("LITTLE_CLIP_TABLE_PACKAGES") {
-        return Some(dir.into());
-    }
-    let exe = std::env::current_exe().ok()?;
-    let mut profile = exe.parent()?;
-    if profile.ends_with("deps") {
-        profile = profile.parent()?
-    }
-    if !profile.ends_with("debug") && !profile.ends_with("release") {
-        return None;
-    }
-    let dir = profile.parent()?.join("table-packages");
-    dir.is_dir().then_some(dir)
-}
+use std::time::Duration;
 
 /// Isolate native decoders from project files and network resources.
 pub(super) fn run(
@@ -67,7 +51,7 @@ pub(super) fn run(
             "--tmpfs",
             "/tmp",
         ]);
-    if !images && let Some(dir) = packages() {
+    if !images && let Some(dir) = little_clip_core::process::python_packages() {
         request = request.arg("--ro-bind").arg(dir).arg("/packages");
     }
     let (request, fd) = request.inherit_handle(file).map_err(|e| e.to_string())?;

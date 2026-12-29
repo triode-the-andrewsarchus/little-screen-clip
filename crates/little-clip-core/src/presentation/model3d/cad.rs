@@ -1,4 +1,4 @@
-//! STEP and IGES use Open CASCADE in a private, offline bubblewrap namespace.
+//! Open CASCADE and OpenSCAD run in a private, offline bubblewrap namespace.
 //! The DRAW script, paths and arguments are fixed. Only the input stream comes
 //! from the model. No host project directories or user settings are mounted.
 use super::{Details, Model3d, ModelFormat};
@@ -32,6 +32,13 @@ pub(super) fn load(
         _ => return Err("Unsupported CAD format".into()),
     };
     let data = tessellate(bytes, command, token)?;
+    let mut mesh = binary_mesh(&data)?.mesh(name, format)?;
+    details.add("Tessellation", "Open CASCADE · 0.1 mm deflection");
+    mesh.details = details;
+    Ok(mesh)
+}
+
+pub(super) fn binary_mesh(data: &[u8]) -> Result<super::import::Geometry, String> {
     let count = data
         .get(80..84)
         .and_then(|s| s.try_into().ok())
@@ -40,11 +47,12 @@ pub(super) fn load(
     if count == 0 || count > 1_000_000 || data.len() != 84 + 50 * (count as usize) {
         return Err("Invalid CAD mesh or no solid faces".into());
     }
-    let mut mesh = Model3d::load_bytes(&data, "stl", name)?;
-    mesh.format = format;
-    details.add("Tessellation", "Open CASCADE · 0.1 mm deflection");
-    mesh.details = details;
-    Ok(mesh)
+    let mesh = scenix_loader::stl::load_bytes(data)
+        .map_err(|err| format!("Invalid CAD mesh ({err:?})"))?;
+    Ok(super::import::Geometry {
+        triangles: super::geometry_to_triangles(&mesh, None),
+        ..Default::default()
+    })
 }
 
 fn step_header(bytes: &[u8], details: &mut Details) -> Result<(), String> {
@@ -53,20 +61,76 @@ fn step_header(bytes: &[u8], details: &mut Details) -> Result<(), String> {
     if !text.starts_with("ISO-10303-21;") {
         return Err("Expected a STEP physical file".into());
     }
-    let header = text.split("ENDSEC;").next().unwrap_or_default();
-    for key in ["FILE_DESCRIPTION", "FILE_NAME", "FILE_SCHEMA"] {
-        if let Some((_, raw)) = header.split_once(key) {
-            let value = raw
-                .split(';')
-                .next()
-                .unwrap_or_default()
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
-            details.add(key, value);
+    // STEP strings escape apostrophes by doubling them. Commas and semicolons
+    // inside strings are data, including the standard implementation level '2;1'.
+    static TOKENS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?s)/\*.*?(?:\*/|\z)|'(?:''|[^'])*'|[A-Z_]+|[,();]").unwrap()
+    });
+    let mut fields = Vec::new();
+    let mut key = "";
+    let mut depth = 0usize;
+    for m in TOKENS.find_iter(text) {
+        let token = m.as_str();
+        match token {
+            "ENDSEC" => break,
+            "FILE_DESCRIPTION" | "FILE_SCHEMA" | "FILE_NAME" if depth == 0 => {
+                key = token;
+                fields.push(String::new());
+            }
+            "(" => depth += 1,
+            ")" => depth = depth.saturating_sub(1),
+            "," if depth == 1 && fields.len() < 16 => fields.push(String::new()),
+            ";" => {
+                add_fields(details, key, &fields);
+                key = "";
+                depth = 0;
+                fields.clear();
+            }
+            s if s.starts_with('\'') && !key.is_empty() => {
+                if let Some(field) = fields.last_mut()
+                    && field.len() < 512
+                {
+                    if !field.is_empty() {
+                        field.push_str(", ");
+                    }
+                    field.push_str(&s[1..s.len() - 1].replace("''", "'"));
+                }
+            }
+            _ => (),
         }
     }
     Ok(())
+}
+
+fn add_fields(details: &mut Details, key: &str, fields: &[String]) {
+    let labels: &[&str] = match key {
+        "FILE_DESCRIPTION" => &["Description", "Implementation level"],
+        "FILE_SCHEMA" => &["Schema"],
+        "FILE_NAME" => &[
+            "File name",
+            "Timestamp",
+            "Author",
+            "Organization",
+            "Preprocessor",
+            "Originating system",
+            "Authorization",
+        ],
+        _ => return,
+    };
+    for (label, value) in labels.iter().zip(fields) {
+        details.add(label, value);
+    }
+}
+
+#[test]
+fn step_header_keeps_quoted_punctuation_and_grouped_authors() {
+    let mut details = Details::default();
+    step_header(b"ISO-10303-21;HEADER;/* FILE_NAME('ignored'); */ FILE_DESCRIPTION(('door; part'),'2;1');FILE_NAME('test','2026',('O''Neil','B'),('Lab, Inc.'),'tool','CAD','');FILE_SCHEMA(('AP242'));ENDSEC;",&mut details).unwrap();
+    let pairs = details.properties;
+    assert!(pairs.contains(&("Description".into(), "door; part".into())));
+    assert!(pairs.contains(&("Author".into(), "O'Neil, B".into())));
+    assert!(pairs.contains(&("Organization".into(), "Lab, Inc.".into())));
+    assert!(pairs.contains(&("Schema".into(), "AP242".into())));
 }
 
 fn resource_root() -> Result<&'static str, String> {
@@ -80,14 +144,10 @@ fn resource_root() -> Result<&'static str, String> {
     .ok_or("Install Open CASCADE DRAW resources for STEP and IGES previews".into())
 }
 
-fn tessellate(bytes: Vec<u8>, read: &str, token: &AtomicBool) -> Result<Vec<u8>, String> {
+pub(super) fn sandbox(work_dir: &str) -> Result<CommandRequest, String> {
     if rustix::process::geteuid().is_root() {
         return Err("CAD conversion requires an unprivileged session".into());
     }
-    let draw = ["/usr/bin/DRAWEXE", "/usr/bin/occt-draw"]
-        .into_iter()
-        .find(|path| Path::new(path).is_file())
-        .ok_or("Install Open CASCADE DRAW for STEP and IGES previews")?;
     let mut request = CommandRequest::helper("/usr/bin/bwrap")
         .current_dir("/")
         .timeout(Duration::from_secs(18))
@@ -106,20 +166,11 @@ fn tessellate(bytes: Vec<u8>, read: &str, token: &AtomicBool) -> Result<Vec<u8>,
             "ALL",
             "--clearenv",
             "--setenv",
-            "CASROOT",
-            "/occt",
-            "--setenv",
             "HOME",
             "/tmp",
             "--setenv",
             "LC_ALL",
             "C",
-            "--ro-bind",
-            resource_root()?,
-            "/occt/src",
-            "--ro-bind",
-            draw,
-            "/draw",
             "--ro-bind",
             "/usr/bin/sh",
             "/shell",
@@ -133,7 +184,7 @@ fn tessellate(bytes: Vec<u8>, read: &str, token: &AtomicBool) -> Result<Vec<u8>,
             "--tmpfs",
             "/tmp",
             "--chdir",
-            "/tmp",
+            work_dir,
         ]);
     for path in [
         "/usr/lib",
@@ -146,6 +197,25 @@ fn tessellate(bytes: Vec<u8>, read: &str, token: &AtomicBool) -> Result<Vec<u8>,
             request = request.args(["--ro-bind", path, path]);
         }
     }
+    Ok(request)
+}
+
+fn tessellate(bytes: Vec<u8>, read: &str, token: &AtomicBool) -> Result<Vec<u8>, String> {
+    let draw = ["/usr/bin/DRAWEXE", "/usr/bin/occt-draw"]
+        .into_iter()
+        .find(|path| Path::new(path).is_file())
+        .ok_or("Install Open CASCADE DRAW for STEP and IGES previews")?;
+    let request = sandbox("/tmp")?.args([
+        "--setenv",
+        "CASROOT",
+        "/occt",
+        "--ro-bind",
+        resource_root()?,
+        "/occt/src",
+        "--ro-bind",
+        draw,
+        "/draw",
+    ]);
     let script = format!(
         r#"/draw -b -c "pload MODELING XDE; {read}; XGetOneShape part D; incmesh part 0.1; writestl part /tmp/mesh.stl" >&2 && exec /print /tmp/mesh.stl"#
     );

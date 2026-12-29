@@ -215,14 +215,17 @@ pub(crate) fn deferred(path: &Path) -> bool {
                 .and_then(ModelFormat::from_extension),
             Some(
                 ModelFormat::ThreeMf
+                    | ModelFormat::Scene(_)
                     | ModelFormat::Amf
                     | ModelFormat::Vrm
                     | ModelFormat::Dxf
+                    | ModelFormat::Scad
                     | ModelFormat::Step
                     | ModelFormat::Iges
                     | ModelFormat::Bvh
                     | ModelFormat::Las
                     | ModelFormat::Laz
+                    | ModelFormat::E57
                     | ModelFormat::Urdf
                     | ModelFormat::Sdf
             )

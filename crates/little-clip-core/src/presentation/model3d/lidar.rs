@@ -4,7 +4,15 @@ use super::{
     Mark, Vec3,
     import::{Geometry, coordinate},
 };
+mod colmap;
+mod scans;
+#[cfg(test)]
+mod tests;
+pub(super) use colmap::reconstruction;
+pub use colmap::{colmap_input, is_colmap, recognize_colmap};
+use glam::DVec3;
 use laz::{LasZipDecompressor, LazVlr};
+pub(super) use scans::scans;
 use std::{
     io::{self, BufReader, Read, Seek, SeekFrom},
     path::Path,
@@ -12,8 +20,12 @@ use std::{
 };
 
 pub fn is_survey(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|s| s.eq_ignore_ascii_case("las") || s.eq_ignore_ascii_case("laz"))
+    is_colmap(path)
+        || path.extension().is_some_and(|s| {
+            ["las", "laz", "e57"]
+                .iter()
+                .any(|ext| s.eq_ignore_ascii_case(ext))
+        })
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -32,8 +44,23 @@ struct Attribute {
     rgb: Option<[u16; 3]>,
 }
 
+/// One E57 scan or COLMAP image projection, in file order.
+#[derive(Clone, Debug)]
+pub struct Station {
+    pub label: String,
+    pub info: String,
+    /// Geometry belonging to this station. For cameras this covers the frustum
+    /// edges alone, leaving the reconstructed points visible for context.
+    pub marks: std::ops::Range<usize>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Cloud {
+    pub stations: Vec<Station>,
+    pub has_intensity: bool,
+    pub has_classification: bool,
+    pub cameras: bool,
+    partial: bool,
     pub count: u64,
     pub has_rgb: bool,
     attributes: Vec<Attribute>,
@@ -43,8 +70,27 @@ pub struct Cloud {
 }
 
 impl Cloud {
+    pub fn sample_count(&self) -> usize {
+        self.attributes.len()
+    }
+    pub(super) fn summary(&self) -> String {
+        let n = self.sample_count();
+        if self.cameras && n == 0 {
+            return format!("{} camera views", self.stations.len());
+        }
+        if self.partial {
+            return format!("{n} sampled points");
+        }
+        format!("{n} of {} points", self.count)
+    }
     pub(super) fn retained_bytes(&self) -> usize {
         self.attributes.capacity() * size_of::<Attribute>()
+            + self.stations.capacity() * size_of::<Station>()
+            + self
+                .stations
+                .iter()
+                .map(|s| s.label.capacity() + s.info.capacity())
+                .sum::<usize>()
     }
     /// Source colors fall back to a height ramp for surveys without RGB.
     pub fn color(&self, mode: CloudColor, index: usize, z: f32) -> [u8; 3] {
@@ -383,13 +429,22 @@ pub(super) fn read(
 struct Samples {
     geometry: Geometry,
     cloud: Cloud,
-    origin: Option<[i32; 3]>,
+    origin: Option<DVec3>,
     gps: Option<[f64; 2]>,
     cap: usize,
     epoch: usize,
 }
 impl Samples {
     fn new(header: &Header, preview: bool) -> Self {
+        let mut s = Self::with_budget(preview);
+        s.cap = s.cap.min((20 << 20) / header.len);
+        s.cloud.count = header.count;
+        s.cloud.has_intensity = true;
+        s.cloud.has_classification = true;
+        s
+    }
+
+    fn with_budget(preview: bool) -> Self {
         let available = crate::memory::cache_headroom().unwrap_or_default();
         let cap = if available < 512 << 20 {
             12_000
@@ -398,11 +453,9 @@ impl Samples {
         } else {
             240_000
         };
-        let cap = cap.min((20 << 20) / header.len);
         Self {
             geometry: Geometry::default(),
             cloud: Cloud {
-                count: header.count,
                 z: [f32::INFINITY, f32::NEG_INFINITY],
                 ..Default::default()
             },
@@ -448,14 +501,8 @@ impl Samples {
 
     fn add(&mut self, h: &Header, bytes: &[u8]) -> Result<()> {
         let point = [0, 4, 8].map(|o| i32::from_le_bytes(field(bytes, o)));
-        let origin = self.origin.get_or_insert(point);
-        let xyz =
-            [0, 1, 2].map(|i| ((f64::from(point[i]) - f64::from(origin[i])) * h.scale[i]) as f32);
-        let p = Vec3::new(
-            coordinate(xyz[0])?,
-            coordinate(xyz[1])?,
-            coordinate(xyz[2])?,
-        );
+        let point = DVec3::from_array(point.map(f64::from));
+        let p = self.local(point) * DVec3::from_array(h.scale);
         let time = match h.format {
             1 | 3..=5 => Some(20),
             6..=10 => Some(22),
@@ -484,7 +531,17 @@ impl Samples {
             },
             rgb,
         };
+        self.push_point(p, attr)
+    }
+
+    fn local(&mut self, point: DVec3) -> DVec3 {
+        point - *self.origin.get_or_insert(point)
+    }
+    fn push_point(&mut self, p: DVec3, attr: Attribute) -> Result<()> {
+        let [x, y, z] = p.as_vec3().to_array();
+        let p = Vec3::new(coordinate(x)?, coordinate(y)?, coordinate(z)?);
         let cloud = &mut self.cloud;
+        let rgb = attr.rgb;
         cloud.intensity = cloud.intensity.max(attr.intensity);
         cloud.has_rgb |= rgb.is_some();
         if rgb.is_some_and(|channels| channels.into_iter().any(|c| c > 255)) {
@@ -502,7 +559,7 @@ impl Samples {
 
     fn finish(mut self, h: Header) -> Result<Geometry> {
         let origin = self.origin.ok_or("Empty point cloud")?;
-        let [x, y, z] = [0, 1, 2].map(|i| f64::from(origin[i]) * h.scale[i] + h.offset[i]);
+        let [x, y, z] = [0, 1, 2].map(|i| origin[i] * h.scale[i] + h.offset[i]);
         let details = &mut self.geometry.details;
         details.add(
             "Survey",
@@ -539,10 +596,20 @@ impl Samples {
         if let Some([lo, hi]) = self.gps {
             details.add("GPS time (sample)", format!("{lo:.6} to {hi:.6}"));
         }
-        for (i, mark) in details.marks.iter_mut().enumerate() {
+        Ok(self.complete())
+    }
+
+    fn complete(mut self) -> Geometry {
+        let details = &mut self.geometry.details;
+        for (i, mark) in details
+            .marks
+            .iter_mut()
+            .take(self.cloud.sample_count())
+            .enumerate()
+        {
             mark.color = Some(self.cloud.color(CloudColor::Source, i, mark.start.z));
         }
         details.cloud = Some(Box::new(self.cloud));
-        Ok(self.geometry)
+        self.geometry
     }
 }

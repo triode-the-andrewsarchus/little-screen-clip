@@ -1,0 +1,33 @@
+#usda 1.0
+(
+    defaultPrim = "Lantern"
+    doc = "Roof and light on a harbor marker"
+    upAxis = "Z"
+    metersPerUnit = 1
+)
+
+def Xform "Lantern"
+{
+    def Mesh "Roof"
+    {
+        int[] faceVertexCounts = [3, 3, 3, 3, 4]
+        int[] faceVertexIndices = [0,1,4, 1,2,4, 2,3,4, 3,0,4, 3,2,1,0]
+        point3f[] points = [(-1,-1,1), (1,-1,1), (1,1,1), (-1,1,1), (0,0,1.8)]
+        color3f[] primvars:displayColor = [(0.03, 0.44, 0.65)]
+    }
+
+    def Cube "Light"
+    {
+        double size = 1.6
+        color3f[] primvars:displayColor = [(1, 0.72, 0.05)]
+    }
+
+    def Cube "Post"
+    {
+        double size = 1
+        double3 xformOp:translate = (0, 0, -1.8)
+        double3 xformOp:scale = (0.6, 0.6, 2.2)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        color3f[] primvars:displayColor = [(0.9, 0.25, 0.15)]
+    }
+}

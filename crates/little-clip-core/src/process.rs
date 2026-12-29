@@ -31,6 +31,28 @@ mod handoff;
 
 type StderrObserver = Box<dyn FnMut(&[u8]) + Send>;
 
+/// Optional Python module directory mounted by isolated preview helpers.
+pub fn python_packages() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("LITTLE_CLIP_TABLE_PACKAGES") {
+        return Some(dir.into());
+    }
+    build_resource("table-packages")
+}
+
+/// Locate optional dependencies beside this checkout's Cargo profiles.
+pub(crate) fn build_resource(relative: &str) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let mut profile = exe.parent()?;
+    if profile.ends_with("deps") {
+        profile = profile.parent()?
+    }
+    if !profile.ends_with("debug") && !profile.ends_with("release") {
+        return None;
+    }
+    let dir = profile.parent()?.join(relative);
+    dir.is_dir().then_some(dir)
+}
+
 /// Duplicates an inherited descriptor without adopting the supplied number.
 ///
 /// The duplicate is close-on-exec and at least descriptor 3. Invalid integers

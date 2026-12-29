@@ -14,9 +14,10 @@ use std::{
 
 /// Runtime-only resolved content and any separately observed companion.
 #[derive(Clone, Copy, Debug)]
-pub struct FormatHint {
-    format: file_format::Format,
-    sigmf_pair_revision: Option<u64>,
+pub enum FormatHint {
+    Document(file_format::Format),
+    IqCapture { pair_revision: Option<u64> },
+    Colmap { group_revision: u64 },
 }
 
 /// One enumeration snapshot, including metadata failures and source revision.
@@ -72,15 +73,19 @@ impl Entry {
             return Some(file_format::Format::Reference);
         }
         self.regular_file
-            .then(|| {
-                self.recognized_format
-                    .map(|hint| hint.format)
-                    .or_else(|| file_format::Format::for_path(&self.path))
+            .then(|| match self.recognized_format {
+                Some(FormatHint::Document(format)) => Some(format),
+                Some(FormatHint::IqCapture { .. }) => Some(file_format::Format::IqCapture),
+                Some(FormatHint::Colmap { .. }) => None,
+                None => file_format::Format::for_path(&self.path),
             })
             .flatten()
     }
     pub fn sigmf_pair_revision(&self) -> Option<u64> {
-        self.recognized_format?.sigmf_pair_revision
+        match self.recognized_format? {
+            FormatHint::IqCapture { pair_revision } => pair_revision,
+            _ => None,
+        }
     }
 
     pub fn is_subtitles(&self) -> bool {
@@ -168,10 +173,18 @@ impl Entry {
                 || file_format::is_midi(&self.path)
                 || crate::audio::is_audio_path(&self.path))
     }
+    /// Key for preview reuse. Source identity checks still use `revision`.
+    pub fn scene_revision(&self) -> u64 {
+        match self.recognized_format {
+            Some(FormatHint::Colmap { group_revision }) => group_revision,
+            _ => self.revision,
+        }
+    }
     pub fn is_scene(&self) -> bool {
         self.regular_file
             && (file_format::is_splat_file(&self.path)
-                || crate::presentation::model3d::is_3d_model_file(&self.path))
+                || crate::presentation::model3d::is_3d_model_file(&self.path)
+                || matches!(self.recognized_format, Some(FormatHint::Colmap { .. })))
     }
     pub fn is_photo(&self) -> bool {
         self.regular_file
@@ -270,6 +283,7 @@ fn collect_directory(
             .cmp(&a.directory)
             .then_with(|| a.path.file_name().cmp(&b.path.file_name()))
     });
+    colmap_revisions(&mut entries);
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for entry in &entries {
         entry.path.hash(&mut hasher);
@@ -311,21 +325,42 @@ fn collect_directory(
     })
 }
 
+// A change to any camera, pose or point file invalidates all three previews.
+// Use only this enumeration's observations, with separate text and binary sets.
+fn colmap_revisions(entries: &mut [Entry]) {
+    let mut members = [Vec::new(), Vec::new()];
+    for (index, entry) in entries.iter().enumerate() {
+        if matches!(entry.recognized_format, Some(FormatHint::Colmap { .. })) {
+            members[usize::from(entry.path.extension().is_some_and(|s| s == "bin"))].push(index);
+        }
+    }
+    for group in members {
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        for &index in &group {
+            entries[index].path.hash(&mut hash);
+            entries[index].revision.hash(&mut hash);
+        }
+        for index in group {
+            entries[index].recognized_format = Some(FormatHint::Colmap {
+                group_revision: hash.finish(),
+            });
+        }
+    }
+}
 fn format_hint(path: &Path, cancelled: &AtomicBool) -> Option<FormatHint> {
     use crate::file_format::Format;
 
+    if crate::model3d::recognize_colmap(path) {
+        return Some(FormatHint::Colmap { group_revision: 0 });
+    }
     if Format::for_path(path) == Some(Format::IqCapture) {
-        return Some(FormatHint {
-            format: Format::IqCapture,
-            sigmf_pair_revision: crate::engineering::iq::pair_revision(path, cancelled).ok(),
+        return Some(FormatHint::IqCapture {
+            pair_revision: crate::engineering::iq::pair_revision(path, cancelled).ok(),
         });
     }
     let format = file_format::recognize_engineering(path, cancelled)
         .or_else(|| crate::eda::ltspice::is_schematic_path(path).then_some(Format::Eda))?;
-    Some(FormatHint {
-        format,
-        sigmf_pair_revision: None,
-    })
+    Some(FormatHint::Document(format))
 }
 
 /// Adapts one worker-side observation to the logical directory address.

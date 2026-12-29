@@ -22,6 +22,15 @@ pub struct Details {
     pub properties: Vec<(String, String)>,
     /// Points and stroke geometry, independent of any mesh facets.
     pub marks: Vec<Mark>,
+    /// Immutable script and admitted resources for local parameter changes.
+    #[serde(skip)]
+    pub scad: Option<std::sync::Arc<super::scad::Script>>,
+    /// An unavailable renderer or invalid script still has inspectable source.
+    #[serde(skip)]
+    pub scad_error: Option<String>,
+    /// Display layers and texture atlas of an imported static scene.
+    #[serde(skip)]
+    pub scene: Option<Box<super::Scene>>,
     /// Embedded slicer plate images, decoded within thumbnail limits.
     #[serde(skip)]
     pub plates: Vec<crate::ImageThumbnail>,
@@ -46,6 +55,11 @@ impl Details {
 
     pub(super) fn retained_bytes(&self) -> usize {
         self.marks.capacity() * std::mem::size_of::<Mark>()
+            + self.scene.as_ref().map_or(0, |s| s.retained_bytes())
+            + self
+                .scad
+                .as_ref()
+                .map_or(0, |script| script.retained_bytes())
             + self.cloud.as_ref().map_or(0, |c| c.retained_bytes())
             + self.rig.as_ref().map_or(0, |r| r.retained_bytes())
             + self
