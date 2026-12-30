@@ -6,15 +6,19 @@
 
 use super::catalog::VcvCatalog;
 use base64::Engine as _;
-use little_clip_core::process::{CommandError, CommandRequest};
+use little_clip_core::{
+    file_source::ReadCheck,
+    preview_cache::Cache,
+    process::{CommandError, CommandRequest},
+};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
-use std::io::{Cursor, Write};
+use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 const URL_SEGMENT_ENCODE: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.');
@@ -37,9 +41,23 @@ enum PanelImage {
 
 #[derive(Debug)]
 struct PanelAsset {
-    aspect: f64,
     index: usize,
+    artwork: Arc<Artwork>,
+}
+
+#[derive(Debug)]
+struct Artwork {
+    aspect: f64,
     image: PanelImage,
+}
+
+impl Artwork {
+    fn cost(&self) -> usize {
+        match &self.image {
+            PanelImage::Thumbnail(uri) => uri.capacity(),
+            PanelImage::Viewer(image) => image.as_raw().capacity(),
+        }
+    }
 }
 
 /// Local panel artwork owned by one preview.
@@ -52,19 +70,20 @@ pub struct PanelAssets {
 
 impl PanelAssets {
     pub(super) fn aspect(&self, plugin: &str, model: &str) -> Option<f64> {
-        Some(self.entries.get(plugin)?.get(model)?.aspect)
+        Some(self.entries.get(plugin)?.get(model)?.artwork.aspect)
     }
 
     pub(super) fn thumbnail(&self, plugin: &str, model: &str) -> Option<(usize, f64)> {
         let asset = self.entries.get(plugin)?.get(model)?;
-        matches!(asset.image, PanelImage::Thumbnail(_)).then_some((asset.index, asset.aspect))
+        matches!(asset.artwork.image, PanelImage::Thumbnail(_))
+            .then_some((asset.index, asset.artwork.aspect))
     }
 
     pub(super) fn thumbnails(&self) -> impl Iterator<Item = (usize, &str)> {
         self.entries
             .values()
             .flat_map(HashMap::values)
-            .filter_map(|asset| match &asset.image {
+            .filter_map(|asset| match &asset.artwork.image {
                 PanelImage::Thumbnail(uri) => Some((asset.index, uri.as_str())),
                 PanelImage::Viewer(_) => None,
             })
@@ -72,7 +91,7 @@ impl PanelAssets {
 
     /// Returns the bitmap for a module in the interactive viewer.
     pub fn viewer_image(&self, plugin: &str, model: &str) -> Option<&image::RgbaImage> {
-        match &self.entries.get(plugin)?.get(model)?.image {
+        match &self.entries.get(plugin)?.get(model)?.artwork.image {
             PanelImage::Thumbnail(_) => None,
             PanelImage::Viewer(image) => Some(image),
         }
@@ -176,8 +195,8 @@ pub(super) fn load_panels_with_dirs(
     cache_dir: Option<&Path>,
     cancel: &AtomicBool,
 ) -> PanelAssets {
-    collect_panels(modules, viewer, cancel, |plugin, model| {
-        read_panel(plugin, model, screenshot_dirs, cache_dir)
+    collect_panels(modules, viewer, cancel, |request, plugin, model| {
+        request.local(plugin, model, screenshot_dirs, cache_dir)
     })
 }
 
@@ -185,7 +204,7 @@ fn collect_panels(
     modules: &[(String, String)],
     viewer: bool,
     cancel: &AtomicBool,
-    mut read: impl FnMut(&str, &str) -> Option<image::DynamicImage>,
+    mut read: impl FnMut(&PanelRequest<'_>, &str, &str) -> Option<Arc<Artwork>>,
 ) -> PanelAssets {
     let mut assets = PanelAssets::default();
     let mut seen = HashSet::new();
@@ -196,6 +215,11 @@ fn collect_panels(
     };
     let bytes_per_pixel = if viewer { 4 } else { 6 };
     let pixel_budget = (remaining / bytes_per_pixel / modules.len().max(1)).max(1);
+    let request = PanelRequest {
+        viewer,
+        pixel_budget,
+        cancel,
+    };
     for (index, (plugin, model)) in modules.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) || remaining == 0 {
             break;
@@ -203,47 +227,49 @@ fn collect_panels(
         if !seen.insert((plugin, model)) {
             continue;
         }
-        let Some(image) = read(plugin, model) else {
+        let Some(artwork) = read(&request, plugin, model) else {
             continue;
         };
-        let (width, height) = (image.width(), image.height());
-        if width == 0 || height == 0 {
-            continue;
-        }
-        let aspect = f64::from(width) / f64::from(height);
-        let image = resize_panel(image, viewer, pixel_budget);
-        let panel = if viewer {
-            PanelImage::Viewer(image.into_rgba8())
-        } else {
-            let mut png = Cursor::new(Vec::new());
-            if image
-                .into_rgba8()
-                .write_to(&mut png, image::ImageFormat::Png)
-                .is_err()
-            {
-                continue;
-            }
-            let base64 = base64::engine::general_purpose::STANDARD.encode(png.into_inner());
-            PanelImage::Thumbnail(format!("data:image/png;base64,{base64}"))
-        };
-        let bytes = match &panel {
-            PanelImage::Thumbnail(uri) => uri.capacity(),
-            PanelImage::Viewer(image) => image.as_raw().capacity(),
-        };
-        let Some(budget) = remaining.checked_sub(bytes) else {
+        let Some(budget) = remaining.checked_sub(artwork.cost()) else {
             continue;
         };
         remaining = budget;
-        assets.entries.entry(plugin.clone()).or_default().insert(
-            model.clone(),
-            PanelAsset {
-                aspect,
-                index,
-                image: panel,
-            },
-        );
+        assets
+            .entries
+            .entry(plugin.clone())
+            .or_default()
+            .insert(model.clone(), PanelAsset { index, artwork });
     }
     assets
+}
+
+struct PanelRequest<'a> {
+    viewer: bool,
+    pixel_budget: usize,
+    cancel: &'a AtomicBool,
+}
+
+impl PanelRequest<'_> {
+    fn prepare(&self, image: image::DynamicImage) -> Option<Artwork> {
+        let (width, height) = (image.width(), image.height());
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let aspect = f64::from(width) / f64::from(height);
+        let image = resize_panel(image, self.viewer, self.pixel_budget);
+        let image = if self.viewer {
+            PanelImage::Viewer(image.into_rgba8())
+        } else {
+            let mut png = Cursor::new(Vec::new());
+            image
+                .into_rgba8()
+                .write_to(&mut png, image::ImageFormat::Png)
+                .ok()?;
+            let base64 = base64::engine::general_purpose::STANDARD.encode(png.into_inner());
+            PanelImage::Thumbnail(format!("data:image/png;base64,{base64}"))
+        };
+        Some(Artwork { aspect, image })
+    }
 }
 
 /// Generates local `Rack -t 4` screenshots for installed plugins used in `modules`
@@ -494,32 +520,62 @@ fn push_unique_dir(list: &mut Vec<PathBuf>, dir: PathBuf) {
     }
 }
 
-fn read_panel(
-    plugin: &str,
-    model: &str,
-    screenshot_dirs: &[PathBuf],
-    cache_dir: Option<&Path>,
-) -> Option<image::DynamicImage> {
-    if !is_safe_slug(plugin) || !is_safe_slug(model) {
-        return None;
-    }
-    screenshot_dirs
-        .iter()
-        .map(PathBuf::as_path)
-        .chain(cache_dir)
-        .find_map(|dir| {
-            ["png", "webp", "jpg"].iter().find_map(|extension| {
-                let path = dir.join(plugin).join(format!("{model}.{extension}"));
-                let bytes = little_clip_core::file_source::read_file_bytes(
-                    &path,
-                    MAX_PANEL_IMAGE_BYTES,
-                    true,
-                    true,
-                )
-                .ok()?;
-                decode_panel(&bytes, None)
+impl PanelRequest<'_> {
+    fn local(
+        &self,
+        plugin: &str,
+        model: &str,
+        screenshot_dirs: &[PathBuf],
+        cache_dir: Option<&Path>,
+    ) -> Option<Arc<Artwork>> {
+        if !is_safe_slug(plugin) || !is_safe_slug(model) {
+            return None;
+        }
+        screenshot_dirs
+            .iter()
+            .map(PathBuf::as_path)
+            .chain(cache_dir)
+            .find_map(|dir| {
+                ["png", "webp", "jpg"].iter().find_map(|extension| {
+                    let path = dir.join(plugin).join(format!("{model}.{extension}"));
+                    self.read(&path)
+                })
             })
-        })
+    }
+
+    fn read(&self, path: &Path) -> Option<Arc<Artwork>> {
+        // Always rediscover the preferred screenshot first. One local panel can
+        // appear in many patches, but its allowable size varies with the lineup.
+        static THUMBNAILS: Cache<usize, Artwork> = Cache::new(12 << 20);
+        let (file, source) = ReadCheck::default().open(path, None, self.cancel).ok()?;
+        if self.cancel.load(Ordering::Relaxed)
+            || source.observed_size() > MAX_PANEL_IMAGE_BYTES as u64
+        {
+            return None;
+        }
+        let prepare = || {
+            let mut bytes = Vec::new();
+            (&file)
+                .take(MAX_PANEL_IMAGE_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+                .ok()?;
+            source.check_file(&file).ok()?;
+            if bytes.len() > MAX_PANEL_IMAGE_BYTES || self.cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            self.prepare(decode_panel(&bytes, None)?)
+        };
+        if self.viewer {
+            return prepare().map(Arc::new);
+        }
+        THUMBNAILS
+            .load(&source, self.pixel_budget, self.cancel, || {
+                let panel = prepare().ok_or("Panel thumbnail unavailable")?;
+                let cost = panel.cost();
+                Ok((panel, cost))
+            })
+            .ok()
+    }
 }
 
 fn has_local_screenshot(plugin: &str, model: &str, screenshot_dirs: &[PathBuf]) -> bool {
@@ -1003,8 +1059,8 @@ pub fn download_viewer_panels(
         .as_ref()
         .map(|_| 0)
         .ok_or("Panel cache directory is unavailable".into());
-    let panels = collect_panels(modules, true, cancel, |plugin, model| {
-        read_panel(plugin, model, &env.screenshot_dirs, cache_dir.as_deref()).or_else(|| {
+    let panels = collect_panels(modules, true, cancel, |request, plugin, model| {
+        request.local(plugin, model, &env.screenshot_dirs, cache_dir.as_deref()).or_else(|| {
             let directory = cache_dir.as_ref()?.join(plugin);
             let downloaded = result.as_mut().ok()?;
             if !is_safe_slug(plugin)
@@ -1020,7 +1076,7 @@ pub fn download_viewer_panels(
                     "Could not cache {plugin}/{model} after downloading {downloaded} panels: {error}"
                 )),
             }
-            Some(image)
+            request.prepare(image).map(Arc::new)
         })
     });
     (panels, result)
@@ -1134,19 +1190,65 @@ mod tests {
     use super::*;
 
     #[test]
+    fn thumbnails_follow_local_changes_priority_and_pixel_budget() {
+        let temp = tempfile::tempdir().unwrap();
+        let cache = temp.path().join("library");
+        let local = temp.path().join("screenshots");
+        let save = |root: &Path, height| {
+            let dir = root.join("Panel");
+            std::fs::create_dir_all(&dir).unwrap();
+            image::RgbaImage::new(100, height)
+                .save(dir.join("Osc.png"))
+                .unwrap();
+        };
+        let cancel = AtomicBool::new(false);
+        let get = |pixel_budget| {
+            PanelRequest {
+                viewer: false,
+                pixel_budget,
+                cancel: &cancel,
+            }
+            .local("Panel", "Osc", std::slice::from_ref(&local), Some(&cache))
+        };
+        save(&cache, 200);
+        let first = get(16_000).unwrap();
+        assert_eq!(first.aspect, 0.5);
+        assert!(Arc::ptr_eq(&first, &get(16_000).unwrap()));
+        let small = get(1_000).unwrap();
+        assert!(!Arc::ptr_eq(&first, &small));
+        assert!(small.cost() < first.cost());
+
+        save(&local, 400);
+        assert_eq!(get(16_000).unwrap().aspect, 0.25);
+        save(&local, 100);
+        assert_eq!(get(16_000).unwrap().aspect, 1.0);
+        std::fs::remove_file(local.join("Panel/Osc.png")).unwrap();
+        assert!(Arc::ptr_eq(&first, &get(16_000).unwrap()));
+        cancel.store(true, Ordering::Relaxed);
+        assert!(get(16_000).is_none());
+    }
+
+    #[test]
     fn panel_collection_skips_empty_images_and_keeps_the_next_panel() {
         let modules = ["no-width", "no-height", "no-pixels", "valid"]
             .map(|model| ("Fixture".into(), model.into()));
         for viewer in [false, true] {
-            let panels = collect_panels(&modules, viewer, &AtomicBool::new(false), |_, model| {
-                let (width, height) = match model {
-                    "no-width" => (0, 32),
-                    "no-height" => (16, 0),
-                    "no-pixels" => (0, 0),
-                    _ => (16, 32),
-                };
-                Some(image::DynamicImage::new_rgba8(width, height))
-            });
+            let panels = collect_panels(
+                &modules,
+                viewer,
+                &AtomicBool::new(false),
+                |request, _, model| {
+                    let (width, height) = match model {
+                        "no-width" => (0, 32),
+                        "no-height" => (16, 0),
+                        "no-pixels" => (0, 0),
+                        _ => (16, 32),
+                    };
+                    request
+                        .prepare(image::DynamicImage::new_rgba8(width, height))
+                        .map(Arc::new)
+                },
+            );
             for model in ["no-width", "no-height", "no-pixels"] {
                 assert_eq!(panels.aspect("Fixture", model), None);
             }
