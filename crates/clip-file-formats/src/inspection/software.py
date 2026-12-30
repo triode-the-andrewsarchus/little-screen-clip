@@ -395,8 +395,6 @@ def main(ext):
     with open("/input", "rb", buffering=0) as f:
         if ext == "cab":
             cabinet(inv, f)
-        elif ext == "msi":
-            installer(inv, f)
         elif ext in ("dmg", "img"):
             disk_image(inv, f)
         elif ext in ("squashfs","sqfs"):

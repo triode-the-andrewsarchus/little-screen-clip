@@ -10,6 +10,7 @@ hound = "3.5.1"
 encoding_rs = "0.8"
 glam = "0.33"
 cesu8 = "1.1"
+cfb = "0.14"
 little-clip-core = { path = "../little-clip-core" }
 serde.workspace = true
 rustix.workspace = true

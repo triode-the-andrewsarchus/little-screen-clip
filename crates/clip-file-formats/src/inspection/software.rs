@@ -2,6 +2,7 @@
 //! installers, scripts, binaries from packages or commands in desktop entries.
 mod applications;
 mod arch;
+mod msi;
 
 use super::{ImageThumbnail, Inspection, Report, sandbox};
 use little_clip_core::file_inventory::format_size;
@@ -94,6 +95,7 @@ pub(super) fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<In
             applications::read(file, ext, cancel)?
         }
         "pkg.tar.zst" | "pkg.tar.xz" => arch::read(file, ext, cancel)?,
+        "msi" => (msi::read(file, cancel)?, None),
         _ => isolated(file, ext, cancel)?,
     };
     let packed = file.metadata().map_err(|e| e.to_string())?.len();
@@ -287,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires bubblewrap and 7-Zip"]
+    #[ignore = "uses a Python fixture generator in bubblewrap"]
     fn installer_follows_directory_refs_and_decodes_column_major_sizes() {
         let bytes = sample("msi");
         let report = inspect("msi", &bytes).unwrap();
