@@ -109,11 +109,18 @@ pub(super) fn wheel(p: &mut PlotUi<'_>) {
     if !should_wheel_zoom(p.response().hovered(), modifiers) {
         return;
     }
-    let delta = p
+    // egui_plot handles the native zoom delta, which omits Start.
+    // Use the same speed if the shortcut produces ordinary scroll instead.
+    let start = clip_ui::ui_ext::wheel_start_delta(p.ctx()).y;
+    let speed = p
+        .ctx()
+        .options(|options| options.input_options.scroll_zoom_speed);
+    let scroll = p
         .ctx()
         .input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta.y));
-    if delta != 0. {
-        p.zoom_bounds_around_hovered(egui::Vec2::splat((delta * 0.0016).clamp(-1., 1.).exp()));
+    let amount = (start + scroll) * speed;
+    if amount != 0. {
+        p.zoom_bounds_around_hovered(egui::Vec2::splat(amount.clamp(-1., 1.).exp()));
         p.ctx().request_repaint();
     }
 }
@@ -121,6 +128,69 @@ pub(super) fn wheel(p: &mut PlotUi<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn modifier_wheel_zooms_once_per_step_including_the_start() {
+        use clip_ui::test_support::{run_ui, scroll};
+        use egui::{Event, Modifiers, RawInput, TouchPhase, pos2, vec2};
+
+        for modifiers in [
+            Modifiers::NONE,
+            Modifiers::CTRL,
+            Modifiers::COMMAND,
+            Modifiers::CTRL | Modifiers::COMMAND,
+        ] {
+            let ctx = egui::Context::default();
+            let frame = |events| {
+                let mut width = 0.;
+                let input = RawInput {
+                    events,
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        vec2(500., 320.),
+                    )),
+                    ..Default::default()
+                };
+                let _ = run_ui(&ctx, input, |ui| {
+                    let response = Plot::new("zoom-steps")
+                        .default_x_bounds(-5., 5.)
+                        .default_y_bounds(-5., 5.)
+                        .allow_scroll(false)
+                        .show(ui, wheel);
+                    width = response.transform.bounds().width();
+                });
+                width
+            };
+            let step = |phase| {
+                let mut e = scroll(vec2(0., -80.));
+                if let Event::MouseWheel {
+                    phase: p,
+                    modifiers: m,
+                    ..
+                } = &mut e
+                {
+                    *p = phase;
+                    *m = modifiers;
+                }
+                e
+            };
+            let initial = frame(vec![
+                Event::ModifiersChanged(modifiers),
+                Event::PointerMoved(pos2(230., 140.)),
+            ]);
+            let first = frame(vec![step(TouchPhase::Start)]);
+            let second = frame(vec![step(TouchPhase::Move)]);
+            if modifiers == Modifiers::NONE {
+                assert_eq!((first, second), (initial, initial));
+                continue;
+            }
+            assert!(first > initial);
+            assert!(
+                (first / initial - second / first).abs() < 1e-5,
+                "{modifiers:?}: {initial} {first} {second}"
+            );
+        }
+    }
+
     #[test]
     fn scales_round_trip_and_respect_domains() {
         for scale in [Scale::Linear, Scale::Log, Scale::Exp] {
