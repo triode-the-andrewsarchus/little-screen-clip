@@ -52,15 +52,16 @@ pub fn render_brush_preview(
     };
     draw_stroke(&mut coverage, (w, h), preset, path, radius);
 
-    let mut premultiplied_rgba = Vec::with_capacity(w * h * 4);
-    for cov in coverage {
-        let a = (cov.clamp(0.0, 1.0) * 255.0).round() as u8;
-        let af = f32::from(a) / 255.0;
-        premultiplied_rgba.push((f32::from(fg_rgb[0]) * af).round() as u8);
-        premultiplied_rgba.push((f32::from(fg_rgb[1]) * af).round() as u8);
-        premultiplied_rgba.push((f32::from(fg_rgb[2]) * af).round() as u8);
-        premultiplied_rgba.push(a);
-    }
+    let colors: [[u8; 4]; 256] = std::array::from_fn(|a| {
+        let af = a as f32 / 255.0;
+        let [r, g, b] = fg_rgb.map(|v| (f32::from(v) * af).round() as u8);
+        [r, g, b, a as u8]
+    });
+    let premultiplied_rgba = coverage
+        .into_iter()
+        .map(|cov| colors[(cov.clamp(0.0, 1.0) * 255.0).round() as u8 as usize])
+        .collect::<Vec<_>>()
+        .into_flattened();
 
     ImageThumbnail {
         width: w as u32,
@@ -430,6 +431,32 @@ fn visit_tip_pixels(
     let y0 = ((dab.y - extent_y).floor() as i32).clamp(0, h as i32) as usize;
     let y1 = ((dab.y + extent_y).ceil() as i32).clamp(0, h as i32) as usize;
 
+    if sin == 0.0
+        && cos == 1.0
+        && let BrushTipKind::AlphaMask {
+            width,
+            height,
+            alpha,
+        } = tip
+    {
+        // Unrotated masks have the same horizontal samples on every row.
+        let columns = (x0..x1)
+            .filter_map(|x| {
+                let lx = (x as f32 + 0.5 - dab.x) / rx.max(0.5);
+                Some((x, axis(lx, *width)?))
+            })
+            .collect::<Vec<_>>();
+        for y in y0..y1 {
+            let ly = (y as f32 + 0.5 - dab.y) / ry.max(0.5);
+            if let Some(row) = axis(ly, *height) {
+                for &(x, col) in &columns {
+                    visit(x, y, bilinear(col, row, *width, alpha));
+                }
+            }
+        }
+        return;
+    }
+
     for py in y0..y1 {
         let dy = py as f32 + 0.5 - dab.y;
         for px in x0..x1 {
@@ -490,23 +517,40 @@ fn tip_geometry(tip: &BrushTipKind, dab: Dab) -> TipGeometry {
     }
 }
 
-fn sample_mask(lx: f32, ly: f32, width: u32, height: u32, alpha: &[u8]) -> f32 {
-    if lx < -1.0 || lx > 1.0 || ly < -1.0 || ly > 1.0 || width == 0 || height == 0 {
-        return 0.0;
+fn axis(local: f32, length: u32) -> Option<(u32, u32, f32)> {
+    if length == 0 || !(-1.0..=1.0).contains(&local) {
+        return None;
     }
-    let u = (lx * 0.5 + 0.5) * (width - 1) as f32;
-    let v = (ly * 0.5 + 0.5) * (height - 1) as f32;
-    let x0 = (u.floor() as u32).min(width - 1);
-    let y0 = (v.floor() as u32).min(height - 1);
-    let x1 = (x0 + 1).min(width - 1);
-    let y1 = (y0 + 1).min(height - 1);
-    let fx = u - x0 as f32;
-    let fy = v - y0 as f32;
+    let p = (local * 0.5 + 0.5) * (length - 1) as f32;
+    let lo = (p as u32).min(length - 1);
+    Some((lo, (lo + 1).min(length - 1), p - lo as f32))
+}
 
+fn sample_mask(lx: f32, ly: f32, width: u32, height: u32, alpha: &[u8]) -> f32 {
+    match (axis(lx, width), axis(ly, height)) {
+        (Some(x), Some(y)) => bilinear(x, y, width, alpha),
+        _ => 0.0,
+    }
+}
+
+fn bilinear(
+    (x0, x1, fx): (u32, u32, f32),
+    (y0, y1, fy): (u32, u32, f32),
+    width: u32,
+    alpha: &[u8],
+) -> f32 {
+    const UNIT: [f32; 256] = {
+        let mut values = [0.0; 256];
+        let mut i = 0;
+        while i < 256 {
+            values[i] = i as f32 / 255.0;
+            i += 1;
+        }
+        values
+    };
     let get = |x: u32, y: u32| -> f32 {
-        alpha
-            .get((y * width + x) as usize)
-            .map_or(0.0, |&v| f32::from(v) / 255.0)
+        let index = y as usize * width as usize + x as usize;
+        alpha.get(index).map_or(0.0, |&v| UNIT[v as usize])
     };
     let a = get(x0, y0);
     let b = get(x1, y0);
@@ -568,6 +612,45 @@ fn mix_hash(mut x: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn axis_aligned_masks_match_independent_pixel_samples_at_clipped_edges() {
+        for (width, height) in [(13, 5), (8, 19), (1, 1), (1, 7), (10, 1)] {
+            let alpha = (0..width * height)
+                .map(|i| (i * 71) as u8)
+                .collect::<Vec<_>>();
+            let tip = BrushTipKind::AlphaMask {
+                width,
+                height,
+                alpha: alpha.clone().into(),
+            };
+            for (x, y, radius) in [(0.25, 4.0, 5.5), (16.25, 17.125, 8.4), (30.5, 32.5, 3.75)] {
+                let dab = Dab {
+                    x,
+                    y,
+                    radius,
+                    angle: 0.0,
+                    opacity: 1.0,
+                    flow: 1.0,
+                    hardness: None,
+                    aspect: 1.0,
+                    spacing: 0.0,
+                };
+                let mut result = vec![0.0; 32 * 32];
+                stamp_tip(&mut result, (32, 32), &tip, dab);
+                let geometry = tip_geometry(&tip, dab);
+                for (i, &sample) in result.iter().enumerate() {
+                    let lx = ((i % 32) as f32 + 0.5 - x) / geometry.rx.max(0.5);
+                    let ly = ((i / 32) as f32 + 0.5 - y) / geometry.ry.max(0.5);
+                    assert_eq!(
+                        sample,
+                        sample_mask(lx, ly, width, height, &alpha),
+                        "{width}×{height} index {i}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn hover_strokes_keep_the_white_sample_and_blend_using_brush_opacity() {
