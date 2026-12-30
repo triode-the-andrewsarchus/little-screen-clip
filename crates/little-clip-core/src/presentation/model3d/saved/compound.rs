@@ -1,13 +1,9 @@
 //! Known OLE property streams only. In particular, an arbitrary bitmap in an
 //! attachment or a linked template is not evidence of a saved document view.
 use super::{IMAGE_BYTES, Kind, PNG, Preview, cancelled, locate, picture, u32_at, wide};
-use std::{
-    io::{Cursor, Read},
-    sync::atomic::AtomicBool,
-};
+use crate::compound::{Ole, SUMMARY, stream, text};
+use std::{io::Cursor, sync::atomic::AtomicBool};
 
-type Ole<'a> = cfb::CompoundFile<Cursor<&'a [u8]>>;
-const SUMMARY: &str = "\u{5}SummaryInformation";
 const INVENTOR: &str = "\u{5}Zrxrt4arFafyu34gYa3l3ohgHg";
 const TRACKING: &str = "\u{5}PypkizqiUjudbposAayal4qdGf";
 const EDGE: &str = "\u{5}C3teagxwOttdbfkuIaamtae3Ie";
@@ -45,16 +41,6 @@ pub(super) fn inspect(
         _ => return Err("Missing CAD document streams".into()),
     }
     Ok(())
-}
-
-fn stream(doc: &mut Ole<'_>, name: &str, limit: usize) -> Option<Vec<u8>> {
-    let n = doc.entry(name).ok()?.len();
-    if n == 0 || n > limit as u64 {
-        return None;
-    }
-    let mut data = vec![0; n as usize];
-    doc.open_stream(name).ok()?.read_exact(&mut data).ok()?;
-    Some(data)
 }
 
 fn revit(view: &mut Preview, doc: &mut Ole<'_>) -> Result<(), String> {
@@ -100,30 +86,7 @@ fn properties(view: &mut Preview, doc: &mut Ole<'_>, name: &str) {
     let Some(data) = stream(doc, name, IMAGE_BYTES) else {
         return;
     };
-    if !data.starts_with(&[0xfe, 0xff]) {
-        return;
-    }
-    let Some(section) = u32_at(&data, 44).and_then(|start| data.get(start..)) else {
-        return;
-    };
-    let Some(section) = u32_at(section, 0).and_then(|n| section.get(..n)) else {
-        return;
-    };
-    let Some(n @ 1..=512) = u32_at(section, 4) else {
-        return;
-    };
-    let Some(table) = section.get(8..8 + n * 8) else {
-        return;
-    };
-    let mut seen = [false; 256];
-    for entry in table.as_chunks::<8>().0 {
-        let Some(id) = u32_at(entry, 0) else { continue };
-        if id >= seen.len() || std::mem::replace(&mut seen[id], true) {
-            continue;
-        }
-        let Some(field) = u32_at(entry, 4).and_then(|start| section.get(start..)) else {
-            continue;
-        };
+    for (id, field) in crate::compound::properties(&data) {
         if let Some(label) = label(name, id)
             && let Some(value) = text(field)
         {
@@ -158,24 +121,6 @@ fn label(stream: &str, id: usize) -> Option<&'static str> {
         .iter()
         .find(|(key, _)| *key == id)
         .map(|(_, label)| *label)
-}
-
-fn text(field: &[u8]) -> Option<String> {
-    let n = u32_at(field, 4)?;
-    let data = &field[8..];
-    match u32_at(field, 0)? {
-        31 if n <= data.len() / 2 => wide(data, n),
-        30 => {
-            let raw = data.get(..n)?.split(|&b| b == 0).next()?;
-            let text = String::from_utf8_lossy(raw)
-                .trim()
-                .chars()
-                .take(256)
-                .collect::<String>();
-            (!text.is_empty()).then_some(text)
-        }
-        _ => None,
-    }
 }
 
 fn clipboard_image(field: &[u8]) -> Option<crate::ImageThumbnail> {

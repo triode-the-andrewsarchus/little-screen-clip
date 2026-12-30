@@ -9,7 +9,10 @@ mod package;
 #[cfg(test)]
 mod tests;
 
-use crate::ImageThumbnail;
+use crate::{
+    ImageThumbnail,
+    compound::{u32_at, wide},
+};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, codecs::bmp::BmpDecoder};
 use std::{
     io::Cursor,
@@ -219,22 +222,6 @@ fn locate(haystack: &[u8], needle: &[u8], limit: usize) -> Option<usize> {
         .windows(needle.len())
         .position(|w| w == needle)
 }
-fn u32_at(data: &[u8], offset: usize) -> Option<usize> {
-    Some(u32::from_le_bytes(*data.get(offset..)?.first_chunk()?) as usize)
-}
-fn wide(data: &[u8], units: usize) -> Option<String> {
-    let raw = data.get(..units.min(256) * 2)?;
-    let text = String::from_utf16_lossy(
-        &raw.as_chunks::<2>()
-            .0
-            .iter()
-            .map(|b| u16::from_le_bytes(*b))
-            .take_while(|&c| c != 0)
-            .collect::<Vec<_>>(),
-    );
-    (!text.trim().is_empty()).then(|| text.trim().into())
-}
-
 /// Decode only known image encodings at validated preview locations. No SVG,
 /// external image converters or fallback document detection here.
 fn picture(data: &[u8]) -> Option<ImageThumbnail> {

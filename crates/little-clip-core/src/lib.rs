@@ -17,6 +17,7 @@ pub mod brushes;
 pub mod catalog_metadata;
 pub mod clipboard;
 pub mod color;
+mod compound;
 pub mod config;
 pub mod diagram;
 pub mod document;

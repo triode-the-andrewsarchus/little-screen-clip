@@ -11,6 +11,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 mod formats;
+mod summary;
+pub use summary::{OfficeSummary, office_summary};
 
 /// Returns `true` if the path has a supported office document extension.
 pub fn is_office_document(path: &Path) -> bool {
