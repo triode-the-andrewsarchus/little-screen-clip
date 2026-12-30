@@ -20,31 +20,6 @@ pub(super) struct Rendered {
     pub timeline: Result<ImageThumbnail, String>,
 }
 
-// Retain the private output directory across all decoder attempts. Library
-// output installation must not follow a replaced temporary-directory path.
-struct TimelineOutput {
-    path: PathBuf,
-    directory: little_clip_core::kernel_interface::PinnedContentDir,
-}
-impl TimelineOutput {
-    fn install(&self, bytes: &[u8]) -> Result<(), String> {
-        use std::os::fd::AsRawFd;
-        let parent = PathBuf::from(format!("/proc/self/fd/{}", self.directory.as_raw_fd()));
-        little_clip_core::kernel_interface::pin_content_directory(&parent)
-            .map_err(|error| error.to_string())?;
-        let target = parent.join(self.path.file_name().ok_or("Missing timeline filename")?);
-        // Discard only an unpublished prior decoder attempt in this private
-        // directory. The shared creator stages and installs without overwrite.
-        match std::fs::remove_file(target) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.to_string()),
-        }
-        little_clip_core::file_source::create_file_in(&self.path, bytes, &self.directory)?;
-        Ok(())
-    }
-}
-
 /// Verify intermediate snapshots before they enter the UI's progress channel.
 pub(super) struct Progress<'a> {
     pub sender: mpsc::SyncSender<ImageThumbnail>,
@@ -153,17 +128,8 @@ fn timeline(
     {
         return Ok(image);
     }
-    let temporary = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let output = TimelineOutput {
-        path: temporary.path().join("timeline.jpg"),
-        directory: little_clip_core::kernel_interface::pin_content_directory(temporary.path())
-            .map_err(|error| error.to_string())?,
-    };
-    generate(path, metadata, width, &output, policy, token, progress)?;
-
+    let bytes = generate(path, metadata, width, policy, token, progress)?;
     metadata.source.check()?;
-    let bytes = crate::file_source::read_file_bytes(&output.path, 4 * 1024 * 1024, true, false)
-        .map_err(|e| e.to_string())?;
     let image = decode(&bytes, width, 64)?;
     if let Some(cache) = cached
         && let Some(parent) = cache.parent()
@@ -182,43 +148,57 @@ fn generate(
     path: &Path,
     metadata: &media::VideoMetadata,
     width: u32,
-    output: &TimelineOutput,
+    policy: super::dispatch::Policy,
+    token: &AtomicBool,
+    progress: &Progress<'_>,
+) -> Result<Vec<u8>, String> {
+    // The library returns a bounded encoded image on stdout. No intermediate
+    // file, synchronous flush or second read is needed for these clips.
+    let library =
+        || generate_library_timeline(path, metadata, width, policy.decoder_threads, token);
+    if policy.stream == super::dispatch::StreamDecoder::Library
+        && let Ok(bytes) = library()
+    {
+        return Ok(bytes);
+    }
+
+    // The external decoders publish progressive snapshots beside their result.
+    metadata.source.check()?;
+    let temporary = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let directory = little_clip_core::kernel_interface::pin_content_directory(temporary.path())
+        .map_err(|error| error.to_string())?;
+    let output = temporary.path().join("timeline.jpg");
+    if !generate_indexed(path, metadata, width, &output, policy, token, progress) {
+        if token.load(std::sync::atomic::Ordering::Acquire) {
+            return Err("Video preview cancelled".into());
+        }
+        // Thousands of per-column decoder flushes were slower than a sequential
+        // keyframe pass on long AV1 recordings.
+        if metadata.codec == "av1" && metadata.duration_ms > 600_000 {
+            return library();
+        }
+        generate_timelens(path, metadata, width, &output, policy, token, progress)?;
+    }
+    let result = directory.anchor().join("timeline.jpg");
+    crate::file_source::read_file_bytes(&result, 4 * 1024 * 1024, true, false)
+        .map_err(|e| e.to_string())
+}
+
+fn generate_timelens(
+    path: &Path,
+    metadata: &media::VideoMetadata,
+    width: u32,
+    output: &Path,
     policy: super::dispatch::Policy,
     token: &AtomicBool,
     progress: &Progress<'_>,
 ) -> Result<(), String> {
-    // On short clips, sample ordinary frames in a single decoder pass. Keep
-    // timelens as a fallback for unsupported containers and matrix transforms.
-    if policy.stream == super::dispatch::StreamDecoder::Library
-        && generate_library_timeline(path, metadata, width, output, policy.decoder_threads, token)
-            .is_ok()
-    {
-        return Ok(());
-    }
-    if generate_indexed(path, metadata, width, &output.path, policy, token, progress) {
-        return Ok(());
-    }
-    if token.load(std::sync::atomic::Ordering::Acquire) {
-        return Err("Video preview cancelled".into());
-    }
-    // Preserve the measured sequential keyframe path for long AV1 files;
-    // thousands of per-column decoder flushes were substantially slower.
-    if metadata.codec == "av1" && metadata.duration_ms > 600_000 {
-        return generate_library_timeline(
-            path,
-            metadata,
-            width,
-            output,
-            policy.decoder_threads,
-            token,
-        );
-    }
     let mut command = CommandRequest::new(helper().into_os_string())
         .arg_content_file(path)
         .map_err(|error| error.to_string())?
         .arg("--fast")
         .arg("--timeline")
-        .arg(output.path.as_os_str())
+        .arg(output.as_os_str())
         .args([
             "--width",
             &width.to_string(),
@@ -240,7 +220,7 @@ fn generate(
     if policy.stream == super::dispatch::StreamDecoder::TimelensGpu {
         command = command.arg("--gpu");
     }
-    let preview = output.path.with_extension("progress.ppm");
+    let preview = output.with_extension("progress.ppm");
     let result = run_progressive(
         command.timeout(Duration::from_secs(240)),
         &preview,
@@ -248,7 +228,6 @@ fn generate(
         width,
         token,
         progress,
-        true,
     )
     .map_err(|error| {
         format!("Video preview unavailable: {error}. Build it with launch.sh build.")
@@ -266,21 +245,18 @@ fn generate_library_timeline(
     path: &Path,
     metadata: &media::VideoMetadata,
     width: u32,
-    output: &TimelineOutput,
     threads: u8,
     token: &AtomicBool,
-) -> Result<(), String> {
+) -> Result<Vec<u8>, String> {
     // An explicit window includes non-key frames. Keep the existing
     // keyframe-only mode for long AV1 recordings.
     let window = (metadata.duration_ms <= 30_000).then_some(0..metadata.duration_ms);
     let timeout = if window.is_some() { 25 } else { 240 };
     let input = little_clip_core::kernel_interface::open_content(path, true)
         .map_err(|error| error.to_string())?;
+    metadata.source.check_file(&input)?;
     let settings = timeline_settings(metadata, width, window, threads);
-    let bytes =
-        media_backend::video_timeline(input, &settings, Duration::from_secs(timeout), token)?;
-    metadata.source.check()?;
-    output.install(&bytes)
+    media_backend::video_timeline(input, &settings, Duration::from_secs(timeout), token)
 }
 
 pub(super) fn detail_timeline(
@@ -362,7 +338,6 @@ fn generate_indexed(
             width,
             token,
             progress,
-            true,
         )
         .is_ok_and(|result| result.status.success())
         {
@@ -373,21 +348,19 @@ fn generate_indexed(
 }
 
 fn run_progressive(
-    mut command: CommandRequest,
+    command: CommandRequest,
     preview: &Path,
     metadata: &media::VideoMetadata,
     width: u32,
     token: &AtomicBool,
     progress: &Progress<'_>,
-    snapshots: bool,
 ) -> Result<CommandOutput, CommandError> {
-    // Retries start a fresh snapshot sequence. The AV1 FFmpeg fallback has no snapshots.
+    // Retries start a fresh snapshot sequence.
     let _ = std::fs::remove_file(preview);
-    if snapshots {
-        command = command.arg("--progressive").arg(preview.as_os_str());
-    }
     let mut modified = None;
     command
+        .arg("--progressive")
+        .arg(preview.as_os_str())
         .max_output_bytes(16 * 1024)
         .preview_worker()
         .run_cancellable_with_progress(token, || {
@@ -428,17 +401,10 @@ mod tests {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../little-clip-core/tests/fixtures/video/timed-colors.gif");
         let metadata = media::inspect_video(&path).unwrap();
-        let temporary = tempfile::tempdir().unwrap();
-        let output = TimelineOutput {
-            path: temporary.path().join("timeline.jpg"),
-            directory: little_clip_core::kernel_interface::pin_content_directory(temporary.path())
-                .unwrap(),
-        };
-        generate_library_timeline(&path, &metadata, 16, &output, 4, &AtomicBool::new(false))
-            .unwrap();
-        let image = image::load_from_memory(&std::fs::read(&output.path).unwrap())
-            .unwrap()
-            .to_rgb8();
+        let bytes =
+            generate_library_timeline(&path, &metadata, 16, 4, &AtomicBool::new(false)).unwrap();
+        let image = image::load_from_memory(&bytes).unwrap().to_rgb8();
+
         assert_eq!((image.width(), image.height()), (16, 64));
         for (column, channel) in [(0, 0), (3, 1), (12, 2)] {
             assert!(image.get_pixel(column, 32)[channel] > 200);
@@ -446,22 +412,23 @@ mod tests {
     }
 
     #[test]
-    fn library_timeline_installation_retains_the_original_private_directory() {
+    fn library_timeline_uses_the_held_descriptor_and_rejects_a_replaced_source() {
         let root = tempfile::tempdir().unwrap();
-        let parent = root.path().join("output");
-        std::fs::create_dir(&parent).unwrap();
-        let output = TimelineOutput {
-            path: parent.join("timeline.jpg"),
-            directory: little_clip_core::kernel_interface::pin_content_directory(&parent).unwrap(),
-        };
-        let moved = root.path().join("moved");
-        std::fs::rename(&parent, &moved).unwrap();
-        std::os::unix::fs::symlink("/proc", &parent).unwrap();
-        output.install(b"generated timeline").unwrap();
-        assert_eq!(
-            std::fs::read(moved.join("timeline.jpg")).unwrap(),
-            b"generated timeline"
-        );
+        let path = root.path().join("clip.gif");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../little-clip-core/tests/fixtures/video/timed-colors.gif");
+        std::fs::copy(fixture, &path).unwrap();
+        let metadata = media::inspect_video(&path).unwrap();
+        let input = little_clip_core::kernel_interface::open_content(&path, true).unwrap();
+        std::fs::rename(&path, root.path().join("original")).unwrap();
+        std::fs::write(&path, b"replacement").unwrap();
+        let token = AtomicBool::new(false);
+        let settings = timeline_settings(&metadata, 16, Some(0..metadata.duration_ms), 2);
+        let bytes = media_backend::video_timeline(input, &settings, Duration::from_secs(5), &token)
+            .unwrap();
+        assert_eq!(decode(&bytes, 16, 64).unwrap().width, 16);
+        let error = generate_library_timeline(&path, &metadata, 16, 2, &token).unwrap_err();
+        assert!(error.contains("source changed"), "{error}");
     }
 
     #[test]
