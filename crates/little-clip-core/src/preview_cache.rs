@@ -16,10 +16,28 @@ use std::{
 const MAX_ENTRIES: usize = 128;
 type Slot<T> = Arc<Mutex<Option<Arc<T>>>>;
 
+fn check_cancelled(cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Preview cancelled".into());
+    }
+    Ok(())
+}
+
 #[derive(Eq, PartialEq)]
 enum Input {
     File(PathBuf, Vec<u8>),
     Drawing([u8; 32]),
+}
+
+impl Input {
+    fn file(source: &FileSource) -> Self {
+        Self::File(source.path().to_owned(), source.revision_key())
+    }
+
+    fn drawing(bytes: &[u8]) -> Self {
+        use sha2::{Digest, Sha256};
+        Self::Drawing(Sha256::digest(bytes).into())
+    }
 }
 
 struct Entry<K, T> {
@@ -45,19 +63,36 @@ impl<K: Eq, T> Cache<K, T> {
         }
     }
 
+    fn take(
+        entries: &mut VecDeque<Entry<K, T>>,
+        input: &Input,
+        variant: &K,
+    ) -> Option<Entry<K, T>> {
+        let index = entries
+            .iter()
+            .position(|entry| &entry.input == input && &entry.variant == variant)?;
+        entries.remove(index)
+    }
+
+    fn ready(&self, input: Input, variant: K) -> Option<Arc<T>> {
+        let slot = {
+            let mut entries = self.entries.lock();
+            let entry = Self::take(&mut entries, &input, &variant)?;
+            let slot = entry.slot.clone();
+            entries.push_back(entry);
+            slot
+        };
+        slot.try_lock()?.clone()
+    }
+
     fn touch(&self, input: Input, variant: K) -> Slot<T> {
         let mut entries = self.entries.lock();
-        let found = entries
-            .iter()
-            .position(|entry| entry.input == input && entry.variant == variant);
-        let entry = found
-            .and_then(|index| entries.remove(index))
-            .unwrap_or_else(|| Entry {
-                input,
-                variant,
-                slot: Arc::default(),
-                bytes: 0,
-            });
+        let entry = Self::take(&mut entries, &input, &variant).unwrap_or_else(|| Entry {
+            input,
+            variant,
+            slot: Arc::default(),
+            bytes: 0,
+        });
         let slot = entry.slot.clone();
         entries.push_back(entry);
         if entries.len() > MAX_ENTRIES {
@@ -114,8 +149,22 @@ impl<K: Eq, T> Cache<K, T> {
         current: impl Fn(&T) -> bool,
         build: impl FnOnce() -> Result<(T, usize), String>,
     ) -> Result<Arc<T>, String> {
-        let input = Input::File(source.path().to_owned(), source.revision_key());
+        let input = Input::file(source);
         self.resolve(input, variant, cancel, || source.check(), current, build)
+    }
+
+    /// Try an already finished, self-contained file preview without waiting
+    /// for an in-flight decoder. Use only for entries built by [`Self::load`],
+    /// after opening the guarded input. A miss does not allocate a slot.
+    pub fn loaded(&self, source: &FileSource, variant: K) -> Option<Arc<T>> {
+        let ready = self.ready(Input::file(source), variant)?;
+        source.check().ok()?;
+        Some(ready)
+    }
+
+    /// Like [`Self::loaded`] for a fully materialized [`Self::render`] input.
+    pub fn rendered(&self, drawing: &[u8], variant: K) -> Option<Arc<T>> {
+        self.ready(Input::drawing(drawing), variant)
     }
 
     /// Shares the raster of a fully materialized drawing. Generate the drawing
@@ -144,11 +193,8 @@ impl<K: Eq, T> Cache<K, T> {
         cancel: &AtomicBool,
         build: impl FnOnce(B) -> Result<(T, usize), String>,
     ) -> Result<Arc<T>, String> {
-        use sha2::{Digest, Sha256};
-        if cancel.load(Ordering::Relaxed) {
-            return Err("Preview cancelled".into());
-        }
-        let input = Input::Drawing(Sha256::digest(drawing.as_ref()).into());
+        check_cancelled(cancel)?;
+        let input = Input::drawing(drawing.as_ref());
         self.resolve(
             input,
             variant,
@@ -168,9 +214,7 @@ impl<K: Eq, T> Cache<K, T> {
         current: impl Fn(&T) -> bool,
         build: impl FnOnce() -> Result<(T, usize), String>,
     ) -> Result<Arc<T>, String> {
-        if cancel.load(Ordering::Relaxed) {
-            return Err("Preview cancelled".into());
-        }
+        check_cancelled(cancel)?;
         let slot = self.touch(input, variant);
         // Wake as soon as the current builder publishes. The timeout only
         // bounds how long a cancelled waiter can stay behind a slow reader.
@@ -178,13 +222,9 @@ impl<K: Eq, T> Cache<K, T> {
             if let Some(guard) = slot.try_lock_for(Duration::from_millis(4)) {
                 break guard;
             }
-            if cancel.load(Ordering::Relaxed) {
-                return Err("Preview cancelled".into());
-            }
+            check_cancelled(cancel)?;
         };
-        if cancel.load(Ordering::Relaxed) {
-            return Err("Preview cancelled".into());
-        }
+        check_cancelled(cancel)?;
         check()?;
         if let Some(hit) = value.as_ref()
             && current(hit)
@@ -196,9 +236,7 @@ impl<K: Eq, T> Cache<K, T> {
             return Err("Preview resource changed during rendering".into());
         }
         check()?;
-        if cancel.load(Ordering::Relaxed) {
-            return Err("Preview cancelled".into());
-        }
+        check_cancelled(cancel)?;
         let result = Arc::new(result);
         if bytes <= self.budget {
             self.charge(&slot, bytes);
@@ -212,6 +250,13 @@ impl<K: Eq, T> Cache<K, T> {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+
+    fn file_source(bytes: &[u8]) -> (tempfile::NamedTempFile, FileSource) {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), bytes).unwrap();
+        let source = FileSource::capture(file.path()).unwrap();
+        (file, source)
+    }
 
     #[test]
     fn owned_drawings_share_only_successful_materialized_outputs() {
@@ -262,8 +307,7 @@ mod tests {
 
     #[test]
     fn changing_resources_invalidate_hits_and_reject_stale_builds() {
-        let file = tempfile::NamedTempFile::new().unwrap();
-        let source = FileSource::capture(file.path()).unwrap();
+        let (_file, source) = file_source(b"");
         let cache = Cache::new(10);
         let cancel = AtomicBool::new(false);
         let get = |wanted, built| {
@@ -278,9 +322,7 @@ mod tests {
 
     #[test]
     fn variants_expire_by_bytes_and_revision_even_when_size_is_unchanged() {
-        let file = tempfile::NamedTempFile::new().unwrap();
-        std::fs::write(file.path(), b"old").unwrap();
-        let source = FileSource::capture(file.path()).unwrap();
+        let (file, source) = file_source(b"old");
         let cache = Cache::new(10);
         let cancel = AtomicBool::new(false);
         let get = |key, value| {
@@ -290,12 +332,14 @@ mod tests {
         };
         assert_eq!(get(0, 10), 10);
         assert_eq!(get(1, 11), 11);
+        assert_eq!(cache.loaded(&source, 0).as_deref(), Some(&10));
         assert_eq!(get(0, 20), 10);
         assert_eq!(get(2, 12), 12);
         assert_eq!(get(1, 21), 21);
         let replacement = tempfile::NamedTempFile::new_in(file.path().parent().unwrap()).unwrap();
         std::fs::write(replacement.path(), b"new").unwrap();
         replacement.persist(file.path()).unwrap();
+        assert!(cache.loaded(&source, 2).is_none());
         assert!(cache.load(&source, 1, &cancel, || unreachable!()).is_err());
         let current = FileSource::capture(file.path()).unwrap();
         assert_eq!(
@@ -306,8 +350,7 @@ mod tests {
 
     #[test]
     fn cancelled_failed_oversized_and_changed_results_never_poison_retries() {
-        let file = tempfile::NamedTempFile::new().unwrap();
-        let source = FileSource::capture(file.path()).unwrap();
+        let (file, source) = file_source(b"");
         let cache = Cache::new(10);
         let cancel = AtomicBool::new(false);
         let get = |value, bytes| cache.load(&source, (), &cancel, || Ok((value, bytes)));
@@ -334,6 +377,23 @@ mod tests {
                 })
                 .is_err()
         );
+    }
+
+    #[test]
+    fn ready_lookup_never_joins_an_active_build_or_allocates_a_missing_slot() {
+        let cache = Cache::new(8);
+        let stop = AtomicBool::new(false);
+        assert!(cache.rendered(b"absent", 1).is_none());
+        assert!(cache.entries.lock().is_empty());
+        let ready = cache
+            .render(b"A", 1, &stop, || {
+                assert!(cache.rendered(b"A", 1).is_none());
+                Ok((42, 4))
+            })
+            .unwrap();
+        assert!(cache.rendered(b"A", 2).is_none());
+        assert!(cache.rendered(b"B", 1).is_none());
+        assert!(Arc::ptr_eq(&cache.rendered(b"A", 1).unwrap(), &ready));
     }
 
     #[test]
@@ -364,8 +424,7 @@ mod tests {
 
     #[test]
     fn simultaneous_requests_share_work_and_never_serialize_unrelated_variants() {
-        let file = tempfile::NamedTempFile::new().unwrap();
-        let source = FileSource::capture(file.path()).unwrap();
+        let (_file, source) = file_source(b"");
         let cache = Cache::new(100);
         let cancel = AtomicBool::new(false);
         let calls = AtomicUsize::new(0);
