@@ -3,10 +3,28 @@
 use ffmpeg_next as ffmpeg;
 use std::{fs::File, io::Write};
 
-const MAX_PCM: usize = 256 * 1024 * 1024;
-
-pub(super) fn decode(file: File, formats: &str, output: &mut impl Write) -> Result<(), String> {
+pub(super) fn decode(
+    file: File,
+    formats: &str,
+    preview: bool,
+    output: &mut impl Write,
+) -> Result<(), String> {
+    let len = file.metadata().map_err(|e| e.to_string())?.len();
     let mut input = crate::probe::open_input(file, formats)?;
+    if preview {
+        let probe = crate::encode_probe(&crate::probe::describe(&mut input, len))?;
+        output
+            .write_all(&(probe.len() as u32).to_le_bytes())
+            .and_then(|()| output.write_all(&probe))
+            .map_err(|error| error.to_string())?;
+    }
+    decode_packets(input, output)
+}
+
+fn decode_packets(
+    mut input: ffmpeg::format::context::Input,
+    output: &mut impl Write,
+) -> Result<(), String> {
     let stream = input
         .streams()
         .find(|stream| stream.parameters().medium() == ffmpeg::media::Type::Audio)
@@ -136,7 +154,7 @@ fn write_frame(
         .ok_or("Audio size overflow")?;
     *written = written
         .checked_add(length)
-        .filter(|size| *size <= MAX_PCM)
+        .filter(|size| *size <= clip_media_protocol::MAX_PCM_BYTES)
         .ok_or("Decoded audio exceeds the 256 MiB source budget")?;
     let bytes = frame
         .data(0)
@@ -157,6 +175,30 @@ fn write_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_preview_uses_the_same_stream_metadata_and_samples_as_separate_requests() {
+        for (file, demuxer) in [
+            ("tones.mpc", "mpc8"),
+            ("tones.wma", "asf"),
+            ("synthetic.xm", "libopenmpt"),
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../little-clip-core/tests/fixtures/audio")
+                .join(file);
+            let open = || File::open(&path).unwrap();
+            let metadata = crate::probe::probe(open(), demuxer).unwrap();
+            let mut expected = Vec::new();
+            decode(open(), demuxer, false, &mut expected).unwrap();
+            let mut combined = Vec::new();
+            decode(open(), demuxer, true, &mut combined).unwrap();
+            let (header, samples) = clip_media_protocol::audio_preview_parts(&combined).unwrap();
+            let actual: serde_json::Value = serde_json::from_slice(header).unwrap();
+            assert_eq!(actual, metadata, "{file}");
+            assert!(samples == expected, "{file}");
+        }
+    }
+
     #[test]
     fn compressed_audio_decodes_into_interleaved_finite_float_pcm() {
         let mut input = tempfile::tempfile().unwrap();
@@ -164,7 +206,7 @@ mod tests {
             .write_all(include_bytes!("../tests/fixtures/silence.aac"))
             .unwrap();
         let mut output = Vec::new();
-        decode(input, "aac", &mut output).unwrap();
+        decode(input, "aac", false, &mut output).unwrap();
         assert!(!output.is_empty());
         assert_eq!(output.len() % 8, 0);
         assert!(

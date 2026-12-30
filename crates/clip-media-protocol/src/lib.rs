@@ -12,6 +12,34 @@ pub const VIDEO_FORMATS: &str = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpeg,
 /// Maximum serialized render settings accepted by the worker.
 pub const MAX_SETTINGS_BYTES: usize = 64 * 1024;
 
+/// Maximum serialized stream and format metadata in a worker reply.
+pub const MAX_PROBE_BYTES: usize = 64 * 1024;
+/// Maximum packed float audio payload, excluding any metadata.
+pub const MAX_PCM_BYTES: usize = 256 * 1024 * 1024;
+
+/// Splits a successful, untruncated audio preview into a JSON probe and
+/// interleaved little-endian float samples. The caller checks the stream's
+/// channel alignment after interpreting the probe.
+///
+/// # Errors
+/// Rejects malformed lengths, missing payloads and partial samples.
+pub fn audio_preview_parts(bytes: &[u8]) -> Result<(&[u8], &[u8]), String> {
+    let (size, body) = bytes
+        .split_first_chunk::<4>()
+        .ok_or("Missing audio metadata size")?;
+    let size = u32::from_le_bytes(*size) as usize;
+    if !(1..=MAX_PROBE_BYTES).contains(&size) {
+        return Err("Audio metadata exceeds its budget".into());
+    }
+    let (header, pcm) = body
+        .split_at_checked(size)
+        .ok_or("Incomplete audio metadata")?;
+    if pcm.is_empty() || pcm.len() > MAX_PCM_BYTES || !pcm.len().is_multiple_of(4) {
+        return Err("Missing or invalid float audio payload".into());
+    }
+    Ok((header, pcm))
+}
+
 /// One admitted audio input; descriptor arguments travel separately.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -198,6 +226,23 @@ pub fn parse_video_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_preview_requires_an_intact_header_and_whole_float_samples() {
+        let mut record = 2u32.to_le_bytes().to_vec();
+        record.extend_from_slice(b"{}");
+        record.extend_from_slice(&0.25_f32.to_le_bytes());
+        for cut in 0..record.len() {
+            assert!(audio_preview_parts(&record[..cut]).is_err());
+        }
+        let (header, pcm) = audio_preview_parts(&record).unwrap();
+        assert_eq!(header, b"{}");
+        assert_eq!(pcm, 0.25_f32.to_le_bytes());
+        for len in [0, MAX_PROBE_BYTES as u32 + 1, u32::MAX] {
+            record[..4].copy_from_slice(&len.to_le_bytes());
+            assert!(audio_preview_parts(&record).is_err());
+        }
+    }
     #[test]
     fn frame_records_require_exact_payloads_dimensions_and_timestamps() {
         let info = VideoFrameInfo {

@@ -46,7 +46,9 @@ fn run() -> Result<(), String> {
         Some(
             "playback" | "video-frame" | "video-preview" | "video-timeline" | "subtitle-track",
         ) => visual_command(&arguments),
-        Some("probe" | "decode-audio") if arguments.len() == 3 => inspect_command(&arguments),
+        Some("probe" | "decode-audio" | "preview-audio") if arguments.len() == 3 => {
+            inspect_command(&arguments)
+        }
         _ => Err("Expected a media command and an inherited content descriptor".into()),
     }
 }
@@ -97,23 +99,28 @@ fn visual_command(arguments: &[String]) -> Result<(), String> {
 
 fn inspect_command(arguments: &[String]) -> Result<(), String> {
     let input = inherited_input(&arguments[2])?;
-    if arguments[0] == "decode-audio" {
+    if arguments[0] != "probe" {
         return audio::decode(
             input,
             &arguments[1],
+            arguments[0] == "preview-audio",
             &mut std::io::BufWriter::new(std::io::stdout().lock()),
         );
     }
     let result = probe::probe(input, &arguments[1])?;
-    let bytes = serde_json::to_vec(&result).map_err(|error| error.to_string())?;
-    if bytes.len() > 64 * 1024 {
-        return Err("Media metadata exceeds output budget".into());
-    }
     use std::io::Write;
     std::io::stdout()
         .lock()
-        .write_all(&bytes)
+        .write_all(&encode_probe(&result)?)
         .map_err(|error| error.to_string())
+}
+
+fn encode_probe(result: &serde_json::Value) -> Result<Vec<u8>, String> {
+    let bytes = serde_json::to_vec(result).map_err(|error| error.to_string())?;
+    if bytes.len() > clip_media_protocol::MAX_PROBE_BYTES {
+        return Err("Media metadata exceeds output budget".into());
+    }
+    Ok(bytes)
 }
 
 fn render_command(arguments: &[String]) -> Result<(), String> {
