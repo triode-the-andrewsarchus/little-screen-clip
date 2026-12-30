@@ -23,6 +23,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             CONFIG_SUBLIME_SYNTAX,
             TYPESCRIPT_SUBLIME_SYNTAX,
             JSON5_SUBLIME_SYNTAX,
+            WGSL_SUBLIME_SYNTAX,
         ]
         .into_iter()
         .chain(DIAGRAM_SYNTAX_DEFINITIONS.iter().copied())

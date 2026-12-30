@@ -514,16 +514,16 @@ Each minimap shows the sample source as text. Files never executes these samples
 | [Batch](strip:source-bat) | .bat .cmd | `echo Harbor` |
 | [Bazel](strip:source-bzl) | .bzl .bazel | `ports = ["north", "south"]` |
 | [Brainfuck](strip:source-bf) | .bf | `++++++++[>++++++++<-]>+.` |
-| [C](strip:source-c) | .c .h .yang | `int twice(int n) { return n * 2; }` |
+| [C](strip:source-c) | .c .h | `int twice(int n) { return n * 2; }` |
 | [Clojure](strip:source-clj) | .clj .cljs .cljc .edn | `(defn twice [n] (* 2 n))` |
 | [CMake](strip:source-cmake) | .cmake | `set(PORTS north south)` |
 | [COBOL](strip:source-cob) | .cob .cbl | `DISPLAY "HARBOR".` |
-| [CoffeeScript](strip:source-coffee) | .coffee .litcoffee | `twice = (n) -> n * 2` |
+| [CoffeeScript](strip:source-coffee) | .coffee | `twice = (n) -> n * 2` |
 | [C++](strip:source-cpp) | .cpp .cc .cxx .hpp .hxx .c++ | `constexpr int twice(int n) { return 2 * n; }` |
 | [Crystal](strip:source-cr) | .cr | `puts "Harbor"` |
 | [C#](strip:source-cs) | .cs .csx | `Console.WriteLine("Harbor");` |
 | [C Shell](strip:source-tcsh) | .tcsh .csh | `set port = "Harbor"` |
-| [CSS](strip:source-css) | .css .scss .sass .less .styl .stylus | `.pier { color: #006d65; }` |
+| [CSS](strip:source-css) | .css .scss .sass .less | `.pier { color: #006d65; }` |
 | [Cyber](strip:source-cy) | .cy | `var port = 'Harbor'` |
 | [D](strip:source-d) | .d .di | `int twice(int n) { return n * 2; }` |
 | [Dart](strip:source-dart) | .dart | `int twice(int n) => n * 2;` |
@@ -545,16 +545,16 @@ Each minimap shows the sample source as text. Files never executes these samples
 | [Hack](strip:source-hack) | .hack | `function twice(int $n): int { return 2 * $n; }` |
 | [HLSL](strip:source-hlsl) | .hlsl .fx .fxh | `float3 tint = float3(0.1, 0.8, 0.6);` |
 | [Haskell](strip:source-hs) | .hs .lhs | `twice n = 2 * n` |
-| [HTML](strip:source-html) | .html .htm .xhtml .hbs | `<h1>Harbor departures</h1>` |
+| [HTML](strip:source-html) | .html .htm .xhtml | `<h1>Harbor departures</h1>` |
 | [Haxe](strip:source-hx) | .hx | `var port:String = "Harbor";` |
 | [Idris](strip:source-idr) | .idr | `twice n = n + n` |
 | [Configuration](strip:source-ini) | .ini .cfg .conf .properties .gitconfig .gitmodules | `pier = 4` |
 | [Janet](strip:source-janet) | .janet | `(defn twice [n] (* 2 n))` |
-| [Java](strip:source-java) | .java .pde | `int twice(int n) { return 2 * n; }` |
+| [Java](strip:source-java) | .java | `int twice(int n) { return 2 * n; }` |
 | [Julia](strip:source-jl) | .jl | `twice(n) = 2n` |
 | [JavaScript](strip:source-js) | .js .mjs .cjs .jsx | `const twice = n => n * 2;` |
 | [JSON](strip:source-json) | .json .jsonld .webmanifest .webapp | `{"pier": 4, "name": "Harbor"}` |
-| [JSON5](strip:source-json5) | .json5 .hjson | `{ pier: 4, name: 'Harbor' }` |
+| [JSON5](strip:source-json5) | .json5 | `{ pier: 4, name: 'Harbor' }` |
 | [KDL](strip:source-kdl) | .kdl | `route "Harbor" pier=4` |
 | [Koka](strip:source-kk) | .kk | `fun twice(n : int) { n * 2 }` |
 | [Kotlin](strip:source-kt) | .kt .kts | `fun twice(n: Int) = n * 2` |
@@ -563,7 +563,7 @@ Each minimap shows the sample source as text. Files never executes these samples
 | [LLVM IR](strip:source-ll) | .ll | `ret i32 42` |
 | [Lua](strip:source-lua) | .lua | `local pier = 4` |
 | [MATLAB](strip:source-matlab) | .matlab | `departures = 6:0.5:12;` |
-| [Markdown](strip:source-mmd) | .mmd .mdx .typ | `# Harbor departures` |
+| [Markdown](strip:source-mmd) | .mmd | `# Harbor departures` |
 | [Metal](strip:source-metal) | .metal | `float3 tint = float3(0.1, 0.8, 0.6);` |
 | [OCaml](strip:source-ml) | .ml .mli | `let twice n = n * 2` |
 | [MoonScript](strip:source-moon) | .moon | `twice = (n) -> n * 2` |
@@ -613,9 +613,9 @@ Each minimap shows the sample source as text. Files never executes these samples
 | [WebAssembly](strip:source-wat) | .wat | `(module (func (result i32) i32.const 42))` |
 | [Wolfram](strip:source-wl) | .wl .wls | `twice[n_] := 2 n` |
 | [Wren](strip:source-wren) | .wren | `var pier = 4` |
-| [XML](strip:source-xml) | .xml .xsd .diagramsnet .dtd .wsdl .wadl .xaml .xlf .xliff | `<port name="Harbor" pier="4"/>` |
+| [XML](strip:source-xml) | .xml .xsd .diagramsnet .wsdl .wadl .xaml .xlf .xliff | `<port name="Harbor" pier="4"/>` |
 | [Xonsh](strip:source-xsh) | .xsh | `print("Harbor")` |
-| [YAML](strip:source-yaml) | .yaml .yml .raml .spdx .ttl .n3 .nq .nt | `pier: 4` |
+| [YAML](strip:source-yaml) | .yaml .yml .raml | `pier: 4` |
 | [Zig](strip:source-zig) | .zig | `fn twice(n: i32) i32 { return n * 2; }` |
 
 ## Optical experiments

@@ -361,13 +361,7 @@ static LANGUAGES: &[LanguageSpec] = &[
     ),
     LanguageSpec::new("cmake", "CMake", &["cmake"], "make", &[]),
     LanguageSpec::new("cobol", "COBOL", &["cob", "cbl"], "txt", &[]),
-    LanguageSpec::new(
-        "coffee",
-        "CoffeeScript",
-        &["coffee", "litcoffee"],
-        "js",
-        &["litcoffee"],
-    ),
+    LanguageSpec::new("coffee", "CoffeeScript", &["coffee"], "js", &[]),
     LanguageSpec::new(
         "cpp",
         "C++",
@@ -386,7 +380,6 @@ static LANGUAGES: &[LanguageSpec] = &[
     LanguageSpec::new("dbml", "DBML", &["dbml"], "txt", &[]),
     LanguageSpec::new("diff", "Diff", &["diff", "patch"], "txt", &[]),
     LanguageSpec::new("ditaa", "Ditaa", &["ditaa"], "txt", &[]),
-    LanguageSpec::new("dtd", "XML DTD", &["dtd"], "xml", &[]),
     LanguageSpec::new("elm", "Elm", &["elm"], "hs", &[]),
     LanguageSpec::new("elv", "Elvish", &["elv"], "sh", &[]),
     LanguageSpec::new("erd", "Erd", &["er", "erd"], "txt", &[]),
@@ -423,8 +416,6 @@ static LANGUAGES: &[LanguageSpec] = &[
     ),
     LanguageSpec::new("groovy", "Groovy", &["groovy", "gvy", "gradle"], "txt", &[]),
     LanguageSpec::new("hack", "Hack", &["hack"], "java", &[]),
-    LanguageSpec::new("hbs", "Handlebars", &["hbs"], "html", &[]),
-    LanguageSpec::new("hjson", "HJSON", &["hjson"], "json", &[]),
     LanguageSpec::new("hlsl", "HLSL", &["hlsl", "fx", "fxh"], "cpp", &[]),
     LanguageSpec::new("hs", "Haskell", &["hs", "lhs"], "txt", &[]),
     LanguageSpec::new("html", "HTML", &["html", "htm", "xhtml"], "txt", &[]),
@@ -471,7 +462,6 @@ static LANGUAGES: &[LanguageSpec] = &[
     LanguageSpec::new("lua", "Lua", &["lua"], "txt", &[]),
     LanguageSpec::new("matlab", "MATLAB", &["matlab"], "txt", &[]),
     LanguageSpec::new("md", "Markdown", &["md", "markdown", "mmd"], "txt", &[]),
-    LanguageSpec::new("mdx", "MDX", &["mdx"], "md", &[]),
     LanguageSpec::new("mermaid", "Mermaid", &["mermaid"], "txt", &[]),
     LanguageSpec::new("metal", "Metal", &["metal"], "cpp", &[]),
     LanguageSpec::new("ml", "OCaml", &["ml", "mli"], "txt", &[]),
@@ -487,7 +477,6 @@ static LANGUAGES: &[LanguageSpec] = &[
     LanguageSpec::new("odin", "Odin", &["odin"], "c", &[]),
     LanguageSpec::new("packetdiag", "PacketDiag", &["packetdiag"], "txt", &[]),
     LanguageSpec::new("pascal", "Pascal", &["pas", "pp", "p", "dpr"], "pas", &[]),
-    LanguageSpec::new("pde", "Processing", &["pde"], "java", &[]),
     LanguageSpec::new("php", "PHP", &["php"], "txt", &[]),
     LanguageSpec::new("pikchr", "Pikchr", &["pikchr"], "txt", &[]),
     LanguageSpec::new("pl", "Perl", &["pl", "pm", "t"], "txt", &[]),
@@ -507,13 +496,6 @@ static LANGUAGES: &[LanguageSpec] = &[
     LanguageSpec::new("raku", "Raku", &["raku", "rakumod"], "pl", &[]),
     LanguageSpec::new("raml", "RAML", &["raml"], "yaml", &[]),
     LanguageSpec::new("rb", "Ruby", &["rb", "ruby"], "txt", &[]),
-    LanguageSpec::new(
-        "rdf",
-        "RDF / Turtle",
-        &["ttl", "n3", "nq", "nt"],
-        "yaml",
-        &[],
-    ),
     LanguageSpec::new("re", "ReScript", &["re", "rei"], "ml", &[]),
     LanguageSpec::new("red", "Red", &["red", "reds"], "rb", &[]),
     LanguageSpec::new("roc", "Roc", &["roc"], "hs", &[]),
@@ -530,10 +512,8 @@ static LANGUAGES: &[LanguageSpec] = &[
     LanguageSpec::new("seqdiag", "SeqDiag", &["seqdiag"], "txt", &[]),
     LanguageSpec::new("sh", "Bash", &["sh", "bash", "zsh", "ksh"], "txt", &[]),
     LanguageSpec::new("sol", "Solidity", &["sol"], "cpp", &[]),
-    LanguageSpec::new("spdx", "SPDX", &["spdx"], "yaml", &[]),
     LanguageSpec::new("sql", "SQL", &["sql"], "txt", &[]),
     LanguageSpec::new("structurizr", "Structurizr", &["structurizr"], "txt", &[]),
-    LanguageSpec::new("stylus", "Stylus", &["styl", "stylus"], "css", &[]),
     LanguageSpec::new("svgbob", "SvgBob", &["svgbob"], "txt", &[]),
     LanguageSpec::new("swift", "Swift", &["swift"], "rs", &[]),
     LanguageSpec::new("symbolator", "Symbolator", &["symbolator"], "txt", &[]),
@@ -575,7 +555,6 @@ static LANGUAGES: &[LanguageSpec] = &[
         "txt",
         &[],
     ),
-    LanguageSpec::new("typst", "Typst", &["typ"], "md", &[]),
     LanguageSpec::new("umlet", "UMLet", &["umlet", "uxf"], "txt", &[]),
     LanguageSpec::new("unison", "Unison", &["u"], "hs", &[]),
     LanguageSpec::new(
@@ -613,7 +592,7 @@ static LANGUAGES: &[LanguageSpec] = &[
         "json",
         &[],
     ),
-    LanguageSpec::new("wgsl", "WGSL", &["wgsl"], "rs", &[]),
+    LanguageSpec::new("wgsl", "WGSL", &["wgsl"], "txt", &[]),
     LanguageSpec::new("wireviz", "WireViz", &["wireviz"], "yaml", &[]),
     LanguageSpec::new("wolfram", "Wolfram", &["wl", "wls"], "txt", &[]),
     LanguageSpec::new("wren", "Wren", &["wren"], "py", &[]),
@@ -629,7 +608,6 @@ static LANGUAGES: &[LanguageSpec] = &[
     ),
     LanguageSpec::new("xsh", "Xonsh", &["xsh"], "sh", &[]),
     LanguageSpec::new("yaml", "YAML", &["yaml", "yml"], "txt", &[]),
-    LanguageSpec::new("yang", "YANG", &["yang"], "c", &[]),
     LanguageSpec::new("zig", "Zig", &["zig"], "c", &[]),
 ];
 
@@ -1329,24 +1307,10 @@ mod tests {
     }
 
     #[test]
-    fn added_text_and_shader_extensions_resolve_non_plain_syntax() {
+    fn added_strict_dialects_and_wgsl_resolve_without_overbroad_fallbacks() {
         let expected = [
-            ("litcoffee", "coffee", "CoffeeScript"),
-            ("dtd", "dtd", "XML DTD"),
-            ("hbs", "hbs", "Handlebars"),
-            ("hjson", "hjson", "HJSON"),
             ("jsonld", "jsonld", "JSON-LD"),
-            ("mdx", "mdx", "MDX"),
-            ("pde", "pde", "Processing"),
             ("raml", "raml", "RAML"),
-            ("ttl", "rdf", "RDF / Turtle"),
-            ("n3", "rdf", "RDF / Turtle"),
-            ("nq", "rdf", "RDF / Turtle"),
-            ("nt", "rdf", "RDF / Turtle"),
-            ("spdx", "spdx", "SPDX"),
-            ("styl", "stylus", "Stylus"),
-            ("stylus", "stylus", "Stylus"),
-            ("typ", "typst", "Typst"),
             ("webmanifest", "webmanifest", "Web App Manifest"),
             ("webapp", "webmanifest", "Web App Manifest"),
             ("wgsl", "wgsl", "WGSL"),
@@ -1355,7 +1319,6 @@ mod tests {
             ("xaml", "xaml", "XAML"),
             ("xlf", "xliff", "XLIFF"),
             ("xliff", "xliff", "XLIFF"),
-            ("yang", "yang", "YANG"),
         ];
         for (ext, lang_id, display_name) in expected {
             assert_eq!(map_extension_to_language(ext), Some(lang_id), "ext={ext}");
@@ -1365,6 +1328,31 @@ mod tests {
                 highlight_syntax(ext, true).name,
                 "Plain Text",
                 "syntax for .{ext} fell back to Plain Text"
+            );
+        }
+        assert_eq!(highlight_syntax("wgsl", true).name, "WGSL");
+        assert_eq!(highlight_syntax("wgsl", false).name, "WGSL");
+        for unsupported in [
+            "hjson",
+            "mdx",
+            "typ",
+            "hbs",
+            "styl",
+            "stylus",
+            "ttl",
+            "n3",
+            "nq",
+            "nt",
+            "dtd",
+            "litcoffee",
+            "spdx",
+            "yang",
+            "pde",
+        ] {
+            assert_eq!(
+                map_extension_to_language(unsupported),
+                None,
+                ".{unsupported} should not map to an approximate fallback"
             );
         }
     }

@@ -1,0 +1,38 @@
+%YAML 1.2
+---
+name: WGSL
+file_extensions: [wgsl]
+scope: source.wgsl
+contexts:
+  main:
+    - match: '//.*$'
+      scope: comment.line.double-slash.wgsl
+    - match: '/\*'
+      scope: punctuation.definition.comment.begin.wgsl
+      push: comment
+    - match: '@(?:align|binding|builtin|compute|const|diagnostic|fragment|group|id|interpolate|invariant|location|must_use|size|vertex|workgroup_size)\b'
+      scope: meta.annotation.wgsl
+    - match: '@[A-Za-z_][A-Za-z0-9_]*'
+      scope: meta.annotation.wgsl
+    - match: '\b(?:fn|var|let|const|override|struct|alias|if|else|switch|case|default|loop|for|while|break|continue|continuing|discard|return|enable|requires|diagnostic|const_assert)\b'
+      scope: keyword.control.wgsl
+    - match: '\b(?:true|false)\b'
+      scope: constant.language.boolean.wgsl
+    - match: '\b(?:bool|f16|f32|i32|u32|vec[234][fiuh]?|mat[234]x[234][fh]?|array|ptr|atomic|texture_[A-Za-z0-9_]+|sampler(?:_comparison)?|function|private|workgroup|uniform|storage|read_write|read|write)\b'
+      scope: support.type.wgsl
+    - match: '\b(?:0[xX][0-9a-fA-F]+(?:[pP][-+]?[0-9]+)?[fhui]?|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?[fhui]?)\b'
+      scope: constant.numeric.wgsl
+    - match: '\b[A-Za-z_][A-Za-z0-9_]*(?=\s*\()'
+      scope: entity.name.function.wgsl
+    - match: '[{}()\[\],.;:]'
+      scope: punctuation.separator.wgsl
+    - match: '->|<<|>>|==|!=|<=|>=|&&|\|\||[-+*/%&|^!~=<>]'
+      scope: keyword.operator.wgsl
+  comment:
+    - meta_scope: comment.block.wgsl
+    - match: '/\*'
+      scope: punctuation.definition.comment.begin.wgsl
+      push: comment
+    - match: '\*/'
+      scope: punctuation.definition.comment.end.wgsl
+      pop: true

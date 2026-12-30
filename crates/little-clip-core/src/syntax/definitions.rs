@@ -29,6 +29,9 @@ pub const WIREVIZ_SUBLIME_SYNTAX: &str = include_str!("wireviz.sublime-syntax");
 /// JSON5 highlighting shared by data files and WaveJSON source editing.
 pub const JSON5_SUBLIME_SYNTAX: &str = include_str!("json5.sublime-syntax");
 
+/// WGSL (WebGPU Shading Language) highlighting.
+pub const WGSL_SUBLIME_SYNTAX: &str = include_str!("wgsl.sublime-syntax");
+
 /// WaveJSON source highlighting, including JSON5 comments and single quotes.
 pub const WAVEDROM_SUBLIME_SYNTAX: &str = include_str!("wavedrom.sublime-syntax");
 
