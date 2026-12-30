@@ -264,6 +264,24 @@ impl Engine {
     }
 
     fn start(&mut self, settings: &Settings, output: &mut impl Write) -> Result<()> {
+        if let Some(first) = self.preroll()?
+            && settings.start_ms == 0
+            && self.window.is_none()
+            && self.options.rate == 1.0
+        {
+            // The current sample already starts the requested segment.
+            self.frame(first, output)?;
+        } else {
+            self.seek(settings.start_ms, output)?;
+        }
+        self.player
+            .set_state(gst::State::Playing)
+            .map_err(message)?;
+        self.playing = true;
+        Ok(())
+    }
+
+    fn preroll(&mut self) -> Result<Option<gst::Sample>> {
         self.player.set_state(gst::State::Paused).map_err(message)?;
         self.wait_ready()?;
         let first = self
@@ -272,23 +290,25 @@ impl Engine {
             .ok_or("No initial video preroll")?;
         self.origin_ms = stream_time(&first).ok_or("Initial video timestamp unavailable")? as i64
             - self.stream_start_ms as i64;
-        self.events(output)?;
-        self.apply_tracks()?;
-        self.seek(settings.start_ms, output)?;
-        self.player
-            .set_state(gst::State::Playing)
-            .map_err(message)?;
-        self.playing = true;
-        Ok(())
+        self.streams.clear();
+        self.selected.clear();
+        let bus = self.player.bus().ok_or("Playback bus unavailable")?;
+        for event in bus.iter() {
+            self.observe_tracks(&event)?;
+        }
+        let desired = self.desired_streams()?;
+        let ready = desired.iter().all(|id| self.selected.contains(id));
+        if !ready || desired.len() != self.selected.len() {
+            self.apply_tracks()?;
+        }
+        Ok(ready.then_some(first))
     }
+
     fn events(&mut self, output: &mut impl Write) -> Result<()> {
         let bus = self.player.bus().ok_or("Playback bus unavailable")?;
         for event in bus.iter() {
-            self.observe_tracks(&event);
+            self.observe_tracks(&event)?;
             match event.view() {
-                gst::MessageView::Error(error) => {
-                    return Err(format!("{} ({:?})", error.error(), error.debug()));
-                }
                 gst::MessageView::Eos(_) if self.options.looping => {
                     let start = self.window.as_ref().map_or(0, |window| window.start);
                     self.seek(start, output)?;
@@ -321,6 +341,42 @@ impl Engine {
 
     fn seek(&mut self, position: u64, output: &mut impl Write) -> Result<()> {
         self.player.set_state(gst::State::Paused).map_err(message)?;
+        if !self.send_seek(position) {
+            self.recover_seek(position)?;
+        }
+        // A subtitle branch can still be prerolling during a gap in dialogue.
+        // The video sink signals when the requested frame is ready to present.
+        let sample = self
+            .sink
+            .try_pull_preroll(gst::ClockTime::from_seconds(5))
+            .ok_or("No frame at the requested position")?;
+        self.ended = false;
+        self.frame(sample, output)
+    }
+
+    fn recover_seek(&mut self, position: u64) -> Result<()> {
+        // With sparse text on short clips, decodebin3 can detach the video
+        // input at EOS while the subtitle stream is still being connected.
+        // Sending another event through that detached pad cannot reach the
+        // demuxer. Re-preroll the same pinned file, without publishing the
+        // temporary frame or changing the requested tracks, window or epoch.
+        if self.streams_of(gst::StreamType::TEXT).next().is_some() {
+            let deadline = Instant::now() + Duration::from_secs(1);
+            for _ in 0..3 {
+                self.player.set_state(gst::State::Ready).map_err(message)?;
+                self.preroll()?;
+                if self.send_seek(position) {
+                    return Ok(());
+                }
+                if Instant::now() >= deadline {
+                    break;
+                }
+            }
+        }
+        Err("Failed to seek".into())
+    }
+
+    fn send_seek(&self, position: u64) -> bool {
         let (stop_type, stop) =
             self.window
                 .as_ref()
@@ -340,17 +396,7 @@ impl Engine {
             stop_type,
             stop,
         );
-        if !self.player.send_event(event.clone()) && !self.seek_from_source(event) {
-            return Err("Failed to seek".into());
-        }
-        // A subtitle branch can still be prerolling during a gap in dialogue.
-        // The video sink signals when the requested frame is ready to present.
-        let sample = self
-            .sink
-            .try_pull_preroll(gst::ClockTime::from_seconds(5))
-            .ok_or("No frame at the requested position")?;
-        self.ended = false;
-        self.frame(sample, output)
+        self.player.send_event(event.clone()) || self.seek_from_source(event)
     }
 
     fn seek_from_source(&self, event: gst::Event) -> bool {
@@ -439,8 +485,12 @@ impl Engine {
             .filter(move |s| s.stream_type().contains(kind))
     }
 
-    fn observe_tracks(&mut self, event: &gst::MessageRef) {
+    fn observe_tracks(&mut self, event: &gst::MessageRef) -> Result<()> {
         match event.view() {
+            gst::MessageView::Error(error) => {
+                return Err(format!("{} ({:?})", error.error(), error.debug()));
+            }
+
             gst::MessageView::StreamCollection(collection) => {
                 self.streams = collection.stream_collection().iter().take(192).collect();
                 self.tracks_pending = true;
@@ -455,6 +505,7 @@ impl Engine {
             }
             _ => {}
         }
+        Ok(())
     }
 
     fn desired_streams(&self) -> Result<Vec<String>> {
@@ -524,10 +575,7 @@ impl Engine {
                 return Err("Playback track selection timed out".into());
             }
             if let Some(event) = bus.timed_pop(gst::ClockTime::from_mseconds(100)) {
-                self.observe_tracks(&event);
-                if let gst::MessageView::Error(error) = event.view() {
-                    return Err(message(error.error()));
-                }
+                self.observe_tracks(&event)?;
             }
         }
         self.tracks_pending = true;

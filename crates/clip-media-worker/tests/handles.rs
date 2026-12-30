@@ -829,6 +829,19 @@ mod playback {
             assert_eq!(cues[0].start_ms, start_ms);
         }
 
+        // A nonzero opening seek must not expose the initial preroll, even
+        // when both subtitle tracks start much later than the video.
+        let mut offset = Player::source(
+            &path,
+            Settings {
+                silent: false,
+                ..Player::settings(600)
+            },
+        );
+        let (start, _) = offset.until(|update| update.bytes > 0);
+        assert!((600..651).contains(&start.position_ms), "{start:?}");
+        drop(offset);
+
         let mut player = Player::source(
             &path,
             Settings {
@@ -836,6 +849,8 @@ mod playback {
                 ..Player::settings(0)
             },
         );
+        let (first, _) = player.until(|update| update.bytes > 0);
+        assert_eq!(first.position_ms, 0);
         player.until(|update| update.playing && update.bytes > 0);
         player.control(1, Some(600), false);
         player.until(|update| update.epoch == 1 && !update.playing);
