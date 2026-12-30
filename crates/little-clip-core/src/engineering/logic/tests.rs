@@ -190,28 +190,76 @@ fn vcd_decodes_bit_lanes_aliases_and_unknown_values_without_decimation() {
 
 #[test]
 fn a_long_deflate_seek_can_progress_across_bounded_jobs() {
-    let data = b"0123456789abcdef".repeat(4096);
-    let file = archived(&[("samples", &data, CompressionMethod::Deflated)]);
+    let small = b"0123456789abcdef".repeat(4096);
+    let large = b"0123456789abcdef".repeat(140_000);
+    let file = archived(&[
+        ("small", &small, CompressionMethod::Deflated),
+        ("large", &large, CompressionMethod::Deflated),
+    ]);
     let len = file.metadata().unwrap().len();
     let mut archive = archive::Archive::open(Arc::new(file), len).unwrap();
-    let member = archive.member("samples").unwrap();
     let cancel = AtomicBool::new(false);
-    let mut result = [0; 4];
-    let mut budget = 4096;
-    let start = data.len() as u64 - result.len() as u64;
-    assert!(
-        !member
-            .read_exact_at(&mut result, start, &mut budget, &cancel)
-            .unwrap()
-    );
-    assert_eq!(budget, 0);
-    let mut budget = start;
+    for (name, data) in [("small", &small), ("large", &large)] {
+        let member = archive.member(name).unwrap();
+        let mut result = [0; 4];
+        let mut budget = 4096;
+        let start = data.len() as u64 - result.len() as u64;
+        assert!(
+            !member
+                .read_exact_at(&mut result, start, &mut budget, &cancel)
+                .unwrap()
+        );
+        assert_eq!(budget, 0);
+        let mut budget = start;
+        assert!(
+            member
+                .read_exact_at(&mut result, start, &mut budget, &cancel)
+                .unwrap()
+        );
+        assert_eq!(&result, b"cdef");
+        let mut zero = 0;
+        assert!(
+            member
+                .read_exact_at(&mut result, 1, &mut zero, &cancel)
+                .unwrap()
+        );
+        assert_eq!(&result, b"1234");
+        assert!(
+            member
+                .read_exact_at(&mut result, start + 1, &mut zero, &cancel)
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn small_deflate_members_reject_bad_crc_on_completion_and_later_reads() {
+    use std::os::unix::fs::FileExt;
+    let file = archived(&[("sample", b"1234", CompressionMethod::Deflated)]);
+    let len = file.metadata().unwrap().len();
+    let mut eocd = [0; 22];
+    file.read_exact_at(&mut eocd, len - 22).unwrap();
+    let header = u32::from_le_bytes(eocd[16..20].try_into().unwrap());
+    file.write_all_at(&[0; 4], u64::from(header) + 16).unwrap();
+    let mut archive = archive::Archive::open(Arc::new(file), len).unwrap();
+    let member = archive.member("sample").unwrap();
+    let mut budget = 4;
+    let mut result = [0; 2];
+    let cancel = AtomicBool::new(false);
     assert!(
         member
-            .read_exact_at(&mut result, start, &mut budget, &cancel)
+            .read_exact_at(&mut result, 0, &mut budget, &cancel)
             .unwrap()
     );
-    assert_eq!(&result, b"cdef");
+    assert_eq!(&result, b"12");
+    for at in [2, 0] {
+        assert!(
+            member
+                .read_exact_at(&mut result, at, &mut budget, &cancel)
+                .unwrap_err()
+                .contains("checksum")
+        );
+    }
 }
 
 #[test]

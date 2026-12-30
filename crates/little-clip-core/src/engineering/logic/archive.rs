@@ -20,6 +20,9 @@ const MAX_DIRECTORY: u64 = 16 * 1024 * 1024;
 const MAX_ENTRIES: u64 = 32_768;
 type SpoolFile = Arc<OnceLock<Result<File, String>>>;
 const IO_BLOCK: usize = 64 * 1024;
+// A Saleae capture can have thousands of very short RLE chunks. Keep small
+// members in memory, bounded by the cumulative expanded archive offsets.
+const MEMORY_PREFIX: u64 = 2 << 20;
 
 pub(super) struct Archive {
     reader: ZipArchive<Positioned>,
@@ -102,11 +105,18 @@ impl Archive {
                     .checked_add(member.size())
                     .filter(|len| *len < i64::MAX as u64)
                     .ok_or("Logic decompression offsets overflow.")?;
-                Storage::Deflated {
-                    offset,
-                    file: Arc::clone(&self.spool),
-                    state: Mutex::new(Decoder::Empty),
-                }
+                let output = if self.spool_length <= MEMORY_PREFIX {
+                    Spool::Memory(vec![0; member.size() as usize].into_boxed_slice())
+                } else {
+                    Spool::Disk {
+                        offset,
+                        file: Arc::clone(&self.spool),
+                    }
+                };
+                Storage::Deflated(Mutex::new(Inflated {
+                    output,
+                    decoder: Decoder::Empty,
+                }))
             }
             _ => return Err("Unsupported logic archive compression.".into()),
         };
@@ -130,11 +140,38 @@ pub(super) struct Member {
 
 enum Storage {
     Stored,
-    Deflated {
-        offset: u64,
-        file: SpoolFile,
-        state: Mutex<Decoder>,
-    },
+    Deflated(Mutex<Inflated>),
+}
+
+struct Inflated {
+    output: Spool,
+    decoder: Decoder,
+}
+
+enum Spool {
+    Memory(Box<[u8]>),
+    Disk { offset: u64, file: SpoolFile },
+}
+
+impl Spool {
+    fn read(&self, target: &mut [u8], at: u64) -> Result<(), String> {
+        match self {
+            Self::Memory(bytes) => {
+                let start = at as usize;
+                target.copy_from_slice(&bytes[start..start + target.len()]);
+                Ok(())
+            }
+            Self::Disk { offset, file } => spool_file(file)?
+                .read_exact_at(target, offset + at)
+                .map_err(io_error),
+        }
+    }
+}
+
+fn spool_file(file: &SpoolFile) -> Result<&File, String> {
+    file.get_or_init(|| tempfile::tempfile().map_err(io_error))
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 enum Decoder {
@@ -163,29 +200,13 @@ impl Member {
                 .read_exact_at(target, self.data.start + offset)
                 .map(|()| true)
                 .map_err(io_error),
-            Storage::Deflated {
-                offset: start,
-                file,
-                state,
-            } => {
-                let file = file
-                    .get_or_init(|| tempfile::tempfile().map_err(io_error))
-                    .as_ref()
-                    .map_err(Clone::clone)?;
+            Storage::Deflated(state) => {
                 let mut state = state
                     .lock()
                     .map_err(|_| "Logic inflation cache is unavailable.")?;
-                let ready = self.inflate(
-                    &mut state,
-                    file,
-                    *start,
-                    end,
-                    remaining_inflate_bytes,
-                    cancel,
-                )?;
+                let ready = self.inflate(&mut state, end, remaining_inflate_bytes, cancel)?;
                 if ready {
-                    file.read_exact_at(target, start + offset)
-                        .map_err(io_error)?;
+                    state.output.read(target, offset)?;
                 }
                 Ok(ready)
             }
@@ -194,13 +215,12 @@ impl Member {
 
     fn inflate(
         &self,
-        state: &mut Decoder,
-        file: &File,
-        start: u64,
+        inflated: &mut Inflated,
         end: u64,
         budget: &mut u64,
         cancel: &AtomicBool,
     ) -> Result<bool, String> {
+        let state = &mut inflated.decoder;
         if matches!(*state, Decoder::Empty) {
             let bytes = Positioned::new(Arc::clone(&self.file), self.data.clone());
             *state = Decoder::Active(Box::new(Inflation {
@@ -211,7 +231,7 @@ impl Member {
         }
         match state {
             Decoder::Active(inflation) => {
-                let result = inflation.advance(file, start, end, budget, cancel);
+                let result = inflation.advance(&mut inflated.output, end, budget, cancel);
                 if let Err(error) = result {
                     if !cancel.load(std::sync::atomic::Ordering::Relaxed) {
                         *state = Decoder::Failed(error.clone());
@@ -247,25 +267,38 @@ struct Inflation {
 impl Inflation {
     fn advance(
         &mut self,
-        file: &File,
-        start: u64,
+        output: &mut Spool,
         end: u64,
         budget: &mut u64,
         cancel: &AtomicBool,
     ) -> Result<(), String> {
-        let mut bytes = [0; IO_BLOCK];
         while self.available < end && *budget != 0 {
             check_cancel(cancel)?;
-            let size = (end - self.available).min(bytes.len() as u64).min(*budget) as usize;
-            self.decoder
-                .read_exact(&mut bytes[..size])
-                .map_err(io_error)?;
-            file.write_all_at(&bytes[..size], start + self.available)
-                .map_err(io_error)?;
-            self.crc.update(&bytes[..size]);
+            let size = (end - self.available).min(IO_BLOCK as u64).min(*budget) as usize;
+            // The requested end was checked against this member's declared
+            // size. Never decompress ahead of the caller's inspection budget.
+            match output {
+                Spool::Memory(bytes) => {
+                    let start = self.available as usize;
+                    self.decode(&mut bytes[start..start + size])?;
+                }
+                Spool::Disk { offset, file } => {
+                    let file = spool_file(file)?;
+                    let mut bytes = [0; IO_BLOCK];
+                    self.decode(&mut bytes[..size])?;
+                    file.write_all_at(&bytes[..size], *offset + self.available)
+                        .map_err(io_error)?;
+                }
+            }
             self.available += size as u64;
             *budget -= size as u64;
         }
+        Ok(())
+    }
+
+    fn decode(&mut self, bytes: &mut [u8]) -> Result<(), String> {
+        self.decoder.read_exact(bytes).map_err(io_error)?;
+        self.crc.update(bytes);
         Ok(())
     }
 
