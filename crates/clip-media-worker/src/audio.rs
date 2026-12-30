@@ -12,11 +12,7 @@ pub(super) fn decode(
     let len = file.metadata().map_err(|e| e.to_string())?.len();
     let mut input = crate::probe::open_input(file, formats)?;
     if preview {
-        let probe = crate::encode_probe(&crate::probe::describe(&mut input, len))?;
-        output
-            .write_all(&(probe.len() as u32).to_le_bytes())
-            .and_then(|()| output.write_all(&probe))
-            .map_err(|error| error.to_string())?;
+        crate::write_preview_probe(&crate::probe::describe(&mut input, len), output)?;
     }
     decode_packets(input, output)
 }

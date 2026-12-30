@@ -43,12 +43,7 @@ impl Source {
             .ok_or("Video stream unavailable")?;
         let width = stream["width"].as_u64().unwrap_or(0);
         let height = stream["height"].as_u64().unwrap_or(0);
-        if width == 0
-            || height == 0
-            || width > 4096
-            || height > 4096
-            || width * height > 4096 * 2160
-        {
+        if !clip_media_protocol::playback_dimensions(width, height) {
             return Err(
                 "Playback requires an ordinary video within the source pixel budget".into(),
             );

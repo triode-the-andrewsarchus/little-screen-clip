@@ -37,8 +37,10 @@ The current commands are:
 ```text
 clip-media-worker probe FORMAT_WHITELIST /proc/self/fd/N
 clip-media-worker decode-audio FORMAT_WHITELIST /proc/self/fd/N
+clip-media-worker preview-audio FORMAT_WHITELIST /proc/self/fd/N
 clip-media-worker render-audio SETTINGS_JSON [--output=/proc/self/fd/M] /proc/self/fd/N ...
 clip-media-worker video-frame SETTINGS_JSON /proc/self/fd/N
+clip-media-worker video-poster VIDEO_FORMATS /proc/self/fd/N
 clip-media-worker video-preview SETTINGS_JSON /proc/self/fd/N
 clip-media-worker video-timeline SETTINGS_JSON /proc/self/fd/N
 clip-media-worker playback SETTINGS_JSON /proc/self/fd/N
@@ -52,6 +54,13 @@ emits at most 64 KiB of JSON metadata. Audio decoding emits interleaved
 little-endian float PCM at the source rate and channel count, capped at 256 MiB.
 Its decoder and converter drain before successful completion. Parent-side cancellation and deadlines
 remain mandatory; the library interrupt callback is additional protection.
+
+`preview-audio` and `video-poster` prefix the normal output with a
+little-endian 32-bit byte count and the same bounded JSON probe. The audio
+payload is the same PCM as `decode-audio`. The poster accepts only the
+protocol's video container list. It appends a `video-frame` record for the
+first non-cover stream at up to 160 × 160 pixels, or just the probe when
+no frame is available within the playback limits.
 
 Audio rendering uses the data-only `clip-media-protocol::AudioRender` settings.
 It reads up to eight inherited inputs and writes one owned regular staging

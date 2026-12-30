@@ -11,14 +11,57 @@ pub(super) use timeline::render as timeline;
 type Result<T> = std::result::Result<T, String>;
 const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 
+// A video strip needs both an ordinary video stream and a small first frame.
+// The probe remains useful even when the stream is too large or undecodable.
+pub(super) fn poster(file: File, output: &mut impl Write) -> Result<()> {
+    use clip_media_protocol::{MAX_PLAYBACK_PIXELS, MAX_POSTER_BYTES, POSTER_EDGE, VIDEO_FORMATS};
+    let len = file.metadata().map_err(message)?.len();
+    let mut input = crate::probe::open_input(file.try_clone().map_err(message)?, VIDEO_FORMATS)?;
+    let value = crate::probe::describe(&mut input, len);
+    crate::write_preview_probe(&value, output)?;
+    let mut job = VideoFrame::new(VIDEO_FORMATS, POSTER_EDGE, POSTER_EDGE);
+    job.max_source_pixels = MAX_PLAYBACK_PIXELS;
+    let Ok(stream) = select_stream(&input, &job.stream) else {
+        return Ok(());
+    };
+    let metadata = &value["streams"][stream.index()];
+    if !clip_media_protocol::playback_dimensions(
+        metadata["width"].as_u64().unwrap_or_default(),
+        metadata["height"].as_u64().unwrap_or_default(),
+    ) {
+        return Ok(());
+    }
+    // Measuring an elementary MPEG stream consumes its packets. Only this
+    // demuxer needs to rewind and reopen the still-pinned file.
+    if input.format().name() == "mpegvideo" {
+        drop(input);
+        input = crate::probe::open_input(file, VIDEO_FORMATS)?;
+    }
+    let mut frame = Vec::new();
+    let result = VideoSource::from_input(input, &job, ffmpeg::Discard::Default)
+        .and_then(|source| snapshot_from_source(source, &job, &mut frame));
+    if result.is_ok() && frame.len() <= MAX_POSTER_BYTES {
+        output.write_all(&frame).map_err(message)?;
+    }
+    Ok(())
+}
+
 pub(super) fn snapshot(file: File, job: &VideoFrame, output: &mut impl Write) -> Result<()> {
     validate(job)?;
-    let mut source = VideoSource::open(
+    let source = VideoSource::open(
         file,
         job,
         ffmpeg::Discard::Default,
         std::time::Duration::from_secs(30),
     )?;
+    snapshot_from_source(source, job, output)
+}
+
+fn snapshot_from_source(
+    mut source: VideoSource,
+    job: &VideoFrame,
+    output: &mut impl Write,
+) -> Result<()> {
     let Some(decoded) = snapshot_frame(&mut source, job)? else {
         return Ok(());
     };
@@ -107,11 +150,19 @@ impl VideoSource {
         discard: ffmpeg::Discard,
         timeout: std::time::Duration,
     ) -> Result<Self> {
-        let mut input = crate::probe::open_input_with_deadline(
+        let input = crate::probe::open_input_with_deadline(
             file,
             &job.formats,
             Some(std::time::Instant::now() + timeout),
         )?;
+        Self::from_input(input, job, discard)
+    }
+
+    fn from_input(
+        mut input: format::context::Input,
+        job: &VideoFrame,
+        discard: ffmpeg::Discard,
+    ) -> Result<Self> {
         // SAFETY: this dedicated process has finished its one-time library init.
         // Still/video frames may need larger planes than audio/probing jobs.
         unsafe {

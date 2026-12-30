@@ -17,6 +17,37 @@ pub const MAX_PROBE_BYTES: usize = 64 * 1024;
 /// Maximum packed float audio payload, excluding any metadata.
 pub const MAX_PCM_BYTES: usize = 256 * 1024 * 1024;
 
+/// Maximum edge of the initial row poster, in pixels.
+pub const POSTER_EDGE: u32 = 160;
+/// Maximum encoded frame record alongside a video probe.
+pub const MAX_POSTER_BYTES: usize = 256 * 1024;
+/// Source pixel budget for browser playback and its automatic previews.
+pub const MAX_PLAYBACK_PIXELS: u64 = 4096 * 2160;
+
+/// Tests the shared source dimensions before admitting a browser decoder.
+pub fn playback_dimensions(width: u64, height: u64) -> bool {
+    (1..=4096).contains(&width)
+        && (1..=4096).contains(&height)
+        && width * height <= MAX_PLAYBACK_PIXELS
+}
+
+/// Splits metadata from a combined preview. The payload has its own format
+/// and limits, and can be empty if the worker could only read video metadata.
+///
+/// # Errors
+/// Rejects incomplete or over-budget headers.
+pub fn preview_parts(bytes: &[u8]) -> Result<(&[u8], &[u8]), String> {
+    let (size, body) = bytes
+        .split_first_chunk::<4>()
+        .ok_or("Missing media metadata size")?;
+    let size = u32::from_le_bytes(*size) as usize;
+    if !(1..=MAX_PROBE_BYTES).contains(&size) {
+        return Err("Media metadata exceeds its budget".into());
+    }
+    body.split_at_checked(size)
+        .ok_or_else(|| "Incomplete media metadata".into())
+}
+
 /// Splits a successful, untruncated audio preview into a JSON probe and
 /// interleaved little-endian float samples. The caller checks the stream's
 /// channel alignment after interpreting the probe.
@@ -24,16 +55,7 @@ pub const MAX_PCM_BYTES: usize = 256 * 1024 * 1024;
 /// # Errors
 /// Rejects malformed lengths, missing payloads and partial samples.
 pub fn audio_preview_parts(bytes: &[u8]) -> Result<(&[u8], &[u8]), String> {
-    let (size, body) = bytes
-        .split_first_chunk::<4>()
-        .ok_or("Missing audio metadata size")?;
-    let size = u32::from_le_bytes(*size) as usize;
-    if !(1..=MAX_PROBE_BYTES).contains(&size) {
-        return Err("Audio metadata exceeds its budget".into());
-    }
-    let (header, pcm) = body
-        .split_at_checked(size)
-        .ok_or("Incomplete audio metadata")?;
+    let (header, pcm) = preview_parts(bytes)?;
     if pcm.is_empty() || pcm.len() > MAX_PCM_BYTES || !pcm.len().is_multiple_of(4) {
         return Err("Missing or invalid float audio payload".into());
     }
@@ -226,6 +248,19 @@ pub fn parse_video_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_video_budget_checks_both_edges_and_area_without_overflow() {
+        assert!(playback_dimensions(2160, 4096));
+        assert!(!playback_dimensions(4096, 2161));
+        assert!(!playback_dimensions(4097, 1));
+        assert!(!playback_dimensions(0, 1080));
+        assert!(!playback_dimensions(u64::MAX, u64::MAX));
+        assert_eq!(
+            preview_parts(b"\x02\0\0\0{}").unwrap(),
+            (&b"{}"[..], &[][..])
+        );
+    }
 
     #[test]
     fn audio_preview_requires_an_intact_header_and_whole_float_samples() {

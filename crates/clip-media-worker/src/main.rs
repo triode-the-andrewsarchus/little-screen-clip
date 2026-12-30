@@ -46,7 +46,9 @@ fn run() -> Result<(), String> {
         Some(
             "playback" | "video-frame" | "video-preview" | "video-timeline" | "subtitle-track",
         ) => visual_command(&arguments),
-        Some("probe" | "decode-audio" | "preview-audio") if arguments.len() == 3 => {
+        Some("probe" | "decode-audio" | "preview-audio" | "video-poster")
+            if arguments.len() == 3 =>
+        {
             inspect_command(&arguments)
         }
         _ => Err("Expected a media command and an inherited content descriptor".into()),
@@ -99,6 +101,12 @@ fn visual_command(arguments: &[String]) -> Result<(), String> {
 
 fn inspect_command(arguments: &[String]) -> Result<(), String> {
     let input = inherited_input(&arguments[2])?;
+    if arguments[0] == "video-poster" {
+        if arguments[1] != clip_media_protocol::VIDEO_FORMATS {
+            return Err("Invalid video poster formats".into());
+        }
+        return video::poster(input, &mut std::io::stdout().lock());
+    }
     if arguments[0] != "probe" {
         return audio::decode(
             input,
@@ -121,6 +129,17 @@ fn encode_probe(result: &serde_json::Value) -> Result<Vec<u8>, String> {
         return Err("Media metadata exceeds output budget".into());
     }
     Ok(bytes)
+}
+
+fn write_preview_probe(
+    result: &serde_json::Value,
+    output: &mut impl std::io::Write,
+) -> Result<(), String> {
+    let bytes = encode_probe(result)?;
+    output
+        .write_all(&(bytes.len() as u32).to_le_bytes())
+        .and_then(|()| output.write_all(&bytes))
+        .map_err(|error| error.to_string())
 }
 
 fn render_command(arguments: &[String]) -> Result<(), String> {

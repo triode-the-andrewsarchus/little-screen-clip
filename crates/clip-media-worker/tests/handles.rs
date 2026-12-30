@@ -389,6 +389,48 @@ fn library_ranges_match_cli_priming_and_container_timing() {
 }
 
 #[test]
+fn poster_matches_probe_and_non_cover_frame_for_container_and_unindexed_video() {
+    use clip_media_protocol::{POSTER_EDGE, VIDEO_FORMATS, VideoFrame, preview_parts};
+    let root = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../little-clip-core/tests/fixtures/video"
+    ));
+    for name in [
+        "with-cover.mp4",
+        "synthetic.m1v",
+        "synthetic.m2v",
+        "playback-tracks.mkv",
+    ] {
+        let file = File::open(root.join(name)).unwrap();
+        let output = |command_name, options: &str| {
+            let result = command(&[&file], command_name, options).output().unwrap();
+            assert!(
+                result.status.success(),
+                "{name}: {}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            result.stdout
+        };
+        let record = output("video-poster", VIDEO_FORMATS);
+        let (header, poster) = preview_parts(&record).unwrap();
+        assert_eq!(header, output("probe", VIDEO_FORMATS));
+        let frame = VideoFrame::new(VIDEO_FORMATS, POSTER_EDGE, POSTER_EDGE);
+        assert!(!poster.is_empty() && poster.len() <= clip_media_protocol::MAX_POSTER_BYTES);
+        assert_eq!(
+            poster,
+            output("video-frame", &serde_json::to_string(&frame).unwrap())
+        );
+        assert!(
+            !command(&[&file], "video-poster", "all")
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+}
+
+#[test]
 fn executable_selects_video_and_cover_frames_from_the_same_pinned_input() {
     use clip_media_protocol::{VideoFrame, VideoStream, parse_video_frame};
     let mut input = tempfile::tempfile().unwrap();
