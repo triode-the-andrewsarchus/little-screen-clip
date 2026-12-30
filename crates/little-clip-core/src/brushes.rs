@@ -160,14 +160,65 @@ pub fn load_brush_library(
     max_brushes: usize,
     cancelled: &AtomicBool,
 ) -> Result<BrushLibrary, String> {
-    let (format, bytes) = read_brush_snapshot(path, cancelled)?;
-    let fallback_name = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("Brush")
-        .to_owned();
+    let format =
+        BrushFormat::from_path(path).ok_or_else(|| "Unsupported brush format".to_owned())?;
+    let fallback_name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Brush");
 
-    load_brush_bytes(format, &bytes, &fallback_name, max_brushes, cancelled)
+    if matches!(
+        format,
+        BrushFormat::Abr | BrushFormat::ProcreateBrush | BrushFormat::ProcreateBrushset
+    ) {
+        return cached_brushkit(
+            path,
+            format,
+            fallback_name,
+            max_brushes.clamp(1, 256),
+            cancelled,
+        );
+    }
+    let bytes = read_brush_snapshot(path, cancelled)?;
+    load_brush_bytes(format, &bytes, fallback_name, max_brushes, cancelled)
+}
+
+// The mask data is already Arc-backed. Keep that data and its stroke
+// settings, never the often much larger source archive or decoded artwork.
+fn cached_brushkit(
+    path: &Path,
+    format: BrushFormat,
+    fallback: &str,
+    count: usize,
+    cancel: &AtomicBool,
+) -> Result<BrushLibrary, String> {
+    use crate::{
+        file_source::{ReadCheck, read_held_snapshot},
+        preview_cache::Cache,
+    };
+    static LIBRARIES: Cache<(BrushFormat, String, usize), BrushLibrary> = Cache::new(32 << 20);
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Cancelled".into());
+    }
+    let (mut file, source) = ReadCheck::default().open(path, None, cancel)?;
+    let key = (format, fallback.to_owned(), count);
+    let library = LIBRARIES.load(&source, key, cancel, || {
+        let (bytes, observed) = read_held_snapshot(&mut file, MAX_BRUSH_FILE_BYTES)
+            .map_err(|error| format!("Cannot read brush file: {error}"))?;
+        if observed != source {
+            return Err("Brush library changed while reading".into());
+        }
+        let library = load_brush_bytes(format, &bytes, fallback, count, cancel)?;
+        let cost = library.brushes.capacity() * size_of::<BrushPreset>()
+            + library.brushes.iter().map(brushkit_bytes).sum::<usize>();
+        Ok((library, cost))
+    })?;
+    Ok(Arc::unwrap_or_clone(library))
+}
+
+fn brushkit_bytes(brush: &BrushPreset) -> usize {
+    let mask = match &brush.tip {
+        BrushTipKind::AlphaMask { alpha, .. } => alpha.len(),
+        BrushTipKind::Parametric { .. } => 0,
+    };
+    mask + brush.name.capacity() + brush.detail.capacity() + brush.params.dynamics.curve_bytes()
 }
 
 /// Counts the brushes represented by a supported file.
@@ -180,7 +231,9 @@ pub fn load_brush_library(
 /// Returns an error for an unreadable or unsupported file, an unrecognized
 /// brush library, or a cancelled request.
 pub fn count_brushes(path: &Path, cancelled: &AtomicBool) -> Result<usize, String> {
-    let (format, bytes) = read_brush_snapshot(path, cancelled)?;
+    let format =
+        BrushFormat::from_path(path).ok_or_else(|| "Unsupported brush format".to_owned())?;
+    let bytes = read_brush_snapshot(path, cancelled)?;
     let count = match format {
         BrushFormat::Abr | BrushFormat::ProcreateBrushset => brushkit_count(format, &bytes)?,
         BrushFormat::AffinityBrushes => affinity::count(&bytes, cancelled)?,
@@ -193,12 +246,7 @@ pub fn count_brushes(path: &Path, cancelled: &AtomicBool) -> Result<usize, Strin
     Ok(count)
 }
 
-fn read_brush_snapshot(
-    path: &Path,
-    cancelled: &AtomicBool,
-) -> Result<(BrushFormat, Vec<u8>), String> {
-    let format =
-        BrushFormat::from_path(path).ok_or_else(|| "Unsupported brush format".to_owned())?;
+fn read_brush_snapshot(path: &Path, cancelled: &AtomicBool) -> Result<Vec<u8>, String> {
     if cancelled.load(Ordering::Relaxed) {
         return Err("Cancelled".into());
     }
@@ -207,7 +255,7 @@ fn read_brush_snapshot(
     if cancelled.load(Ordering::Relaxed) {
         return Err("Cancelled".into());
     }
-    Ok((format, bytes))
+    Ok(bytes)
 }
 
 /// Parses brush presets from in-memory bytes.
@@ -627,6 +675,7 @@ mod tests {
             (BrushFormat::ProcreateBrushset, brushset),
         ] {
             let library = load_brush_bytes(format, &bytes, "fallback", 1, &token).unwrap();
+            check_cached_tips(format, &bytes);
             assert_eq!(library.brushes.len(), 1);
             assert_eq!(library.total_count, 2);
             if format == BrushFormat::ProcreateBrushset {
@@ -638,6 +687,37 @@ mod tests {
                     BrushTipKind::AlphaMask { alpha, .. } if alpha.iter().all(|&value| value == 0)));
             }
         }
+    }
+
+    fn check_cached_tips(format: BrushFormat, bytes: &[u8]) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(if format == BrushFormat::Abr {
+            "sample.abr"
+        } else {
+            "sample.brushset"
+        });
+        std::fs::write(&path, bytes).unwrap();
+        let cancel = AtomicBool::new(false);
+        let tip = || {
+            let mut one = load_brush_library(&path, 1, &cancel).unwrap();
+            assert_eq!(one.brushes.len(), 1);
+            assert_eq!(one.total_count, 2);
+            let BrushTipKind::AlphaMask { alpha, .. } = one.brushes.pop().unwrap().tip else {
+                panic!("expected a bitmap");
+            };
+            alpha
+        };
+        let first = tip();
+        assert!(Arc::ptr_eq(&first, &tip()));
+        let both = load_brush_library(&path, 2, &cancel).unwrap();
+        assert_eq!(both.brushes.len(), 2);
+        assert!(load_brush_library(&path, 1, &AtomicBool::new(true)).is_err());
+        let other = dir.path().join("new");
+        std::fs::write(&other, bytes).unwrap();
+        std::fs::rename(&other, &path).unwrap();
+        assert!(!Arc::ptr_eq(&first, &tip()));
+        std::fs::write(&path, b"bad brush").unwrap();
+        assert!(load_brush_library(&path, 1, &cancel).is_err());
     }
 
     #[test]

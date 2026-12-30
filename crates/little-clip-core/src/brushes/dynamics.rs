@@ -70,6 +70,24 @@ pub struct BrushDynamics {
 }
 
 impl BrushDynamics {
+    pub(super) fn curve_bytes(&self) -> usize {
+        [
+            &self.size,
+            &self.opacity,
+            &self.flow,
+            &self.spacing,
+            &self.scatter,
+            &self.angle,
+            &self.random_angle,
+            &self.hardness,
+            &self.aspect,
+        ]
+        .into_iter()
+        .flatten()
+        .map(|curve| curve.0.capacity() * size_of::<(f32, f32)>())
+        .sum()
+    }
+
     pub(super) fn taper(&self, progress: f32) -> f32 {
         let start = progress / self.taper_start.max(f32::EPSILON);
         let end = (1.0 - progress) / self.taper_end.max(f32::EPSILON);
