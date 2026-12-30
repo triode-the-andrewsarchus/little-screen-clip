@@ -198,18 +198,13 @@ fn model3d_toolbar_clicks_change_only_their_view_controls() {
         (before, after)
     }
 
-    let model = little_clip_core::presentation::model3d::Model3d {
-        name: "synthetic.obj".to_owned(),
-        format: little_clip_core::presentation::model3d::ModelFormat::Obj,
-        details: Default::default(),
-        triangles: Vec::new(),
-        thumbnail_triangles: Vec::new(),
-        min_bounds: little_clip_core::presentation::model3d::Vec3::ZERO,
-        max_bounds: little_clip_core::presentation::model3d::Vec3::ZERO,
-        center: little_clip_core::presentation::model3d::Vec3::ZERO,
-        size: little_clip_core::presentation::model3d::Vec3::ZERO,
-        max_dimension: 1.0,
-    };
+    // The viewer exposes Wireframe only when the model has mesh geometry.
+    let model = little_clip_core::presentation::model3d::Model3d::load_bytes(
+        b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",
+        "obj",
+        "synthetic.obj".to_owned(),
+    )
+    .unwrap();
     let mut app = test_workbench_app(None, VecDeque::new());
     app.view = WorkbenchView::NodeMachine;
     app.viewer = Some(ViewerSession::Shared(Studio::Model(
