@@ -34,6 +34,39 @@ const PROJECT: &[u8] = br#"{"pcbs":{"one":"Main","two":{"title":"Body"}},
 "boards":{"board":{"pcb":"one"},"shell":{"pcb":"two"}}}"#;
 
 #[test]
+fn board_strips_reuse_only_matching_snapshot_and_size() {
+    use crate::eda::read_board_strip;
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("boards.epro");
+    let bytes = project(PROJECT);
+    std::fs::write(&path, &bytes).unwrap();
+    let load = |size| {
+        read_board_strip(&path, size, &false.into())
+            .unwrap()
+            .unwrap()
+    };
+    let first = load([240, 96]);
+    assert!(first.image.is_some());
+    assert!(Arc::ptr_eq(&first, &load([240, 96])));
+    assert!(!Arc::ptr_eq(&first, &load([180, 72])));
+    assert!(read_board_strip(&path, [240, 96], &true.into()).is_err());
+
+    let other = dir.path().join("replacement");
+    std::fs::write(&other, &bytes).unwrap();
+    std::fs::rename(&other, &path).unwrap();
+    assert!(!Arc::ptr_eq(&first, &load([240, 96])));
+
+    let schematic = dir.path().join("same-suffix.asc");
+    std::fs::write(&schematic, b"Version 4\nSHEET 1 880 680\n").unwrap();
+    assert!(
+        read_board_strip(&schematic, [240, 96], &false.into())
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
 fn parallel_tiles_and_extended_trace_records_match_the_regular_layouts() {
     let path = Path::new("paired.epro");
     let render = |bytes: &[u8]| {

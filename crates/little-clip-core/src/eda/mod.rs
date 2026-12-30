@@ -5,7 +5,7 @@ mod chip;
 pub mod drawing;
 mod fabrication;
 mod foreign;
-pub use foreign::EasyEdaLayout;
+pub use foreign::{BoardStrip, EasyEdaLayout, read_board_strip};
 mod imports;
 mod interchange;
 mod layout;

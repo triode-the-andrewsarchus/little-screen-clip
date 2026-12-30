@@ -94,7 +94,15 @@ pub(super) fn load_listing_scoped(
     token: &AtomicBool,
 ) -> PreviewData {
     super::previews::with_listing_revision(path, revision, Icon::Alert, || {
-        load_preview(path, scope, token, true)
+        match little_clip_core::eda::read_board_strip(path, [240, 96], token) {
+            Ok(Some(strip)) => {
+                let mut data = summary_preview(strip.summary.clone());
+                data.image = strip.image.clone();
+                data
+            }
+            Ok(None) => load_preview(path, scope, token, true),
+            Err(error) => PreviewData::new(String::new(), error, Icon::Layers),
+        }
     })
 }
 
@@ -577,35 +585,7 @@ impl Viewer {
             return;
         }
         self.simulation.status(ui, &mut self.state);
-        if self.links_enabled
-            && format != EdaFormat::KicadProject
-            && let Some(link) = &self.project_parent
-            && ui
-                .add(ButtonRole::Secondary.for_ui(ui, "Back to project"))
-                .clicked()
-        {
-            self.requested = Some(link.clone());
-        }
-        if let Document::KicadProject(project) = self.doc.as_ref() {
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.show_project_source, false, "Overview");
-                ui.selectable_value(&mut self.show_project_source, true, "Source JSON");
-            });
-            ui.separator();
-            if self.show_project_source {
-                render_source_rows(ui, &project.source_excerpt, &mut self.state);
-            } else {
-                egui::ScrollArea::vertical()
-                    .id_salt("project-overview")
-                    .show(ui, |ui| {
-                        if self.links_enabled
-                            && let Some(link) = self.project_previews.ui(ui, &self.related)
-                        {
-                            self.requested = Some(link);
-                        }
-                        kicad::render_project_details(ui, project);
-                    });
-            }
+        if self.project_navigation(ui) {
             return;
         }
         if self.links_enabled
@@ -660,6 +640,42 @@ impl Viewer {
             }
             _ => render_with_panels(ui, &self.doc, &mut self.state, palette),
         }
+    }
+
+    // The project overview occupies the viewer. A child document only
+    // needs a route back to it, then continues to its own controls.
+    fn project_navigation(&mut self, ui: &mut egui::Ui) -> bool {
+        let Document::KicadProject(project) = self.doc.as_ref() else {
+            if self.links_enabled
+                && let Some(link) = &self.project_parent
+                && ui
+                    .add(ButtonRole::Secondary.for_ui(ui, "Back to project"))
+                    .clicked()
+            {
+                self.requested = Some(link.clone());
+            }
+            return false;
+        };
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.show_project_source, false, "Overview");
+            ui.selectable_value(&mut self.show_project_source, true, "Source JSON");
+        });
+        ui.separator();
+        if self.show_project_source {
+            render_source_rows(ui, &project.source_excerpt, &mut self.state);
+        } else {
+            egui::ScrollArea::vertical()
+                .id_salt("project-overview")
+                .show(ui, |ui| {
+                    if self.links_enabled
+                        && let Some(link) = self.project_previews.ui(ui, &self.related)
+                    {
+                        self.requested = Some(link);
+                    }
+                    kicad::render_project_details(ui, project);
+                });
+        }
+        true
     }
 
     fn render_spice_companions(&mut self, ui: &mut egui::Ui) {
