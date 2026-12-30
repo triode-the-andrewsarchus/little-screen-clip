@@ -34,11 +34,7 @@ pub(in crate::file_manager) fn render(
                 .min(document.minimap.columns);
             let mut categories = [0_u64; COLORS.len()];
             for bin in bins {
-                for cell in &bin.cells[c0..c1] {
-                    for (sum, value) in categories.iter_mut().zip(cell) {
-                        *sum += u64::from(*value);
-                    }
-                }
+                bin.cells.accumulate(c0..c1, &mut categories);
             }
             let (category, dominant) = categories
                 .iter()

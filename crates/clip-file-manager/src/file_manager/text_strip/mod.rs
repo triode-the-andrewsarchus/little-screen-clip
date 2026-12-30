@@ -1,5 +1,6 @@
 //! Bounded, whole-document summaries for passive horizontal file previews.
 mod analysis;
+mod cells;
 mod metadata;
 mod raster;
 pub(super) mod selection;
@@ -9,6 +10,7 @@ mod tests;
 pub(super) use analysis::{Highlight, expand_tabs, is_typescript_source, known_text, load, read};
 pub(super) use raster::{palette_colors, render};
 
+use std::mem::size_of_val;
 use syntect::highlighting::Color;
 
 const COLUMNS: usize = 96;
@@ -97,16 +99,30 @@ struct Bin {
     end: u64,
     bytes: std::ops::Range<u64>,
     last_line: String,
-    cells: Vec<[u32; COLORS.len()]>,
+    cells: cells::Cells,
     excerpt: Vec<ExcerptLine>,
 }
 #[derive(Clone)]
 pub(super) struct ExcerptLine {
     number: u64,
-    runs: Vec<(String, usize)>,
+    text: Box<str>,
+    runs: Box<[(u16, u8)]>,
 }
 
+// Each excerpt holds at most EXCERPT_COLUMNS scalars and one ellipsis.
+const _: () = assert!(4 * EXCERPT_COLUMNS + '…'.len_utf8() <= u16::MAX as usize);
+const _: () = assert!(COLORS.len() <= u8::MAX as usize);
+
 impl ExcerptLine {
+    fn spans(&self) -> impl Iterator<Item = (&str, usize)> {
+        let mut start = 0;
+        self.runs.iter().map(move |&(end, category)| {
+            let text = &self.text[start..usize::from(end)];
+            start = usize::from(end);
+            (text, usize::from(category))
+        })
+    }
+
     pub(super) fn layout(
         &self,
         font_id: &egui::FontId,
@@ -123,14 +139,14 @@ impl ExcerptLine {
                 ..Default::default()
             },
         );
-        for (text, category) in &self.runs {
+        for (text, category) in self.spans() {
             job.append(
                 text,
                 0.0,
                 egui::TextFormat {
                     font_id: font_id.clone(),
                     color: crate::text_preview::map_syntect_color_to_theme(
-                        COLORS[*category],
+                        COLORS[category],
                         palette,
                     ),
                     ..Default::default()
@@ -145,15 +161,10 @@ impl ExcerptLine {
 impl Bin {
     fn heap_bytes(&self) -> usize {
         let mut bytes = self.last_line.capacity()
-            + self.cells.capacity() * size_of::<[u32; COLORS.len()]>()
+            + self.cells.heap_bytes()
             + self.excerpt.capacity() * size_of::<ExcerptLine>();
         for line in &self.excerpt {
-            bytes += line.runs.capacity() * size_of::<(String, usize)>()
-                + line
-                    .runs
-                    .iter()
-                    .map(|(text, _)| text.capacity())
-                    .sum::<usize>();
+            bytes += line.text.len() + size_of_val(&*line.runs);
         }
         bytes
     }

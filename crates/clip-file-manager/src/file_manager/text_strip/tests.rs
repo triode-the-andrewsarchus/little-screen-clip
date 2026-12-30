@@ -4,6 +4,14 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
+fn expanded(bin: &Bin) -> [[u64; COLORS.len()]; COLUMNS] {
+    std::array::from_fn(|i| {
+        let mut counts = [0; COLORS.len()];
+        bin.cells.accumulate(i..i + 1, &mut counts);
+        counts
+    })
+}
+
 fn document(name: &str, bytes: &[u8]) -> std::sync::Arc<Document> {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join(name);
@@ -98,9 +106,9 @@ fn progressive_map_keeps_line_ranges_and_reuses_finished_colors() {
                     bin.end,
                     bin.bytes.clone(),
                     bin.last_line.clone(),
-                    bin.cells
+                    expanded(bin)
                         .iter()
-                        .map(|cell| cell.iter().sum::<u32>())
+                        .map(|cell| cell.iter().sum::<u64>())
                         .collect::<Vec<_>>(),
                 )
             })
@@ -110,7 +118,7 @@ fn progressive_map_keeps_line_ranges_and_reuses_finished_colors() {
     assert_eq!(outline.minimap.columns, finished.minimap.columns);
     let has_colors = |doc: &Document| {
         doc.minimap.bins.iter().any(|bin| {
-            bin.cells
+            expanded(bin)
                 .iter()
                 .any(|cell| cell[1..].iter().any(|&count| count != 0))
         })
@@ -213,7 +221,7 @@ fn common_syntax_definitions_produce_colored_whole_file_summaries() {
             doc.minimap
                 .bins
                 .iter()
-                .flat_map(|bin| &bin.cells)
+                .flat_map(expanded)
                 .any(|cell| cell[2..].iter().any(|count| *count > 0)),
             "{extension}: no syntax colors"
         );
@@ -240,7 +248,7 @@ fn named_configuration_files_and_shebangs_select_syntax_without_extensions() {
             doc.minimap
                 .bins
                 .iter()
-                .flat_map(|bin| &bin.cells)
+                .flat_map(expanded)
                 .any(|cell| cell[1..].iter().any(|count| *count > 0)),
             "{name}: no highlighted syntax"
         );
@@ -289,27 +297,25 @@ fn unicode_tabs_and_all_line_endings_have_matching_structure() {
     for doc in &docs {
         assert_eq!(doc.lines, 4);
         assert!(
-            doc.minimap.bins[2]
-                .cells
+            expanded(&doc.minimap.bins[2])
                 .iter()
                 .all(|cell| cell.iter().all(|count| *count == 0))
         );
         let line = &doc.minimap.bins[1];
         assert!(
-            line.cells[..4]
+            expanded(line)[..4]
                 .iter()
-                .all(|cell| cell.iter().sum::<u32>() == 0)
+                .all(|cell| cell.iter().sum::<u64>() == 0)
         );
         assert!(
-            line.cells[4..7]
+            expanded(line)[4..7]
                 .iter()
-                .all(|cell| cell.iter().sum::<u32>() == 1)
+                .all(|cell| cell.iter().sum::<u64>() == 1)
         );
         assert_eq!(
             line.excerpt[0]
-                .runs
-                .iter()
-                .map(|(text, _)| text.as_str())
+                .spans()
+                .map(|(text, _)| text)
                 .collect::<String>(),
             "    界x"
         );
@@ -350,7 +356,7 @@ fn binary_unknown_and_lossy_known_sources_have_explicit_fallbacks() {
             .minimap
             .bins
             .iter()
-            .flat_map(|bin| &bin.cells)
+            .flat_map(expanded)
             .all(|cell| cell[1..].iter().all(|count| *count == 0))
     );
 }
@@ -365,8 +371,7 @@ fn small_empty_files_long_lines_and_cancellation_are_bounded() {
     assert_eq!(doc.minimap.bins[1].excerpt[0].number, 2);
     assert!(
         doc.minimap.bins[0].excerpt[0]
-            .runs
-            .iter()
+            .spans()
             .map(|(text, _)| text.chars().count())
             .sum::<usize>()
             <= EXCERPT_COLUMNS + 1
@@ -375,7 +380,7 @@ fn small_empty_files_long_lines_and_cancellation_are_bounded() {
     assert!(render(&doc, 500, 66, [[200; 3]; 9], &AtomicBool::new(true)).is_none());
     let combining = format!("a{}end\n", "\u{301}".repeat(10_000));
     let doc = document("combining.txt", combining.as_bytes());
-    let excerpt = &doc.minimap.bins[0].excerpt[0].runs;
+    let excerpt: Vec<_> = doc.minimap.bins[0].excerpt[0].spans().collect();
     assert!(
         excerpt
             .iter()
@@ -496,9 +501,9 @@ fn million_line_file_keeps_whole_document_with_bounded_retained_data() {
     assert_eq!(doc.minimap.bins.len(), BINS);
     assert_eq!(doc.minimap.bins.last().unwrap().end, doc.lines);
     assert!(
-        doc.minimap.bins.last().unwrap().cells[25]
+        expanded(doc.minimap.bins.last().unwrap())[25]
             .iter()
-            .sum::<u32>()
+            .sum::<u64>()
             > 0
     );
     assert!(
@@ -515,7 +520,11 @@ fn million_line_file_keeps_whole_document_with_bounded_retained_data() {
         "synthetic million-line preview: analysis={:?}, raster={:?}, retained_cells={} bytes, raster={} bytes",
         raster_start.duration_since(start),
         raster_start.elapsed(),
-        BINS * COLUMNS * COLORS.len() * std::mem::size_of::<u32>(),
+        doc.minimap
+            .bins
+            .iter()
+            .map(|b| b.cells.heap_bytes())
+            .sum::<usize>(),
         image.premultiplied_rgba.len()
     );
 }

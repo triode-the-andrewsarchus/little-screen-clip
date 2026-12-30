@@ -125,10 +125,7 @@ impl Selected {
             let first_line = document.minimap.bins[self.bins.start]
                 .excerpt
                 .first()
-                .into_iter()
-                .flat_map(|line| &line.runs)
-                .map(|(text, _)| text.as_str())
-                .collect::<String>();
+                .map_or("", |line| line.text.as_ref());
             let last_line = &document.minimap.bins[self.bins.end - 1].last_line;
             ui.label(format!("Start · {first}  {}", first_line.trim_end()));
             ui.label(format!("End · {last}  {last_line}"));
