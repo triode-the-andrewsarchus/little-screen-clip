@@ -6,8 +6,12 @@ const H: f64 = 1e-5;
 const VALUE_BUDGET: usize = 4096;
 
 pub fn value(e: &Expr, var: &str, x: f64) -> Option<f64> {
+    value_in(e, &|s| (s == var).then_some(x))
+}
+
+pub(super) fn value_in(e: &Expr, env: &dyn Fn(&str) -> Option<f64>) -> Option<f64> {
     let mut budget = VALUE_BUDGET;
-    value_with(e, &|s| (s == var).then_some(x), &mut budget)
+    value_with(e, env, &mut budget)
 }
 
 fn value_with(e: &Expr, env: &dyn Fn(&str) -> Option<f64>, budget: &mut usize) -> Option<f64> {
