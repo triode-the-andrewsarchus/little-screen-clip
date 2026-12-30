@@ -87,6 +87,7 @@ struct VideoSource {
     origin: i64,
     matrix: Option<[i32; 9]>,
     attached: bool,
+    sequential_mpeg: bool,
     eof_sent: bool,
     max_source_pixels: u64,
     default_frame_duration: i64,
@@ -166,6 +167,8 @@ impl VideoSource {
         }
         let mut decoder = context.decoder();
         decoder.set_packet_time_base(time_base);
+        let sequential_mpeg =
+            matches!(discard, ffmpeg::Discard::Default) && input.format().name() == "mpegvideo";
         decoder.skip_frame(discard);
         let decoder = decoder.video().map_err(message)?;
         check_dimensions(decoder.width(), decoder.height(), job.max_source_pixels)?;
@@ -189,6 +192,7 @@ impl VideoSource {
             origin,
             matrix,
             attached,
+            sequential_mpeg,
             eof_sent: false,
             max_source_pixels: job.max_source_pixels,
             default_frame_duration,
@@ -239,6 +243,13 @@ impl VideoSource {
         } else {
             image
                 .timestamp()
+                // Raw MPEG has no container PTS. Its delayed final picture can
+                // arrive without even a best-effort clock when draining. Trust
+                // only a contiguous preceding frame, never a seek or a keyframe gap.
+                .or_else(|| {
+                    self.last_end
+                        .filter(|_| self.eof_sent && self.sequential_mpeg)
+                })
                 .ok_or("Decoded video timestamp unavailable")?
         };
         image.set_pts(Some(timestamp));

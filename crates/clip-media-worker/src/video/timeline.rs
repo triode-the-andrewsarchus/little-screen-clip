@@ -115,6 +115,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn elementary_mpeg_drains_the_last_picture_without_a_container_timestamp() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../little-clip-core/tests/fixtures/video/synthetic.m2v");
+        let job = VideoTimeline {
+            frame: VideoFrame::new("mpegvideo", 1, 64),
+            columns: 1078,
+            start_ms: Some(0),
+            duration_ms: 800,
+        };
+        let mut image = Vec::new();
+        render(File::open(path).unwrap(), &job, &mut image).unwrap();
+        assert!(image.starts_with(&[0xff, 0xd8]));
+        assert!(image.ends_with(&[0xff, 0xd9]));
+    }
+
+    #[test]
     fn timeline_rate_reduces_wide_terms_and_rejects_unrepresentable_cadence() {
         assert_eq!(sampling_rate(120, 30_000).unwrap(), ffmpeg::Rational(4, 1));
         assert_eq!(
