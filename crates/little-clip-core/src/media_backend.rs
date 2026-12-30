@@ -34,32 +34,15 @@ pub fn probe_streams(
 ) -> Result<serde_json::Value, String> {
     use crate::{file_source::FileSource, preview_cache::Cache};
     static REPLIES: Cache<&'static str, Vec<u8>> = Cache::new(4 << 20);
-    let probe = || {
-        let output = probe_request(formats)
-            .arg_owned_content_file(file.try_clone().map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?
-            .timeout(std::time::Duration::from_secs(3))
-            .run_cancellable(cancel)
-            .map_err(|e| e.to_string())?;
-        if !output.status.success() || output.stdout_truncated {
-            return Err("Cannot inspect media. Check the file or open externally.".to_owned());
-        }
-        let parsed: serde_json::Value =
-            serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
-        if !parsed["streams"].is_array() {
-            return Err("Missing media streams".to_owned());
-        }
-        Ok((parsed, output.stdout))
-    };
     let source = FileSource::capture_file(file)?;
     if source.check().is_err() {
         // A pinned, unlinked audio input can still be read by its owner.
         // Never remember it or reopen its old name.
-        return probe().map(|(value, _)| value);
+        return query_streams(file, formats, cancel).map(|(value, _)| value);
     }
     let mut fresh = None;
     let bytes = REPLIES.load(&source, formats, cancel, || {
-        let (value, bytes) = probe()?;
+        let (value, bytes) = query_streams(file, formats, cancel)?;
         fresh = Some(value);
         let charge = bytes.capacity();
         Ok((bytes, charge))
@@ -69,6 +52,28 @@ pub fn probe_streams(
         Some(value) => Ok(value),
         None => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
     }
+}
+
+fn query_streams(
+    file: &std::fs::File,
+    formats: &str,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<(serde_json::Value, Vec<u8>), String> {
+    let output = probe_request(formats)
+        .arg_owned_content_file(file.try_clone().map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?
+        .timeout(std::time::Duration::from_secs(3))
+        .run_cancellable(cancel)
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() || output.stdout_truncated {
+        return Err("Cannot inspect media. Check the file or open externally.".to_owned());
+    }
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
+    if !parsed["streams"].is_array() {
+        return Err("Missing media streams".to_owned());
+    }
+    Ok((parsed, output.stdout))
 }
 
 /// Builds a bounded packed-float audio decoding request for native format bridges.

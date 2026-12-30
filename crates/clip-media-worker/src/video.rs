@@ -117,21 +117,7 @@ impl VideoSource {
         unsafe {
             ffmpeg::ffi::av_max_alloc(256 * 1024 * 1024);
         }
-        let stream = match job.stream {
-            VideoStream::Index(index) => input.stream(index),
-            VideoStream::Ordinal(index) => input
-                .streams()
-                .filter(|stream| stream.parameters().medium() == media::Type::Video)
-                .nth(index),
-            VideoStream::FirstNonCover => input.streams().find(|stream| {
-                stream.parameters().medium() == media::Type::Video
-                    && !stream
-                        .disposition()
-                        .contains(format::stream::Disposition::ATTACHED_PIC)
-            }),
-        }
-        .filter(|stream| stream.parameters().medium() == media::Type::Video)
-        .ok_or("No selected video stream")?;
+        let stream = select_stream(&input, &job.stream)?;
         let index = stream.index();
         let time_base = crate::checked_time_base(stream.time_base(), "input video stream")?;
         let rate = [stream.avg_frame_rate(), stream.rate()]
@@ -293,6 +279,27 @@ fn check_dimensions(width: u32, height: u32, budget: u64) -> Result<()> {
     } else {
         Ok(())
     }
+}
+
+fn select_stream<'a>(
+    input: &'a format::context::Input,
+    selection: &VideoStream,
+) -> Result<ffmpeg::Stream<'a>> {
+    match *selection {
+        VideoStream::Index(index) => input.stream(index),
+        VideoStream::Ordinal(index) => input
+            .streams()
+            .filter(|stream| stream.parameters().medium() == media::Type::Video)
+            .nth(index),
+        VideoStream::FirstNonCover => input.streams().find(|stream| {
+            stream.parameters().medium() == media::Type::Video
+                && !stream
+                    .disposition()
+                    .contains(format::stream::Disposition::ATTACHED_PIC)
+        }),
+    }
+    .filter(|stream| stream.parameters().medium() == media::Type::Video)
+    .ok_or_else(|| "No selected video stream".to_owned())
 }
 
 pub(super) fn stream_matrix(stream: &ffmpeg::Stream<'_>) -> Result<Option<[i32; 9]>> {
