@@ -5,7 +5,7 @@ mod chip;
 pub mod drawing;
 mod fabrication;
 mod foreign;
-pub use foreign::{BoardStrip, EasyEdaLayout, read_board_strip};
+pub use foreign::EasyEdaLayout;
 mod imports;
 mod interchange;
 mod layout;
@@ -14,10 +14,12 @@ mod projects;
 mod sheets;
 mod simulation;
 mod sketch;
+mod strip;
 pub use imports::{
     candidate as import_candidate, identified as is_import_path, identify_file,
     recognizes as recognizes_import,
 };
+pub use strip::{BoardStrip, read_board_strip};
 pub mod comparison;
 pub mod gerber;
 pub mod hpgl;

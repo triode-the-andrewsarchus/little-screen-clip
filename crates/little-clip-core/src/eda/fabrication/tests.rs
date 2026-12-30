@@ -44,6 +44,48 @@ fn gzip(bytes: &[u8]) -> Vec<u8> {
     writer.finish().unwrap()
 }
 
+fn check_strip(name: &str, bytes: &[u8]) {
+    use crate::eda::{read_board_strip, read_document};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(name);
+    std::fs::write(&path, bytes).unwrap();
+    let cancel = AtomicBool::new(false);
+    let size = [240, 96];
+    let load = || read_board_strip(&path, size, &cancel).unwrap().unwrap();
+    let first = load();
+    assert!(std::sync::Arc::ptr_eq(&first, &load()), "{name}");
+    let doc = read_document(&path, &cancel).unwrap();
+    assert_eq!(first.summary.specs, doc.strip_summary().specs, "{name}");
+    let expected = doc.render_thumbnail(size, &cancel).unwrap();
+    assert!(first.image.as_ref() == Some(&expected), "{name}");
+}
+
+#[test]
+fn standalone_artwork_strips_follow_document_pixels_and_exclude_gimp() {
+    let layer = b"%MOMM*%\n%FSLAX26Y26*%\n%ADD10C,2*%\nD10*\nX0Y0D03*\nM02*\n";
+    for name in ["top.PHO", "front.ger", "bottom.gbr"] {
+        check_strip(name, layer);
+    }
+    check_strip(
+        "holes.drl",
+        b"M48\nMETRIC\nT1C0.300\n%\nG90\nG05\nT1\nX4.9Y33.08\nT0\nM30\n",
+    );
+    check_strip(
+        "test.kicad_pcb",
+        br#"(kicad_pcb (gr_rect (start 0 0) (end 10 8) (layer "Edge.Cuts") (width 0.15)))"#,
+    );
+    check_strip("test.kicad_mod", br#"(footprint "pad" (layer "F.Cu") (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu")))"#);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("brush.gbr");
+    let brush = [20_u32, 1, 1, 1, 1].map(u32::to_be_bytes);
+    std::fs::write(&path, brush.as_flattened()).unwrap();
+    assert!(
+        crate::eda::read_board_strip(&path, [240, 96], &false.into())
+            .unwrap()
+            .is_none()
+    );
+}
+
 #[test]
 fn ipc_requires_root_and_resolves_pad_dictionary_in_plain_and_compressed_snapshots() {
     for (name, data) in [
@@ -53,6 +95,7 @@ fn ipc_requires_root_and_resolves_pad_dictionary_in_plain_and_compressed_snapsho
     ] {
         let path = Path::new(name);
         assert_eq!(detect(path, &data), Some("IPC-2581"));
+        check_strip(name, &data);
         let drawing = read(path, &data, &AtomicBool::new(false))
             .unwrap()
             .finish(&data)
@@ -84,6 +127,7 @@ fn odb_matrix_profiles_pads_and_traces_agree_across_archives() {
     ] {
         let path = Path::new(name);
         assert_eq!(detect(path, &data), Some("ODB++"));
+        check_strip(name, &data);
         let drawing = read(path, &data, &AtomicBool::new(false))
             .unwrap()
             .finish(&data)
