@@ -2,6 +2,8 @@
 //! installers, scripts, binaries from packages or commands in desktop entries.
 mod applications;
 mod arch;
+mod disk;
+mod filesystem;
 mod msi;
 
 use super::{ImageThumbnail, Inspection, Report, sandbox};
@@ -13,6 +15,7 @@ pub const LIBARCHIVE_READER: &str = include_str!("libarchive.py");
 
 #[derive(Default, serde::Deserialize)]
 struct Package {
+    #[serde(skip)]
     ranges: Vec<(u64, u64, usize, String)>,
     fields: Vec<(String, String)>,
     files: Vec<(String, String, u64)>,
@@ -20,6 +23,22 @@ struct Package {
 }
 
 impl Package {
+    fn region(&mut self, label: &str, offset: u64, length: u64, value: Option<&str>) {
+        let index = self.fields.len();
+        if let Some(value) = value.filter(|s| !s.is_empty()) {
+            self.field(label, value);
+        } else {
+            self.field(label, &format!("{length} bytes at {offset}"));
+        }
+        if self.fields.len() > index && length > 0 {
+            if let Some(end) = offset.checked_add(length) {
+                self.ranges.push((offset, end, index, label.into()));
+            } else {
+                self.limited = true;
+            }
+        }
+    }
+
     fn field(&mut self, key: &str, value: &str) {
         if value.is_empty() {
             return;
@@ -96,7 +115,10 @@ pub(super) fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<In
         }
         "pkg.tar.zst" | "pkg.tar.xz" => arch::read(file, ext, cancel)?,
         "msi" => (msi::read(file, cancel)?, None),
-        _ => isolated(file, ext, cancel)?,
+        "img" | "dmg" => (disk::read(file, ext, cancel)?, None),
+        "iso" | "squashfs" | "sqfs" | "appimage" => filesystem::read(file, ext, cancel)?,
+        "deb" | "rpm" | "cab" => isolated(file, ext, cancel)?,
+        _ => return Err("Unrecognized package type".into()),
     };
     let packed = file.metadata().map_err(|e| e.to_string())?.len();
     let report = package.report(packed, ext)?;
@@ -108,16 +130,15 @@ fn isolated(
     ext: &str,
     cancel: &AtomicBool,
 ) -> Result<(Package, Option<ImageThumbnail>), String> {
-    let archive = match ext {
-        "deb" | "rpm" | "cab" => LIBARCHIVE_READER,
-        _ => "",
+    let adapter = if ext == "cab" {
+        include_str!("windows.py")
+    } else {
+        ""
     };
-    let adapter = match ext {
-        "cab" => include_str!("windows.py"),
-        "deb" | "rpm" => "",
-        _ => include_str!("disk.py"),
-    };
-    let script = format!("{archive}\n{adapter}\n{}", include_str!("software.py"));
+    let script = format!(
+        "{LIBARCHIVE_READER}\n{adapter}\n{}",
+        include_str!("software.py")
+    );
     let out = sandbox::run(file, &script, &[ext.to_owned()], false, cancel)?;
     let split = out
         .iter()
@@ -125,6 +146,42 @@ fn isolated(
         .ok_or("Missing package inventory")?;
     let package: Package = serde_json::from_slice(&out[..split]).map_err(|e| e.to_string())?;
     Ok((package, icon(&out[split + 1..])))
+}
+
+fn desktop_fields(package: &mut Package, text: &str, name_label: &str) {
+    let mut active = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            active = line == "[Desktop Entry]";
+        }
+        if active && let Some((key, value)) = line.split_once('=') {
+            match key {
+                "Name" => package.field(name_label, value),
+                "Comment" | "Categories" | "Icon" | "X-AppImage-Version" => {
+                    package.field(key, value)
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+fn icon_rank(name: &str) -> u8 {
+    if name == ".DirIcon" {
+        4
+    } else if !name.to_ascii_lowercase().ends_with(".png") {
+        0
+    } else if !name.contains('/') || name.contains("/pixmaps/") {
+        3
+    } else if name.contains("/icons/") && name.contains("/apps/") {
+        if name.contains("/128x128/") || name.contains("/256x256/") {
+            2
+        } else {
+            1
+        }
+    } else {
+        0
+    }
 }
 
 fn icon(data: &[u8]) -> Option<ImageThumbnail> {

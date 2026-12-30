@@ -52,7 +52,7 @@ pub(super) fn request(images: bool) -> CommandRequest {
         ])
 }
 
-fn bind_input(request: CommandRequest, file: &File) -> Result<CommandRequest, String> {
+pub(super) fn bind_input(request: CommandRequest, file: &File) -> Result<CommandRequest, String> {
     let (request, fd) = request.inherit_handle(file).map_err(|e| e.to_string())?;
     Ok(request
         .arg("--ro-bind-fd")

@@ -6,14 +6,12 @@ import json
 import sys
 import os
 import struct
-import subprocess
 
 
 class Inventory:
     def __init__(self, ext):
         self.ext = ext
         self.fields = []
-        self.ranges = []
         self.files = {}
         self.remaining = 1 << 20
         self.limited = False
@@ -29,12 +27,6 @@ class Inventory:
             self.limited = True
         if len(self.fields) < 384:
             self.fields.append((key[:64], value[:2048]))
-
-    def region(self, label, offset, length, value=None):
-        index = len(self.fields)
-        self.field(label, value or f"{length} bytes at {offset}")
-        if len(self.fields) > index and length > 0:
-            self.ranges.append((offset, offset + length, index, label))
 
     def add(self, path, kind, size):
         parts = [s for s in path.split("/") if s and s != "."]
@@ -88,7 +80,7 @@ class Inventory:
 
     def emit(self):
         files = [(k, *v) for k, v in sorted(self.files.items())]
-        package = dict(fields=self.fields, files=files, limited=self.limited, ranges=self.ranges)
+        package = dict(fields=self.fields, files=files, limited=self.limited)
         data = json.dumps(package, ensure_ascii=False).encode()
         if len(data) + len(self.icon) >= (5 << 20):
             self.icon = b""
@@ -114,7 +106,7 @@ def desktop(inv, data):
             active = line.strip() == "[Desktop Entry]"
         key, _, value = line.partition("=")
         if active and key in ("Name", "Comment", "Categories", "Icon", "X-AppImage-Version"):
-            if key == "Name" and inv.ext != "appimage":
+            if key == "Name":
                 key = "Application"
             inv.field(key, value)
 
@@ -266,147 +258,15 @@ def rpm(inv, f):
     unpack(inv, f, "cpio")
 
 
-# Prefer the binary to the distro shell wrapper. /bin/sh is outside the sandbox.
-SEVEN = next(
-    (
-        path
-        for path in ("/usr/lib/7zip/7z", "/usr/lib/p7zip/7z", "/usr/bin/7zz")
-        if os.path.exists(path)
-    ),
-    "/usr/bin/7z",
-)
-
-
-def archive_member(fmt, name, limit=2 << 20):
-    # Use exact literal matching. Stop parsing switches and @list files.
-    cmd = [SEVEN, "x", "-so", "-t" + fmt, "-spd", "--", "/input", name]
-    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
-        data = proc.stdout.read(limit + 1)
-        if len(data) > limit:
-            proc.kill()
-            return b""
-        return data if not proc.wait() else b""
-
-
-def appimage(inv, f):
-    header = f.read(20)
-    if header[:4] != b"\x7fELF" or header[8:11] != b"AI\x02":
-        raise ValueError("Expected a type 2 AppImage")
-    arch = int.from_bytes(header[18:20], "little" if header[5] == 1 else "big")
-    names = {3: "x86", 62: "x86-64", 40: "ARM", 183: "AArch64", 243: "RISC-V"}
-    inv.field("Architecture", names.get(arch, str(arch)))
-    filesystem(inv,"SquashFS")
-
-
-def iso(inv, f):
-    f.seek(16 * 2048)
-    for _ in range(64):
-        b = f.read(2048)
-        if len(b) != 2048 or b[1:6] != b"CD001" or b[0] == 255:
-            break
-        if b[0] == 1:
-            for key, start, end in (("Name",40,72),("System",8,40),("Publisher",318,446),
-                                    ("Preparer",446,574),("Application",574,702),("Created",813,829),
-                                    ("Modified",830,846)):
-                value = b[start:end].decode("ascii", errors="replace").strip(" \0")
-                inv.field(key, value)
-            inv.field("Logical blocks", str(int.from_bytes(b[80:84],"little")))
-            inv.field("Block bytes", str(int.from_bytes(b[128:130],"little")))
-            size = os.fstat(f.fileno()).st_size
-            inv.region("System area", 0, 32768)
-            inv.region("Primary descriptor", f.tell() - 2048, 2048)
-            inv.region("Volume remainder", f.tell(), size - f.tell())
-            filesystem(inv, "Iso")
-            return
-    raise ValueError("No ISO 9660 primary volume")
-
-
-def squash(inv,f):
-    magic, inodes, timestamp, block, fragments, codec, _, _, _, major, minor, _, size = struct.unpack("<4s4I6HQQ", f.read(48))
-    if magic != b"hsqs" or major != 4 or size > os.fstat(f.fileno()).st_size:
-        raise ValueError("Invalid SquashFS 4 superblock")
-    compressors = {1:"gzip",2:"lzma",3:"lzo",4:"xz",5:"lz4",6:"zstd"}
-    for key, value in (("Version",f"{major}.{minor}"), ("Compression",compressors.get(codec,codec)),
-                       ("Block bytes",block),("Inodes",inodes),("Fragments",fragments),
-                       ("Filesystem bytes",size),("Created (Unix)",timestamp)):
-        inv.field(key,str(value))
-    tables = struct.unpack("<6Q", f.read(48))
-    sections = sorted((pos, key) for pos, key in zip(tables, (
-        "ID table", "Extended attributes", "Inodes", "Directories", "Fragments", "Export table"
-    )) if 96 <= pos < size)
-    start = 96
-    inv.region("Superblock", 0, start)
-    label = "Data blocks"
-    for end, next_label in sections + [(size, "")]:
-        if end > start:
-            inv.region(label, start, end - start)
-        start, label = end, next_label
-    filesystem(inv, "SquashFS")
-
-
-def list_filesystem(inv, fmt):
-    cmd = [SEVEN, "l", "-t" + fmt, "-slt", "/input"]
-    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
-        listing = proc.stdout.read((8 << 20) + 1)
-        if len(listing) > 8 << 20:
-            proc.kill()
-            inv.limited = True
-        elif proc.wait() != 0:
-            raise ValueError("Could not list filesystem")
-    def fields(entry):
-        return dict(s.split(" = ", 1) for s in entry.splitlines() if " = " in s)
-
-    header, sep, body = listing.decode(errors="replace").partition("\n----------\n")
-    if not sep:
-        raise ValueError("Missing filesystem inventory")
-    if len(listing) > 8 << 20:
-        body = body.rpartition("\n\n")[0]
-    # Nested images have a separate header for the inner filesystem.
-    return fields(header.rpartition("\n--\n")[2]), map(fields, body.split("\n\n"))
-
-
-def volume_entry_type(fields):
-    # Windows volumes may expose only 7-Zip's Folder flag. A POSIX mode
-    # takes precedence so a device or pipe is never presented as a file.
-    mode = fields.get("Mode", "")[:1]
-    if mode:
-        return {"-": "File", "d": "Directory", "l": "Symbolic link"}.get(mode, "Special")
-    return {"+": "Directory", "-": "File"}.get(fields.get("Folder"), "Special")
-
-
-def filesystem(inv, fmt):
-    header, entries = list_filesystem(inv, fmt)
-    if inv.ext in ("img", "dmg"):
-        volume_fields(inv, header)
-    for fields in entries:
-        name = fields.get("Path", "")
-        if not name or name.startswith(("-", "@", "/")):
-            continue
-        mode = volume_entry_type(fields)
-        size = int(fields.get("Size") or 0)
-        if inv.ext == "appimage":
-            inv.inspect(name, mode, size, lambda: archive_member("SquashFS", name))
-        else:
-            inv.add(name, mode, size)
-
-
 def main(ext):
     inv = Inventory(ext)
     with open("/input", "rb", buffering=0) as f:
         if ext == "cab":
             cabinet(inv, f)
-        elif ext in ("dmg", "img"):
-            disk_image(inv, f)
-        elif ext in ("squashfs","sqfs"):
-            squash(inv, f)
-        elif ext == "iso":
-            iso(inv, f)
         elif ext == "deb":
             debian(inv, f)
         elif ext == "rpm":
             rpm(inv, f)
-        elif ext == "appimage":
-            appimage(inv, f)
         else:
             raise ValueError("Unknown package type")
     if not inv.fields:

@@ -1,6 +1,6 @@
 //! Passive, streaming Arch package inspection. TAR entry names are labels only.
 //! Scripts, desktop commands, symlinks and hard links are never followed.
-use super::{File, ImageThumbnail, Inventory, Package, icon};
+use super::{File, ImageThumbnail, Inventory, Package, desktop_fields, icon, icon_rank};
 use std::{
     io::{self, Read, Seek},
     sync::atomic::{AtomicBool, Ordering},
@@ -127,7 +127,11 @@ impl Scan {
             fields(&mut self.package, name, &String::from_utf8_lossy(&bytes));
         } else if desktop {
             self.desktop = true;
-            desktop_fields(&mut self.package, &String::from_utf8_lossy(&bytes));
+            desktop_fields(
+                &mut self.package,
+                &String::from_utf8_lossy(&bytes),
+                "Application",
+            );
         } else {
             self.attempts += 1;
             if let Some(image) = icon(&bytes) {
@@ -165,42 +169,6 @@ fn fields(package: &mut Package, name: &str, text: &str) {
             _ => continue,
         };
         package.field(label, value);
-    }
-}
-
-fn desktop_fields(package: &mut Package, text: &str) {
-    let mut active = false;
-    for line in text.lines().map(str::trim) {
-        if line.starts_with('[') {
-            active = line == "[Desktop Entry]";
-        }
-        if active && let Some((key, value)) = line.split_once('=') {
-            match key {
-                "Name" => package.field("Application", value),
-                "Comment" | "Categories" | "Icon" | "X-AppImage-Version" => {
-                    package.field(key, value)
-                }
-                _ => {}
-            }
-        }
-    }
-}
-
-fn icon_rank(name: &str) -> u8 {
-    if name == ".DirIcon" {
-        4
-    } else if !name.to_ascii_lowercase().ends_with(".png") {
-        0
-    } else if !name.contains('/') || name.contains("/pixmaps/") {
-        3
-    } else if name.contains("/icons/") && name.contains("/apps/") {
-        if name.contains("/128x128/") || name.contains("/256x256/") {
-            2
-        } else {
-            1
-        }
-    } else {
-        0
     }
 }
 
