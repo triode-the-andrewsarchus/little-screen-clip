@@ -1,7 +1,6 @@
 //! Shared bounded local execution for pinned, source-only Python diagram engines.
-use base64::Engine;
-use little_clip_core::CommandRequest;
-use std::{sync::LazyLock, time::Duration};
+use little_clip_core::{CommandRequest, font_assets::GRAPHVIZ_FONT_BYTES};
+use std::time::Duration;
 
 pub(super) struct Program<'a> {
     pub name: &'a str,
@@ -11,19 +10,21 @@ pub(super) struct Program<'a> {
 
 impl Program<'_> {
     pub fn call(&self, input: serde_json::Value) -> Result<(String, Vec<String>), String> {
-        static FONTS: LazyLock<Vec<String>> = LazyLock::new(|| {
-            little_clip_core::font_assets::GRAPHVIZ_FONT_BYTES
-                .iter()
-                .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes))
-                .collect()
-        });
-        let input = serde_json::to_vec(&serde_json::json!({
+        // The JSON line escapes newlines in both modules and authored text.
+        // Lengths are determined only by our fixed, bundled metric faces.
+        let sizes: Vec<_> = GRAPHVIZ_FONT_BYTES.iter().map(|face| face.len()).collect();
+        let mut input = serde_json::to_vec(&serde_json::json!({
             "name": self.name,
             "input": input,
             "modules": self.modules,
-            "fonts": &*FONTS,
+            "font_sizes": sizes,
         }))
         .map_err(|error| error.to_string())?;
+        input.reserve(1 + sizes.iter().sum::<usize>());
+        input.push(b'\n');
+        for face in GRAPHVIZ_FONT_BYTES {
+            input.extend_from_slice(face);
+        }
         // Both program fragments are fixed include_str! assets. Only the JSON
         // payload contains authored text, passed as data after trusted setup.
         let bootstrap = format!(
@@ -83,7 +84,7 @@ mod tests {
             name: "Policy fixture",
             modules: &[],
             adapter: r#"
-def prepare(fonts):
+def prepare(fonts, _flavor):
     import os, socket, subprocess, ctypes
     def render(input):
         operations = [lambda: os.listdir('/etc'), lambda: socket.socket(),
@@ -118,7 +119,7 @@ def prepare(fonts):
             name: "Policy fixture",
             modules: &[],
             adapter: r#"
-def prepare(fonts):
+def prepare(fonts, _flavor):
     def render(input):
         try:
             open('/etc/shadow')
@@ -128,7 +129,7 @@ def prepare(fonts):
     return render
 "#,
         };
-        let authored = "raise SystemExit('executed')";
+        let authored = "raise SystemExit('executed')\n{\"font_sizes\":[]}\n\u{0}";
         let (result, warnings) = program
             .call(serde_json::json!({"source": authored}))
             .unwrap();

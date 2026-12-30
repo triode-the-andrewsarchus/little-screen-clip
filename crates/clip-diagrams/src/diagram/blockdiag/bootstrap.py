@@ -53,7 +53,10 @@ def build_model(parser, builder, flavor, source, anonymous):
     return model
 
 
-def prepare(fonts):
+def prepare(fonts, flavor):
+    # Only the fixed renderer selected by the worker may supply module names.
+    if flavor not in ('blockdiag', 'seqdiag', 'actdiag', 'nwdiag', 'packetdiag', 'rackdiag'):
+        raise ValueError('Unknown BlockDiag family language')
     from blockdiag import imagedraw, noderenderer, plugins
     from blockdiag.imagedraw import png, svg
     from blockdiag.utils import images, uuid
@@ -98,17 +101,11 @@ def prepare(fonts):
 
     # Measures labels with the same bundled metric faces used by compose_svg.
     png.ttfont_for = bundled_font
-    modules = {flavor: (
-        importlib.import_module(flavor + '.parser'),
-        importlib.import_module(flavor + '.builder'),
-        importlib.import_module(flavor + '.drawer')) for flavor in
-        ('blockdiag', 'seqdiag', 'actdiag', 'nwdiag', 'packetdiag', 'rackdiag')}
+    parser = importlib.import_module(flavor + '.parser')
+    builder = importlib.import_module(flavor + '.builder')
+    drawer = importlib.import_module(flavor + '.drawer')
 
     def render(request):
-        flavor = request['flavor']
-        if flavor not in modules:
-            raise ValueError('Unknown BlockDiag family language')
-        parser, builder, drawer = modules[flavor]
         model = build_model(parser, builder, flavor, request['source'], anonymous)
         interactive = request['targets'] and flavor in ('actdiag', 'blockdiag')
         if interactive:

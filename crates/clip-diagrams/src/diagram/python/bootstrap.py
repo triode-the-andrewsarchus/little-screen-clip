@@ -1,10 +1,8 @@
 """Fixed importer, in-memory font metrics and resource policy for diagram engines."""
-import base64
 import bisect
 import contextlib
 import functools
 import importlib
-import importlib.abc
 import importlib.util
 import io
 import itertools
@@ -15,7 +13,7 @@ import types
 import xml.etree.ElementTree as ET
 
 
-class EmbeddedModules(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+class EmbeddedModules:
     def __init__(self, entries):
         self.entries = {name: (package, code) for name, package, code in entries}
         self.roots = {name.split('.')[0] for name in self.entries}
@@ -50,10 +48,12 @@ def resource_audit(event, args):
 
 
 class Fonts:
-    def __init__(self, encoded):
+    def __init__(self, sizes):
         from PIL import ImageFont
         self.ImageFont = ImageFont
-        self.data = [base64.b64decode(value, validate=True) for value in encoded]
+        self.data = [sys.stdin.buffer.read(n) for n in sizes]
+        if any(len(face) != n for face, n in zip(self.data, sizes)):
+            raise ValueError('Incomplete bundled font data')
         self.face('sans-serif', 11, 'normal')
 
     @functools.lru_cache(maxsize=128)
@@ -75,15 +75,15 @@ class Fonts:
 def main():
     name = 'Local diagram'
     try:
-        request = json.load(sys.stdin)
+        request = json.loads(sys.stdin.buffer.readline())
         name = request['name']
         sys.meta_path.insert(0, EmbeddedModules(request['modules']))
         try:
-            fonts = Fonts(request['fonts'])
+            fonts = Fonts(request['font_sizes'])
         except ImportError as error:
             raise ValueError('Local diagram previews require Python 3 with Pillow') from error
         with contextlib.redirect_stdout(sys.stderr):
-            render = prepare(fonts)
+            render = prepare(fonts, request['input'].get('flavor'))
             # All trusted imports/setup finish before source enters any parser.
             sys.addaudithook(resource_audit)
             result = render(request['input'])

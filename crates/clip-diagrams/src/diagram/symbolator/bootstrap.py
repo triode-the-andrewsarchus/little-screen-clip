@@ -106,7 +106,7 @@ def mark_interfaces(symbol, has_parameters):
                 pin.clip_key = role + '-' + mode + '-' + pin.text.encode('utf-8').hex()
 
 
-def prepare(fonts):
+def prepare(fonts, _flavor):
     from nucanvas import DrawStyle, NuCanvas
     from nucanvas.shapes import PathShape, OvalShape
     from nucanvas.svg_backend import SvgSurface
