@@ -59,7 +59,7 @@ struct Utf8Check {
 }
 impl Utf8Check {
     fn update(&mut self, bytes: &[u8]) {
-        if self.lossy {
+        if self.lossy || (self.pending.is_empty() && bytes.is_ascii()) {
             return;
         }
         self.pending.extend_from_slice(bytes);
@@ -76,11 +76,49 @@ impl Utf8Check {
     }
 }
 
+#[derive(Default)]
+struct LineCounts {
+    breaks: u64,
+    longest: usize,
+    current: usize,
+    after_cr: bool,
+}
+
+impl LineCounts {
+    fn update(&mut self, bytes: &[u8]) -> io::Result<()> {
+        // A fixed-width minimum lets LLVM skip whole runs with no controls.
+        // Dense delimiters still take one linear pass. UTF-8 is checked separately.
+        for chunk in bytes.chunks(16) {
+            if let Some(run) = chunk.first_chunk::<16>()
+                && run.iter().copied().min().is_some_and(|lowest| lowest >= 32)
+            {
+                self.current += run.len();
+                self.after_cr = false;
+                continue;
+            }
+            for &byte in chunk {
+                match byte {
+                    b'\n' if self.after_cr => {}
+                    b'\r' | b'\n' => {
+                        self.breaks += 1;
+                        self.longest = self.longest.max(self.current);
+                        self.current = 0;
+                    }
+                    b'\t' | 12 | 32.. => self.current += 1,
+                    _ => return Err(io::Error::other("Binary file")),
+                }
+                self.after_cr = byte == b'\r';
+            }
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn scan(reader: &mut impl Read, cancelled: &AtomicBool) -> io::Result<Shape> {
     let mut buffer = [0; 64 * 1024];
     let mut utf8 = Utf8Check::default();
     let mut prefix = Vec::new();
-    let (mut lines, mut longest, mut length, mut previous) = (0, 0, 0, None);
+    let mut lines = LineCounts::default();
     loop {
         check_cancel(cancelled)?;
         let count = reader.read(&mut buffer)?;
@@ -94,25 +132,12 @@ pub(super) fn scan(reader: &mut impl Read, cancelled: &AtomicBool) -> io::Result
                 // bytes proving a delimiter at the limit is a complete line.
                 .take((64 * 1024 + 4_usize).saturating_sub(prefix.len())),
         );
-        for &byte in &buffer[..count] {
-            if byte == 0 || (byte < 32 && !matches!(byte, b'\n' | b'\r' | b'\t' | 12)) {
-                return Err(io::Error::other("Binary file"));
-            }
-            if byte == b'\r' || (byte == b'\n' && previous != Some(b'\r')) {
-                lines += 1;
-                longest = longest.max(length);
-                length = 0;
-            } else if byte != b'\n' {
-                length += 1;
-            }
-            previous = Some(byte);
-        }
+        lines.update(&buffer[..count])?;
         utf8.update(&buffer[..count]);
     }
-    lines += u64::from(previous.is_some_and(|byte| !matches!(byte, b'\r' | b'\n')));
     Ok(Shape {
-        lines,
-        longest: longest.max(length),
+        lines: lines.breaks + u64::from(lines.current != 0),
+        longest: lines.longest.max(lines.current),
         lossy: utf8.lossy || !utf8.pending.is_empty(),
         prefix: String::from_utf8_lossy(&prefix).into_owned(),
     })

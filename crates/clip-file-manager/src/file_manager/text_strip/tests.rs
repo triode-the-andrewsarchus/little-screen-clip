@@ -312,6 +312,28 @@ fn small_empty_files_long_lines_and_cancellation_are_bounded() {
 }
 
 #[test]
+fn scans_check_controls_and_split_utf8_on_both_sides_of_chunk_boundaries() {
+    let cancel = AtomicBool::new(false);
+    for end in [15, 16, 17, 65_535, 65_536, 65_537] {
+        let mut text = vec![b'x'; end - 1];
+        text.extend_from_slice(b"\r\nab\r\nc");
+        let shape = stream::scan(&mut text.as_slice(), &cancel).unwrap();
+        assert_eq!(shape.lines, 3);
+        assert_eq!(shape.longest, end - 1);
+        text[end - 1] = 0x1b;
+        assert!(stream::scan(&mut text.as_slice(), &cancel).is_err());
+        text.truncate(end - 1);
+        text.extend_from_slice("水\n".as_bytes());
+        let shape = stream::scan(&mut text.as_slice(), &cancel).unwrap();
+        assert!(!shape.lossy);
+        assert_eq!(shape.longest, end + 2);
+        text.truncate(end);
+        text.extend_from_slice(b"not a continuation\n");
+        assert!(stream::scan(&mut text.as_slice(), &cancel).unwrap().lossy);
+    }
+}
+
+#[test]
 fn borrowed_lines_retain_byte_offsets_across_buffer_boundaries() {
     let bytes = b"a\r\n\xc3\xa9\n\xff\rtail";
     let cancel = AtomicBool::new(false);
