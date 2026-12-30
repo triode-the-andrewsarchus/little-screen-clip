@@ -14,6 +14,7 @@ pub mod engineering;
 pub mod firmware;
 pub mod hardware;
 pub mod levels;
+pub mod profile;
 mod software;
 pub mod storage;
 pub(crate) mod streaming;
@@ -66,6 +67,7 @@ pub struct Report {
     pub visual: Visual,
     pub storage: storage::Storage,
     pub boot: Option<Box<boot::Index>>,
+    pub profile: Option<Box<profile::Profile>>,
     pub branches: Vec<hardware::Branch>,
     pub register_bits: Vec<hardware::RegisterLayout>,
     pub limited: bool,
@@ -275,6 +277,10 @@ impl Report {
                 .sum::<usize>()
             + self.lane_colors.len() * 32
             + self.storage.heap_bytes()
+            + self
+                .profile
+                .as_deref()
+                .map_or(0, profile::Profile::heap_bytes)
             + self.boot.as_deref().map_or(0, boot::Index::heap_bytes)
             + self.branches.capacity() * size_of::<hardware::Branch>()
             + self.register_bits.capacity() * size_of::<hardware::RegisterLayout>()
@@ -357,6 +363,7 @@ pub fn read_with_resources(
 
 fn decode(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
     match ext {
+        tag if tag.starts_with("capture-") => profile::read(file, tag, cancel),
         tag if tag.starts_with("boot-") => boot::read(file, tag, cancel, true),
         "mpd" | "m4s" | "insv" | "m3u8" | "m3u" => streaming::read(file, ext, cancel),
         "wpd" | "key" | "pages" => artwork::read(file, ext, cancel),

@@ -1075,7 +1075,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `.bndb` — Binary Ninja database (disassembly analysis, function prototypes, variable and type propagation, structs, comments, and cross-references)
     - [ ] `.gpr`, `.rep/` — Ghidra project and repository (project XML metadata, program databases, data type archives, symbols, and version tracking; distinguished from GoPro RAW `.gpr`)
     - [ ] `.idb`, `.i64` — IDA Pro 32-bit and 64-bit database (disassembly listings, segment definitions, type libraries, flirt signatures, and annotations)
-    - [ ] `.dmp`, `.mdmp` — Windows Minidump crash capture (minidump header, stream directory, system info, exception records, thread execution contexts, loaded modules, and stack memory dumps)
+    - [x] `.dmp`, `.mdmp` — [Minidump](https://raw.githubusercontent.com/google/breakpad/main/src/google_breakpad/common/minidump_format.h) system and exception records, thread IDs, module names and address maps. No captured memory, thread context decode or stack unwinding.
   - [ ] Generic binary and unrecognized file previews
     - [x] Byte brightness and SHA-256 identification for binary strips, including `.bin`, `.a` and `.wasm`. Canvas can show byte and section previews.
     - [x] Streaming six-class distributions and a 50%-overlap Shannon entropy trace in binary strips. Raw `.bin` gets a selectable profile, 256-bin histogram, SHA-256, decoded comparisons and Canvas support. Keep recognized scope, logic and multisample formats on specialized paths. Entropy alone cannot classify compression or encryption.
@@ -1210,12 +1210,12 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `user-data`, `cloud-config`, `cloud-init.yaml` — Cloud-Init VM provisioning configurations (`#cloud-config` YAML: users, SSH authorized keys, package installation, write_files, and runcmd directives)
     - [ ] `.ign` — Ignition machine configuration (JSON machine provisioning format for Fedora CoreOS / Flatcar: early-boot storage partitioning, filesystem formatting, and systemd units)
   - [ ] System debugging, profiling traces, and crash dumps
-    - [ ] `core`, `core.*` — Linux ELF core dump files (crashing signal, process ID, faulting memory address, register state dump, loaded shared libraries, and thread stack callchains)
-    - [ ] `perf.data` — Linux `perf` record performance profiling data (sampled hardware/software events, CPU instruction pointers, symbol resolution, and callchain graphs)
-    - [ ] `.pprof` — Google / Go pprof profile dump (gzipped protocol buffer; CPU execution samples, memory heap allocations, goroutine stacks, and mutex contention)
-    - [ ] `.etl` — Windows Performance Analyzer / Event Trace Log (Event Tracing for Windows [ETW] session trace; CPU execution sampling, DPC/ISR analysis, thread context switches, disk I/O, system calls, and kernel provider events)
-    - [ ] `.pftrace`, `.perfetto-trace` — Android / Linux Perfetto system trace (Protobuf trace packets: CPU scheduling ftrace events, Android atrace slices, RSS memory, system calls, and GPU frequency counters)
-    - [ ] `trace.json`, `.trace` — Chrome DevTools Performance trace (Trace Event Format JSON: timeline tracks, process/thread IDs, phases `B`/`E`/`X`, V8 compile/eval events, and layout/raster slices)
+    - [x] `core`, `core.*`, `.core` — Little-endian 32/64-bit ELF core program headers, mapped file names, process, threads, signal and fault metadata. No register or payload viewer.
+    - [x] `perf.data`, `perf.data.old` — Regular little-endian PERFILE2, single event layout, IP and recorded call chains, MMAP/MMAP2 and KSYMBOL labels. Counts samples. No external symbol lookup, compressed records or DWARF unwinding.
+    - [x] `.pprof`, `.pprof.gz` — Plain and gzip [pprof](https://raw.githubusercontent.com/google/pprof/main/proto/profile.proto) with inline frames, weighted flame graph, self and inclusive hotspots per measurement, and signed comparisons by name and unit.
+    - [x] `.etl` — Windows ETW event headers and XPRESS buffers, timestamp ticks, CPU sample, switch, ISR and DPC markers, provider IDs and counts. No provider manifest or payload decoding.
+    - [x] `.pftrace`, `.perfetto-trace` — [Perfetto](https://raw.githubusercontent.com/google/perfetto/main/protos/perfetto/trace/trace_packet.proto) track slices, instants, counters, interned names and ftrace scheduler switches. No general clock synchronization or SQL engine.
+    - [x] `trace.json`, `*.trace.json`, `trace-*.json`, `.trace` — Chrome trace arrays and traceEvents objects, B/E and X spans, instant and counter markers. Trace comparisons show counts, duration totals and means. No asynchronous flow reconstruction.
     - [ ] `.bpf.o` — eBPF bytecode object file (ELF sections `kprobe/`, `tracepoint/`, `xdp`, `cgroup/`, BTF debug symbols, and relocation records)
   - [ ] Shell startup configurations
     - [ ] `profile`, `bashrc`, `zshrc`, `zprofile` — Shell initialization scripts, environment variable exports, aliases, and shell options

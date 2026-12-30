@@ -37,23 +37,46 @@ fn domain(map: &Layout) -> (u64, f64) {
     (origin, (map.size - origin).max(1) as f64)
 }
 
-// FLASH and RAM can be hundreds of MiB apart. Break just the largest empty
-// interval at fit-all, keeping both banks at the same scale.
-fn bank_gap(map: &Layout, window: &Window) -> Option<(f64, f64)> {
+// Sparse address spaces may separate the executable, libraries, stack and
+// kernel by multiple enormous holes. Subtract gaps as integers before scaling
+// so page-sized regions near the end of a 64-bit space remain visible.
+#[derive(Debug, PartialEq)]
+struct Gap {
+    start: u64,
+    end: u64,
+    removed: u64,
+}
+fn bank_gaps(map: &Layout, window: &Window) -> Vec<Gap> {
     if map.unit != "address" || window.linear || window.zoom > 1. {
-        return None;
+        return Vec::new();
     }
-    let (origin, width) = domain(map);
     let mut ranges: Vec<_> = map.ranges.iter().map(|r| (r.start, r.end)).collect();
     ranges.sort_unstable();
-    let mut end = origin;
+    let mut end = domain(map).0;
+    let mut mapped = 0u64;
+    let mut gaps = vec![];
     for (a, b) in ranges {
-        if a.saturating_sub(end) as f64 > width * 0.75 {
-            return Some(((end - origin) as f64, (a - origin) as f64));
+        if a > end {
+            gaps.push(Gap {
+                start: end,
+                end: a,
+                removed: 0,
+            });
         }
+        mapped += b.saturating_sub(a.max(end));
         end = end.max(b);
     }
-    None
+    let mut removed = 0;
+    gaps.retain_mut(|g| {
+        let length = g.end - g.start;
+        if length <= mapped.saturating_mul(3) {
+            return false;
+        }
+        removed += length;
+        g.removed = removed;
+        true
+    });
+    gaps
 }
 
 impl Window {
@@ -93,7 +116,7 @@ impl Window {
         }
         if map.unit == "address" && self.zoom <= 1. {
             ui.checkbox(&mut self.linear, "True scale")
-                .on_hover_text("Keep the full gap between distant memory banks");
+                .on_hover_text("Keep all gaps between distant address ranges");
         }
         let target = map.ranges.iter().find(|r| r.row == selected);
         if ui
@@ -397,7 +420,12 @@ impl Plot<'_> {
             let format = |v: f64| match map.piece {
                 Some(size) => format!("Piece {}", v as u64 / size),
                 None if map.unit == "address" => {
-                    format!("0x{:08X}", origin.saturating_add(v as u64))
+                    let address = if end == domain(map).1 && v == end.ceil() - 1. {
+                        map.size - 1
+                    } else {
+                        origin.saturating_add(v as u64)
+                    };
+                    format!("0x{address:08X}")
                 }
                 None if map.unit == "bytes" => format_size(v as u64),
                 None => format!("{} {}", v as u64, map.unit),
@@ -428,31 +456,36 @@ impl Plot<'_> {
     fn layout(&mut self, rect: Rect, map: &Layout, window: &Window) {
         let (start, end) = window.visible(map);
         let (origin, _) = domain(map);
-        let gap = bank_gap(map, window);
+        let gaps = bank_gaps(map, window);
         let body = self.axis(rect, map, start, end, origin);
         let p = self.ui.painter_at(rect);
         p.rect_filled(body, 3, self.c.recessed);
-        let x = |v: f64| {
-            let t = if let Some((a, b)) = gap {
-                let span = a + (end - b);
-                if v <= a {
-                    0.92 * v / span
-                } else {
-                    0.08 + 0.92 * (a + (v - b)) / span
-                }
-            } else {
-                (v - start) / (end - start)
-            };
+        let x = |v: f64| body.left() + body.width() * ((v - start) / (end - start)) as f32;
+        let gap_width = (0.16 / gaps.len().max(1) as f64).min(0.08);
+        let visible = map.size - origin - gaps.last().map_or(0, |g| g.removed);
+        let scale = (1. - gap_width * gaps.len() as f64) / visible.max(1) as f64;
+        let position = |addr: u64| {
+            if gaps.is_empty() {
+                return x((addr - origin) as f64);
+            }
+            let n = gaps.partition_point(|g| g.end <= addr);
+            let removed = gaps[..n].last().map_or(0, |g| g.removed);
+            let t = (addr - origin - removed) as f64 * scale + n as f64 * gap_width;
             body.left() + body.width() * t as f32
         };
-        if let Some((a, b)) = gap {
-            p.text(
-                pos2((x(a) + x(b)) / 2., body.center().y),
-                Align2::CENTER_CENTER,
-                "//",
-                FontId::monospace(12.),
-                self.c.text_secondary,
-            );
+        for gap in &gaps {
+            if gap_width * f64::from(body.width()) >= 12. {
+                p.text(
+                    pos2(
+                        (position(gap.start) + position(gap.end)) / 2.,
+                        body.center().y,
+                    ),
+                    Align2::CENTER_CENTER,
+                    "//",
+                    FontId::monospace(12.),
+                    self.c.text_secondary,
+                );
+            }
         }
         let top = |r: &Region| matches!(r.kind.as_str(), "Partition" | "Region");
         let (upper, lower) = if map.ranges.iter().any(top) && map.ranges.iter().any(|r| !top(r)) {
@@ -462,8 +495,8 @@ impl Plot<'_> {
         };
         for (i, region) in map.ranges.iter().enumerate() {
             let mut tile = if top(region) { upper } else { lower };
-            tile.min.x = x((region.start - origin) as f64).max(body.left());
-            tile.max.x = x((region.end - origin) as f64).min(body.right());
+            tile.min.x = position(region.start).max(body.left());
+            tile.max.x = position(region.end).min(body.right());
             if tile.width() <= 0. {
                 continue;
             }
@@ -565,12 +598,52 @@ mod tests {
             ],
         };
         assert_eq!(domain(&map).0, base);
-        assert_eq!(bank_gap(&map, &window), Some((1024., (ram - base) as f64)));
+        assert_eq!(
+            bank_gaps(&map, &window),
+            vec![Gap {
+                start: base + 1024,
+                end: ram,
+                removed: ram - base - 1024
+            }]
+        );
         window.fit(&map, &map.ranges[0]);
         let (start, end) = window.visible(&map);
         assert!(start <= (ram - base) as f64 && end >= (ram + 32 - base) as f64);
         assert!(end - start < 40.);
-        assert!(bank_gap(&map, &window).is_none());
+        assert!(bank_gaps(&map, &window).is_empty());
+    }
+
+    #[test]
+    fn sparse_process_addresses_keep_each_mapped_page() {
+        let starts = [0x400000, 0x7fff_ee00_0000, 0xffff_ffff_ff60_0000];
+        let map = Layout {
+            size: starts[2] + 4096,
+            unit: "address".into(),
+            piece: None,
+            ranges: starts
+                .into_iter()
+                .enumerate()
+                .map(|(row, start)| Region {
+                    start,
+                    end: start + 4096,
+                    row,
+                    kind: "Mapping".into(),
+                })
+                .collect(),
+        };
+        let gaps = bank_gaps(&map, &Window::default());
+        assert_eq!(gaps.len(), 2);
+        assert_eq!(map.size - starts[0] - gaps[1].removed, 3 * 4096);
+        assert!(
+            bank_gaps(
+                &map,
+                &Window {
+                    linear: true,
+                    ..Default::default()
+                }
+            )
+            .is_empty()
+        );
     }
 
     #[test]

@@ -5,7 +5,7 @@ mod eda_fields;
 mod facts;
 mod firmware;
 mod fonts;
-use super::{boot_view, reference::probe};
+use super::{boot_view, profile_view, reference::probe};
 mod raw;
 mod records;
 mod tag_memory;
@@ -60,7 +60,7 @@ struct Input {
     font: Option<fonts::Font>,
     cad: Option<cad::Snapshot>,
     firmware: Option<clip_file_formats::inspection::firmware::Image>,
-    boot: Option<Box<clip_file_formats::inspection::boot::Index>>,
+    indexes: records::Indexes,
     decoded_fields: bool,
     eda: Option<little_clip_core::eda::EdaFormat>,
 }
@@ -80,6 +80,7 @@ pub(super) struct Viewer {
     mode: Mode,
     show_matches: bool,
     keys: Vec<String>,
+    hotspots: profile_view::View,
     builds: Vec<Option<boot_view::Diff>>,
     flash: Vec<Option<firmware::Diff>>,
     tags: Option<tag_memory::View>,
@@ -96,6 +97,7 @@ enum Mode {
     Memory,
     Firmware,
     Boot,
+    Hotspots,
     Artwork,
     Waveforms,
 }
@@ -108,6 +110,16 @@ enum Action {
     Found(Option<u64>, u64),
 }
 
+fn profile_pair(
+    sources: &[Input],
+    other: usize,
+) -> Option<[&clip_file_formats::inspection::profile::Profile; 2]> {
+    Some([
+        sources[0].indexes.profile.as_deref()?,
+        sources[other].indexes.profile.as_deref()?,
+    ])
+}
+
 fn initial_mode(sources: &[Input], has_build: bool, has_flash: bool) -> Mode {
     match (sources[0].eda, sources[1].eda) {
         (Some(a), Some(b)) if a == b => preview_mode(a).unwrap_or_else(|| {
@@ -117,6 +129,7 @@ fn initial_mode(sources: &[Input], has_build: bool, has_flash: bool) -> Mode {
                 Mode::Sources
             }
         }),
+        _ if profile_pair(sources, 1).is_some() => Mode::Hotspots,
         _ if has_build => Mode::Boot,
         _ if has_flash => Mode::Firmware,
         _ if sources[0].font.is_some() && sources[1].font.is_some() => Mode::Fields,
@@ -158,10 +171,15 @@ impl Viewer {
             .collect::<Result<Vec<_>, String>>()?;
         let mut builds = vec![None];
         for other in &sources[1..] {
-            builds.push(match (sources[0].boot.as_deref(), other.boot.as_deref()) {
-                (Some(a), Some(b)) => boot_view::Diff::new(a, b, cancel)?,
-                _ => None,
-            });
+            builds.push(
+                match (
+                    sources[0].indexes.boot.as_deref(),
+                    other.indexes.boot.as_deref(),
+                ) {
+                    (Some(a), Some(b)) => boot_view::Diff::new(a, b, cancel)?,
+                    _ => None,
+                },
+            );
         }
         let mode = initial_mode(&sources, builds[1].is_some(), flash[1].is_some());
         Ok(Self {
@@ -181,6 +199,7 @@ impl Viewer {
             keys,
             tags,
             flash,
+            hotspots: Default::default(),
             builds,
             models: cad::View::default(),
             artwork: artwork::View::new(),
@@ -205,6 +224,11 @@ impl Viewer {
                 Mode::Boot,
                 "Build changes",
                 self.builds[self.other].is_some(),
+            ),
+            (
+                Mode::Hotspots,
+                "Hotspot changes",
+                profile_pair(&self.sources, self.other).is_some(),
             ),
             (Mode::Fields, "Decoded fields", true),
             (Mode::Artwork, "Artwork", preview == Some(Mode::Artwork)),
@@ -304,10 +328,16 @@ impl Viewer {
                 pair.map(|input| input.title.as_str()),
                 crate::ui_appearance::WorkbenchColors::from_palette(palette),
             ),
+            Mode::Hotspots => {
+                if let Some([a, b]) = profile_pair(&self.sources, self.other) {
+                    self.hotspots
+                        .show(ui, a, Some(b), pair.iter().any(|s| s.indexes.limited));
+                }
+            }
             Mode::Boot => {
                 if let (Some(diff), [Some(a), Some(b)]) = (
                     &mut self.builds[self.other],
-                    pair.map(|s| s.boot.as_deref()),
+                    pair.map(|s| s.indexes.boot.as_deref()),
                 ) {
                     diff.show(ui, a, b);
                 }
@@ -336,7 +366,7 @@ impl Viewer {
 
     fn toolbar(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            if self.mode == Mode::Boot {
+            if matches!(self.mode, Mode::Boot | Mode::Hotspots) {
                 ui.strong(format!("A · {}", self.sources[self.base].title));
                 if self.sources.len() == 2 {
                     ui.strong(format!("B · {}", self.sources[self.other].title));
@@ -353,7 +383,12 @@ impl Viewer {
             }
             if matches!(
                 self.mode,
-                Mode::Models | Mode::Artwork | Mode::Waveforms | Mode::Firmware | Mode::Boot
+                Mode::Models
+                    | Mode::Artwork
+                    | Mode::Waveforms
+                    | Mode::Firmware
+                    | Mode::Boot
+                    | Mode::Hotspots
             ) {
                 return;
             }
@@ -423,16 +458,16 @@ impl Viewer {
         self.note = None;
         self.refresh_fields();
         self.models = cad::View::default();
+        self.hotspots = Default::default();
         let pair = [self.base, self.other].map(|index| &self.sources[index]);
         self.tags = tag_memory::View::compare(pair.map(Input::memory));
-        if self.mode == Mode::Firmware && self.flash[self.other].is_none()
-            || self.mode == Mode::Boot && self.builds[self.other].is_none()
-        {
-            self.mode = Mode::Fields;
-        }
-        if self.mode == Mode::Memory && self.tags.is_none() {
-            self.mode = Mode::Sources;
-        }
+        self.mode = match self.mode {
+            Mode::Firmware if self.flash[self.other].is_none() => Mode::Fields,
+            Mode::Hotspots if profile_pair(&self.sources, self.other).is_none() => Mode::Fields,
+            Mode::Boot if self.builds[self.other].is_none() => Mode::Fields,
+            Mode::Memory if self.tags.is_none() => Mode::Sources,
+            mode => mode,
+        };
         if matches!(self.mode, Mode::Models | Mode::Artwork | Mode::Waveforms)
             || graphical && self.mode == Mode::Sources
         {
@@ -771,7 +806,7 @@ impl Input {
         let font = fonts::load(&path, &mut handle, cancel, &mut facts);
         let (cad, saved_cad) = cad::load(&path, &handle, cancel, &mut facts);
         let firmware = firmware::load(&path, &mut handle, cancel, &mut facts);
-        let (decoded_fields, boot) = records::load(
+        let (decoded_fields, indexes) = records::load(
             &path,
             &mut handle,
             cancel,
@@ -807,7 +842,7 @@ impl Input {
             font,
             cad,
             firmware,
-            boot,
+            indexes,
             decoded_fields,
             eda,
         })
@@ -963,6 +998,39 @@ mod tests {
         kittest::{NodeT, Queryable},
     };
 
+    fn compare_pair(paths: [PathBuf; 2], token: &AtomicBool) -> Viewer {
+        for path in &paths {
+            assert!(
+                supports_semantic_comparison(path, token),
+                "{}",
+                path.display()
+            );
+        }
+        Viewer::load(paths.into(), token).unwrap()
+    }
+
+    #[test]
+    fn chrome_captures_open_in_hotspots_with_matching_duration_units() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = ["trace.json", "second.trace"].map(|name| dir.path().join(name));
+        let token = AtomicBool::new(false);
+        for (path, dur) in paths.iter().zip([10, 24]) {
+            std::fs::write(
+                path,
+                format!(r#"[{{"name":"job","ts":1,"ph":"X","dur":{dur}}}]"#),
+            )
+            .unwrap();
+        }
+        let viewer = compare_pair(paths, &token);
+        assert!(viewer.mode == Mode::Hotspots);
+        let [a, b] = profile_pair(&viewer.sources, 1).unwrap();
+        assert!(a.metrics[0].compatible(&b.metrics[0]));
+        assert_eq!(
+            b.metrics[0].entries["job"].value - a.metrics[0].entries["job"].value,
+            14.
+        );
+    }
+
     #[test]
     fn system_maps_use_named_build_comparison_and_leave_unrelated_maps_alone() {
         let dir = tempfile::tempdir().unwrap();
@@ -970,9 +1038,8 @@ mod tests {
         let token = AtomicBool::new(false);
         for (path, addr) in paths.iter().zip([16u64, 32]) {
             std::fs::write(path, format!("{addr:016x} T start_kernel\n")).unwrap();
-            assert!(supports_semantic_comparison(path, &token));
         }
-        let viewer = Viewer::load(paths.into(), &token).unwrap();
+        let viewer = compare_pair(paths, &token);
         assert!(viewer.mode == Mode::Boot);
         assert!(viewer.builds[1].is_some());
         let unrelated = dir.path().join("System.map-other");

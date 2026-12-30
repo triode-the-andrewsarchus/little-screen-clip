@@ -24,7 +24,7 @@ pub(super) fn identified(
     let mut file = little_clip_core::file_source::open_regular_file(path, true).ok()?;
     let source = little_clip_core::file_source::FileSource::capture_file(&file).ok()?;
     let ext = probe::recognize(&file, path, token)?;
-    let result = if full && ext.starts_with("boot-") {
+    let result = if full && (ext.starts_with("boot-") || ext.starts_with("capture-")) {
         clip_file_formats::inspection::read(&mut file, ext, token).map(preview_data)
     } else {
         inspect(&mut file, ext, token, None)
@@ -48,6 +48,14 @@ pub(super) fn inspect(
         return clip_file_formats::inspection::boot::preview(file, ext, token).map(preview_data);
     }
     let mut doc = clip_file_formats::inspection::read_with_resources(file, ext, token, companions)?;
+    // Strips and Canvas use the spans, not the potentially large hotspot index.
+    // Keep the primary measurement to distinguish call stacks from time axes.
+    if let Some(p) = doc.report.profile.as_deref_mut() {
+        p.metrics.truncate(1);
+        if let Some(m) = p.metrics.first_mut() {
+            m.entries.clear();
+        }
+    }
     if let Some(root) = companions {
         doc.report.check_media(root, token);
     }

@@ -294,6 +294,24 @@ A **File layout** uses offsets within the saved file. In the x86 examples, the f
 | [Allwinner loader](strip:spl) | SPL | Separate the first stage from following data. |
 | [U-Boot binary](strip:uboot) | u-boot.bin | Find the embedded build string. |
 
+## Profiling and crash dumps
+
+### Reading stacks, events and addresses
+
+- **Stacks** Read from the widest root at the bottom toward its callees. Each block spans a share of the recorded weight. Two adjacent stacks can come from different points in the run.
+- **Timelines** Read left to right. Bars show elapsed time and thin marks show individual events. Open a trace to select a block and read the thread, start offset and duration when available.
+- **Crashes** Select a range in the viewer for the saved address and size. Some dumps include only metadata for a mapped region. The preview leaves memory contents out.
+
+| Format | File names | Preview |
+| --- | --- | --- |
+| [Linux perf](strip:perf-data) | perf.data, perf.data.old | Follow recorded instruction pointers and call chains. |
+| [pprof](strip:pprof) | .pprof, .pprof.gz | Compare weights across call paths. Open Hotspots to switch measurements. |
+| [Perfetto](strip:perfetto) | .pftrace, .perfetto-trace | Inspect recorded track events and CPU scheduling slices. |
+| [Chrome trace](strip:chrome-trace) | trace.json, .trace.json, .trace | Find overlapping work on different threads. |
+| [Windows ETL](strip:etl) | .etl | Inspect event markers, providers and recorded clock ticks. |
+| [Linux core](strip:elf-core) | core, core.*, .core | Check signals, thread IDs, mappings and permissions. |
+| [Minidump](strip:minidump) | .dmp, .mdmp | Inspect the exception, modules and captured address ranges. |
+
 ## Diagrams
 
 ### Reading the drawing and its source

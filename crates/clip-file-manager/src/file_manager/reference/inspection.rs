@@ -15,6 +15,7 @@ use egui::{Align2, Color32, FontId, Rect, Ui, pos2, vec2};
 
 #[derive(Default)]
 pub(in crate::file_manager) struct Inspector {
+    profile: crate::file_manager::profile_view::View,
     boot: crate::file_manager::boot_view::View,
     offline: super::Offline,
     graph: graph::View,
@@ -73,6 +74,11 @@ impl Inspector {
         palette: &AppPalette,
     ) {
         let c = WorkbenchColors::from_palette(palette);
+        if let Some(profile) = doc.profile.as_deref()
+            && self.profile.inspect(ui, profile, doc.limited)
+        {
+            return;
+        }
         if let Some(index) = doc.boot.as_deref()
             && self.boot.show(ui, index, None)
         {
@@ -312,12 +318,20 @@ impl Inspector {
                     c,
                     self.selected,
                     self.zoom.max(1.),
-                    response.interact_pointer_pos(),
+                    response
+                        .hover_pos()
+                        .or_else(|| response.interact_pointer_pos()),
                 );
-                if response.clicked()
-                    && let Some(i) = hits
-                {
-                    self.select(i);
+                if let Some(i) = hits {
+                    if response.clicked() {
+                        self.select(i);
+                    }
+                    if doc.profile.is_some()
+                        && let Some(row) = doc.rows.get(i)
+                    {
+                        response
+                            .on_hover_text(format!("{} · {}\n{}", row.name, row.value, row.detail));
+                    }
                 }
             }
         }
@@ -977,13 +991,18 @@ fn timeline(
         c.text_secondary,
     );
     let colors = [c.link, c.success, c.warning, c.accent, c.danger];
+    let flame = doc
+        .profile
+        .as_deref()
+        .is_some_and(|profile| profile.sampled());
     let mut hit = None;
     for (i, r) in doc.rows.iter().enumerate() {
         let Some(s) = r.span else { continue };
         if s.end < left || s.start > left + width {
             continue;
         }
-        let y = top + s.lane as f32 * height;
+        let lane = if flame { lanes - 1 - s.lane } else { s.lane };
+        let y = top + lane as f32 * height;
         let block = Rect::from_min_max(
             pos2(x(s.start), y),
             pos2(
@@ -999,7 +1018,14 @@ fn timeline(
             .lane_colors
             .get(&s.lane)
             .map(|&[r, g, b]| Color32::from_rgb(r, g, b))
-            .unwrap_or(colors[s.lane % colors.len()]);
+            .unwrap_or_else(|| {
+                let key = if flame {
+                    egui::Id::unique(&r.name).value() as usize
+                } else {
+                    s.lane
+                };
+                colors[key % colors.len()]
+            });
         p.rect_filled(block, 1.5, color);
         if selected == i {
             p.rect_stroke(block, 1.5, (2., c.text_primary), egui::StrokeKind::Inside);

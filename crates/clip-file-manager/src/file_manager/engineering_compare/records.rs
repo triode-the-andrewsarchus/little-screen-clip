@@ -78,19 +78,29 @@ fn comparison_extension(path: &Path) -> Option<std::borrow::Cow<'_, str>> {
     inspection_extension(path).or_else(|| lowercase_extension(path))
 }
 
-fn boot_tag(path: &Path, file: &File, token: &AtomicBool) -> Option<&'static str> {
-    inspection::boot::candidate(path)?;
-    probe::recognize(file, path, token).filter(|s| s.starts_with("boot-"))
+fn special_tag(path: &Path, file: &File, token: &AtomicBool) -> Option<&'static str> {
+    if !probe::specialized(path) {
+        return None;
+    }
+    probe::recognize(file, path, token)
+        .filter(|s| s.starts_with("boot-") || s.starts_with("capture-"))
 }
 
 pub(super) fn candidate(path: &Path, token: &AtomicBool) -> bool {
-    if inspection::boot::candidate(path).is_some()
+    if probe::specialized(path)
         && let Ok((file, _)) = ReadCheck::default().open(path, None, token)
-        && boot_tag(path, &file, token).is_some()
+        && special_tag(path, &file, token).is_some()
     {
         return true;
     }
     comparison_extension(path).is_some_and(|ext| matches_source(path, &ext, token, None))
+}
+
+#[derive(Default)]
+pub(super) struct Indexes {
+    pub boot: Option<Box<inspection::boot::Index>>,
+    pub profile: Option<Box<inspection::profile::Profile>>,
+    pub limited: bool,
 }
 
 pub(super) fn load(
@@ -100,34 +110,45 @@ pub(super) fn load(
     facts: &mut Facts,
     allow_raw: bool,
     already_decoded: bool,
-) -> Result<(bool, Option<Box<inspection::boot::Index>>), String> {
+) -> Result<(bool, Indexes), String> {
     // A verified loader takes precedence over a generic .bin inspection.
-    let ext = if let Some(tag) = boot_tag(path, file, token) {
+    let ext = if let Some(tag) = special_tag(path, file, token) {
         std::borrow::Cow::Borrowed(tag)
     } else if allow_raw && super::super::binary_strip::raw(path) {
         add(
             facts,
             super::super::binary_strip::inspect_held(file, token)?.into_report(),
         );
-        return Ok((true, None));
+        return Ok((true, Indexes::default()));
     } else if already_decoded {
-        return Ok((true, None));
+        return Ok((true, Indexes::default()));
     } else if let Some(ext) =
         comparison_extension(path).filter(|ext| matches_source(path, ext, token, Some(file)))
     {
         ext
     } else {
-        return Ok((false, None));
+        return Ok((false, Indexes::default()));
     };
     let index = match inspection::read(file, &ext, token) {
         Ok(mut data) => {
-            let boot = data.report.boot.take();
+            let indexes = Indexes {
+                boot: data.report.boot.take(),
+                profile: data.report.profile.take(),
+                limited: data.report.limited,
+            };
+            if indexes.profile.is_some() && data.report.rows.len() > 512 {
+                data.report.rows.truncate(512);
+                facts.add(
+                    "Decoded fields",
+                    "First 512 rows. Hotspots use the complete inspected capture.",
+                );
+            }
             add(facts, data.report);
-            boot
+            indexes
         }
         Err(e) => {
             facts.add("Inspection unavailable", e);
-            None
+            Indexes::default()
         }
     };
     Ok((true, index))
@@ -171,6 +192,22 @@ pub(super) fn add(facts: &mut Facts, report: inspection::Report) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn decoded_facts(path: &Path, cancel: &AtomicBool) -> Facts {
+        let mut facts = Facts::default();
+        let (decoded, indexes) = load(
+            path,
+            &mut File::open(path).unwrap(),
+            cancel,
+            &mut facts,
+            true,
+            false,
+        )
+        .unwrap();
+        assert!(decoded && indexes.boot.is_none());
+        assert!(indexes.profile.is_none());
+        facts
+    }
+
     #[test]
     fn storage_candidates_use_the_same_torrent_records_as_the_viewer() {
         let cancel = AtomicBool::new(false);
@@ -197,17 +234,7 @@ mod tests {
             b"d4:infod6:lengthi4e4:name4:data12:piece lengthi4e6:pieces20:01234567890123456789ee",
         )
         .unwrap();
-        let mut facts = Facts::default();
-        let (decoded, boot) = load(
-            &path,
-            &mut File::open(&path).unwrap(),
-            &cancel,
-            &mut facts,
-            true,
-            false,
-        )
-        .unwrap();
-        assert!(decoded && boot.is_none());
+        let facts = decoded_facts(&path, &cancel);
         assert!(facts.0["data · 0001"].contains("pieces 0–0"));
     }
 
@@ -244,17 +271,7 @@ mod tests {
         assert!(!candidate(&path, &cancel));
         std::fs::write(&path,"#EXTM3U\n#EXT-X-MEDIA:LANGUAGE=\"en\"\n#EXT-X-MEDIA:LANGUAGE=\"nl\"\n#EXT-X-STREAM-INF:BANDWIDTH=100\nmaster.m3u8").unwrap();
         assert!(candidate(&path, &cancel));
-        let mut facts = Facts::default();
-        let (decoded, boot) = load(
-            &path,
-            &mut File::open(&path).unwrap(),
-            &cancel,
-            &mut facts,
-            true,
-            false,
-        )
-        .unwrap();
-        assert!(decoded && boot.is_none());
+        let facts = decoded_facts(&path, &cancel);
         assert_eq!(facts.0["MEDIA · 0002"], "LANGUAGE=\"nl\"");
         assert!(facts.0.values().any(|v| v.contains("master.m3u8")));
     }

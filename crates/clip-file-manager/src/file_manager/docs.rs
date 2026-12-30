@@ -93,6 +93,10 @@ fn screen(id: &str, path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
                     super::EngineeringAction::Compare,
                 )
             }
+            "viewer-profile-compare" => viewer.open_engineering(
+                vec![path.clone(), path.with_file_name("revised.pprof")],
+                super::EngineeringAction::Compare,
+            ),
             "viewer-firmware-compare" => viewer.open_engineering(
                 vec![
                     path.clone(),

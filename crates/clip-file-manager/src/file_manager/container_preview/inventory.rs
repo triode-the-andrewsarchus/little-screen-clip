@@ -63,7 +63,7 @@ pub(super) struct Inventory {
 
 pub(in crate::file_manager) fn archive(path: &Path) -> bool {
     if little_clip_core::file_format::inspection_extension(path).is_some()
-        || clip_file_formats::inspection::boot::candidate(path).is_some()
+        || crate::file_manager::reference::probe::specialized(path)
     {
         return false;
     }

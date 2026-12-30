@@ -6,8 +6,13 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-pub(in crate::file_manager) fn candidate(path: &Path) -> bool {
+pub(in crate::file_manager) fn specialized(path: &Path) -> bool {
     clip_file_formats::inspection::boot::candidate(path).is_some()
+        || clip_file_formats::inspection::profile::candidate(path)
+}
+
+pub(in crate::file_manager) fn candidate(path: &Path) -> bool {
+    specialized(path)
         || little_clip_core::file_format::artwork_probe_extension(path).is_some()
         || matches!(
             little_clip_core::file_format::lowercase_extension(path).as_deref(),
@@ -31,6 +36,26 @@ pub(in crate::file_manager) fn candidate(path: &Path) -> bool {
         )
 }
 
+fn special_format(file: &File, path: &Path, len: usize) -> Option<&'static str> {
+    use clip_file_formats::inspection::profile;
+    if profile::candidate(path) {
+        let limit = match little_clip_core::file_format::lowercase_extension(path).as_deref() {
+            Some("json" | "trace") => 65536,
+            Some("etl") => 104,
+            _ => 32,
+        };
+        let mut bytes = vec![0; len.min(limit)];
+        file.read_exact_at(&mut bytes, 0).ok()?;
+        if let Some(tag) = profile::identify(path, &bytes) {
+            return Some(tag);
+        }
+    }
+    let hint = clip_file_formats::inspection::boot::candidate(path)?;
+    let mut bytes = vec![0; len.min(if hint == "boot-loader" { 1 << 20 } else { 8192 })];
+    file.read_exact_at(&mut bytes, 0).ok()?;
+    clip_file_formats::inspection::boot::recognize(hint, &bytes)
+}
+
 pub(in crate::file_manager) fn recognize(
     file: &File,
     path: &Path,
@@ -41,12 +66,8 @@ pub(in crate::file_manager) fn recognize(
     }
     use little_clip_core::file_format::{artwork_probe_extension, lowercase_extension};
     let len = usize::try_from(file.metadata().ok()?.len()).ok()?;
-    if let Some(hint) = clip_file_formats::inspection::boot::candidate(path) {
-        let mut bytes = vec![0; len.min(if hint == "boot-loader" { 1 << 20 } else { 8192 })];
-        file.read_exact_at(&mut bytes, 0).ok()?;
-        if let Some(tag) = clip_file_formats::inspection::boot::recognize(hint, &bytes) {
-            return Some(tag);
-        }
+    if let Some(tag) = special_format(file, path, len) {
+        return Some(tag);
     }
     let ext = artwork_probe_extension(path)
         .map(std::borrow::Cow::Borrowed)

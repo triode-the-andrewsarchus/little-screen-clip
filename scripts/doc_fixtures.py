@@ -13,6 +13,7 @@ import zlib
 
 from doc_disk_samples import disk_examples
 from doc_boot_samples import boot_examples
+from doc_profile_samples import profile_examples
 from doc_engineering_samples import engineering_examples
 from doc_firmware_samples import firmware_examples, binary_example
 from doc_hardware_samples import hardware_examples
@@ -563,6 +564,7 @@ def samples(root):
     inspection_examples(sample)
     sample('rack', 'filter.vcv').write_text(rack())
     boot_examples(sample)
+    profile_examples(sample)
     firmware_examples(sample)
     engineering_examples(sample)
     hardware_examples(sample)
@@ -660,6 +662,7 @@ def screen_inputs(root, paths, keys):
     # the synthetic observation named by the screen, never a host kernel path.
     viewers = {**paths, 'compare': paths['gerber'], 'rf': paths['touchstone'], 'optical': photos,
                'system-memory': paths['system'], 'system-sensors': paths['system']}
+    viewers['profile-compare'] = paths['pprof']
     viewers['kernel-compare'] = paths['vmlinux']
     viewers['initramfs-compare'] = paths['initrd']
     viewers['firmware-compare'] = paths['hex']

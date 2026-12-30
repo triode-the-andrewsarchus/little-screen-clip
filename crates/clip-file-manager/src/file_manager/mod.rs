@@ -20,6 +20,7 @@ mod database;
 mod diagram_strip;
 #[cfg(feature = "docs")]
 pub mod docs;
+mod profile_view;
 use little_clip_core::file_format as document_format;
 mod drives;
 mod ebook;

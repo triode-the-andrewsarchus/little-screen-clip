@@ -134,6 +134,46 @@ A high reading alone cannot identify compression or encryption. Raw offsets star
 
 ![Binary entropy and byte classes](screen:viewer-binary)
 
+## Explore a profile
+
+Select a block to see its weight on that path. The flame graph uses the primary measurement. In **Hotspots**, switch from CPU time to allocated bytes in the measurement menu. **Self** counts samples that ended in a function. **Inclusive** also counts samples in its callees, counting repeated appearances in a recursive stack once.
+
+![Inspect a pprof flame graph](screen:viewer-pprof)
+
+Linux perf recordings can contain only addresses. Files uses recorded names and offsets when available. An address can refer to different code in another build.
+
+![Explore a Linux perf recording](screen:viewer-perf-data)
+
+## Compare profiling runs
+
+Select two captures and choose **Compare**. **Hotspot changes** ranks the largest absolute differences first. Look for `decode` in this example and switch from CPU to allocation weight. A positive **B − A** means the second run recorded more. **New** and **Absent** mean a name was recorded on just one side.
+
+Compare the same workload and capture length. Higher total CPU weight could mean a function ran more often. For traces, **Mean per event** helps distinguish a longer event from more events. Names are grouped across threads. Only matching measurements and units can be compared.
+
+![Compare CPU and allocation hotspots](screen:viewer-profile-compare)
+
+## Read an event timeline
+
+Select **Decode** in the Chrome capture and examine the work that overlaps it. Nested spans overlap too, so adding their durations can exceed the length of the trace. The event count includes instant markers.
+
+![Explore a Chrome trace](screen:viewer-chrome-trace)
+
+Perfetto tracks can also include scheduling slices. A slice ends when the next recorded task takes the CPU.
+
+![Explore a Perfetto trace](screen:viewer-perfetto)
+
+Windows ETL markers keep the recording’s clock ticks. Use **Hotspots** to compare event counts. A marker alone gives no execution duration.
+
+![Inspect Windows events](screen:viewer-etl)
+
+## Inspect crash metadata
+
+Find the signal or exception and check the reported address against the saved mappings. Select an address range to see its details. Files reads metadata from the dump without opening the listed modules, showing saved process memory or reconstructing stacks.
+
+![Inspect a Linux core](screen:viewer-elf-core)
+
+![Inspect a minidump](screen:viewer-minidump)
+
 ## Oscilloscope traces
 
 Drag across part of the waveform to measure it. Scroll to zoom and middle-drag to pan. **Fit** shows the full interval. Select **Spectrum** to compare frequency content. Use **Add equation** for a derived trace and check the input channel units. The sample includes both volts and amperes.
