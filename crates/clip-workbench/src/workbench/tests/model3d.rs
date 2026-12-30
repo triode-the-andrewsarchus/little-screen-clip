@@ -198,18 +198,21 @@ fn model3d_toolbar_clicks_change_only_their_view_controls() {
         (before, after)
     }
 
-    let model = little_clip_core::presentation::model3d::Model3d {
-        name: "synthetic.obj".to_owned(),
-        format: little_clip_core::presentation::model3d::ModelFormat::Obj,
-        details: Default::default(),
-        triangles: Vec::new(),
-        thumbnail_triangles: Vec::new(),
-        min_bounds: little_clip_core::presentation::model3d::Vec3::ZERO,
-        max_bounds: little_clip_core::presentation::model3d::Vec3::ZERO,
-        center: little_clip_core::presentation::model3d::Vec3::ZERO,
-        size: little_clip_core::presentation::model3d::Vec3::ZERO,
-        max_dimension: 1.0,
-    };
+    // Wireframe is only available for models that actually have faces.
+    use little_clip_core::presentation::model3d::{Model3d, ModelFormat, Triangle, Vec3};
+    let triangle = Triangle::new(
+        Vec3::new(0., 0., 1.),
+        Vec3::ZERO,
+        Vec3::new(1., 0., 0.),
+        Vec3::new(0., 1., 0.),
+    );
+    let model = Model3d::build_mesh_with_budget(
+        "synthetic.obj".into(),
+        ModelFormat::Obj,
+        vec![triangle],
+        1,
+    )
+    .unwrap();
     let mut app = test_workbench_app(None, VecDeque::new());
     app.view = WorkbenchView::NodeMachine;
     app.viewer = Some(ViewerSession::Shared(Studio::Model(
