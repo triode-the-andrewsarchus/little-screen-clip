@@ -1,4 +1,5 @@
 //! Saved artwork and layout projections from isolated, read-only document readers.
+mod film;
 use super::{AtomicBool, File, ImageThumbnail, Inspection, Report, Visual, sandbox};
 use serde::Deserialize;
 use std::io::Cursor;
@@ -138,7 +139,7 @@ pub(super) fn saved_model(
 
 pub(super) fn read(file: &File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
     let script = match ext {
-        "dpx" => concat!(include_str!("artwork_packet.py"), include_str!("film.py")),
+        "dpx" => return film::read(file, cancel),
         "drm" => concat!(include_str!("artwork_packet.py"), include_str!("dreams.py")),
         "wpd" | "pages" | "key" => {
             concat!(include_str!("artwork_packet.py"), include_str!("office.py"))
