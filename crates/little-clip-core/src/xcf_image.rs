@@ -269,13 +269,10 @@ fn limit_plugin_scan(
 ) -> crate::process::CommandRequest {
     // GIMP reads XCF natively. Its private home has no plug-in registry,
     // so every launch would execute discovery for every installed plug-in.
-    // Mask the standard tree only when both tools used by xcf-render.py
-    // are present. Other layouts keep GIMP's own discovery.
+    // Only the batch interpreter is needed. Other layouts keep GIMP's own discovery.
     const PLUGINS: &str = "/usr/lib/gimp/3.0/plug-ins";
-    const PNG: &str = "/usr/lib/gimp/3.0/plug-ins/file-png";
     const PYTHON: &str = "/usr/lib/gimp/3.0/plug-ins/python-eval";
-    if std::path::Path::new(PNG).join("file-png").is_file()
-        && std::path::Path::new("/usr/lib/gimp/3.0/extensions").is_dir()
+    if std::path::Path::new("/usr/lib/gimp/3.0/extensions").is_dir()
         && std::path::Path::new(PYTHON)
             .join("python-eval.py")
             .is_file()
@@ -283,9 +280,6 @@ fn limit_plugin_scan(
         sandbox = sandbox.args([
             "--tmpfs",
             PLUGINS,
-            "--ro-bind",
-            PNG,
-            PNG,
             "--ro-bind",
             PYTHON,
             PYTHON,
@@ -416,29 +410,48 @@ pub fn render_rgba(
         ])
         .arg(include_str!("../assets/xcf-render.py"))
         .timeout(Duration::from_secs(30))
-        .max_output_bytes(target.0 as usize * target.1 as usize * 4 + 1024 * 1024)
+        .max_output_bytes(target.0 as usize * target.1 as usize * 4 + 64 * 1024)
         .run_cancellable(cancelled)
         .map_err(|e| format!("XCF rendering requires GIMP 3 and bubblewrap: {e}"))?;
-    let start = output
-        .stdout
-        .windows(8)
-        .position(|w| w == b"\x89PNG\r\n\x1a\n");
-    if !output.status.success() || output.stdout_truncated || start.is_none() {
-        return Err(format!(
-            "XCF renderer failed: {}",
-            output.stderr_lossy().chars().take(1024).collect::<String>()
-        ));
+    if output.status.success()
+        && !output.stdout_truncated
+        && let Some(image) = rendered_rgba(output.stdout, target)
+    {
+        return Ok(image);
     }
-    let mut reader = image::ImageReader::with_format(
-        std::io::Cursor::new(&output.stdout[start.unwrap()..]),
-        image::ImageFormat::Png,
-    );
-    reader.limits(crate::item::raster_preview_limits());
-    let image = reader.decode().map_err(|e| e.to_string())?.to_rgba8();
-    if image.dimensions() != target {
-        return Err("XCF rendered canvas dimensions changed".into());
+    Err(format!(
+        "XCF renderer failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+            .chars()
+            .take(1024)
+            .collect::<String>()
+    ))
+}
+
+// GIMP may log to stdout on either side of a batch, even on success. Require
+// a complete frame at the already validated size before accepting any pixels.
+fn rendered_rgba(mut bytes: Vec<u8>, (width, height): (u32, u32)) -> Option<image::RgbaImage> {
+    const MAGIC: &[u8] = b"LSCXCF01";
+    let header = bytes.windows(MAGIC.len()).position(|w| w == MAGIC)? + MAGIC.len();
+    if bytes.get(header..header + 4)? != width.to_be_bytes()
+        || bytes.get(header + 4..header + 8)? != height.to_be_bytes()
+    {
+        return None;
     }
-    Ok(image)
+    let start = header + 8;
+    let length = width as usize * height as usize * 4;
+    if !bytes.get(start + length..)?.starts_with(b"LSCXCF01_END") {
+        return None;
+    }
+    bytes.copy_within(start..start + length, 0);
+    bytes.truncate(length);
+    // Match GIMP's PNG export and discard any hidden color in transparent areas.
+    for pixel in bytes.as_chunks_mut::<4>().0 {
+        if pixel[3] == 0 {
+            pixel.fill(0);
+        }
+    }
+    image::RgbaImage::from_raw(width, height, bytes)
 }
 struct Decoder {
     bytes: Vec<u8>,
@@ -506,6 +519,20 @@ pub(crate) fn register_decoding_hook() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn raw_composite_requires_complete_pixels_at_the_requested_dimensions() {
+        let mut frame = b"log\nLSCXCF01\0\0\0\x02\0\0\0\x01".to_vec();
+        frame.extend([90, 80, 70, 0, 60, 50, 40, 1]);
+        frame.extend(b"LSCXCF01_END");
+        for end in 0..frame.len() {
+            assert!(rendered_rgba(frame[..end].to_vec(), (2, 1)).is_none());
+        }
+        frame.extend(b"\nmore log");
+        assert!(rendered_rgba(frame.clone(), (1, 2)).is_none());
+        let image = rendered_rgba(frame, (2, 1)).unwrap();
+        assert_eq!(image.as_raw(), &[0, 0, 0, 0, 60, 50, 40, 1]);
+    }
+
     #[test]
     fn native_groups_visibility_and_raster_masks_render_without_flattening_the_source() {
         let bytes = include_bytes!("../tests/fixtures/layered.xcf");

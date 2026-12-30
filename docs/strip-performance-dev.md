@@ -45,7 +45,7 @@ At a 16.667 ms polling interval, a job completed just after submission is observ
 - Plain PCM WAVs with an exact, tag-free layout skip the external metadata probe. Small TIFFs that already fit use the bounded primary decoder before searching for embedded JPEGs. A process trace confirmed no media probe or ExifTool for those two cases.
 - Direct PDFs batch up to eight consecutive visible pages per Poppler call, with bounded output and single-page fallback. An eight-page trace showed one `pdfinfo` and one `pdftoppm`. The middle of long documents stays skipped. Office conversion, notebook rendering and hover remain separate.
 - Small clips up to 30 seconds and 720p worth of pixels use the existing sequential decoder with ordinary frames. The indexed path remains available. The MP4 comparison includes first-use helper initialization. Repeat timings were about 130–150 ms in both builds.
-- The GIMP sandbox limits discovery to the required PNG and Python batch plug-ins on standard installations. It keeps native compositing. The special-case timings do not establish that every XCF or video has the same speedup.
+- The GIMP sandbox originally limited discovery to the PNG and Python batch plug-ins. The current renderer needs only the batch interpreter on standard installations. It retains native compositing and reads bounded rows from GEGL after color conversion and scaling. The special-case timings do not establish that every XCF or video has the same speedup.
 
 ## Measuring partial results and scrolling
 
