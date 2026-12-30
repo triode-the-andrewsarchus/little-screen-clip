@@ -492,10 +492,10 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] UI/UX design, publishing, and visual canvases
     - [ ] `.fig` — Figma offline design file
       - [ ] Canvas node hierarchy, frame count, component definitions, and style catalog
-    - [x] `.sketch` — Sketch vector design document
+    - [x] `.sketch` — Sketch ZIP documents with layer geometry, saved artboards, fonts and swatches.
       - [x] Document metadata (`meta.json`, `document.json`: artboard count, page names, fonts)
       - [x] Embedded document and artboard PNGs when present, nested layer bounds and solid fills, text, styles and selectable color swatches
-    - [x] `.idml` — Adobe InDesign Markup Language
+    - [x] `.idml` — Adobe InDesign Markup Language with transformed frame bounds, stories, master spreads, swatches and linked asset names.
       - [x] Select spread and master page geometry, inspect text frames and stories, linked assets, fonts, swatches and the saved XMP thumbnail when present
     - [ ] `.indd` — Adobe InDesign document
       - [ ] Embedded XMP packet (title, page count, document geometry, fonts, swatches)
@@ -1082,12 +1082,12 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] Additional BLAKE3 and MD5 identifiers
 - [x] System packages, disk images, and virtualization
   - [x] Shared strips, Files viewers, Canvas previews and decoded comparisons. Size treemaps count listed files once. Zoomable maps distinguish physical image sections, guest allocation and readable MBR/GPT partitions. Uninspected ranges stay unknown. No mounting, execution, external media access or tracker requests.
-  - [x] `.deb` — Debian 2.0 packages, control metadata, dependencies, file tree, folder totals and embedded PNG icons. Linux package previews read about 10,000 entries through isolated libarchive and never run installation scripts.
+  - [x] `.deb` — Debian 2.0 packages, control metadata, dependencies, file tree, folder totals and embedded PNG icons. DEB and RPM use isolated libarchive. Package previews never run installation scripts.
     - [x] Debian control metadata (Package, Version, Architecture, Maintainer, Depends, Description)
   - [x] `.rpm` — RPM headers, required package names and a CPIO payload tree. Signatures are not verified.
     - [x] RPM header tags (Name, Version, Release, Architecture, Summary, License, Vendor)
-  - [x] `.pkg.tar.zst`, `.pkg.tar.xz` — Arch Linux package tree, `.PKGINFO` metadata, dependencies, selected `.BUILDINFO` fields and a text excerpt of `.INSTALL`.
-  - [x] `.msi` — Windows Installer product metadata and declared directory, component and file tables. No installation, action execution or transform evaluation.
+  - [x] `.pkg.tar.zst`, `.pkg.tar.xz` — Native streaming Arch Linux package tree, `.PKGINFO` metadata, dependencies, selected `.BUILDINFO` fields and a text excerpt of `.INSTALL`.
+  - [x] `.msi` — Windows Installer product metadata and declared directory, component and file tables read from the compound file in Rust. The source limit is 512 MiB. No installation, action execution or transform evaluation.
   - [x] `.appx`, `.msix` — Windows application identity, icon, publisher, version, architecture, target devices, dependencies, capabilities and file inventory. Signature presence is unverified. Browse supported members in Archive contents.
   - [x] `.crx` — Chrome extension v2/v3 container, manifest fields, requested permissions, host scopes, icon and inventory
   - [x] `.xpi` — Firefox WebExtension manifest fields, requested permissions, host scopes, icon and inventory

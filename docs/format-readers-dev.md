@@ -8,36 +8,40 @@ This audit covers loading files in Files, the shared readers used by Canvas, and
 2. If a Python library provides a capability the workspace lacks, name that capability and the alternative considered. Record what still works without the library. Measure a cold open and repeated requests on a small file, including interpreter startup. Count launches for a visible folder, a board, a page change or a search cursor as applicable.
 3. Keep malformed-input limits, source identity checks, cancellation, isolation and explicit partial results in any replacement. Compare real files as well as controlled fixtures. A faster reader that silently omits records or changes the image orientation is a regression.
 
-## What to replace first
+## Readers that no longer need Python
 
-These are candidates for follow-up work. The existing readers below still use Python.
+| Path | What runs now |
+| --- | --- |
+| [Search text](../crates/clip-search/src/reader/documents.rs) | The disposable Rust search reader handles plain text, Markdown, CSV, logs, source code and HTML. It checks BOMs and embedded NULs, bounds UTF-8 output and reports partial coverage. |
+| [Office search](../crates/clip-search/src/reader/documents/office.rs) | DOCX, ODT, PPTX and XLSX share a bounded extraction. The reader returns up to 512 parts within one 8 MiB text budget. Indexing, literal search and answers keep separate part locations and consume subsequent cursors from that result. A fresh request still validates the source. |
+| [Application packages](../crates/clip-file-formats/src/inspection/software/applications.rs) | JAR, WAR, EAR, XPI, CRX, APK, AppX and MSIX use a bounded ZIP index, manifest parsers and Rust icons. Fixed single-volume ZIP64 is supported for package indexes. Signature presence does not establish trust. |
+| [Arch packages](../crates/clip-file-formats/src/inspection/software/arch.rs) | Zstandard and XZ feed a streaming TAR inventory. The limits are 512 MiB compressed, 128 MiB decoded, 2 MiB per candidate and eight seconds. Links and install scripts are data only. |
+| [MSI](../crates/clip-file-formats/src/inspection/software/msi.rs) | The Rust CFB reader checks the installer directory and reads a fixed set of table streams. This avoids a 7-Zip launch per stream. Inputs are capped at 512 MiB. Unknown code pages fall back to Windows-1252. |
+| [Filesystems](../crates/clip-file-formats/src/inspection/software/filesystem.rs) and [disk images](../crates/clip-file-formats/src/inspection/software/disk.rs) | Rust checks headers and geometry for ISO, SquashFS, type 2 AppImages, DMG and IMG. Sandboxed 7-Zip supplies inventories and selected AppImage artwork with one shared deadline. Images stay unmounted. |
+| [Design documents](../crates/clip-file-formats/src/inspection/design.rs) | Affinity reads the current save's thumbnail pointer. Legacy Pixlr PXD decodes bounded zlib records and the ARGB composite. Pixelmator Pro also uses the PXD extension and takes a separate path. |
+| [Artwork](../crates/clip-file-formats/src/inspection/artwork.rs) | Sketch and IDML read package metadata, saved previews, layout and style information. IDML links remain references. Procreate Dreams checks PNG chunks and CRCs within two bounded windows. |
+| [Still images](../crates/clip-file-formats/src/inspection/special_raster.rs) | BPG passes the first frame to FFmpeg. JXR and WDP use JxrDecApp and a pinned TIFF. Rust parses headers even if the codec is unavailable. SGI, XPM and XBM use the shared Rust image pipeline. |
+| [DPX](../crates/clip-file-formats/src/inspection/artwork/film.rs) and [HEIF sequences](../crates/clip-file-formats/src/inspection/heif.rs) | Rust reads frame metadata and dispatches FFmpeg directly in Bubblewrap. HEICS and HEIFS also use FFprobe for tracks, alpha and frame timing. |
+| [Fixed pages](../crates/clip-file-formats/src/inspection/paging/documents.rs) | DjVuLibre and xpstopng render the requested page in isolation. Rust reads XPS and OpenXPS document order and limits the decoded image. |
+| [WordPerfect, Pages and Keynote](../crates/clip-file-formats/src/inspection/artwork/office.rs) | Rust reads the container, property lists and saved previews, then interprets events from isolated libwpd and libetonyek tools. Large documents can still spend most of their time inside the importer. |
 
-| Priority | Call path | Why it matters and what to reuse |
-| --- | --- | --- |
-| 1 | [Search text extraction](../crates/clip-search/src/reader.rs) → [documents.py](../scripts/search_model/documents.py) | Plain text, Markdown, CSV and logs can start a process per extraction. Implement the plain text branch alongside the Rust RTF path. Preserve BOM and NUL handling, decoding errors, byte limits, cursor semantics and coverage. For Office documents, avoid rebuilding all slide or sheet parts at each cursor. |
-| 2 | [Application packages](../crates/clip-file-formats/src/inspection/software.rs) | JAR, WAR, EAR, XPI, CRX, APK, APPX and MSIX pay for all five scripts and libarchive initialization. Start with ordinary ZIP manifests using core `zip_content`, the existing XML readers and `serde_json`. Check entry limits, signed CRX prefixes, Android binary XML, icon bounds and repeated names. |
-| 3 | [Design files](../crates/clip-file-formats/src/inspection/design.rs) and [saved artwork](../crates/clip-file-formats/src/inspection/artwork.rs) | Affinity Photo, Designer and Publisher previews use saved byte ranges. Dreams uses embedded PNG recovery. Use bounded offsets, CRC validation and Rust thumbnails. Sketch and IDML are ZIP with JSON or XML. Pixelmator, Pixlr and Clip Studio also need bundle, SQLite or zlib handling. Retain read-only database isolation. |
-| 4 | [Packed members](../crates/clip-file-manager/src/file_manager/container_preview/inventory/packed.rs) and package inventory | RAR, 7z and CAB member listing, snapshot and selection call a libarchive bridge. Share one isolated worker with RPM, DEB and CAB inventory. Arch tar packages already have Rust tar, XZ and Zstandard building blocks. ZIP and TAR browsing are already native. |
+## Remaining Python dependencies
 
-## Where a native tool still does useful work
-
-| Files | What Python does now | Next step |
-| --- | --- | --- |
-| ISO, SquashFS, AppImage, DMG, IMG and MSI | Reads headers and drives 7-Zip. MSI can launch it once per stream. | Call the sandboxed tool directly and batch stream requests. Evaluate the existing CFB reader for MSI. |
-| WordPerfect, Pages and Keynote | Calls the document import tools and reads XML, ZIP and property lists. | Keep the importers and move orchestration to Rust. |
-| DPX, HEICS and HEIFS | Parses headers and calls FFmpeg and FFprobe. | Reuse direct codec workers. Test alpha, track selection and variable frame timing. |
-| DjVu, XPS and OpenXPS | Calls DjVu tools or xpstopng, parses page metadata and uses Pillow. | Keep the tools and decode bounded results with Rust. |
-| AI, EPS, CDR, EMF, WMF and CGM | Calls Poppler, Ghostscript, Inkscape or librsvg and reads saved previews. | Prefer saved images. Measure converter time separately before porting the wrapper. |
-| Lottie | Reads ZIP and JSON and calls a native animation library. | Keep native code isolated if the bridge is replaced. |
-| DAE, 3DS, X3D, JT and IFC | Converts scenes through Assimp, NumPy and intermediate representations in [the scene reader](../crates/little-clip-core/src/presentation/model3d/scene.rs). | Reduce extra conversions first. Preserve groups, materials and transforms. |
-| Editable PDF pages | PyMuPDF and Pillow extract page layout in [the PDF studio](../crates/clip-studios/src/pdf_view/document_tools.rs). | Cache layout by document revision and page. This is separate from PDF thumbnail strips. |
+| Path | Reason and next step |
+| --- | --- |
+| [Packed members](../crates/clip-file-manager/src/file_manager/container_preview/inventory/packed.rs) and [package inventories](../crates/clip-file-formats/src/inspection/software.rs) | RAR, 7z, CAB, RPM and DEB use libarchive. Keep ordinal selection, duplicate-name handling, link and encryption checks, bounded expansion and read-only isolation. Replacing the bridge needs a small isolated worker. The debug Files executable alone exceeds the packed reader's 384 MiB address-space limit. A text listing cannot supply all these checks. |
+| Clip Studio Paint and Pixelmator | The isolated SQLite reader deserializes untrusted databases into memory and enables query-only mode with trusted schemas disabled. Keep this isolation when moving to a Rust worker. Pixelmator also uses Pillow for saved images. |
+| AI, EPS, CDR, EMF, WMF and CGM | Poppler, Ghostscript, Inkscape and librsvg do the heavy conversion work. Prefer saved previews and time the converter separately before replacing the adapter. |
+| dotLottie | Python bundles archive-local images and calls libtlottie. A replacement must keep the native animation library and its frame buffers isolated. |
+| DAE, 3DS, X3D, JT and IFC | [Scene import](../crates/little-clip-core/src/presentation/model3d/scene.rs) uses Assimp, NumPy and intermediate representations. Reduce redundant conversions while preserving groups, materials and transforms. |
+| Editable PDF pages | [The PDF studio](../crates/clip-studios/src/pdf_view/document_tools.rs) uses PyMuPDF and Pillow for layout. Cache by document revision and page if repeated calls dominate. PDF thumbnail strips use a separate path. |
 
 ## Where Python supplies a specialist library
 
 - Keep fontTools for PFA, PFB and SFD outline conversion until a replacement handles the same definitions. Keep KLayout for chip layouts, GIMP for XCF composites and specialist CAD, scene and diagram adapters where their importers provide missing format support.
 - The scientific readers use NumPy with h5py, pyhdf, netCDF4, SciPy, Zarr or ecCodes for HDF, NetCDF, MATLAB, Zarr and GRIB. The table readers use PyArrow or DuckDB for Parquet, Arrow, Feather and DuckDB. Existing native readers cover only subsets. Check repeated launches for slices, pages and directory Zarr planning before changing engines.
 
-## Local measurements
+## Measurements before migration
 
 Measurements used small stored fixtures on one Linux machine. For the Python paths, launch a fresh Bubblewrap worker with a pinned file, the production scripts and their resource limits. Capture output, discard one warm-up, then take the median of three launches. These are worker times with a warm filesystem cache, excluding UI and queueing. The audit exercised 55 fixture paths. They do not measure large-file throughput.
 
@@ -54,10 +58,25 @@ Measurements used small stored fixtures on one Linux machine. For the Python pat
 
 The controls overlap. Do not add their times.
 
-In a separate check during a workspace build, a pinned 1 KiB text file took 50 ms through the search helper. A synthetic 12-slide PPTX took 691 ms to visit all 12 cursors sequentially. Each request rebuilt the parts list before returning one slide. Listing a small Cabinet fixture through the Files libarchive bridge took 29 ms. These measurements used the actual helper scripts and arguments with inherited file handles, one warm-up and three measured runs. They exclude the coordinator and UI. The scene and PDF recommendations come from call paths alone.
+In a separate check during a workspace build, a pinned 1 KiB text file took 50 ms through the search helper. A synthetic 12-slide PPTX took 691 ms to visit all 12 cursors sequentially. Each request rebuilt the parts list before returning one slide. Listing a small Cabinet fixture through the Files libarchive bridge took 29 ms. These historical measurements used the actual helper scripts and arguments with inherited file handles, one warm-up and three measured runs. They exclude the coordinator and UI. The scene and PDF recommendations come from call paths alone.
 
-## Migrated in this pass
+## Follow-up measurements
 
-[BPG, JPEG XR and HD Photo](../crates/clip-file-formats/src/inspection/special_raster.rs) now parse headers in Rust. BPG prepares HEVC data for sandboxed FFmpeg. JPEG XR and HD Photo use sandboxed JxrDecApp with a pinned temporary TIFF and bounded Rust conversion. These paths work with Python disabled. Missing codecs leave header details available.
+These are warm-cache observations on the same Linux machine. The new readers ran in debug builds. Small samples emphasize startup cost. Differences in harnesses and system load make these indicative timings.
 
-The original Python workers took 76–78 ms on `peaks.jxr` and `aurora.wdp`. With the Rust reader in a debug build, the same fixtures took about 7–10 ms including the decoder, TIFF handling and thumbnail generation. The timings use different host harnesses and are indicative. Check pixel output and reader time separately.
+| Sample | Previous worker | New reader |
+| --- | ---: | ---: |
+| 1 KiB plain text | 50 ms | 17 ms |
+| All 12 PPTX slides | 691 ms | 22 ms |
+| Eight small ZIP application formats | 53–57 ms | 0.6–0.9 ms |
+| Atlas MSI installer | 71 ms | 0.6 ms |
+| Atlas IMG and DMG volumes | 58–60 ms | 17–29 ms |
+| ISO and SquashFS samples | 60–61 ms | 11–14 ms |
+| Affinity Designer, Sketch and IDML fixtures | 40–42 ms | 0.2–2.7 ms |
+| JPEG XR and HD Photo | 76–78 ms | 7–10 ms |
+| DPX test bars and a 10-bit RGB image | 133–161 ms | 50–65 ms |
+| HEICS and HEIFS, side-by-side run | 159–172 ms | 90–95 ms |
+| DjVu and XPS strips | 81–90 ms | 17–22 ms |
+| WordPerfect, Pages and Keynote examples | 46–48 ms | 6–10 ms |
+
+The new search times include Files process startup, guarded reads and a JSON round trip. The old times counted just the Python children. The first new calls took 20 ms and 31 ms respectively. All 12 slides now arrive in one reply. For previews, compare pixels, layer names, text order and partial-coverage flags in addition to elapsed time. Test missing codecs separately from the absence of Python.

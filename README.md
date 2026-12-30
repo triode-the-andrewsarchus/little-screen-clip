@@ -70,8 +70,7 @@ pinned GoPro decoder under `target/gpr-tools` using curl, CMake and a C++
 compiler. Alternatively set `LITTLE_CLIP_GPR_TOOLS` to a trusted absolute
 path to `gpr_tools`. Development uses `dcraw_emu` inside bubblewrap.
 
-Tracker playback needs FFmpeg with libopenmpt. For 7z and RAR previews,
-install Python 3 and libarchive. STEP and IGES need Open CASCADE DRAW
+Tracker playback needs FFmpeg with libopenmpt. STEP and IGES need Open CASCADE DRAW
 (`DRAWEXE` or `occt-draw`, including its resources) and bubblewrap.
 
 BREP, compressed STEP and Parasolid also use Open CASCADE DRAW. Foreign
@@ -97,20 +96,23 @@ at a time. Choose `dwg`, `parasolid` (also Siemens NX), `rhino`, `solidworks`,
 under `target/cad-tools`. DWG requires a C toolchain and Make, Parasolid
 requires Cargo, and the Python readers need system pip and compatible wheels.
 
-For DjVu, XPS and dotLottie previews, install the readers you need
-(`ddjvu` and `djvused`, `xpstopng`, or `libtlottie.so`). These readers use
-bubblewrap and system Python with Pillow. Package and standalone Cabinet inventories use libarchive.
-Type 2 AppImages, MSI packages, DMG and raw disk images, SquashFS and
-ISO 9660 inventories also need 7-Zip. For WordPerfect, Pages and Keynote
-install the libwpd and libetonyek tools (`wpd2raw`, `pages2raw` and `key2raw`).
-The readers run in bubblewrap. On Arch install `libwpd libetonyek 7zip`.
-Clip Studio Paint, Sketch and IDML previews use isolated Python 3.11+
-with SQLite support. Offline page layout uses Chromium.
+The following external readers run in bubblewrap.
 
-Artwork and film previews use the same Python sandbox. Install Inkscape
-with its extensions, librsvg tools, Ghostscript and Poppler tools for drawing
-imports. Pixelmator and Pixlr use Pillow. DPX and timed HEIF previews use
-FFmpeg and ffprobe with the corresponding codecs.
+- DjVu uses DjVuLibre (`ddjvu` and `djvused`). XPS and OpenXPS use `xpstopng`.
+  DPX uses FFmpeg. HEIF sequences also need ffprobe.
+- WordPerfect, Pages and Keynote use `wpd2raw`, `pages2raw` and `key2raw`.
+  On Arch install `libwpd libetonyek`. Offline page layout uses Chromium.
+- Python 3 and libarchive handle RAR, 7z, Cabinet, DEB and RPM.
+- Type 2 AppImage, DMG, raw disk images, SquashFS and ISO 9660 use
+  7-Zip for filesystem inventories. On Arch install `7zip`.
+- Clip Studio Paint and Pixelmator need Python 3.11+ with SQLite.
+  Pixelmator also uses Pillow. dotLottie uses Python and `libtlottie.so`.
+- Vector imports use Python 3, Inkscape with its extensions, librsvg tools,
+  Ghostscript and Poppler tools.
+
+Sketch, IDML, Affinity, Pixlr, Dreams, MSI, Arch package and ZIP application
+previews run in Rust. See [reader dependencies](docs/format-readers-dev.md)
+for the runtime inventory.
 
 Parquet, Arrow IPC, Feather v2, DuckDB, HDF, NetCDF, MATLAB, Zarr
 and GRIB readers use the system Python
