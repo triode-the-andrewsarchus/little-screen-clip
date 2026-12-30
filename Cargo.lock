@@ -7716,6 +7716,7 @@ dependencies = [
  "oneyaml",
  "oxideav-embroidery",
  "oxideav-pcx",
+ "parking_lot",
  "percent-encoding",
  "ply-rs-bw",
  "png 0.18.1",

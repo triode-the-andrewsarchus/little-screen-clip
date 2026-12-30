@@ -39,6 +39,7 @@ uuid.workspace = true
 url.workspace = true
 tracing.workspace = true
 sha2 = "0.10"
+parking_lot = "0.12"
 image.workspace = true
 flashraw.workspace = true
 tiff = "0.11"

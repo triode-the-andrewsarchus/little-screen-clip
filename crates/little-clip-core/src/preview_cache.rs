@@ -2,11 +2,12 @@
 //! Keep the pinned read, source-context checks and UI request generation at
 //! the caller. The key deliberately holds no descriptor or workspace lease.
 use crate::file_source::FileSource;
+use parking_lot::Mutex;
 use std::{
     collections::VecDeque,
     path::PathBuf,
     sync::{
-        Arc, Mutex, TryLockError,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -45,7 +46,7 @@ impl<K: Eq, T> Cache<K, T> {
     }
 
     fn touch(&self, input: Input, variant: K) -> Slot<T> {
-        let mut entries = self.entries.lock().unwrap_or_else(|p| p.into_inner());
+        let mut entries = self.entries.lock();
         let found = entries
             .iter()
             .position(|entry| entry.input == input && entry.variant == variant);
@@ -66,7 +67,7 @@ impl<K: Eq, T> Cache<K, T> {
     }
 
     fn charge(&self, slot: &Slot<T>, bytes: usize) {
-        let mut entries = self.entries.lock().unwrap_or_else(|p| p.into_inner());
+        let mut entries = self.entries.lock();
         let Some(entry) = entries.iter_mut().find(|e| Arc::ptr_eq(slot, &e.slot)) else {
             return; // Evicted while decoding.
         };
@@ -171,16 +172,19 @@ impl<K: Eq, T> Cache<K, T> {
             return Err("Preview cancelled".into());
         }
         let slot = self.touch(input, variant);
+        // Wake as soon as the current builder publishes. The timeout only
+        // bounds how long a cancelled waiter can stay behind a slow reader.
         let mut value = loop {
+            if let Some(guard) = slot.try_lock_for(Duration::from_millis(4)) {
+                break guard;
+            }
             if cancel.load(Ordering::Relaxed) {
                 return Err("Preview cancelled".into());
             }
-            match slot.try_lock() {
-                Ok(guard) => break guard,
-                Err(TryLockError::Poisoned(p)) => break p.into_inner(),
-                Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(4)),
-            }
         };
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Preview cancelled".into());
+        }
         check()?;
         if let Some(hit) = value.as_ref()
             && current(hit)
@@ -330,6 +334,32 @@ mod tests {
                 })
                 .is_err()
         );
+    }
+
+    #[test]
+    fn cancelled_waiter_can_retire_while_the_builder_is_still_active() {
+        let cache = Cache::<(), u8>::new(1);
+        let cancel = AtomicBool::new(false);
+        let input = Input::Drawing([7; 32]);
+        let active = cache.touch(Input::Drawing([7; 32]), ());
+        let held = active.lock();
+        std::thread::scope(|scope| {
+            let (send, receive) = std::sync::mpsc::channel();
+            let (cache, cancel) = (&cache, &cancel);
+            scope.spawn(move || {
+                let result =
+                    cache.resolve(input, (), cancel, || Ok(()), |_| true, || unreachable!());
+                send.send(result).unwrap();
+            });
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            while Arc::strong_count(&active) < 3 && std::time::Instant::now() < deadline {
+                std::thread::yield_now();
+            }
+            cancel.store(true, Ordering::Relaxed);
+            let response = receive.recv_timeout(Duration::from_secs(2));
+            drop(held);
+            assert_eq!(response.unwrap().unwrap_err(), "Preview cancelled");
+        });
     }
 
     #[test]
