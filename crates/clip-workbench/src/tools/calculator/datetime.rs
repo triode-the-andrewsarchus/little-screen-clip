@@ -67,6 +67,7 @@ struct ParsedDateTime {
     dt: DateTime<FixedOffset>,
     has_time: bool,
     has_offset: bool,
+    local: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -171,40 +172,51 @@ fn parse_optional_time(s: &str) -> Option<(NaiveTime, usize)> {
     Some((time, consumed))
 }
 
+fn wall_time(zone: &impl TimeZone, time: NaiveDateTime) -> Result<DateTime<FixedOffset>, String> {
+    match zone.from_local_datetime(&time) {
+        chrono::LocalResult::Single(dt) => Ok(dt.fixed_offset()),
+        chrono::LocalResult::Ambiguous(..) => {
+            Err("Ambiguous local time. Specify a UTC offset.".into())
+        }
+        chrono::LocalResult::None => {
+            Err("This local time does not exist or is out of range.".into())
+        }
+    }
+}
+
 fn parse_date_literal_prefix(
     s: &str,
     fmt: DateFormat,
+    zone: &impl TimeZone,
 ) -> Option<Result<(ParsedDateTime, usize), String>> {
     let bytes = s.as_bytes();
-    // Keywords `today` / `now`
     for kw in ["today", "now"] {
-        if s.len() >= kw.len() && s[..kw.len()].eq_ignore_ascii_case(kw) {
-            let next = s[kw.len()..].chars().next();
-            if next.is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_') {
-                let local_now = Local::now();
-                let fixed = *local_now.offset();
-                return if kw == "today" {
-                    let naive = local_now.date_naive().and_hms_opt(0, 0, 0).unwrap();
-                    let dt = fixed.from_local_datetime(&naive).earliest()?;
-                    Some(Ok((
-                        ParsedDateTime {
-                            dt,
-                            has_time: false,
-                            has_offset: false,
-                        },
-                        kw.len(),
-                    )))
-                } else {
-                    Some(Ok((
-                        ParsedDateTime {
-                            dt: local_now.fixed_offset(),
-                            has_time: true,
-                            has_offset: true,
-                        },
-                        kw.len(),
-                    )))
-                };
-            }
+        if bytes
+            .get(..kw.len())
+            .is_some_and(|b| b.eq_ignore_ascii_case(kw.as_bytes()))
+            && s[kw.len()..]
+                .chars()
+                .next()
+                .is_none_or(|c| !c.is_alphanumeric() && c != '_')
+        {
+            let now = chrono::Utc::now().with_timezone(zone);
+            let has_time = kw == "now";
+            let dt = if has_time {
+                Ok(now.fixed_offset())
+            } else {
+                wall_time(zone, now.date_naive().and_time(NaiveTime::MIN))
+            };
+            return Some(dt.map(|dt| {
+                (
+                    ParsedDateTime {
+                        dt,
+                        has_time,
+                        has_offset: has_time,
+                        local: true,
+                    },
+                    kw.len(),
+                )
+            }));
         }
     }
 
@@ -286,27 +298,24 @@ fn parse_date_literal_prefix(
         (NaiveTime::from_hms_opt(0, 0, 0).unwrap(), false)
     };
 
-    let (offset, has_offset) = if has_time && let Some((off, o_len)) = parse_offset(&s[consumed..])
-    {
-        consumed += o_len;
-        (off, true)
-    } else {
-        (*Local::now().offset(), false)
-    };
-
     let naive = NaiveDateTime::new(date, time);
-    let dt = offset
-        .from_local_datetime(&naive)
-        .earliest()
-        .unwrap_or_else(|| FixedOffset::east_opt(0).unwrap().from_utc_datetime(&naive));
-    Some(Ok((
-        ParsedDateTime {
-            dt,
-            has_time,
-            has_offset,
-        },
-        consumed,
-    )))
+    let (dt, explicit) = if has_time && let Some((off, len)) = parse_offset(&s[consumed..]) {
+        consumed += len;
+        (wall_time(&off, naive), true)
+    } else {
+        (wall_time(zone, naive), false)
+    };
+    Some(dt.map(|dt| {
+        (
+            ParsedDateTime {
+                dt,
+                has_time,
+                has_offset: explicit,
+                local: !explicit,
+            },
+            consumed,
+        )
+    }))
 }
 
 fn parse_duration_prefix(s: &str) -> Option<(ParsedDuration, usize)> {
@@ -348,74 +357,63 @@ fn parse_duration_prefix(s: &str) -> Option<(ParsedDuration, usize)> {
     ))
 }
 
-fn days_in_month(year: i32, month: u32) -> u32 {
-    let (ny, nm) = if month == 12 {
-        (year + 1, 1)
-    } else {
-        (year, month + 1)
-    };
-    NaiveDate::from_ymd_opt(ny, nm, 1)
-        .and_then(|d| d.pred_opt())
-        .map_or(28, |d| d.day())
-}
-
-fn add_months(date: NaiveDate, months: i32) -> Option<NaiveDate> {
-    let total = date.year() * 12 + (date.month() as i32 - 1) + months;
-    let year = total.div_euclid(12);
-    let month = (total.rem_euclid(12) + 1) as u32;
-    let day = date.day().min(days_in_month(year, month));
-    NaiveDate::from_ymd_opt(year, month, day)
-}
-
 fn apply_duration(
     mut base: ParsedDateTime,
     sign: i64,
     dur: ParsedDuration,
+    zone: &impl TimeZone,
 ) -> Result<ParsedDateTime, String> {
+    use DurationUnit::*;
     let n = dur.amount.checked_mul(sign).ok_or("Duration overflow")?;
-    match dur.unit {
-        DurationUnit::Years => {
-            let months = i32::try_from(n.checked_mul(12).ok_or("Year offset overflow")?)
-                .map_err(|_| "Year offset out of range")?;
-            let nd = add_months(base.dt.date_naive(), months).ok_or("Date out of range")?;
-            let naive = NaiveDateTime::new(nd, base.dt.time());
-            base.dt = base
-                .dt
-                .offset()
-                .from_local_datetime(&naive)
-                .earliest()
+    let current = base.dt.naive_local();
+    // Calendar steps keep the wall clock, whereas hours, minutes and seconds
+    // measure elapsed time even when the local UTC offset changes.
+    let next = match dur.unit {
+        Years | Months => {
+            let factor = if matches!(dur.unit, Years) { 12 } else { 1 };
+            let count = u32::try_from(n.unsigned_abs())
+                .ok()
+                .and_then(|n| n.checked_mul(factor))
+                .ok_or("Month offset out of range")?;
+            let months = chrono::Months::new(count);
+            if n < 0 {
+                current.checked_sub_months(months)
+            } else {
+                current.checked_add_months(months)
+            }
+        }
+        Weeks => Duration::try_weeks(n).and_then(|d| current.checked_add_signed(d)),
+        Days => Duration::try_days(n).and_then(|d| current.checked_add_signed(d)),
+        Hours | Minutes | Seconds => {
+            let seconds = match dur.unit {
+                Hours => 3600,
+                Minutes => 60,
+                _ => 1,
+            };
+            let dt = n
+                .checked_mul(seconds)
+                .and_then(Duration::try_seconds)
+                .and_then(|d| base.dt.checked_add_signed(d))
                 .ok_or("Date out of range")?;
-        }
-        DurationUnit::Months => {
-            let months = i32::try_from(n).map_err(|_| "Month offset out of range")?;
-            let nd = add_months(base.dt.date_naive(), months).ok_or("Date out of range")?;
-            let naive = NaiveDateTime::new(nd, base.dt.time());
-            base.dt = base
-                .dt
-                .offset()
-                .from_local_datetime(&naive)
-                .earliest()
+            base.dt = if base.local {
+                dt.with_timezone(zone).fixed_offset()
+            } else {
+                dt
+            };
+            base.dt
+                .naive_utc()
+                .checked_add_offset(*base.dt.offset())
                 .ok_or("Date out of range")?;
-        }
-        DurationUnit::Weeks => {
-            base.dt += Duration::try_weeks(n).ok_or("Week offset out of range")?;
-        }
-        DurationUnit::Days => {
-            base.dt += Duration::try_days(n).ok_or("Day offset out of range")?;
-        }
-        DurationUnit::Hours => {
-            base.dt += Duration::try_hours(n).ok_or("Hour offset out of range")?;
             base.has_time = true;
-        }
-        DurationUnit::Minutes => {
-            base.dt += Duration::try_minutes(n).ok_or("Minute offset out of range")?;
-            base.has_time = true;
-        }
-        DurationUnit::Seconds => {
-            base.dt += Duration::try_seconds(n).ok_or("Second offset out of range")?;
-            base.has_time = true;
+            return Ok(base);
         }
     }
+    .ok_or("Date out of range")?;
+    base.dt = if base.local {
+        wall_time(zone, next)?
+    } else {
+        wall_time(base.dt.offset(), next)?
+    };
     Ok(base)
 }
 
@@ -457,21 +455,21 @@ fn format_duration_diff(diff: Duration, target_unit: Option<&str>) -> String {
 }
 
 fn split_to_clause(input: &str) -> (&str, Option<&str>) {
-    let bytes = input.as_bytes();
-    let mut i = 0usize;
     let mut found = None;
-    while i < bytes.len() {
+    for (i, ch) in input.char_indices() {
         if input[i..].starts_with("->") {
             found = Some((i, i + 2));
-        } else if matches!(bytes[i], b' ' | b'\t') {
-            let rest = &input[i + 1..];
-            for kw in ["to ", "TO ", "To ", "in ", "IN ", "In "] {
-                if rest.starts_with(kw) {
-                    found = Some((i, i + 1 + kw.len()));
-                }
+        } else if ch == '→' {
+            found = Some((i, i + ch.len_utf8()));
+        } else if ch.is_whitespace() {
+            let rest = &input[i + ch.len_utf8()..];
+            if let Some(kw) = rest.get(..2)
+                && (kw.eq_ignore_ascii_case("to") || kw.eq_ignore_ascii_case("in"))
+                && rest[2..].starts_with(char::is_whitespace)
+            {
+                found = Some((i, i + ch.len_utf8() + 2));
             }
         }
-        i += 1;
     }
     match found {
         Some((end, start)) => (input[..end].trim_end(), Some(input[start..].trim())),
@@ -482,12 +480,17 @@ fn split_to_clause(input: &str) -> (&str, Option<&str>) {
 /// Attempt to evaluate `input` as an offline date/time expression.
 /// Returns `None` if `input` is not a date/time expression (so normal math continues unaffected).
 pub fn try_eval(input: &str, fmt: DateFormat) -> Option<Result<DateEval, String>> {
+    try_eval_in(input, fmt, &Local)
+}
+
+fn try_eval_in(
+    input: &str,
+    fmt: DateFormat,
+    zone: &impl TimeZone,
+) -> Option<Result<DateEval, String>> {
     let trimmed = input.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
+    let first_res = parse_date_literal_prefix(trimmed, fmt, zone)?;
     let (body, target_opt) = split_to_clause(trimmed);
-    let first_res = parse_date_literal_prefix(body, fmt)?;
     let (mut cur, mut pos) = match first_res {
         Ok(pair) => pair,
         Err(e) => return Some(Err(e)),
@@ -510,7 +513,7 @@ pub fn try_eval(input: &str, fmt: DateFormat) -> Option<Result<DateEval, String>
         };
         let rhs_raw = after_ws[1..].trim_start();
         if op == -1
-            && let Some(date2_res) = parse_date_literal_prefix(rhs_raw, fmt)
+            && let Some(date2_res) = parse_date_literal_prefix(rhs_raw, fmt, zone)
         {
             let (d2, consumed2) = match date2_res {
                 Ok(p) => p,
@@ -521,7 +524,13 @@ pub fn try_eval(input: &str, fmt: DateFormat) -> Option<Result<DateEval, String>
                     "Unexpected trailing tokens after date subtraction".into()
                 ));
             }
-            let diff = cur.dt.signed_duration_since(d2.dt);
+            let diff = if cur.has_time || d2.has_time {
+                cur.dt.signed_duration_since(d2.dt)
+            } else {
+                cur.dt
+                    .date_naive()
+                    .signed_duration_since(d2.dt.date_naive())
+            };
             let result = format_duration_diff(diff, target_opt);
             return Some(Ok(DateEval {
                 expanded: format!(
@@ -547,7 +556,7 @@ pub fn try_eval(input: &str, fmt: DateFormat) -> Option<Result<DateEval, String>
                 if op > 0 { "+" } else { "-" }
             )));
         };
-        cur = match apply_duration(cur, op, dur) {
+        cur = match apply_duration(cur, op, dur, zone) {
             Ok(updated) => updated,
             Err(e) => return Some(Err(e)),
         };
@@ -565,7 +574,7 @@ pub fn try_eval(input: &str, fmt: DateFormat) -> Option<Result<DateEval, String>
             cur.has_time = true;
             cur.has_offset = true;
         } else if t_lower == "local" {
-            cur.dt = cur.dt.with_timezone(&Local).fixed_offset();
+            cur.dt = cur.dt.with_timezone(zone).fixed_offset();
             cur.has_time = true;
             cur.has_offset = true;
         } else if let Some((off, len)) = parse_offset(target)
@@ -581,6 +590,14 @@ pub fn try_eval(input: &str, fmt: DateFormat) -> Option<Result<DateEval, String>
         }
     }
 
+    if cur
+        .dt
+        .naive_utc()
+        .checked_add_offset(*cur.dt.offset())
+        .is_none()
+    {
+        return Some(Err("Date out of range".into()));
+    }
     let result = if cur.has_time {
         fmt.format_datetime(cur.dt, cur.has_offset)
     } else {
@@ -596,6 +613,61 @@ pub fn try_eval(input: &str, fmt: DateFormat) -> Option<Result<DateEval, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unicode_math_and_partial_prompts_are_not_dates() {
+        for input in [
+            "2×3",
+            "5 µm to mm",
+            "45°",
+            "sin(30°)",
+            "abc×π",
+            "→",
+            "2−3",
+            "nowα",
+            "todayé",
+        ] {
+            assert!(try_eval(input, DateFormat::Iso).is_none(), "{input}");
+        }
+    }
+
+    #[test]
+    fn large_durations_report_errors() {
+        for offset in [
+            "100000000 days",
+            "2147483647 months",
+            "99999999999999 hours",
+            "99999999999 weeks",
+            "9223372036854775807 seconds",
+        ] {
+            let input = format!("2026-12-29 + {offset}");
+            assert!(
+                try_eval(&input, DateFormat::Iso).unwrap().is_err(),
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn calendar_steps_and_elapsed_time_follow_the_zone_at_the_input_date() {
+        let eval = |s| try_eval_in(s, DateFormat::Iso, &chrono_tz::America::Chicago).unwrap();
+        for (input, output) in [
+            ("2026-07-01 12:00 to UTC", "2026-07-01 17:00 UTC"),
+            ("2026-01-01 12:00 → UTC", "2026-01-01 18:00 UTC"),
+            ("2026-03-07 12:00 + 1 day", "2026-03-08 12:00"),
+            ("2026-03-07 12:00 + 24 hours", "2026-03-08 13:00"),
+            (
+                "2026-03-07 12:00-06:00 + 1 day to UTC",
+                "2026-03-08 18:00 UTC",
+            ),
+            ("2026-03-09 - 2026-03-07", "2 days"),
+            ("2026-11-01 01:30-05:00 to UTC", "2026-11-01 06:30 UTC"),
+        ] {
+            assert_eq!(eval(input).unwrap().result, output, "{input}");
+        }
+        assert!(eval("2026-03-08 02:30").is_err());
+        assert!(eval("2026-11-01 01:30").is_err());
+    }
 
     #[test]
     fn disambiguates_iso_dates_from_integer_subtraction() {
