@@ -365,7 +365,8 @@ pub fn run() -> Result<(), String> {
         Request::Restore { .. } => (240, 250),
         Request::Extract { entry, .. } if text_kind(entry).is_some() => {
             if !little_clip_core::document::is_rtf(&entry.path) {
-                lower_reader_limit(Resource::As, 768 << 20, 768 << 20)?;
+                let budget = document_address_limit().map_err(|e| e.to_string())?;
+                lower_reader_limit(Resource::As, budget, budget)?;
             }
             (20, 25)
         }
@@ -374,6 +375,36 @@ pub fn run() -> Result<(), String> {
     lower_reader_limit(Resource::Cpu, cpu, hard)?;
     let result = execute(request);
     serde_json::to_writer(std::io::stdout().lock(), &result).map_err(|e| e.to_string())
+}
+
+// The reader re-execs the Files binary. Its mapped code and assets can already
+// consume most of a standalone decoder's allowance. Budget additional virtual
+// memory for document decoding under the inherited and 2 GiB ceilings.
+fn document_address_limit() -> std::io::Result<u64> {
+    use little_clip_core::kernel_interface::{self, Filesystem, Kind};
+    let pin = kernel_interface::pin(Path::new("/proc/self/status"), false)?;
+    if !pin.metadata()?.is_file()
+        || !matches!(
+            kernel_interface::classify_handle(&pin)?,
+            Kind::Kernel {
+                filesystem: Filesystem::Proc
+            }
+        )
+    {
+        return Err(std::io::Error::other("Expected a procfs status file"));
+    }
+    let mut status = Vec::new();
+    std::fs::File::open(format!("/proc/self/fd/{}", pin.as_raw_fd()))?
+        .take(4096)
+        .read_to_end(&mut status)?;
+    String::from_utf8_lossy(&status)
+        .lines()
+        .find_map(|line| line.strip_prefix("VmSize:"))
+        .and_then(|size| size.strip_suffix(" kB"))
+        .and_then(|size| size.trim().parse::<u64>().ok())
+        .and_then(|kib| kib.checked_mul(1024))
+        .and_then(|mapped| mapped.checked_add(768 << 20))
+        .ok_or_else(|| std::io::Error::other("Missing reader address space size"))
 }
 
 // Called only by the disposable reader entry point.
@@ -911,6 +942,11 @@ fn audio(path: &Path, cursor: usize, bytes: u64) -> Result<Prepared, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn document_budget_leaves_headroom_beyond_existing_mappings() {
+        assert!(document_address_limit().unwrap() > 768 << 20);
+    }
 
     #[test]
     fn prepared_reply_budgets_cover_payload_and_repeated_location_metadata() {
