@@ -15,6 +15,19 @@ def clip_database(f):
     raise ValueError("Missing Clip Studio database")
 
 
+def layers(d, db):
+    columns = {row[1] for row in db.execute("PRAGMA table_info(Layer)")}
+    wanted = [s for s in ("LayerName", "LayerVisibility", "LayerOpacity", "LayerFolder", "LayerComposite") if s in columns]
+    if "LayerName" in wanted:
+        for values in db.execute(f"SELECT {','.join(wanted)} FROM Layer LIMIT 12001"):
+            layer = dict(zip(wanted, values))
+            name = layer.pop("LayerName") or "Unnamed layer"
+            label = "Group" if layer.get("LayerFolder") else "Layer"
+            if layer.get("LayerVisibility") == 0:
+                label += " · hidden"
+            d.row(name, label, "\n".join(f"{k}  {v}" for k, v in layer.items()), 0)
+
+
 def clip(d):
     db = sqlite3.connect(":memory:")
     with open("/input", "rb") as f:
@@ -31,16 +44,7 @@ def clip(d):
     if "canvaspreview" in tables:
         for (image,) in db.execute("SELECT ImageData FROM CanvasPreview WHERE length(ImageData) <= 16777216 LIMIT 1"):
             d.preview(0, image)
-    columns = {row[1] for row in db.execute("PRAGMA table_info(Layer)")}
-    wanted = [s for s in ("LayerName", "LayerVisibility", "LayerOpacity", "LayerFolder", "LayerComposite") if s in columns]
-    if "LayerName" in wanted:
-        for values in db.execute(f"SELECT {','.join(wanted)} FROM Layer LIMIT 12001"):
-            layer = dict(zip(wanted, values))
-            name = layer.pop("LayerName") or "Unnamed layer"
-            label = "Group" if layer.get("LayerFolder") else "Layer"
-            if layer.get("LayerVisibility") == 0:
-                label += " · hidden"
-            d.row(name, label, "\n".join(f"{k}  {v}" for k, v in layer.items()), 0)
+    layers(d, db)
     d.summary += f" · {len(d.rows)-1} layer records"
 
 

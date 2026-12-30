@@ -64,6 +64,28 @@ fn inventory(xml: Document<'_>, doc: &mut Drawing, content: &mut Content, res: &
     }
 }
 
+fn story(xml: Document<'_>, key: &str, limited: &mut bool) -> (String, String) {
+    let name = xml
+        .descendants()
+        .filter(|n| n.tag_name().name() == "Story")
+        .find_map(|n| n.attribute("Self"))
+        .unwrap_or(key);
+    let mut text = String::new();
+    for n in xml.descendants() {
+        match n.tag_name().name() {
+            "Content" => text.push_str(n.text().unwrap_or_default()),
+            "Br" => text.push('\n'),
+            _ => continue,
+        }
+        if text.len() > 32768 {
+            *limited = true;
+            text.truncate(text.floor_char_boundary(32768));
+            break;
+        }
+    }
+    (name.into(), text)
+}
+
 fn resources(source: &mut Package, doc: &mut Drawing, res: &mut Resources) -> Result<Content> {
     let mut content = Content::default();
     let paths: Vec<_> = source
@@ -75,25 +97,8 @@ fn resources(source: &mut Package, doc: &mut Drawing, res: &mut Resources) -> Re
     for key in paths {
         let data = source.read(&key)?;
         let xml = crate::xml(&data)?;
-        let name = xml
-            .descendants()
-            .filter(|n| n.tag_name().name() == "Story")
-            .find_map(|n| n.attribute("Self"))
-            .unwrap_or(&key);
-        let mut text = String::new();
-        for n in xml.descendants() {
-            match n.tag_name().name() {
-                "Content" => text.push_str(n.text().unwrap_or_default()),
-                "Br" => text.push('\n'),
-                _ => continue,
-            }
-            if text.len() > 32768 {
-                doc.report.limited = true;
-                text.truncate(text.floor_char_boundary(32768));
-                break;
-            }
-        }
-        content.stories.insert(name.into(), text);
+        let (name, text) = story(xml, &key, &mut doc.report.limited);
+        content.stories.insert(name, text);
     }
     for key in ["Resources/Fonts.xml", "Resources/Graphic.xml"] {
         if source.keys.contains(key) {
