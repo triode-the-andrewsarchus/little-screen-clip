@@ -443,11 +443,14 @@ impl FrameFilter {
         } else {
             ffmpeg::Rational(1, 1)
         };
+        // Rust's Pixel discriminants differ from AVPixelFormat. A direct cast
+        // can negotiate a packed input and add a conversion before transpose.
+        let pixel_format = ffmpeg::ffi::AVPixelFormat::from(decoded.format());
         let args = format!(
             "video_size={}x{}:pix_fmt={}:time_base={}:pixel_aspect={}:frame_rate={}",
             decoded.width(),
             decoded.height(),
-            decoded.format() as i32,
+            pixel_format as i32,
             source_info.time_base,
             aspect,
             source_info.rate
@@ -540,6 +543,29 @@ fn message(error: impl std::fmt::Display) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transpose_preserves_the_decoded_chroma_format() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../little-clip-core/tests/fixtures/video/with-cover.mp4");
+        let mut source = VideoSource::open(
+            File::open(path).unwrap(),
+            &VideoFrame::new("mov", 160, 160),
+            ffmpeg::Discard::Default,
+            2,
+            std::time::Duration::from_secs(30),
+        )
+        .unwrap();
+        let decoded = source.next_frame().unwrap().unwrap().image;
+        let format = decoded.format();
+        let mut filter = FrameFilter::new(&decoded, &source, "transpose=clock").unwrap();
+        filter.source.source().add(&decoded).unwrap();
+        let mut rotated = frame::Video::empty();
+        filter.sink.sink().frame(&mut rotated).unwrap();
+        assert_eq!((rotated.width(), rotated.height()), (90, 160));
+        assert_eq!(rotated.format(), format);
+    }
+
     #[test]
     fn bounded_decoder_threads_remain_active_and_drain_delayed_frames() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
