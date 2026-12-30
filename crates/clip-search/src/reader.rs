@@ -1,4 +1,5 @@
 //! Disposable source-reader process. No source payload is read on the UI thread.
+mod documents;
 mod inventory;
 mod media;
 mod svg;
@@ -144,7 +145,7 @@ pub struct Prepared {
 }
 impl Prepared {
     fn validate_staging(&self) -> Result<(), String> {
-        if self.text.len() > 8 * 1024 * 1024
+        if self.text.len() > documents::TEXT_LIMIT
             || self
                 .data
                 .as_ref()
@@ -723,6 +724,9 @@ fn text(entry: &Entry, file: &mut std::fs::File, cursor: usize) -> Result<Prepar
             ..Default::default()
         });
     }
+    if kind == "txt" {
+        return documents::plain(file, cursor);
+    }
     if kind == "rtf" {
         if cursor != 0 {
             return Err("RTF cursor is outside extracted coverage".into());
@@ -731,7 +735,8 @@ fn text(entry: &Entry, file: &mut std::fs::File, cursor: usize) -> Result<Prepar
         file.take(64 * 1024 * 1024 + 1)
             .read_to_end(&mut bytes)
             .map_err(|error| error.to_string())?;
-        let extracted = little_clip_core::document::extract_rtf_text(&bytes, 8 * 1024 * 1024)?;
+        let extracted =
+            little_clip_core::document::extract_rtf_text(&bytes, documents::TEXT_LIMIT)?;
         return Ok(Prepared {
             text: extracted.text,
             modality: "text".into(),
