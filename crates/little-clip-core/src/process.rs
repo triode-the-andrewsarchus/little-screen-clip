@@ -21,6 +21,7 @@ use std::process::{Command, ExitStatus, Stdio};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
+    mpsc,
 };
 use std::thread;
 use std::time::{Duration, Instant};
@@ -38,6 +39,48 @@ type PipeReader = Option<thread::JoinHandle<(Vec<u8>, bool)>>;
 enum Observer {
     StdoutPrefix(ObserveBytes),
     StderrChunk(ObserveBytes),
+}
+
+const CANCEL_INTERVAL: Duration = Duration::from_millis(50);
+
+enum Progress<'a> {
+    Periodic {
+        next: Instant,
+        poll: &'a mut dyn FnMut(),
+    },
+    Stream {
+        ready: mpsc::Receiver<()>,
+        deliver: &'a mut dyn FnMut(),
+    },
+}
+
+impl Progress<'_> {
+    /// Return how long the child wait can still block. A pipe reader wakes
+    /// this worker directly, while file snapshots keep their 50 ms cadence.
+    fn before_wait(&mut self, limit: Duration) -> Duration {
+        let start = Instant::now();
+        let delay = match self {
+            Self::Periodic { next, poll } => {
+                if start >= *next {
+                    poll();
+                    *next = Instant::now() + CANCEL_INTERVAL;
+                }
+                // wait_timeout rounds down to whole milliseconds. If it wakes
+                // early, wait only the remainder before polling again.
+                next.saturating_duration_since(Instant::now()) + Duration::from_millis(1)
+            }
+            Self::Stream { ready, deliver } => match ready.recv_timeout(limit) {
+                Ok(()) => {
+                    deliver();
+                    Duration::ZERO
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => Duration::ZERO,
+                // Stdout closed. Wait normally for the exit status.
+                Err(mpsc::RecvTimeoutError::Disconnected) => limit,
+            },
+        };
+        delay.min(limit.saturating_sub(start.elapsed()))
+    }
 }
 
 /// Optional Python module directory mounted by isolated preview helpers.
@@ -441,7 +484,14 @@ impl CommandRequest {
         if cancelled.load(Ordering::Relaxed) {
             return Err(CommandError::Cancelled);
         }
-        self.run_inner(Some(cancelled), Some(&mut progress), None)
+        self.run_inner(
+            Some(cancelled),
+            Some(Progress::Periodic {
+                next: Instant::now(),
+                poll: &mut progress,
+            }),
+            None,
+        )
     }
 
     /// Runs a cancellable command and observes stderr chunks as they are drained.
@@ -463,19 +513,28 @@ impl CommandRequest {
         )
     }
 
-    /// Inspect the bounded stdout prefix on the pipe reader and poll the
+    /// Inspect the bounded stdout prefix on the pipe reader and deliver the
     /// latest complete record on the worker. Never block the reader on a
     /// consumer or treat a pipe read boundary as a record boundary.
     pub(crate) fn run_streaming_preview(
         &self,
         cancelled: &AtomicBool,
-        observe: impl FnMut(&[u8]) + Send + 'static,
-        mut poll: impl FnMut(),
+        mut observe: impl FnMut(&[u8]) -> bool + Send + 'static,
+        mut deliver: impl FnMut(),
     ) -> Result<CommandOutput, CommandError> {
+        let (signal, ready) = mpsc::sync_channel(1);
+        let notify = move |bytes: &[u8]| {
+            if observe(bytes) {
+                let _ = signal.try_send(());
+            }
+        };
         self.run_inner(
             Some(cancelled),
-            Some(&mut poll),
-            Some(Observer::StdoutPrefix(Box::new(observe))),
+            Some(Progress::Stream {
+                ready,
+                deliver: &mut deliver,
+            }),
+            Some(Observer::StdoutPrefix(Box::new(notify))),
         )
     }
 
@@ -569,7 +628,7 @@ impl CommandRequest {
     fn run_inner(
         &self,
         cancelled: Option<&AtomicBool>,
-        progress: Option<&mut dyn FnMut()>,
+        progress: Option<Progress<'_>>,
         observer: Option<Observer>,
     ) -> Result<CommandOutput, CommandError> {
         if cancelled.is_some_and(|token| token.load(Ordering::Relaxed)) {
@@ -644,7 +703,7 @@ impl CommandRequest {
         &self,
         child: &mut std::process::Child,
         cancelled: Option<&AtomicBool>,
-        mut progress: Option<&mut dyn FnMut()>,
+        mut progress: Option<Progress<'_>>,
     ) -> Result<ExitStatus, CommandError> {
         use rustix::event::{PollFd, PollFlags, Timespec, poll};
         use rustix::process::{Pid, PidfdFlags, WaitId, WaitIdOptions, pidfd_open, waitid};
@@ -655,16 +714,9 @@ impl CommandRequest {
             .then(|| pidfd_open(pid, PidfdFlags::empty()).ok())
             .flatten();
         let start = Instant::now();
-        let mut next_progress = start;
         loop {
             if cancelled.is_some_and(|token| token.load(Ordering::Relaxed)) {
                 return Err(CommandError::Cancelled);
-            }
-            if let Some(callback) = progress.as_deref_mut()
-                && Instant::now() >= next_progress
-            {
-                callback();
-                next_progress = Instant::now() + Duration::from_millis(50);
             }
             let remaining = self.timeout.saturating_sub(start.elapsed());
             if remaining.is_zero() {
@@ -674,10 +726,13 @@ impl CommandRequest {
                 });
             }
             let interval = if cancelled.is_some() {
-                remaining.min(Duration::from_millis(50))
+                remaining.min(CANCEL_INTERVAL)
             } else {
                 remaining
             };
+            let interval = progress
+                .as_mut()
+                .map_or(interval, |p| p.before_wait(interval));
             if self.own_process_group {
                 // Keep the leader waitable until descendants have been signalled. Reaping
                 // first would allow the process-group identifier to be recycled.
@@ -1086,6 +1141,23 @@ mod tests {
         assert_eq!(output.stdout, b"done");
         assert!(started.elapsed() < Duration::from_secs(2));
     }
+    #[test]
+    fn a_completed_stream_record_wakes_the_worker_and_eof_restores_the_child_wait() {
+        let (signal, ready) = mpsc::sync_channel(1);
+        let count = std::cell::Cell::new(0);
+        let mut deliver = || count.set(count.get() + 1);
+        let mut progress = Progress::Stream {
+            ready,
+            deliver: &mut deliver,
+        };
+        signal.try_send(()).unwrap();
+        assert_eq!(progress.before_wait(CANCEL_INTERVAL), Duration::ZERO);
+        assert_eq!(count.get(), 1);
+        drop(signal);
+        assert!(progress.before_wait(Duration::from_secs(2)) > Duration::ZERO);
+        assert_eq!(count.get(), 1);
+    }
+
     #[test]
     fn progress_polling_preserves_cancellation_and_reaps_the_child() {
         let cancelled = AtomicBool::new(false);

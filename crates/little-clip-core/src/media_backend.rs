@@ -341,7 +341,9 @@ fn timeline_attempt(
                 let snapshot = image.to_vec();
                 *latest.lock() = Some(snapshot);
                 seen = reply.sequence;
+                return true;
             }
+            false
         },
         || {
             let snapshot = pending.lock().take();
