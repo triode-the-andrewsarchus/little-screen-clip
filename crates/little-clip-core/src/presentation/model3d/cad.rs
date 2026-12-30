@@ -32,19 +32,10 @@ pub(super) fn load(
         _ => bytes,
     };
     let command = draw_command(format, &bytes, &mut details)?;
-    // DRAW can only see /input and its runtime. Share the validated geometry
-    // across copies of a part, never a caller's name, metadata or file handle.
-    static PARTS: crate::preview_cache::Cache<(ModelFormat, usize), Model3d> =
-        crate::preview_cache::Cache::new(16 << 20);
-    let limit = super::preview_triangle_limit();
-    let part = PARTS.render_input(bytes, (format, limit), token, |bytes| {
+    let mut mesh = Model3d::convert_standalone(name, bytes, format, token, |bytes| {
         let data = tessellate(bytes, command, token)?;
-        let mesh = Model3d::from_geometry(String::new(), format, binary_mesh(&data)?, limit)?;
-        let cost = super::model_retained_bytes(&mesh);
-        Ok((mesh, cost))
+        binary_mesh(&data)
     })?;
-    let mut mesh = std::sync::Arc::unwrap_or_clone(part);
-    mesh.name = name;
     details.add("Tessellation", "Open CASCADE · 0.1 mm deflection");
     mesh.details = details;
     Ok(mesh)

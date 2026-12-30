@@ -561,17 +561,21 @@ impl ModelFormat {
     }
     fn decode_scene(
         self,
+        name: String,
         bytes: std::borrow::Cow<'_, [u8]>,
         mut companion: impl FnMut(&str) -> Option<File>,
         token: &AtomicBool,
-    ) -> Result<import::Geometry, String> {
+    ) -> Result<Model3d, String> {
         match self {
             Self::Scad => scad::read(&bytes, companion, token),
             Self::Urdf | Self::Sdf => rig::robot(&bytes, self, &mut companion, token),
             Self::Bvh => rig::motion(&bytes, token),
-            Self::Scene(format) => scene::load(bytes.into_owned(), format, companion, token),
+            Self::Scene(format) => {
+                return scene::load(name, bytes.into_owned(), format, companion, token);
+            }
             _ => Err("Expected a buffered scene".into()),
-        }
+        }?
+        .mesh(name, self)
     }
 
     /// Resolves model names after admission. General text/binary routing must also
@@ -726,19 +730,28 @@ impl Model3d {
             .unwrap_or("Scene")
             .to_owned();
         let format = ModelFormat::from_path(path).ok_or("Unknown spatial format")?;
-        let data = match format {
-            ModelFormat::Las | ModelFormat::Laz => lidar::read(&mut *input, preview, token)?,
-            ModelFormat::E57 => lidar::scans(&mut *input, preview, token)?,
-            ModelFormat::Colmap => lidar::reconstruction(path, input, preview, token, companion)?,
-            _ => {
-                let limit = format.scene_limit().ok_or("Unsupported spatial data")?;
-                format.decode_scene(inputs::bounded(input, limit)?.into(), companion, token)?
-            }
+        let model = if let Some(limit) = format.scene_limit() {
+            format.decode_scene(
+                name,
+                inputs::bounded(input, limit)?.into(),
+                companion,
+                token,
+            )?
+        } else {
+            match format {
+                ModelFormat::Las | ModelFormat::Laz => lidar::read(&mut *input, preview, token),
+                ModelFormat::E57 => lidar::scans(&mut *input, preview, token),
+                ModelFormat::Colmap => {
+                    lidar::reconstruction(path, input, preview, token, companion)
+                }
+                _ => Err("Unsupported spatial data".into()),
+            }?
+            .mesh(name, format)?
         };
         if token.load(Ordering::Relaxed) || pinned_revision(input).as_ref() != Some(&revision) {
             return Err("Spatial source changed or cancelled".into());
         }
-        data.mesh(name, format)
+        Ok(model)
     }
 
     fn load_input(
@@ -925,9 +938,12 @@ impl Model3d {
                 if buffer.len() > format.scene_limit().unwrap_or_default() {
                     return Err("Scene exceeds the preview limit".into());
                 }
-                format
-                    .decode_scene(buffer.into(), |_| None, &AtomicBool::new(false))?
-                    .mesh(default_name, format)
+                format.decode_scene(
+                    default_name,
+                    buffer.into(),
+                    |_| None,
+                    &AtomicBool::new(false),
+                )
             }
             ModelFormat::Dxf => dxf::parse(buffer)?.mesh(default_name, format),
             ModelFormat::ThreeMf => printing::three_mf(buffer)?.mesh(default_name, format),
@@ -1051,6 +1067,28 @@ impl Model3d {
             "strokes"
         };
         format!("{} {primitive}", self.details.marks.len())
+    }
+
+    /// The isolated converter sees only a fixed input name and these bytes.
+    /// Never share a caller's source name, directory or unresolved dependencies.
+    fn convert_standalone(
+        name: String,
+        bytes: Vec<u8>,
+        format: ModelFormat,
+        token: &AtomicBool,
+        convert: impl FnOnce(Vec<u8>) -> Result<import::Geometry, String>,
+    ) -> Result<Self, String> {
+        static MODELS: crate::preview_cache::Cache<(ModelFormat, usize), Model3d> =
+            crate::preview_cache::Cache::new(16 << 20);
+        let limit = preview_triangle_limit();
+        let model = MODELS.render_input(bytes, (format, limit), token, |bytes| {
+            let mesh = Self::from_geometry(String::new(), format, convert(bytes)?, limit)?;
+            let cost = model_retained_bytes(&mesh);
+            Ok((mesh, cost))
+        })?;
+        let mut mesh = Arc::unwrap_or_clone(model);
+        mesh.name = name;
+        Ok(mesh)
     }
 
     fn from_geometry(

@@ -3,6 +3,11 @@ import sys
 from itertools import pairwise
 
 sys.path.extend(["/packages", "/cad-packages"])
+# This disposable reader only uses raw WKB and level numbers. Avoid probing
+# the optional dataframe, Arrow and reprojection backends on every drawing.
+for optional in ("geopandas", "pandas", "pyarrow", "pyproj"):
+    sys.modules[optional] = None
+
 try:
     import pyogrio.raw
     import shapely

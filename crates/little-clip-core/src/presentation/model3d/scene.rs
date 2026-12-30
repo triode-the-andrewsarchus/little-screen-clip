@@ -136,19 +136,39 @@ impl Scene {
 }
 
 pub(super) fn load(
+    name: String,
     bytes: Vec<u8>,
     format: SceneFormat,
-    mut open: impl FnMut(&str) -> Option<File>,
+    open: impl FnMut(&str) -> Option<File>,
     token: &AtomicBool,
-) -> Result<Geometry, String> {
+) -> Result<super::Model3d, String> {
+    let model_format = super::ModelFormat::Scene(format);
     let (bytes, format) = format.input(bytes)?;
     if rustix::process::geteuid().is_root() {
         return Err("Scene previews require an unprivileged session".into());
     }
+    let names = resources(&bytes, format);
+    // Bypass sharing even for a missing map. It may appear between requests,
+    // or the same scene bytes may resolve different assets in another directory.
+    if names.is_empty() {
+        return super::Model3d::convert_standalone(name, bytes, model_format, token, |bytes| {
+            convert(bytes, format, names, open, token)
+        });
+    }
+    convert(bytes, format, names, open, token)?.mesh(name, model_format)
+}
+
+fn convert(
+    bytes: Vec<u8>,
+    format: SceneFormat,
+    names: Vec<String>,
+    mut open: impl FnMut(&str) -> Option<File>,
+    token: &AtomicBool,
+) -> Result<Geometry, String> {
     let mut request = sandbox(format);
     let mut pinned = Vec::new();
     let mut remaining = 48 << 20;
-    for name in resources(&bytes, format) {
+    for name in names {
         if token.load(Ordering::Relaxed) {
             return Err("Scene loading cancelled".into());
         }
@@ -568,6 +588,8 @@ mod tests {
             </IndexedFaceSet></Shape></Scene></X3D>"#,
         )
         .unwrap();
+        let missing = Model3d::load_file(&path).unwrap();
+        assert!(missing.details.scene.unwrap().atlas.is_none());
         image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255]))
             .save(&texture)
             .unwrap();
