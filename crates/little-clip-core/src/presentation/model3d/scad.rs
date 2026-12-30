@@ -121,6 +121,40 @@ impl Script {
             .mesh(name, ModelFormat::Scad)
     }
 
+    // Dynamic imports can evade the literal companion scan. Keep them, host
+    // font lookups and randomness on the independent render path even when
+    // no companion bytes have been admitted.
+    fn standalone(&self) -> bool {
+        self.resources.is_empty()
+            && self.missing.is_empty()
+            && !self.tokens.iter().any(|(span, _)| {
+                matches!(
+                    &self.source[span.clone()],
+                    "rands"
+                        | "text"
+                        | "textmetrics"
+                        | "fontmetrics"
+                        | "include"
+                        | "use"
+                        | "import"
+                        | "surface"
+                        | "dxf_dim"
+                        | "dxf_cross"
+                )
+            })
+    }
+
+    fn initial(self: &Arc<Self>, name: String, cancel: &AtomicBool) -> Result<Model3d, String> {
+        let bytes = self.source.as_bytes().to_vec();
+        let render =
+            |source| render::geometry(self, source, cancel).map(|data| self.finish(data, None));
+        if self.standalone() {
+            Model3d::convert_standalone(name, bytes, ModelFormat::Scad, cancel, render)
+        } else {
+            render(bytes)?.mesh(name, ModelFormat::Scad)
+        }
+    }
+
     fn finish(self: &Arc<Self>, mut data: Geometry, error: Option<String>) -> Geometry {
         let info = &mut data.details;
         info.scad = Some(Arc::clone(self));
@@ -143,11 +177,12 @@ impl Script {
     }
 }
 
-pub(super) fn read(
+pub(super) fn load(
+    name: String,
     bytes: &[u8],
     open: impl FnMut(&str) -> Option<File>,
     cancel: &AtomicBool,
-) -> Result<Geometry, String> {
+) -> Result<Model3d, String> {
     if bytes.len() > LIMIT || bytes.contains(&0) {
         return Err("Expected an OpenSCAD text file up to 1 MiB".into());
     }
@@ -158,14 +193,16 @@ pub(super) fn read(
     let collected = script.collect(open, cancel);
     script.resource_error = collected.as_ref().err().cloned();
     let script = Arc::new(script);
-    let result =
-        collected.and_then(|_| render::geometry(&script, text.as_bytes().to_vec(), cancel));
+    // Keep source-only results out of the shared cache. A repaired script,
+    // available renderer or companion should be tried again.
+    let result = collected.and_then(|_| script.initial(name.clone(), cancel));
     if cancel.load(Ordering::Relaxed) {
         return Err("OpenSCAD preview cancelled".into());
     }
-    Ok(match result {
-        Ok(data) => script.finish(data, None),
-        Err(error) => script.finish(Geometry::default(), Some(error)),
+    result.or_else(|error| {
+        script
+            .finish(Geometry::default(), Some(error))
+            .mesh(name, ModelFormat::Scad)
     })
 }
 

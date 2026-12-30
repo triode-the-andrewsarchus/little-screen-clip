@@ -567,7 +567,7 @@ impl ModelFormat {
         token: &AtomicBool,
     ) -> Result<Model3d, String> {
         match self {
-            Self::Scad => scad::read(&bytes, companion, token),
+            Self::Scad => return scad::load(name, &bytes, companion, token),
             Self::Urdf | Self::Sdf => rig::robot(&bytes, self, &mut companion, token),
             Self::Bvh => rig::motion(&bytes, token),
             Self::Scene(format) => {

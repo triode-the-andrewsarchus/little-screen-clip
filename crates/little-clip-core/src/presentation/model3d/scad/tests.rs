@@ -30,8 +30,29 @@ fn dependencies_ignore_comments_and_stay_beneath_project() {
     for name in ["../other.scad", "/etc/passwd", "x/../../wrong.stl", "a.bin"] {
         assert!(source::references(&format!("include <{name}>"), Path::new("")).is_err());
     }
-    let data = read(b"include <missing.scad>", |_| None, &AtomicBool::new(false)).unwrap();
+    let data = load(
+        "missing".into(),
+        b"include <missing.scad>",
+        |_| None,
+        &AtomicBool::new(false),
+    )
+    .unwrap();
     assert!(data.details.scad.is_some() && data.details.scad_error.is_some());
+}
+
+#[test]
+fn only_self_contained_reproducible_geometry_can_be_shared() {
+    assert!(Script::parse(EXAMPLE).unwrap().standalone());
+    assert!(Script::parse("// rands()\ncube(4);").unwrap().standalone());
+    for source in [
+        "use <part.scad> part();",
+        "import(str(prefix, name));",
+        "surface(file=map);",
+        "text(\"label\");",
+        "v = rands /* choose */ (0,10,1); cube(v[0]);",
+    ] {
+        assert!(!Script::parse(source).unwrap().standalone(), "{source}");
+    }
 }
 
 #[test]
@@ -41,6 +62,9 @@ fn scad_solid_flat_and_pinned_module_variation() {
     let mesh = Model3d::load_bytes(EXAMPLE.as_bytes(), "scad", "flange".into()).unwrap();
     assert!(mesh.triangles.len() > 100, "{:?}", mesh.details.scad_error);
     let script = mesh.details.scad.as_ref().unwrap();
+    let copy = Model3d::load_bytes(EXAMPLE.as_bytes(), "scad", "copy".into()).unwrap();
+    assert_eq!(copy.name, "copy");
+    assert!(Arc::ptr_eq(script, copy.details.scad.as_ref().unwrap()));
     let changed = script
         .regenerate(
             mesh.name.clone(),
@@ -51,7 +75,8 @@ fn scad_solid_flat_and_pinned_module_variation() {
     assert!((changed.size.x - 72.).abs() < 0.01 && (changed.size.z - 6.).abs() < 0.01);
     let mut file = tempfile::tempfile().unwrap();
     std::io::Write::write_all(&mut file, b"module panel(){square(8);}").unwrap();
-    let data = read(
+    let data = load(
+        "panel".into(),
         b"use <lib/case.scad>\nuse <missing.scad>\npanel();",
         |name| (name == "lib/case.scad").then(|| file.try_clone().unwrap()),
         &cancel,
