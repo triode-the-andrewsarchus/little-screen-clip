@@ -14,10 +14,7 @@ use little_clip_core::engineering::{
     logic_preview::{Overview, Recording},
     waveforms::display_value,
 };
-use std::{
-    path::Path,
-    sync::{Arc, atomic::AtomicBool},
-};
+use std::{path::Path, sync::atomic::AtomicBool};
 
 pub(in crate::file_manager) type Preview = Overview;
 
@@ -27,7 +24,7 @@ pub(in crate::file_manager) fn load(path: &Path, cancel: &AtomicBool) -> Data {
         "Logic capture".into(),
         crate::icons::Icon::Waves,
     );
-    match Recording::open(path, cancel).and_then(|recording| recording.preview(cancel)) {
+    match Recording::preview_file(path, cancel) {
         Ok(capture) => {
             let samples = if capture.sampled() { " · sampled" } else { "" };
             data.detail = format!(
@@ -36,7 +33,7 @@ pub(in crate::file_manager) fn load(path: &Path, cancel: &AtomicBool) -> Data {
                 capture.lanes.len(),
                 display_value(capture.span.end - capture.span.start, "s"),
             );
-            data.payload = crate::file_manager::media::PreviewPayload::Logic(Arc::new(capture));
+            data.payload = crate::file_manager::media::PreviewPayload::Logic(capture);
         }
         Err(error) => data.detail = error,
     }

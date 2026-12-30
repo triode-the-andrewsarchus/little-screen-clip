@@ -1,12 +1,19 @@
 //! Retained sources and bounded summaries for saved logic captures.
 
 use super::logic::{Capture, Envelope, Lane, Trace};
-use crate::file_source::{FileSource, ReadCheck};
+use crate::{
+    file_source::{FileSource, ReadCheck},
+    preview_cache::Cache,
+};
 use std::{
+    ffi::OsString,
     fs::File,
     ops::Range,
     path::Path,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 const PREVIEW_LANES: usize = 8;
@@ -43,6 +50,30 @@ pub struct Overview {
 }
 
 impl Overview {
+    fn retained_bytes(&self) -> usize {
+        use super::logic::{Bin, Edge};
+        self.lanes.capacity() * size_of::<Lane>()
+            + self
+                .lanes
+                .iter()
+                .map(|lane| lane.name.capacity())
+                .sum::<usize>()
+            + self.lanes_previewed.capacity() * size_of::<Envelope>()
+            + self
+                .lanes_previewed
+                .iter()
+                .map(|lane| lane.bins.capacity() * size_of::<Bin>())
+                .sum::<usize>()
+            + self.preview_edges.capacity() * size_of::<Option<Trace>>()
+            + self
+                .preview_edges
+                .iter()
+                .flatten()
+                .map(|trace| trace.edges.capacity() * size_of::<Edge>())
+                .sum::<usize>()
+            + self.note.as_ref().map_or(0, String::capacity)
+    }
+
     pub fn sampled(&self) -> bool {
         self.lanes_previewed.iter().any(Envelope::sampled)
     }
@@ -57,15 +88,36 @@ pub struct Recording {
 
 impl Recording {
     pub fn open(path: &Path, cancel: &AtomicBool) -> Result<Self, String> {
-        let check = ReadCheck::default();
-        let (file, source) = check.open(path, None, cancel)?;
+        let (file, source) = ReadCheck::default().open(path, None, cancel)?;
+        Self::from_file(path, file, source)
+    }
+
+    fn from_file(path: &Path, file: File, source: FileSource) -> Result<Self, String> {
         let capture = Capture::open(file.try_clone().map_err(|error| error.to_string())?, path)?;
         source.check_file(&file)?;
         Ok(Self {
             file,
             source,
             capture,
-            check,
+            check: ReadCheck::default(),
+        })
+    }
+
+    /// Returns the measured strip overview without retaining the capture,
+    /// its decoder or the temporary backing file. Alias names affect both
+    /// format detection and the single-channel Saleae export label.
+    ///
+    /// # Errors
+    /// Propagates guarded input, format, sampling and cancellation failures.
+    pub fn preview_file(path: &Path, cancel: &AtomicBool) -> Result<Arc<Overview>, String> {
+        static STRIPS: Cache<OsString, Overview> = Cache::new(8 << 20);
+        let (file, source) = ReadCheck::default().open(path, None, cancel)?;
+        let name = path.file_name().unwrap_or_default().to_owned();
+        STRIPS.load(&source, name, cancel, || {
+            let capture = Self::from_file(path, file, source.clone())?;
+            let preview = capture.preview(cancel)?;
+            let bytes = preview.retained_bytes();
+            Ok((preview, bytes))
         })
     }
 
@@ -208,6 +260,16 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let recording = Recording::open(&path, &cancel).unwrap();
         let preview = recording.preview(&cancel).unwrap();
+        let first = Recording::preview_file(&path, &cancel).unwrap();
+        let next = Recording::preview_file(&path, &cancel).unwrap();
+        assert!(Arc::ptr_eq(&first, &next));
+        assert_eq!(
+            first.preview_edges[0].as_ref().unwrap().edges,
+            preview.preview_edges[0].as_ref().unwrap().edges
+        );
+        assert!(Recording::preview_file(&path, &AtomicBool::new(true)).is_err());
+        std::fs::write(&path, b"broken capture").unwrap();
+        assert!(Recording::preview_file(&path, &cancel).is_err());
         let trace = preview.preview_edges[0].as_ref().unwrap();
         assert_eq!(trace.edges.len(), 2);
         for (edge, time) in trace.edges.iter().zip([17e-9, 18e-9]) {
