@@ -939,33 +939,7 @@ impl Previews {
         {
             Arc::make_mut(current).inherit_retained_provenance(previous);
         }
-        let terrain = data.minecraft_terrain.take();
-        let options = if terrain.is_some() {
-            egui::TextureOptions {
-                magnification: egui::TextureFilter::Nearest,
-                ..egui::TextureOptions::LINEAR
-            }
-        } else if data.rendered_diagram {
-            // The same drawing supplies a very small row and a large hover.
-            egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear))
-        } else if data.document.is_some() || data.midi_document.is_some() {
-            egui::TextureOptions::NEAREST
-        } else {
-            egui::TextureOptions::LINEAR
-        };
-        let texture = terrain
-            .as_ref()
-            .or(data.image.as_ref())
-            .map(|image| upload_texture(ctx, format!("shelf_preview_{id}"), image, options));
-        use super::super::media::PreviewPayload;
-        let texture_only = matches!(
-            data.payload,
-            PreviewPayload::Embroidery(_) | PreviewPayload::Reference(_)
-        );
-        if (drop_cpu_image || texture_only) && texture.is_some() {
-            // Only the uploaded GPU texture is needed; release duplicate CPU RGBA bytes.
-            data.image = None;
-        }
+        let texture = upload_primary(ctx, id, &mut data, drop_cpu_image);
         let spectrum_texture = data.spectrum.as_ref().map(|image| {
             upload_texture(
                 ctx,
@@ -1017,6 +991,45 @@ impl Previews {
         ready.cpu_bytes = ready.data.buffer_bytes();
         true
     }
+}
+
+fn upload_primary(
+    ctx: &egui::Context,
+    id: uuid::Uuid,
+    data: &mut Data,
+    drop_cpu_image: bool,
+) -> Option<egui::TextureHandle> {
+    let terrain = data.minecraft_terrain.take();
+    let options = if terrain.is_some() {
+        egui::TextureOptions {
+            magnification: egui::TextureFilter::Nearest,
+            ..egui::TextureOptions::LINEAR
+        }
+    } else if data.rendered_diagram {
+        // The same drawing supplies a very small row and a large hover.
+        egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear))
+    } else if data.document.is_some() || data.midi_document.is_some() {
+        egui::TextureOptions::NEAREST
+    } else {
+        egui::TextureOptions::LINEAR
+    };
+    let texture = terrain
+        .as_ref()
+        .or(data.image.as_ref())
+        .map(|image| upload_texture(ctx, format!("shelf_preview_{id}"), image, options));
+    use super::super::media::PreviewPayload;
+    // Both diagram sections and the hover draw from the mipmapped texture.
+    // Keeping a second full raster can evict still-visible drawings.
+    let texture_only = data.rendered_diagram
+        || matches!(
+            data.payload,
+            PreviewPayload::Embroidery(_) | PreviewPayload::Reference(_)
+        );
+    if (drop_cpu_image || texture_only) && texture.is_some() {
+        // Only the uploaded GPU texture is needed; release duplicate CPU RGBA bytes.
+        data.image = None;
+    }
+    texture
 }
 
 pub(in crate::file_manager) fn upload_texture(
@@ -1445,6 +1458,29 @@ mod tests {
         assert_eq!(diagram_mipmap_bytes([1, 1]), 0);
         assert_eq!(diagram_mipmap_bytes([1, 9]), (4 + 2 + 1) * 4);
         assert_eq!(diagram_mipmap_bytes([10, 5]), (5 * 2 + 2 + 1) * 4);
+    }
+
+    #[test]
+    fn visible_diagrams_fit_the_texture_budget_without_duplicate_cpu_pixels() {
+        let ctx = egui::Context::default();
+        let mut cache = Previews::default();
+        // Ten 64 KiB textures plus their mipmaps fit in 1 MiB.
+        cache.set_budget(10, 1 << 20);
+        for _ in 0..10 {
+            let mut data = Data::new(String::new(), String::new(), Icon::Text);
+            data.rendered_diagram = true;
+            data.image = Some(little_clip_core::ImageThumbnail {
+                width: 128,
+                height: 128,
+                premultiplied_rgba: vec![255; 128 * 128 * 4],
+            });
+            let id = uuid::Uuid::new_v4();
+            cache.complete(&ctx, id, Ok(data));
+            let ready = cache.get(id).unwrap();
+            assert_eq!(ready.texture.as_ref().unwrap().resolution(), [128, 128]);
+            assert!(ready.data.image.is_none());
+        }
+        assert!(cache.evict_to_budget().is_empty());
     }
 
     #[test]
