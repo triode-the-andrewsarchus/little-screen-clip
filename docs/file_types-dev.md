@@ -86,8 +86,9 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.psd` — Photoshop saved-composite previews and raster edits; 8/16/32-bit sources displayed as RGBA8, with original PSD bytes preserved and PNG/raster export (no PSD writer or PSB support)
       - [x] Source layer/group outline, names, opacity, visibility, blend modes, mask presence and interactive bounds overview; embedded RGB JPEG thumbnails
       - [ ] Layer compositing/editing, mask pixels, and image resource blocks (slices, guides, IPTC/XMP/ICC)
-    - [x] `.xcf` — native GIMP canvas rendering in a private filesystem/network namespace; shared Photos/List previews, Image Studio raster edits/export and source layer/group names, visibility, opacity, blend identifiers, masks and interactive bounds; original XCF remains unchanged
-      - [ ] Native XCF/layer editing, source ICC/path metadata and external filter resources; rendering requires installed GIMP 3 with Python batch support, bubblewrap, with native child resource limits (64 MiB input, bounded canvas/layer pixels, 30-second renderer lifetime)
+    - [x] `.xcf` — shared Photos/List previews, Image Studio raster edits/export and source layer/group names, visibility, opacity, blend identifiers, masks and interactive bounds. The original XCF remains unchanged.
+      - Rust handles hidden canvases and simple 8-bit sRGB composites up to 8 megapixels, including offsets, masks and opaque normal groups. Thumbnails average linear light by coverage. Overlapping translucent layers, embedded profiles, effects and other complex cases use GIMP 3 with its Python batch plug-in in a private bubblewrap namespace. Limits include 64 MiB of input, bounded canvas and layer pixels and a 30-second renderer lifetime.
+      - [ ] Native XCF/layer editing, source ICC/path metadata and external filter resources.
     - [x] `.ai` — Illustrator first PDF-compatible page or supported legacy PostScript stream. Private editing data stays opaque.
     - [x] `.cdr` — CorelDRAW package thumbnail or isolated import, plus saved drawing records.
     - [x] `.eps` — Encapsulated PostScript bounding box, records and isolated Ghostscript rendering.

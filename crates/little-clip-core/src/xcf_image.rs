@@ -1,4 +1,7 @@
-//! Native XCF canvas rendering through an isolated, installed GIMP 3 process.
+//! Bounded XCF inspection and rendering with isolated GIMP 3 for complex composites.
+mod composite;
+mod tiles;
+
 use crate::image_document::{Layer, Summary};
 use image::{ColorType, ImageDecoder, ImageError, ImageResult};
 use std::{
@@ -119,6 +122,7 @@ impl<'a> Properties<'a> {
     fn get(&self, id: u32) -> Option<&'a [u8]> {
         self.0
             .iter()
+            .rev()
             .find(|(key, _)| *key == id)
             .map(|(_, value)| *value)
     }
@@ -139,14 +143,7 @@ impl<'a> Properties<'a> {
 /// # Errors
 /// Rejects invalid headers, properties, offsets or exceeded source/layer budgets.
 pub fn inspect(bytes: &[u8]) -> Result<Summary, String> {
-    let header = Header::read(bytes)?;
-    let wide = header.version >= 11;
-    let mut cursor = Cursor {
-        bytes,
-        position: header.position,
-    };
-    cursor.properties()?;
-    let layers = read_layers(bytes, cursor, wide)?;
+    let Document { header, layers, .. } = Document::read(bytes)?;
     let depth = match header.precision {
         None | Some(0 | 100 | 150 | 175) => Some(8),
         Some(200 | 250 | 275 | 500 | 550 | 575) => Some(16),
@@ -165,11 +162,40 @@ pub fn inspect(bytes: &[u8]) -> Result<Summary, String> {
             _ => "Unknown",
         }
         .into(),
-        layers,
+        layers: layers.into_iter().map(|entry| entry.info).collect(),
         paths: 0,
     })
 }
-fn read_layers(bytes: &[u8], mut cursor: Cursor<'_>, wide: bool) -> Result<Vec<Layer>, String> {
+
+struct Document<'a> {
+    header: Header,
+    properties: Properties<'a>,
+    layers: Vec<Entry>,
+}
+
+struct Entry {
+    info: Layer,
+    plane: Option<composite::Plane>,
+}
+
+impl<'a> Document<'a> {
+    fn read(bytes: &'a [u8]) -> Result<Self, String> {
+        let header = Header::read(bytes)?;
+        let mut cursor = Cursor {
+            bytes,
+            position: header.position,
+        };
+        let properties = Properties(cursor.properties()?);
+        let layers = read_layers(bytes, cursor, header.version >= 11)?;
+        Ok(Self {
+            header,
+            properties,
+            layers,
+        })
+    }
+}
+
+fn read_layers(bytes: &[u8], mut cursor: Cursor<'_>, wide: bool) -> Result<Vec<Entry>, String> {
     let mut offsets = Vec::new();
     for _ in 0..4097 {
         let offset = cursor.offset(wide)?;
@@ -189,11 +215,11 @@ fn read_layers(bytes: &[u8], mut cursor: Cursor<'_>, wide: bool) -> Result<Vec<L
     let mut names = 0usize;
     for offset in offsets {
         let layer = read_layer(bytes, offset, wide)?;
-        names += layer.name.len();
+        names += layer.info.name.len();
         if names > 4 * 1024 * 1024 {
             return Err("XCF layer names exceed the metadata budget".into());
         }
-        if let Some(bounds) = layer.bounds {
+        if let Some(bounds) = layer.info.bounds {
             pixels += ((bounds[2] as i64 - bounds[0] as i64)
                 * (bounds[3] as i64 - bounds[1] as i64)) as u64;
         }
@@ -204,7 +230,7 @@ fn read_layers(bytes: &[u8], mut cursor: Cursor<'_>, wide: bool) -> Result<Vec<L
     }
     Ok(layers)
 }
-fn read_layer(bytes: &[u8], position: usize, wide: bool) -> Result<Layer, String> {
+fn read_layer(bytes: &[u8], position: usize, wide: bool) -> Result<Entry, String> {
     let mut cursor = Cursor { bytes, position };
     let width = cursor.word()?;
     let height = cursor.word()?;
@@ -223,9 +249,9 @@ fn read_layer(bytes: &[u8], position: usize, wide: bool) -> Result<Layer, String
         .and_then(|b| b.get(4..8))
         .map(|b| i32::from_be_bytes(b.try_into().unwrap()))
         .unwrap_or(0);
-    let _hierarchy = cursor.offset(wide)?;
-    let mask = cursor.offset(wide)? != 0;
-    Ok(Layer {
+    let hierarchy = cursor.offset(wide)?;
+    let mask = cursor.offset(wide)?;
+    let info = Layer {
         name,
         bounds: Some([
             y,
@@ -260,8 +286,12 @@ fn read_layer(bytes: &[u8], position: usize, wide: bool) -> Result<Layer, String
             .get(30)
             .map_or(0, |b| (b.len() / 4).saturating_sub(1)),
         group: properties.get(29).is_some(),
-        mask,
+        mask: mask != 0,
         vector_mask: false,
+    };
+    Ok(Entry {
+        info,
+        plane: composite::Plane::read(kind, hierarchy, mask, &properties),
     })
 }
 fn limit_plugin_scan(
@@ -290,8 +320,8 @@ fn limit_plugin_scan(
     sandbox
 }
 
-/// Renders a canvas or aspect-preserving thumbnail through an isolated native renderer.
-/// Requires installed GIMP 3, its Python batch plug-in and bubblewrap.
+/// Renders a canvas or aspect-preserving thumbnail. Complex composites
+/// require GIMP 3, its Python batch plug-in and bubblewrap.
 ///
 /// # Errors
 /// Reports invalid documents, unavailable isolation/rendering, cancellation or output limits.
@@ -300,8 +330,11 @@ pub fn render_rgba(
     bounds: Option<(u32, u32)>,
     cancelled: &std::sync::atomic::AtomicBool,
 ) -> Result<image::RgbaImage, String> {
-    let summary = inspect(bytes)?;
-    let (width, height) = summary.dimensions;
+    if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err("XCF preview cancelled".into());
+    }
+    let document = Document::read(bytes)?;
+    let (width, height) = (document.header.width, document.header.height);
     let target = if let Some((bw, bh)) = bounds {
         if bw == 0 || bh == 0 {
             return Err("XCF preview bounds must be positive".into());
@@ -314,8 +347,16 @@ pub fn render_rgba(
             ((height as f64 * scale).floor() as u32).max(1),
         )
     } else {
-        summary.dimensions
+        (width, height)
     };
+    let image = composite::render(&document, bytes, target, cancelled);
+    if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err("XCF preview cancelled".into());
+    }
+    if let Some(image) = image {
+        return Ok(image);
+    }
+    drop(document);
     let mut staging = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
     staging.write_all(bytes).map_err(|e| e.to_string())?;
     let sandbox = crate::process::CommandRequest::new("bwrap")
