@@ -192,8 +192,11 @@ pub fn run_worker_cli() -> bool {
         }
         render_inline(request.format, &request.source, request.foreground)
     })();
-    if let Err(error) = serde_json::to_writer(std::io::stdout().lock(), &response)
-        .and_then(|_| std::io::stdout().flush().map_err(serde_json::Error::io))
+    // JSON emits individual PNG bytes. Batch them before the line-buffered
+    // stdout writer, which would otherwise scan each tiny fragment separately.
+    let mut output = std::io::BufWriter::with_capacity(64 << 10, std::io::stdout().lock());
+    if let Err(error) = serde_json::to_writer(&mut output, &response)
+        .and_then(|_| output.flush().map_err(serde_json::Error::io))
     {
         eprintln!("Diagram response failed: {error}");
         std::process::exit(2);
@@ -618,7 +621,7 @@ fn rasterize_svg_with_family(
         tiny_skia::Transform::from_scale(scale, scale),
         &mut pixmap.as_mut(),
     );
-    let png = pixmap.encode_png().map_err(|error| error.to_string())?;
+    let png = preview_png(&pixmap)?;
     Ok(Rendered {
         svg,
         png,
@@ -629,6 +632,32 @@ fn rasterize_svg_with_family(
         drawing: None,
         chart_frame: None,
     })
+}
+
+fn preview_png(pixmap: &tiny_skia::Pixmap) -> Result<Vec<u8>, String> {
+    use image::{
+        ExtendedColorType, ImageEncoder,
+        codecs::png::{CompressionType, FilterType, PngEncoder},
+    };
+    // Opaque pixels already have straight alpha. Encode them in place without
+    // tiny-skia's full-surface clone and per-channel alpha conversion.
+    if pixmap.pixels().iter().all(|pixel| pixel.alpha() == 255) {
+        let mut png = Vec::new();
+        PngEncoder::new_with_quality(&mut png, CompressionType::Level(1), FilterType::Sub)
+            .write_image(
+                pixmap.data(),
+                pixmap.width(),
+                pixmap.height(),
+                ExtendedColorType::Rgba8,
+            )
+            .map_err(|error| error.to_string())?;
+        // Dense artwork can lose too much compression for the bounded JSON
+        // transport. Retain normal encoding and transparent equation handling.
+        if png.len() <= MAX_OUTPUT / 16 {
+            return Ok(png);
+        }
+    }
+    pixmap.encode_png().map_err(|error| error.to_string())
 }
 
 fn render_chart_frame(format: Format, source: &str, frame: ChartFrame) -> Result<Rendered, String> {
@@ -687,6 +716,18 @@ mod tests {
             .unwrap();
             let tree = resvg::usvg::Tree::from_str(&output, &Default::default()).unwrap();
             assert_eq!(tree.size().width(), expected_width);
+        }
+    }
+
+    #[test]
+    fn worker_png_round_trips_opaque_ink_and_transparent_edges() {
+        let mut painted = tiny_skia::Pixmap::new(64, 32).unwrap();
+        for alpha in [255, 128, 0] {
+            painted.fill(tiny_skia::Color::from_rgba8(70, 31, 224, alpha));
+            painted.pixels_mut()[0] =
+                tiny_skia::PremultipliedColorU8::from_rgba(0, 0, 0, 255).unwrap();
+            let png = preview_png(&painted).unwrap();
+            assert_eq!(tiny_skia::Pixmap::decode_png(&png).unwrap(), painted);
         }
     }
 
@@ -766,7 +807,7 @@ mod tests {
             &mut painted.as_mut(),
         );
         assert!(
-            painted.encode_png().unwrap() == preview.png,
+            painted == tiny_skia::Pixmap::decode_png(&preview.png).unwrap(),
             "retained labels diverged from the worker"
         );
         let document = svg_document(&preview.svg).unwrap();
