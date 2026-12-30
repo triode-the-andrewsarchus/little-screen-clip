@@ -2,6 +2,7 @@
 //! The ordinary browser owns all work, publication, and row rendering.
 use super::{FileManager, PathBuf, WorkbenchColors, appearance, list_fixture};
 use little_clip_core::palette::AppPalette;
+use rustix::time::{ClockId, clock_gettime};
 use serde_json::{Value, json};
 use std::{
     io::{self, BufRead, Write},
@@ -61,18 +62,17 @@ impl Case {
         let mut samples = Vec::new();
         let mut ready = None;
         let mut first_content = vec![None; self.paths.len()];
-        let mut peak = 0;
+        let mut peak = FramePeak::default();
         let mut frames = 0;
         let mut vertices = 0;
         loop {
             let before = Instant::now();
-            let (frame, _, _) = draw(
+            let frame = draw(
                 &mut browser,
                 ctx,
                 palette,
                 (self.paths.len() as f32 * 520.).max(720.),
             );
-            let cpu = before.elapsed().as_micros() as u64;
             let elapsed = start.elapsed().as_micros() as u64;
             for (time, entry) in first_content
                 .iter_mut()
@@ -83,7 +83,7 @@ impl Case {
                 }
             }
             frames += 1;
-            peak = peak.max(cpu);
+            peak.observe(frames, &frame);
             if start.elapsed() > Duration::from_secs(60) {
                 return Err("Timed out waiting for list workers".into());
             }
@@ -103,9 +103,9 @@ impl Case {
             } else if ready.is_none() {
                 ready = Some(elapsed);
             } else {
-                samples.push(cpu);
+                samples.push(frame.wall_us);
                 if samples.len() >= self.redraws.clamp(2, 500) {
-                    for primitive in &frame {
+                    for primitive in &frame.primitives {
                         if let egui::epaint::Primitive::Mesh(mesh) = &primitive.primitive {
                             vertices += mesh.vertices.len();
                         }
@@ -123,7 +123,9 @@ impl Case {
             .map(|entry| outcome(&browser, entry))
             .collect::<Vec<_>>();
         Ok(
-            json!({"ready_us":ready,"first_content_us":first_content,"redraw_us":samples,"peak_us":peak,"frames":frames,
+            json!({"ready_us":ready,"first_content_us":first_content,"redraw_us":samples,
+            "peak_us":peak.wall_us,"peak_thread_us":peak.thread_us,"peak_frame":peak.frame,
+            "max_thread_us":peak.max_thread_us,"frames":frames,
             "vertices":vertices,"rows":rows}),
         )
     }
@@ -141,6 +143,7 @@ impl Case {
         }
         let mut offsets = Vec::new();
         let mut frame_us = Vec::new();
+        let mut thread_us = Vec::new();
         let mut coverage = Vec::new();
         for frame in 0..self.scroll_frames {
             let t = frame as f32 / (self.scroll_frames - 1) as f32;
@@ -148,21 +151,54 @@ impl Case {
             browser.location_mut().unwrap().scroll = travel * (1. - (2. * t - 1.).abs());
             browser.restore_scroll = true;
             let start = Instant::now();
-            let (_, offset, onscreen) = draw(browser, ctx, palette, 520.);
-            frame_us.push(start.elapsed().as_micros() as u64);
-            offsets.push(offset);
+            let frame = draw(browser, ctx, palette, 520.);
+            frame_us.push(frame.wall_us);
+            thread_us.push(frame.thread_us);
+            offsets.push(frame.offset);
             let entries = &browser.directory.as_ref().unwrap().entries;
-            let loaded = onscreen
+            let loaded = frame
+                .onscreen
                 .iter()
                 .filter(|&&i| has_content(browser, &entries[i]))
                 .count();
-            coverage.push([loaded, onscreen.len()]);
+            coverage.push([loaded, frame.onscreen.len()]);
             std::thread::sleep(Duration::from_micros(16_667).saturating_sub(start.elapsed()));
         }
         if !offsets.iter().any(|y| *y > 0.) {
             return Err("The selected fixtures fit in the scroll viewport".into());
         }
-        Ok(json!({"scroll_us":frame_us, "offsets":offsets, "coverage":coverage}))
+        Ok(
+            json!({"scroll_us":frame_us, "scroll_thread_us":thread_us, "offsets":offsets, "coverage":coverage}),
+        )
+    }
+}
+
+struct DrawnFrame {
+    primitives: Vec<egui::ClippedPrimitive>,
+    offset: f32,
+    onscreen: Vec<usize>,
+    wall_us: u64,
+    thread_us: u64,
+}
+
+/// Keep the CPU time paired with the longest wall frame. A busy worker
+/// pool can also preempt the UI during a relatively cheap frame.
+#[derive(Default)]
+struct FramePeak {
+    frame: usize,
+    wall_us: u64,
+    thread_us: u64,
+    max_thread_us: u64,
+}
+
+impl FramePeak {
+    fn observe(&mut self, frame: usize, draw: &DrawnFrame) {
+        self.max_thread_us = self.max_thread_us.max(draw.thread_us);
+        if draw.wall_us > self.wall_us {
+            self.wall_us = draw.wall_us;
+            self.thread_us = draw.thread_us;
+            self.frame = frame;
+        }
     }
 }
 
@@ -171,7 +207,9 @@ fn draw(
     ctx: &egui::Context,
     palette: &AppPalette,
     height: f32,
-) -> (Vec<egui::ClippedPrimitive>, f32, Vec<usize>) {
+) -> DrawnFrame {
+    let cpu = clock_gettime(ClockId::ThreadCPUTime);
+    let start = Instant::now();
     let size = egui::vec2(1200., height);
     let raw = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
@@ -190,11 +228,16 @@ fn draw(
                 }
             });
     });
-    (
-        ctx.tessellate(output.shapes, output.pixels_per_point),
+    let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
+    let wall_us = start.elapsed().as_micros() as u64;
+    let elapsed = clock_gettime(ClockId::ThreadCPUTime) - cpu;
+    DrawnFrame {
+        primitives,
         offset,
         onscreen,
-    )
+        wall_us,
+        thread_us: elapsed.tv_sec as u64 * 1_000_000 + elapsed.tv_nsec as u64 / 1000,
+    }
 }
 
 // Count a useful result, never a pending indicator or just a page count.
