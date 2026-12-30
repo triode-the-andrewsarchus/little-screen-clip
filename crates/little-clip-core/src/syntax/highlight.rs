@@ -1,6 +1,6 @@
 //! Bundled syntax construction shared by raster and interactive source views.
 use std::sync::LazyLock;
-use syntect::parsing::{SyntaxDefinition, SyntaxReference, SyntaxSet};
+use syntect::parsing::{SyntaxReference, SyntaxSet};
 
 /// Highlighting themes used by cards, studio previews and text diffs.
 pub static THEME_SET: LazyLock<syntect::highlighting::ThemeSet> =
@@ -16,26 +16,13 @@ pub static SYNTAX_WITHOUT_NEWLINES: LazyLock<SyntaxSet> = LazyLock::new(|| build
 /// Raster cards tokenize lines without terminators; desktop source layouts retain
 /// newlines. The inventory is identical so unsupported renders still show code.
 pub fn build_syntax_set(newlines: bool) -> SyntaxSet {
-    let defaults = if newlines {
-        SyntaxSet::load_defaults_newlines()
+    let packed: &[u8] = if newlines {
+        include_bytes!(concat!(env!("OUT_DIR"), "/lines.packdump"))
     } else {
-        SyntaxSet::load_defaults_nonewlines()
+        include_bytes!(concat!(env!("OUT_DIR"), "/fragments.packdump"))
     };
-    let mut builder = defaults.into_builder();
-    for definition in [
-        super::CONFIG_SUBLIME_SYNTAX,
-        super::TYPESCRIPT_SUBLIME_SYNTAX,
-        super::JSON5_SUBLIME_SYNTAX,
-    ]
-    .into_iter()
-    .chain(super::DIAGRAM_SYNTAX_DEFINITIONS.iter().copied())
-    {
-        match SyntaxDefinition::load_from_str(definition, newlines, None) {
-            Ok(syntax) => builder.add(syntax),
-            Err(error) => tracing::warn!(%error, "Could not load bundled syntax definition"),
-        }
-    }
-    builder.build()
+    syntect::dumps::from_uncompressed_data(packed)
+        .expect("embedded grammars were built with the same Syntect version")
 }
 
 fn explicit_syntax<'a>(set: &'a SyntaxSet, token: &str) -> Option<&'a SyntaxReference> {

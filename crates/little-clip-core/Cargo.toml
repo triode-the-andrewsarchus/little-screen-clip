@@ -110,6 +110,9 @@ graphviz-pure-core = "=1.2.0"
 graphlay = { version = "=0.4.0", default-features = false }
 dune-raw = "0.8.1"
 
+[build-dependencies]
+syntect.workspace = true
+
 [dev-dependencies]
 anydoc = "0.2"
 

@@ -7,8 +7,10 @@ use std::path::Path;
 
 #[path = "syntax/classifier.rs"]
 mod classifier;
+mod definitions;
 mod highlight;
 
+pub use definitions::*;
 pub use highlight::{
     SYNTAX_WITH_NEWLINES, SYNTAX_WITHOUT_NEWLINES, THEME_SET, build_syntax_set, highlight_syntax,
 };
@@ -615,106 +617,6 @@ pub fn language_display_name(lang: &str) -> &'static str {
         .find(|spec| spec.id == lang)
         .map_or("Text", |spec| spec.name)
 }
-
-/// Bundled Sublime Syntax definition for configuration formats (TOML, INI, KDL, etc.).
-pub const CONFIG_SUBLIME_SYNTAX: &str = include_str!("syntax/config.sublime-syntax");
-
-/// Bundled Sublime Syntax definition for TypeScript and TSX formats.
-pub const TYPESCRIPT_SUBLIME_SYNTAX: &str = include_str!("syntax/typescript.sublime-syntax");
-
-/// Bundled Pikchr syntax for source and fenced-block editing.
-pub const PIKCHR_SUBLIME_SYNTAX: &str = include_str!("syntax/pikchr.sublime-syntax");
-/// Bundled ASCII diagram syntax for source and fenced-block editing.
-pub const SVGBOB_SUBLIME_SYNTAX: &str = include_str!("syntax/svgbob.sublime-syntax");
-
-/// Bundled Mermaid source grammar shared with native diagram editors.
-pub const MERMAID_SUBLIME_SYNTAX: &str = include_str!("syntax/mermaid.sublime-syntax");
-
-/// Bundled Lini source grammar shared with native diagram editors.
-pub const LINI_SUBLIME_SYNTAX: &str = include_str!("syntax/lini.sublime-syntax");
-
-/// Bundled DOT source grammar shared with native graph editors.
-pub const GRAPHVIZ_SUBLIME_SYNTAX: &str = include_str!("syntax/graphviz.sublime-syntax");
-/// Native D2 source highlighting, shared by document and standalone editors.
-pub const D2_SUBLIME_SYNTAX: &str = include_str!("syntax/d2.sublime-syntax");
-
-/// BPMN XML highlighting for native source/live-preview sessions.
-pub const BPMN_SUBLIME_SYNTAX: &str = include_str!("syntax/bpmn.sublime-syntax");
-
-/// YAML highlighting for native harness source/live-preview sessions.
-pub const WIREVIZ_SUBLIME_SYNTAX: &str = include_str!("syntax/wireviz.sublime-syntax");
-
-/// JSON5 highlighting shared by data files and WaveJSON source editing.
-pub const JSON5_SUBLIME_SYNTAX: &str = include_str!("syntax/json5.sublime-syntax");
-
-/// WaveJSON source highlighting, including JSON5 comments and single quotes.
-pub const WAVEDROM_SUBLIME_SYNTAX: &str = include_str!("syntax/wavedrom.sublime-syntax");
-
-/// JSON highlighting for native drawing sources.
-pub const EXCALIDRAW_SUBLIME_SYNTAX: &str = include_str!("syntax/excalidraw.sublime-syntax");
-
-/// Nomnoml classifiers, relations, comments and layout directives.
-pub const NOMNOML_SUBLIME_SYNTAX: &str = include_str!("syntax/nomnoml.sublime-syntax");
-
-/// Database schema declarations and inert SQL expressions.
-pub const DBML_SUBLIME_SYNTAX: &str = include_str!("syntax/dbml.sublime-syntax");
-
-/// Fixed-grid ASCII and Unicode diagram highlighting.
-pub const GOAT_SUBLIME_SYNTAX: &str = include_str!("syntax/goat.sublime-syntax");
-
-/// Bytefield's Clojure drawing forms and data literals.
-pub const BYTEFIELD_SUBLIME_SYNTAX: &str = include_str!("syntax/bytefield.sublime-syntax");
-
-/// Erd schema names, keys, options and participation syntax.
-pub const ERD_SUBLIME_SYNTAX: &str = include_str!("syntax/erd.sublime-syntax");
-
-/// PlantUML directives, entities, messages and preprocessing forms.
-pub const PLANTUML_SUBLIME_SYNTAX: &str = include_str!("syntax/plantuml.sublime-syntax");
-
-/// Native architecture DSL highlighting for source/live-preview sessions.
-pub const STRUCTURIZR_SUBLIME_SYNTAX: &str = include_str!("syntax/structurizr.sublime-syntax");
-
-/// XML highlighting for native mxGraph source/live-preview sessions.
-pub const DRAWIO_SUBLIME_SYNTAX: &str = include_str!("syntax/drawio.sublime-syntax");
-
-/// JSON highlighting for canonical visualization specifications.
-pub const VEGA_SUBLIME_SYNTAX: &str = include_str!("syntax/vega.sublime-syntax");
-/// JSON highlighting for high-level visualization specifications.
-pub const VEGA_LITE_SUBLIME_SYNTAX: &str = include_str!("syntax/vegalite.sublime-syntax");
-
-/// Shared native diagram grammars used by both screen and desktop source views.
-pub const DIAGRAM_SYNTAX_DEFINITIONS: &[&str] = &[
-    NOMNOML_SUBLIME_SYNTAX,
-    DBML_SUBLIME_SYNTAX,
-    GOAT_SUBLIME_SYNTAX,
-    BYTEFIELD_SUBLIME_SYNTAX,
-    ERD_SUBLIME_SYNTAX,
-    PLANTUML_SUBLIME_SYNTAX,
-    PIKCHR_SUBLIME_SYNTAX,
-    SVGBOB_SUBLIME_SYNTAX,
-    LINI_SUBLIME_SYNTAX,
-    GRAPHVIZ_SUBLIME_SYNTAX,
-    D2_SUBLIME_SYNTAX,
-    BPMN_SUBLIME_SYNTAX,
-    DRAWIO_SUBLIME_SYNTAX,
-    STRUCTURIZR_SUBLIME_SYNTAX,
-    VEGA_SUBLIME_SYNTAX,
-    VEGA_LITE_SUBLIME_SYNTAX,
-    include_str!("syntax/blockdiag.sublime-syntax"),
-    include_str!("syntax/seqdiag.sublime-syntax"),
-    include_str!("syntax/actdiag.sublime-syntax"),
-    include_str!("syntax/nwdiag.sublime-syntax"),
-    include_str!("syntax/packetdiag.sublime-syntax"),
-    include_str!("syntax/rackdiag.sublime-syntax"),
-    include_str!("syntax/ditaa.sublime-syntax"),
-    include_str!("syntax/tikz.sublime-syntax"),
-    include_str!("syntax/umlet.sublime-syntax"),
-    include_str!("syntax/symbolator.sublime-syntax"),
-    WIREVIZ_SUBLIME_SYNTAX,
-    WAVEDROM_SUBLIME_SYNTAX,
-    EXCALIDRAW_SUBLIME_SYNTAX,
-    MERMAID_SUBLIME_SYNTAX,
-];
 
 /// Maps a language identifier to a compatible fallback language in syntect's default syntax set.
 pub fn syntect_fallback(lang: &str) -> &'static str {
