@@ -18,11 +18,11 @@ struct Member {
 
 #[derive(Deserialize)]
 pub(super) struct Plan {
-    group: String,
-    keys: Vec<String>,
+    pub(super) group: String,
+    pub(super) keys: Vec<String>,
 }
 
-fn member(group: &str, key: &str) -> String {
+pub(super) fn member(group: &str, key: &str) -> String {
     if group.is_empty() {
         key.to_owned()
     } else {

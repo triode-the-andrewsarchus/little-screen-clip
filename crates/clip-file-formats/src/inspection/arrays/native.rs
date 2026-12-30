@@ -3,6 +3,7 @@
 //! semantics always come from one reader. The specialist reader handles the rest.
 mod matlab;
 mod netcdf;
+mod zarr;
 
 use super::{AtomicBool, Dataset, EDGE, File, Ordering, Packet, Plane};
 use std::os::unix::fs::FileExt;
@@ -15,10 +16,10 @@ pub(super) fn read(
     ext: &str,
     row: usize,
     fixed: &[usize],
-    _mode: &str,
+    mode: &str,
     cancel: &AtomicBool,
 ) -> Option<Packet> {
-    if !matches!(ext, "mat" | "nc" | "nc4") || cancel.load(Ordering::Relaxed) {
+    if !matches!(ext, "mat" | "nc" | "nc4" | "zarr") || cancel.load(Ordering::Relaxed) {
         return None;
     }
     let n = usize::try_from(file.metadata().ok()?.len()).ok()?;
@@ -38,6 +39,7 @@ pub(super) fn read(
     }
     match ext {
         "mat" => matlab::read(&bytes, row, fixed, cancel),
+        "zarr" => zarr::read(&bytes, row, fixed, mode, cancel),
         _ => netcdf::read(&bytes, row, fixed, cancel),
     }
 }
@@ -85,6 +87,28 @@ impl Kind {
             Self::F64 => f64::from_bits(raw),
         })
     }
+}
+
+// A compressed member must end at the declared length, including its
+// checksum. An extra output byte distinguishes overflow from a full buffer.
+fn inflate(bytes: &[u8], len: usize) -> Option<Vec<u8>> {
+    use flate2::{Decompress, FlushDecompress, Status};
+    if len > MAX_DECODED {
+        return None;
+    }
+    let mut output = vec![0; len + 1];
+    let mut decoder = Decompress::new(true);
+    let status = decoder
+        .decompress(bytes, &mut output, FlushDecompress::Finish)
+        .ok()?;
+    if status != Status::StreamEnd
+        || decoder.total_in() != bytes.len() as u64
+        || decoder.total_out() != len as u64
+    {
+        return None;
+    }
+    output.truncate(len);
+    Some(output)
 }
 
 fn count(shape: &[usize]) -> Option<usize> {
@@ -153,8 +177,26 @@ impl Slice {
         cancel: &AtomicBool,
         mut value: impl FnMut(&[usize]) -> Option<f64>,
     ) -> Option<Plane> {
-        let mut index = self.origin.clone();
         let mut values = Vec::with_capacity(self.width * self.height);
+        self.visit(cancel, |index| {
+            let sample = value(index)?;
+            values.push(sample.is_finite().then_some(sample));
+            Some(())
+        })?;
+        Some(Plane {
+            width: self.width,
+            height: self.height,
+            values,
+            ..Default::default()
+        })
+    }
+
+    fn visit(
+        &self,
+        cancel: &AtomicBool,
+        mut visit: impl FnMut(&[usize]) -> Option<()>,
+    ) -> Option<()> {
+        let mut index = self.origin.clone();
         for y in 0..self.height {
             if cancel.load(Ordering::Relaxed) {
                 return None;
@@ -166,16 +208,10 @@ impl Slice {
                 if let Some(col) = index.last_mut() {
                     *col = x * self.dx;
                 }
-                let sample = value(&index)?;
-                values.push(sample.is_finite().then_some(sample));
+                visit(&index)?;
             }
         }
-        Some(Plane {
-            width: self.width,
-            height: self.height,
-            values,
-            ..Default::default()
-        })
+        Some(())
     }
 }
 

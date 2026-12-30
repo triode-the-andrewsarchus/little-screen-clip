@@ -1,10 +1,8 @@
 //! Dense Level 5 numeric matrices. Read only a small header of each compressed
 //! variable to build the catalog, then inflate the selected variable alone.
 //! Sparse matrices, objects and HDF5-based workspaces use the isolated reader.
-use super::{
-    AtomicBool, Dataset, Kind, MAX_DECODED, Ordering, Packet, Plane, Slice, count, select,
-};
-use flate2::{Decompress, FlushDecompress, Status};
+use super::{AtomicBool, Dataset, Kind, Ordering, Packet, Plane, Slice, count, select};
+use flate2::{Decompress, FlushDecompress};
 use std::{borrow::Cow, collections::HashSet};
 
 const MATRIX: u32 = 14;
@@ -67,11 +65,12 @@ impl Endian {
         let (5, dimensions) = self.element(body)? else {
             return None;
         };
-        if !(8..=128).contains(&dimensions.len()) || !dimensions.len().is_multiple_of(4) {
+        let (words, remainder) = dimensions.as_chunks::<4>();
+        if !(2..=32).contains(&words.len()) || !remainder.is_empty() {
             return None;
         }
-        let shape = dimensions
-            .chunks_exact(4)
+        let shape = words
+            .iter()
             .map(|n| usize::try_from(self.word(n)?).ok())
             .collect::<Option<Vec<_>>>()?;
         if shape.iter().any(|&n| n > i32::MAX as usize) {
@@ -151,22 +150,7 @@ impl<'a> Variable<'a> {
         let Some(len) = self.inflated else {
             return Some(Cow::Borrowed(self.raw));
         };
-        if len > MAX_DECODED {
-            return None;
-        }
-        let mut output = vec![0; len + 1];
-        let mut decoder = Decompress::new(true);
-        let status = decoder
-            .decompress(self.raw, &mut output, FlushDecompress::Finish)
-            .ok()?;
-        if status != Status::StreamEnd
-            || decoder.total_in() != self.raw.len() as u64
-            || decoder.total_out() != len as u64
-        {
-            return None;
-        }
-        output.truncate(len);
-        Some(Cow::Owned(output))
+        super::inflate(self.raw, len).map(Cow::Owned)
     }
 
     fn sample(

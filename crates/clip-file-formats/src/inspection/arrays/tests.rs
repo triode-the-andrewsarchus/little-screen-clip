@@ -39,9 +39,16 @@ fn native_dense_slices_come_from_the_selected_field_and_leave_the_handle_positio
 #[ignore = "compare native output to isolated scientific Python readers"]
 fn native_packets_match_the_specialist_reader_across_slices() {
     let cancel = AtomicBool::new(false);
-    for (name, ext) in [("tide.mat", "mat"), ("tide.nc", "nc")] {
+    for (name, ext) in [
+        ("tide.mat", "mat"),
+        ("tide.nc", "nc"),
+        ("tide.zarr", "zarr"),
+    ] {
         let file = fixture(name);
         for (row, fixed) in [(0, &[][..]), (0, &[2][..]), (1, &[][..])] {
+            if ext == "zarr" && row > 0 {
+                continue; // Only one dataset.
+            }
             let native = native::read(&file, ext, row, fixed, "read", &cancel).unwrap();
             let reference = sandboxed(&file, ext, row, fixed, "read", &cancel).unwrap();
             assert_eq!(native.title, reference.title, "{name}");
@@ -140,7 +147,6 @@ fn forecast_grids_have_coordinates_times_and_levels() {
 }
 
 #[test]
-#[ignore = "requires bubblewrap and zarr"]
 fn directory_plans_read_only_selected_chunks_and_recheck_metadata() {
     let cancel = AtomicBool::new(false);
     let temp = tempfile::tempdir().unwrap();
@@ -163,7 +169,6 @@ fn directory_plans_read_only_selected_chunks_and_recheck_metadata() {
 }
 
 #[test]
-#[ignore = "requires bubblewrap and zarr"]
 fn nested_zarr_v3_directories_preserve_group_paths() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
