@@ -6,9 +6,23 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+/// Text formats that keep their source editor alongside a decoded view.
+pub(in crate::file_manager) fn source_ext(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?;
+    clip_file_formats::inspection::linux_config::EXTENSIONS
+        .iter()
+        .copied()
+        .chain(["scala", "scl"])
+        .find(|candidate| ext.eq_ignore_ascii_case(candidate))
+}
+
 pub(in crate::file_manager) fn specialized(path: &Path) -> bool {
     clip_file_formats::inspection::boot::candidate(path).is_some()
         || clip_file_formats::inspection::profile::candidate(path)
+        || path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("pgm"))
+        || source_ext(path).is_some()
 }
 
 pub(in crate::file_manager) fn candidate(path: &Path) -> bool {
@@ -37,7 +51,25 @@ pub(in crate::file_manager) fn candidate(path: &Path) -> bool {
 }
 
 fn special_format(file: &File, path: &Path, len: usize) -> Option<&'static str> {
-    use clip_file_formats::inspection::profile;
+    use clip_file_formats::inspection::{linux_config, profile, visual};
+    if let Some(ext) = source_ext(path) {
+        let mut head = vec![0; len.min(65536)];
+        file.read_exact_at(&mut head, 0).ok()?;
+        return match ext {
+            "scala" | "scl" => visual::recognizes_scale(&head),
+            _ => linux_config::recognizes(ext, &head),
+        }
+        .then_some(ext);
+    }
+    if path
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("pgm"))
+    {
+        let mut head = [0; 20];
+        let prefix = &mut head[..len.min(20)];
+        file.read_exact_at(prefix, 0).ok()?;
+        return little_clip_core::file_format::program_header(prefix).then_some("pgm");
+    }
     if profile::candidate(path) {
         let limit = match little_clip_core::file_format::lowercase_extension(path).as_deref() {
             Some("json" | "trace") => 65536,

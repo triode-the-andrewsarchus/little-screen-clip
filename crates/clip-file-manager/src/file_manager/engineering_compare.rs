@@ -1010,6 +1010,53 @@ mod tests {
     }
 
     #[test]
+    fn compares_saved_assignments_intervals_and_programs_without_claiming_source_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let token = AtomicBool::new(false);
+        for (suffix, contents, key) in [
+            (
+                "service",
+                ["[Service]\nExecStart=one", "[Service]\nExecStart=two"],
+                "[Service] ExecStart",
+            ),
+            (
+                "rules",
+                [
+                    "SUBSYSTEM==\"usb\", MODE=\"0660\"",
+                    "SUBSYSTEM==\"usb\", MODE=\"0640\"",
+                ],
+                "Rule",
+            ),
+            ("scala", ["Tuning\n1\n2/1", "Tuning\n1\n3/2"], "Degree 1"),
+        ] {
+            let paths = ["a", "b"].map(|stem| dir.path().join(format!("{stem}.{suffix}")));
+            for (path, text) in paths.iter().zip(contents) {
+                std::fs::write(path, text).unwrap();
+            }
+            let viewer = compare_pair(paths, &token);
+            assert!(
+                viewer.keys.iter().any(|k| k.starts_with(key)),
+                "{suffix}: {:?}",
+                viewer.keys
+            );
+        }
+        let paths = ["a.pgm", "b.pgm"].map(|name| dir.path().join(name));
+        for (path, patch) in paths.iter().zip([1, 27]) {
+            std::fs::write(path, [0xc0, patch]).unwrap();
+        }
+        let viewer = compare_pair(paths, &token);
+        assert!(viewer.keys.iter().any(|k| k.starts_with("Channel 1")));
+        for (name, bytes) in [
+            ("Main.scala", b"object Main".as_slice()),
+            ("a.pgm", b"P5\n1 1\n255\n\xff"),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            assert!(!records::candidate(&path, &token));
+        }
+    }
+
+    #[test]
     fn chrome_captures_open_in_hotspots_with_matching_duration_units() {
         let dir = tempfile::tempdir().unwrap();
         let paths = ["trace.json", "second.trace"].map(|name| dir.path().join(name));

@@ -408,6 +408,20 @@ pub fn lowercase_extension(path: &Path) -> Option<Cow<'_, str>> {
     })
 }
 
+/// Distinguishes MPC and MIDI program files from portable graymaps.
+/// The inventory and the preview worker use the same bounded signature.
+pub fn program_header(bytes: &[u8]) -> bool {
+    bytes.get(4..20) == Some(b"MPC1000 PGM 1.00")
+        || bytes.starts_with(b"MThd\0\0\0\x06")
+        || (bytes.len() >= 2
+            && bytes.len().is_multiple_of(2)
+            && bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .all(|&[status, program]| status >> 4 == 12 && program < 128))
+}
+
 /// Whether an extension requires positive content evidence to override routing.
 pub fn ambiguous_engineering_path(path: &Path) -> bool {
     EngineeringProbe::for_path(path).is_some()

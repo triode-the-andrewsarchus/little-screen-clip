@@ -20,6 +20,16 @@ Select an instrument, then a region. Compare **Soft tone** with **Bright tone**.
 
 ![Sample instruments in Files](screen:viewer-instruments)
 
+## Pad assignments and tuning
+
+The four MPC banks run from A to D. Pad 01 is at the lower left of each bank. Select a colored pad to see which sample layers respond at each velocity. The sample names stay in the map and Files sends no MIDI.
+
+![Inspect an MPC pad bank](screen:viewer-mpc-program)
+
+Select a tick on the Scala ruler. The upper number is the degree and the lower one is its distance from the root in cents. Drag **Root** to see how the selected frequency changes. The ratios in the source stay unchanged.
+
+![Explore a tuning](screen:viewer-scala-tuning)
+
 ## VCV Rack patches
 
 Choose **Fit Rack** to locate the entire patch, then follow the cables from the oscillator through the filter and amplifier to the output. **Panel Artwork** changes how the modules are drawn. This view shows the saved patch without running its plug-ins.

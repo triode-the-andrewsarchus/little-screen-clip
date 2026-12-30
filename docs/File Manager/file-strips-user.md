@@ -32,6 +32,10 @@ Time runs from left to right. Each timeline fits its own duration, so the same d
 | [Elementary MPEG video](strip:mpeg-video) | .m1v .m2v | MPEG-1 or MPEG-2 video frame preview. Raw streams may need playback to establish their duration. |
 | [Pure Data patches](strip:patches) | .pd | Follow the cables between saved objects. Select a subpatch and open it to inspect its own wiring. |
 | [Max patches](strip:maxpatch) | .maxpat | Follow each cable to its inlet or outlet and open saved subpatches. The patch stays stopped. |
+| [MPC pad banks](strip:mpc-program) | .pgm | Colored pads have assigned samples. Open the map and select a pad for its layers, note and velocity ranges. |
+| [MIDI program changes](strip:midi-program) | .pgm | Compare selections on each channel. The ruler shows message order or MIDI ticks. |
+| [Scala ratios](strip:scala-tuning) | .scala | The gaps show pitch intervals. Open the ruler to change the reference frequency. Scala source code stays in the editor. |
+| [Scala cents](strip:scl) | .scl | Degree zero is the implicit unison. The labels below the ruler give cents above or below it. |
 | [Synth presets](strip:presets) | .vstpreset .sysx .vcvs .vcvm | View saved identifiers, parameter data or packet boundaries. Files does not load the plug-in or send MIDI. |
 | [Wavetables](strip:wavetable) | .wt | Compare cycles and move through the table to inspect the waveform. |
 | [DAW projects](strip:music-project) | .dawproject .rpp .als .bwproject | Arrangement clips, tracks, device names and automation where available. Media references are shown as text. Ableton track colors approximate the saved palette indices shown in track details. Bitwig shows recognized arranger clips and falls back to saved metadata for unsupported structures. |
@@ -59,6 +63,14 @@ For an **AI character card**, hover over the small portrait and move the pointer
 | Format | File names | Preview |
 | --- | --- | --- |
 | [Raster images](strip:raster) | .jpg .jpeg .insp .jfif .png .apng .gif .webp .tif .tiff .tga .bmp .ico .pcx .hdr .exr .pbm .pam .ppm .pgm .pnm .ff .qoi | Thumbnail, dimensions and image details. GIFs also support motion previews. |
+| [BPG](strip:bpg) | .bpg | Inspect the first frame and check for an extra transparency plane or animation timing. |
+| [JPEG XR](strip:jxr) | .jxr | Preview the oriented image and inspect its sample format. |
+| [HD Photo](strip:wdp) | .wdp | Check stored dimensions and color information. |
+| [Silicon Graphics](strip:sgi) | .sgi | Planar samples appear together as a full-color image. |
+| [SGI RGB](strip:sgi-rgb) | .rgb | Uses the SGI header to recover dimensions and channels. |
+| [Portable graymap](strip:graymap) | .pgm | P2 text and P5 binary graymaps show a grayscale thumbnail. |
+| [X pixmap](strip:xpm) | .xpm | Inspect the colors and transparent pixels of a palette image. |
+| [X bitmap](strip:xbm) | .xbm | Zoom into the one-bit pattern in the image viewer. |
 | [AI character cards](strip:character-card) | .png .webp | Embedded profile, artwork, tags and greeting counts. Hover over the portrait. |
 | [HEIF, JPEG XL and JPEG 2000](strip:codecs) | .heif .heic .avif .jxl .jp2 .jpg2 .jpf .j2k .j2c .jpc | Decoded image when the installed codecs support it. |
 | [Scalable graphics](strip:svg) | .svg .svgz | Vector artwork fitted to the preview. |
@@ -312,6 +324,25 @@ A **File layout** uses offsets within the saved file. In the x86 examples, the f
 | [Linux core](strip:elf-core) | core, core.*, .core | Check signals, thread IDs, mappings and permissions. |
 | [Minidump](strip:minidump) | .dmp, .mdmp | Inspect the exception, modules and captured address ranges. |
 
+## Linux configuration
+
+### Reading saved settings
+
+Follow the lines from a file to its declared settings. On a service, **After** orders units and **Wants** requests another unit. A name on a line does not tell you whether that unit is installed or running.
+
+Open **Source** to edit the file. **Overview** keeps the snapshot taken at open. Reopen after saving to refresh it. Files never launches an application, starts a unit, visits a mount or applies a device rule while reading these previews.
+
+| Format | File names | Preview |
+| --- | --- | --- |
+| [Desktop entry](strip:desktop-entry) | .desktop | Inspect translated names, actions, file associations and the saved command. |
+| [Service](strip:systemd-service) | .service | Read the service type and startup commands. D-Bus activation files show their bus name and executable. |
+| [Timer](strip:systemd-timer) | .timer | Find the schedule and the unit it triggers. |
+| [Socket](strip:systemd-socket) | .socket | Inspect listening addresses and the service they activate. |
+| [Mount](strip:systemd-mount) | .mount | Compare source, mount point, filesystem and options. |
+| [Target](strip:systemd-target) | .target | See which units are requested together and how they are ordered. |
+| [Path](strip:systemd-path) | .path | Find watched paths and the unit named by each trigger. |
+| [Device rules](strip:udev-rules) | .rules | Read matches on the left and assignments on the right. Select a group for all clauses. |
+
 ## Diagrams
 
 ### Reading the drawing and its source
@@ -515,7 +546,7 @@ Each minimap shows the sample source as text. Files never executes these samples
 | [HTML](strip:source-html) | .html .htm .xhtml | `<h1>Harbor departures</h1>` |
 | [Haxe](strip:source-hx) | .hx | `var port:String = "Harbor";` |
 | [Idris](strip:source-idr) | .idr | `twice n = n + n` |
-| [Configuration](strip:source-ini) | .ini .cfg .conf .service .desktop .properties .gitconfig .gitmodules | `pier = 4` |
+| [Configuration](strip:source-ini) | .ini .cfg .conf .properties .gitconfig .gitmodules | `pier = 4` |
 | [Janet](strip:source-janet) | .janet | `(defn twice [n] (* 2 n))` |
 | [Java](strip:source-java) | .java | `int twice(int n) { return 2 * n; }` |
 | [Julia](strip:source-jl) | .jl | `twice(n) = 2n` |

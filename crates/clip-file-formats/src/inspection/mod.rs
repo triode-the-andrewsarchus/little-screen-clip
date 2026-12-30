@@ -14,6 +14,7 @@ pub mod engineering;
 pub mod firmware;
 pub mod hardware;
 pub mod levels;
+pub mod linux_config;
 pub mod profile;
 mod software;
 mod special_raster;
@@ -368,6 +369,8 @@ fn decode(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection,
         tag if tag.starts_with("boot-") => boot::read(file, tag, cancel, true),
         "mpd" | "m4s" | "insv" | "m3u8" | "m3u" => streaming::read(file, ext, cancel),
         "bpg" | "jxr" | "wdp" => special_raster::read(file, ext, cancel),
+        "pgm" | "scala" | "scl" => visual::instrument(file, ext, cancel),
+        unit if linux_config::candidate(unit) => linux_config::read(file, unit, cancel),
         "wpd" | "key" | "pages" => artwork::read(file, ext, cancel),
         "msi" | "dmg" | "img" | "msix" | "appx" | "cab" => software::read(file, ext, cancel),
         "ova" | "ovf" | "vbox" => appliance::read(file, ext, cancel),

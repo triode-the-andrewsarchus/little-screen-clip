@@ -134,6 +134,16 @@ A high reading alone cannot identify compression or encryption. Raw offsets star
 
 ![Binary entropy and byte classes](screen:viewer-binary)
 
+## Inspect Linux configuration
+
+In **Overview**, follow the service links and switch between groups to find ordering and activation settings. **Source** opens the saved text. The graph describes the file as opened, so reopen it to see changes after saving.
+
+![Read a service definition](screen:viewer-systemd-service)
+
+Read each udev rule from left to right. Select a match to see the full list of tests, including any USB identifiers. The right side shows assignments that would apply if the tests passed. Files does not probe devices or apply rules.
+
+![Inspect device rules](screen:viewer-udev-rules)
+
 ## Explore a profile
 
 Select a block to see its weight on that path. The flame graph uses the primary measurement. In **Hotspots**, switch from CPU time to allocated bytes in the measurement menu. **Self** counts samples that ended in a function. **Inclusive** also counts samples in its callees, counting repeated appearances in a recursive stack once.

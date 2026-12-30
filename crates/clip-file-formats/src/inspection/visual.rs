@@ -3,6 +3,10 @@ mod font;
 mod metrics;
 mod preset;
 mod profile;
+mod program;
+mod tuning;
+pub use program::Pad;
+pub use tuning::{Scale, recognizes_scale};
 mod texture;
 
 use super::{Inspection, Report, Visual, bytes};
@@ -29,6 +33,8 @@ pub enum Kind {
     Metrics(Vec<(usize, f32)>),
     Profile(Box<Profile>),
     Waves(Vec<Vec<f32>>),
+    Scale(Scale),
+    Pads(Vec<Pad>),
 }
 
 impl Asset {
@@ -42,6 +48,11 @@ impl Asset {
                 }
                 Kind::Metrics(m) => m.capacity() * size_of::<(usize, f32)>(),
                 Kind::Profile(_) => size_of::<Profile>(),
+                Kind::Scale(s) => s.cents.capacity() * size_of::<f64>(),
+                Kind::Pads(p) => {
+                    p.capacity() * size_of::<Pad>()
+                        + p.iter().map(|pad| pad.name.capacity()).sum::<usize>()
+                }
                 Kind::Waves(w) => {
                     w.capacity() * size_of::<Vec<f32>>()
                         + w.iter()
@@ -85,13 +96,35 @@ pub(super) fn read(file: &mut File, ext: &str, token: &AtomicBool) -> Result<Ins
             Kind::Texture(texture)
         }
     };
+    Ok(asset(report, image, kind))
+}
+
+pub(super) fn instrument(file: &mut File, ext: &str, token: &AtomicBool) -> Result<Inspection> {
+    let mut report = Report::default();
+    let data = bytes(file, 2 << 20)?;
+    let kind = if ext == "pgm" {
+        let pads = program::read(&data, &mut report, token)?;
+        if pads.is_empty() {
+            return Ok(Inspection {
+                report,
+                image: None,
+            });
+        }
+        Kind::Pads(pads)
+    } else {
+        Kind::Scale(tuning::read(&data, &mut report, token)?)
+    };
+    Ok(asset(report, None, kind))
+}
+
+fn asset(mut report: Report, image: Option<super::ImageThumbnail>, kind: Kind) -> Inspection {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let asset = Asset {
         kind,
         generation: NEXT.fetch_add(1, Ordering::Relaxed),
     };
     report.visual = Visual::Asset(Box::new(asset));
-    Ok(Inspection { report, image })
+    Inspection { report, image }
 }
 
 fn check(token: &AtomicBool) -> Result<()> {

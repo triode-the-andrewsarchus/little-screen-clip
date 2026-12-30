@@ -1,6 +1,7 @@
 //! Asset viewers reuse only worker-produced samples. Controls select a slice
 //! or channel, without touching the document from an egui frame.
 mod font;
+mod instruments;
 mod profile;
 mod texture;
 mod wave;
@@ -17,6 +18,7 @@ pub(super) struct State {
     font: font::Specimen,
     reference: usize,
     position: f32,
+    tonic: Option<f64>,
     row: usize,
 }
 impl State {
@@ -39,6 +41,15 @@ impl State {
         let next = match &asset.kind {
             Kind::Texture(texture) => self.surface.show(ui, texture, height, c, external),
             Kind::Font(faces) => self.font.show_family(ui, faces, external, height, c),
+            Kind::Pads(pads) => instruments::pads(ui, pads, height, c, selected),
+            Kind::Scale(scale) => instruments::scale(
+                ui,
+                scale,
+                height,
+                c,
+                selected,
+                self.tonic.get_or_insert(440.),
+            ),
             Kind::Metrics(widths) => font::metrics(ui, widths, height, c, selected),
             Kind::Waves(frames) => {
                 if let Some(row) = external {
@@ -68,6 +79,12 @@ pub(super) fn strip(ui: &Ui, rect: Rect, asset: &Asset, c: WorkbenchColors) {
             if let Some(first) = f.first() {
                 font::strip(ui, rect, first, c)
             }
+        }
+        Kind::Pads(pads) => {
+            instruments::pad_grid(ui, rect, pads, c, None, None);
+        }
+        Kind::Scale(scale) => {
+            instruments::ruler(ui, rect, scale, c, None, None);
         }
         Kind::Metrics(widths) => font::bars(ui, rect, widths, c, None),
         Kind::Waves(frames) => wave::strip(ui, rect, frames, c),

@@ -85,8 +85,12 @@ fn special_tag(path: &Path, file: &File, token: &AtomicBool) -> Option<&'static 
     if !probe::specialized(path) {
         return None;
     }
-    probe::recognize(file, path, token)
-        .filter(|s| s.starts_with("boot-") || s.starts_with("capture-"))
+    probe::recognize(file, path, token).filter(|s| {
+        s.starts_with("boot-")
+            || s.starts_with("capture-")
+            || *s == "pgm"
+            || probe::source_ext(path) == Some(*s)
+    })
 }
 
 pub(super) fn candidate(path: &Path, token: &AtomicBool) -> bool {
@@ -145,6 +149,9 @@ pub(super) fn load(
                     "Decoded fields",
                     "First 512 rows. Hotspots use the complete inspected capture.",
                 );
+            }
+            if inspection::linux_config::candidate(&ext) {
+                inspection::linux_config::comparison_rows(&mut data.report);
             }
             add(facts, data.report);
             indexes

@@ -14,6 +14,7 @@ import zlib
 from doc_disk_samples import disk_examples
 from doc_boot_samples import boot_examples
 from doc_profile_samples import profile_examples
+from doc_raster_samples import raster_examples
 from doc_engineering_samples import engineering_examples
 from doc_firmware_samples import firmware_examples, binary_example
 from doc_hardware_samples import hardware_examples
@@ -52,6 +53,9 @@ SAMPLES = {
     'maxpatch': FORMATS / 'harbor.maxpat',
     'illustrator': FORMATS / 'harbor.ai',
     'coreldraw': FORMATS / 'harbor.cdr',
+    'bpg': FORMATS / 'coast.bpg',
+    'jxr': FORMATS / 'peaks.jxr',
+    'wdp': FORMATS / 'aurora.wdp',
     'eps': FORMATS / 'harbor.eps',
     'emf': FORMATS / 'harbor.emf',
     'wmf': FORMATS / 'harbor.wmf',
@@ -565,6 +569,7 @@ def samples(root):
     sample('rack', 'filter.vcv').write_text(rack())
     boot_examples(sample)
     profile_examples(sample)
+    raster_examples(sample)
     firmware_examples(sample)
     engineering_examples(sample)
     hardware_examples(sample)

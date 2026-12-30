@@ -74,6 +74,18 @@ The experimental Procreate Dreams inspector looks for embedded images. A picture
 
 ![Embedded PNG demonstration](screen:viewer-dreams)
 
+## BPG, JPEG XR and HD Photo
+
+Use **Fit** to see the entire preview. The dimensions in the record list describe the saved image, even when Files scales the preview down. A BPG animation opens at its first frame.
+
+![Inspect a BPG image](screen:viewer-bpg)
+
+Check **Pixel format** and **Orientation** before comparing JPEG XR and HD Photo images. High dynamic range samples are shown as a standard dynamic range preview. If the decoder is missing, the details below the header explain why there is no picture.
+
+![Inspect a JPEG XR image](screen:viewer-jxr)
+
+![Inspect an HD Photo image](screen:viewer-wdp)
+
 ## SVG graphics
 
 Use the zoom and size controls to check the aspect ratio. The source contains vector shapes. When exporting a raster version, choose the pixel dimensions for the intended destination. A large zoom percentage on a small sample describes the current view.

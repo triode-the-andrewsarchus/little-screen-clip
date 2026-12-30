@@ -16,15 +16,18 @@ from threading import Lock, Timer
 from time import monotonic
 
 
+# Mount only the programs each nested reader actually starts.
 ARTWORK_READERS = {
-    'illustrator': ('pdfinfo', 'pdftocairo', 'gs'),
-    'eps': ('gs',),
-    **dict.fromkeys(('appx', 'msix', 'cab'), ()),
-    **dict.fromkeys(('installer', 'disk-image', 'apple-disk'), ('7zz',)),
-    **dict.fromkeys(('coreldraw', 'emf', 'wmf', 'cgm'), ('inkscape', 'rsvg-convert')),
-    **dict.fromkeys(('affinity', 'pixelmator-pro', 'pixelmator', 'dreams'), ()),
-    'film': ('ffmpeg',),
-    **dict.fromkeys(('heics', 'heifs'), ('ffmpeg', 'ffprobe')),
+    'bpg': ('ffmpeg',),
+    **dict.fromkeys(('jxr', 'wdp'), ('JxrDecApp',)),
+    'illustrator': ('python3', 'pdfinfo', 'pdftocairo', 'gs'),
+    'eps': ('python3', 'gs'),
+    **dict.fromkeys(('appx', 'msix', 'cab'), ('python3',)),
+    **dict.fromkeys(('installer', 'disk-image', 'apple-disk'), ('python3', '7zz')),
+    **dict.fromkeys(('coreldraw', 'emf', 'wmf', 'cgm'), ('python3', 'inkscape', 'rsvg-convert')),
+    **dict.fromkeys(('affinity', 'pixelmator-pro', 'pixelmator', 'dreams'), ('python3',)),
+    'film': ('python3', 'ffmpeg'),
+    **dict.fromkeys(('heics', 'heifs'), ('python3', 'ffmpeg', 'ffprobe')),
 }
 
 
@@ -34,7 +37,7 @@ def isolated_readers(command, target, name):
     readers = ARTWORK_READERS.get(name.removeprefix('viewer-'))
     if readers is not None:
         command.extend(['--ro-bind', '/usr/bin/bwrap', '/bin/bwrap'])
-        for helper in ('python3', *readers):
+        for helper in readers:
             location = '/usr/bin/' + helper
             command.extend(['--ro-bind-try', location, location])
         for helper, data in [('gs', 'ghostscript'), ('inkscape', 'inkscape')]:

@@ -60,6 +60,10 @@ enum Loaded {
     ),
     Audio(Option<little_clip_core::audio::AudioMetadata>, FileSource),
     Text(Box<super::text_editor::TextSession>, Option<Graph>),
+    InspectedText(
+        Box<super::text_editor::TextSession>,
+        Option<Box<super::reference::Viewer>>,
+    ),
     Sheet(little_clip_core::presentation::spreadsheet::SpreadsheetData),
     Midi(little_clip_core::presentation::midi::MidiData),
     Handwritten,
@@ -161,6 +165,8 @@ pub(super) struct Viewers {
     pub(super) archive_export_directory: Option<PathBuf>,
     session: Option<ViewerSession>,
     workflow: Option<super::workflow_view::Workflow>,
+    inspection: Option<Box<super::reference::Viewer>>,
+    show_source: bool,
     path: Option<PathBuf>,
     error: Option<String>,
     pub(super) external_request: Option<super::external::Request>,
@@ -505,6 +511,11 @@ impl Viewers {
                 }
             }
             Ok(mut loaded) => {
+                self.show_source = false;
+                self.inspection = match &mut loaded {
+                    Loaded::InspectedText(_, view) => view.take(),
+                    _ => None,
+                };
                 self.workflow = match &mut loaded {
                     Loaded::Image(_, _, _, graph) | Loaded::Text(_, graph) => {
                         graph.take().map(super::workflow_view::Workflow::new)
@@ -1095,6 +1106,17 @@ impl Viewers {
         let Some(viewer) = &mut self.session else {
             return;
         };
+        if let Some(view) = &mut self.inspection {
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut self.show_source, false, "Overview");
+                ui.selectable_value(&mut self.show_source, true, "Source");
+                ui.weak("Overview shows the file as opened.");
+            });
+            if !self.show_source {
+                view.ui(ui, close, palette);
+                return;
+            }
+        }
         if let Some(workflow) = &mut self.workflow
             && workflow.show(ui, palette, close)
         {
@@ -1222,6 +1244,7 @@ impl Viewers {
         }
         self.session = None;
         self.workflow = None;
+        self.inspection = None;
         self.source = None;
         self.source_path = None;
         self.source_request = None;
@@ -1537,7 +1560,7 @@ fn load_scoped(
     if !metadata.is_file() {
         return Err("Only regular files can be inspected".into());
     }
-    if let Some(preview) = identify_special_file(path, scope, cancelled)? {
+    if let Some(preview) = identify_special_file(path, scope, config, cancelled)? {
         return Ok(preview);
     }
     match checked_file_kind(path, metadata.len(), cancelled)? {
@@ -1712,11 +1735,37 @@ fn load_video(path: &Path, cancelled: &std::sync::atomic::AtomicBool) -> Result<
         )))
     })
 }
+// load_file_session checks the same file revision around both reads. Invalid
+// tunings and unrelated configurations retain ordinary editor routing.
+fn inspect_text(
+    path: &Path,
+    config: &AppConfig,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<Option<Loaded>, String> {
+    let Some(Ok(data)) = super::reference::identified(path, cancelled, true) else {
+        return Ok(None);
+    };
+    let view = Box::new(super::reference::Viewer::from_inspection(data));
+    if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err("Viewer opening cancelled".into());
+    }
+    Ok(Some(
+        match super::text_editor::TextSession::load(path, config) {
+            Ok(text) => Loaded::InspectedText(Box::new(text), Some(view)),
+            Err(_) => Loaded::Reference(view),
+        },
+    ))
+}
+
 fn identify_special_file(
     path: &Path,
     scope: little_clip_core::eda::CompanionScope,
+    config: &AppConfig,
     cancelled: &std::sync::atomic::AtomicBool,
 ) -> Result<Option<Loaded>, String> {
+    if super::reference::probe::source_ext(path).is_some() {
+        return inspect_text(path, config, cancelled);
+    }
     if let Some(result) = super::reference::identified(path, cancelled, true) {
         return Ok(Some(Loaded::Reference(Box::new(
             super::reference::Viewer::from_inspection(result?),
@@ -1860,7 +1909,9 @@ fn session(
         Loaded::VideoAudio(prepared) => {
             ViewerSession::Shared(Studio::Audio(Box::new(prepared.studio(config))))
         }
-        Loaded::Text(state, _) => ViewerSession::Shared(Studio::Text(state)),
+        Loaded::InspectedText(state, _) | Loaded::Text(state, _) => {
+            ViewerSession::Shared(Studio::Text(state))
+        }
         Loaded::Sheet(data) => {
             ViewerSession::Shared(Studio::Sheet(SpreadsheetViewerState::new(data, Some(path))))
         }
@@ -1967,6 +2018,48 @@ mod tests {
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn inspection_preserves_source_editors_and_ambiguous_program_files() {
+        let folder = tempfile::tempdir().unwrap();
+        let config = AppConfig::default();
+        let token = false.into();
+        let open = |file: &str, bytes: &[u8]| {
+            let path = folder.path().join(file);
+            std::fs::write(&path, bytes).unwrap();
+            load(&path, &config, &token).unwrap()
+        };
+        for (name, text) in [
+            (
+                "launch.desktop",
+                "[Desktop Entry]\nType=Application\nName=Example\nExec=example %F\n",
+            ),
+            ("a.service", "[Service]\nExecStart=/bin/example\n"),
+            ("a.rules", "SUBSYSTEM==\"usb\", GROUP=\"example\"\n"),
+            ("a.scala", "Tuning\n2\n3/2\n2/1\n"),
+            ("a.scl", "Tuning\n2\n500.0\n1200.0\n"),
+        ] {
+            assert!(
+                matches!(
+                    open(name, text.as_bytes()),
+                    Loaded::InspectedText(_, Some(_))
+                ),
+                "{name}"
+            );
+        }
+        assert!(matches!(
+            open("Main.scala", b"object Main extends App { println(42) }"),
+            Loaded::Text(..)
+        ));
+        assert!(matches!(
+            open("image.pgm", b"P5\n1 1\n255\n\xff"),
+            Loaded::Image(..)
+        ));
+        assert!(matches!(
+            open("preset.pgm", &[0xc0, 31, 0xc1, 8]),
+            Loaded::Reference(_)
+        ));
     }
 
     #[test]

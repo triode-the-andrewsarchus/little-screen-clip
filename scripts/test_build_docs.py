@@ -38,6 +38,10 @@ class UserGuideTests(unittest.TestCase):
         cls.addClassCleanup(directory.cleanup)
         cls.output = Path(directory.name)
         cls.count, cls.entries = write_pages(cls.output)
+        cls.root = cls.output / 'screen-fixtures'
+        cls.fixtures = samples(cls.root)
+        cls.keys = screen_keys(cls.output)
+        cls.paths = screen_inputs(cls.root, cls.fixtures, cls.keys)
         cls.pages = {path.name: Page(path) for path in cls.output.glob('*.html')}
         cls.sections = {f'strips-{slug(line[3:])}.html' for line in INDEX.read_text().splitlines()
                         if line.startswith('## ')}
@@ -50,7 +54,7 @@ class UserGuideTests(unittest.TestCase):
         self.assertEqual(set(self.pages), guides | self.sections | examples)
         self.assertEqual(self.pages['eda_previews.html'].examples, ['gerber'])
         self.assertIn('fn twice', self.entries['source-rs'].source)
-        self.assertEqual(set(samples(self.output / 'fixtures')),
+        self.assertEqual(set(self.fixtures),
                          {key for key, entry in self.entries.items() if entry.source is None})
 
     def test_index_links_to_sections_without_loading_previews(self):
@@ -63,27 +67,27 @@ class UserGuideTests(unittest.TestCase):
             section = f'strips-{slug(entry.category)}.html'
             self.assertIn(f'{section}#{entry.anchor}', index.links)
 
+    def test_artwork_sandboxes_expose_only_the_selected_decoders(self):
+        for name, readers in ARTWORK_READERS.items():
+            key = 'screen-viewer-' + name
+            command = screen_command(self.output, key, self.paths[key])
+            self.assertIn('/bin/bwrap', command)
+            self.assertEqual('/usr/bin/python3' in command, name not in {'bpg', 'jxr', 'wdp'})
+            for helper in readers:
+                self.assertIn('/usr/bin/' + helper, command)
+            self.assertEqual('/usr/bin/inkscape' in command, 'inkscape' in readers)
+
     def test_screen_guides_and_isolated_fixtures(self):
-        keys = screen_keys(self.output)
+        keys = self.keys
         for name in ('tool-quick-palette', 'tool-node-flows', 'tool-finder', 'tool-auto-actions',
                      'files-drive-jobs', 'files-list', 'files-columns', 'files-shelf', 'files-search', 'files-masonry',
                      'files-similarity', 'files-globe', 'files-constellation', 'files-rack',
                      'viewer-raster', 'viewer-system', 'viewer-system-memory', 'viewer-system-sensors',
                      'viewer-compare', 'viewer-rf'):
             self.assertIn('screen-' + name, keys)
-        root = self.output / 'screen-fixtures'
-        fixtures = samples(root)
-        paths = screen_inputs(root, fixtures, keys)
+        root, fixtures, paths = self.root, self.fixtures, self.paths
         self.assertEqual(set(paths), keys)
         self.assertIn('xmp:Rating="4"', paths['screen-viewer-raw'].with_suffix('.xmp').read_text())
-        for name, readers in ARTWORK_READERS.items():
-            key = 'screen-viewer-' + name
-            command = screen_command(self.output, key, paths[key])
-            self.assertIn('/bin/bwrap', command)
-            self.assertIn('/usr/bin/python3', command)
-            for helper in readers:
-                self.assertIn('/usr/bin/' + helper, command)
-            self.assertEqual('/usr/bin/inkscape' in command, 'inkscape' in readers)
         self.assertFalse(self.pages['screens.html'].examples)
         self.assertIn('workbench--calculators.html#bit-math', self.pages['screens.html'].links)
         self.assertIn('#bit-math', self.pages['workbench--calculators.html'].links)

@@ -17,6 +17,7 @@ serde_json.workspace = true
 serde-saphyr = { workspace = true, features = ["deserialize"] }
 sha2 = "0.10"
 md-5 = "0.10"
+midly = "0.5"
 similar = "3.2"
 fastrand = "2"
 flate2 = "1.1"

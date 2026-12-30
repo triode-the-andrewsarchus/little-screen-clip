@@ -1875,6 +1875,7 @@ dependencies = [
  "lz4_flex",
  "mail-parser",
  "md-5 0.10.6",
+ "midly",
  "moxcms 0.9.2",
  "object 0.40.0",
  "palette",

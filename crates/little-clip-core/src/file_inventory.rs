@@ -200,6 +200,10 @@ impl Entry {
                 && matches!(self.recognized_format, Some(FormatHint::PhaseOneCapture));
         }
         self.regular_file
+            && !matches!(
+                self.recognized_format,
+                Some(FormatHint::Document(file_format::Format::Reference))
+            )
             && (crate::item::is_image_path(&self.path)
                 || crate::raw_image::is_raw_image_path(&self.path))
     }
@@ -372,6 +376,14 @@ fn format_hint(path: &Path, cancelled: &AtomicBool) -> Option<FormatHint> {
         return Some(FormatHint::IqCapture {
             pair_revision: crate::engineering::iq::pair_revision(path, cancelled).ok(),
         });
+    }
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("pgm"))
+        && crate::file_source::read_file_bytes(path, 20, false, true)
+            .is_ok_and(|head| file_format::program_header(&head))
+    {
+        return Some(FormatHint::Document(Format::Reference));
     }
     if crate::raw_image::phase_one_capture(path, cancelled) {
         return Some(FormatHint::PhaseOneCapture);
