@@ -1,9 +1,31 @@
 //! Shared gallery preprocessing and versioned appearance hashes.
-use crate::file_source::FileSource;
+use crate::{file_source::FileSource, preview_cache::Cache};
 use std::{
+    fs::File,
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
 };
+
+/// Reuses the displayed SHA-256 for a guarded photo revision on a worker.
+/// Use [`FileSource::sha256`] directly when verifying content for an operation.
+///
+/// # Errors
+/// Returns a changed source, read error, timeout or cancellation.
+pub fn exact_for_preview(
+    source: &FileSource,
+    file: &File,
+    cancelled: &AtomicBool,
+) -> Result<String, String> {
+    static DIGESTS: Cache<(), String> = Cache::new(16 * 1024);
+    source.check_file(file)?;
+    let digest = DIGESTS.load(source, (), cancelled, || {
+        let value = source.sha256(file, cancelled, Duration::from_secs(10))?;
+        let bytes = value.capacity() + size_of::<String>();
+        Ok((value, bytes))
+    })?;
+    Ok((*digest).clone())
+}
 
 /// Recovers straight RGBA pixels from the existing premultiplied thumbnail.
 pub fn straight_pixels(thumbnail: &crate::ImageThumbnail) -> Option<image::RgbaImage> {
@@ -80,4 +102,35 @@ pub fn difference_hash(image: &image::RgbaImage) -> String {
     }
     let color = sums.map(|sum| (sum / weight.max(1)) as u8 >> 4);
     format!("1{:x}{:x}{:x}{hash:016x}", color[0], color[1], color[2])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cached_display_hash_still_needs_the_same_live_source_and_handle() {
+        let photo = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(photo.path(), b"old").unwrap();
+        let source = FileSource::capture(photo.path()).unwrap();
+        let token = AtomicBool::new(false);
+        let read = |s: &FileSource, file: &File| exact_for_preview(s, file, &token);
+        let first = read(&source, photo.as_file()).unwrap();
+        assert_eq!(read(&source, photo.as_file()).unwrap(), first);
+        token.store(true, Ordering::Relaxed);
+        assert!(read(&source, photo.as_file()).is_err());
+        token.store(false, Ordering::Relaxed);
+        let other = tempfile::NamedTempFile::new_in(photo.path().parent().unwrap()).unwrap();
+        std::fs::write(other.path(), b"new").unwrap();
+        assert!(read(&source, other.as_file()).is_err());
+        let replaced = other.persist(photo.path()).unwrap();
+        assert!(read(&source, photo.as_file()).is_err());
+        let new = FileSource::capture_file(&replaced).unwrap();
+        let current = read(&new, &replaced).unwrap();
+        assert_ne!(current, first);
+        assert_eq!(
+            current,
+            new.sha256(&replaced, &token, Duration::MAX).unwrap()
+        );
+    }
 }

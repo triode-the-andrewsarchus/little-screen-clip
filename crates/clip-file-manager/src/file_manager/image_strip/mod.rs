@@ -13,7 +13,6 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
 };
 pub(super) use ui::show;
 
@@ -195,9 +194,8 @@ fn source_metadata(
     } else {
         Default::default()
     };
-    let exact = source
-        .sha256(&input, cancelled, Duration::from_secs(10))
-        .ok();
+    let exact =
+        little_clip_core::gallery_image::hash::exact_for_preview(source, &input, cancelled).ok();
     Ok((exact, embedded))
 }
 
