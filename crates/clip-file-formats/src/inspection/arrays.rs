@@ -281,8 +281,25 @@ fn sandboxed(
         mode.to_string(),
         EDGE.to_string(),
     ];
-    let data = sandbox::run(file, include_str!("arrays/read.py"), &args, false, token)?;
+    let native = if mode == "read" && is_hdf5(file, ext) {
+        sandbox::table_worker(file, &args, token)?
+    } else {
+        None
+    };
+    let data = match native {
+        Some(data) => data,
+        None => sandbox::run(file, include_str!("arrays/read.py"), &args, false, token)?,
+    };
     serde_json::from_slice(&data).map_err(|e| format!("Invalid scientific preview: {e}"))
+}
+
+fn is_hdf5(file: &File, ext: &str) -> bool {
+    use std::os::unix::fs::FileExt;
+    let mut magic = [0; 8];
+    matches!(ext, "hdf" | "h5" | "hdf5" | "nc" | "nc4" | "mat")
+        && file.metadata().is_ok_and(|meta| meta.len() <= 16 << 20)
+        && file.read_exact_at(&mut magic, 0).is_ok()
+        && (magic == *b"\x89HDF\r\n\x1a\n" || (ext == "mat" && magic == *b"MATLAB 7"))
 }
 
 pub(super) fn read(file: &File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {

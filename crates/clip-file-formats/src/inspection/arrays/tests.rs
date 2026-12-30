@@ -36,24 +36,49 @@ fn native_dense_slices_come_from_the_selected_field_and_leave_the_handle_positio
 }
 
 #[test]
-#[ignore = "compare native output to isolated scientific Python readers"]
+#[ignore = "requires cargo build -p clip-table-worker and the isolated scientific Python readers"]
 fn native_packets_match_the_specialist_reader_across_slices() {
     let cancel = AtomicBool::new(false);
-    for (name, ext) in [
-        ("tide.mat", "mat"),
-        ("tide.nc", "nc"),
-        ("tide.zarr", "zarr"),
+    for (name, ext, worker, rows) in [
+        ("tide.mat", "mat", false, 2),
+        ("tide.nc", "nc", false, 2),
+        ("tide.zarr", "zarr", false, 1),
+        ("tide.h5", "h5", true, 4),
+        ("tide.nc4", "nc4", true, 4),
+        ("tide73.mat", "mat", true, 1),
     ] {
         let file = fixture(name);
-        for (row, fixed) in [(0, &[][..]), (0, &[2][..]), (1, &[][..])] {
-            if ext == "zarr" && row > 0 {
-                continue; // Only one dataset.
-            }
-            let native = native::read(&file, ext, row, fixed, "read", &cancel).unwrap();
-            let reference = sandboxed(&file, ext, row, fixed, "read", &cancel).unwrap();
+        assert_eq!(is_hdf5(&file, ext), worker, "{name}");
+        let slices = (0..rows).map(|i| (i, &[][..])).chain([(0, &[2][..])]);
+        for (row, fixed) in slices {
+            let args = [
+                ext.to_owned(),
+                row.to_string(),
+                serde_json::to_string(fixed).unwrap(),
+                "read".to_owned(),
+                EDGE.to_string(),
+            ];
+            // Require a native result here. Running the fallback on both sides
+            // could hide a worker that incorrectly rejected every input.
+            let native: Packet = if worker {
+                let data = sandbox::table_worker(&file, &args, &cancel)
+                    .unwrap()
+                    .unwrap_or_else(|| panic!("missing worker or unhandled {name}, row {row}"));
+                serde_json::from_slice(&data).unwrap()
+            } else {
+                native::read(&file, ext, row, fixed, "read", &cancel).unwrap()
+            };
+            let data = sandbox::run(&file, include_str!("read.py"), &args, false, &cancel).unwrap();
+            let reference: Packet = serde_json::from_slice(&data).unwrap();
             assert_eq!(native.title, reference.title, "{name}");
+            if worker {
+                assert_eq!(native.info, reference.info, "{name}");
+            }
             assert_eq!(native.items.len(), reference.items.len(), "{name}");
             for (a, b) in native.items.iter().zip(&reference.items) {
+                if worker {
+                    assert_eq!(a.detail, b.detail, "{name}");
+                }
                 assert_eq!(
                     (&a.name, &a.shape, &a.dtype, &a.axes, &a.units, a.numeric),
                     (&b.name, &b.shape, &b.dtype, &b.axes, &b.units, b.numeric),

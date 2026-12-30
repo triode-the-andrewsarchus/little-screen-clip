@@ -1,7 +1,8 @@
-//! Read a bounded columnar page inside the same isolated namespace as the
-//! PyArrow fallback. The sole input is a read-only file mounted at /input.
+//! Read a bounded columnar page or scientific array slice in the same
+//! isolated namespace as the specialist reader. Only /input is supplied.
 #![forbid(unsafe_code)]
 
+mod arrays;
 mod page;
 mod source;
 #[cfg(test)]
@@ -13,9 +14,24 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const WIDTH: usize = 32;
 const HEIGHT: usize = 128;
 
+fn write<T: serde::Serialize>(output: Option<T>) -> Result<ExitCode> {
+    let Some(output) = output else {
+        return Ok(ExitCode::from(3));
+    };
+    serde_json::to_writer(io::stdout().lock(), &output)?;
+    Ok(ExitCode::SUCCESS)
+}
+
 fn run() -> Result<ExitCode> {
     let mut args = std::env::args().skip(1);
     let format = args.next().ok_or("Missing table format")?;
+    let file = File::open("/input")?;
+    if matches!(
+        format.as_str(),
+        "hdf" | "h5" | "hdf5" | "nc" | "nc4" | "mat"
+    ) {
+        return write(arrays::read(file, &format, &args.collect::<Vec<_>>())?);
+    }
     let page = args.next().ok_or("Missing page")?.parse::<usize>()?;
     let column = args
         .next()
@@ -24,14 +40,8 @@ fn run() -> Result<ExitCode> {
     if args.next().is_some() || page > 100_000_000 || column > 1_000_000 {
         return Err("Invalid table window".into());
     }
-    let file = File::open("/input")?;
     let skip = page.checked_mul(HEIGHT).ok_or("Page offset overflow")?;
-    let Some(output) = source::read(file, &format, skip, column * WIDTH)? else {
-        // Specialized types retain their existing PyArrow representation.
-        return Ok(ExitCode::from(3));
-    };
-    serde_json::to_writer(io::stdout().lock(), &output)?;
-    Ok(ExitCode::SUCCESS)
+    write(source::read(file, &format, skip, column * WIDTH)?)
 }
 
 fn main() -> ExitCode {

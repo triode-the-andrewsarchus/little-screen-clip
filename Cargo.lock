@@ -2334,7 +2334,9 @@ dependencies = [
  "arrow-array",
  "arrow-ipc",
  "arrow-schema",
+ "hdf5-reader",
  "hex",
+ "netcdf-reader",
  "parquet",
  "serde",
  "serde_json",
@@ -6218,6 +6220,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "hdf5-core"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c3084a94cf1be26110bc0355755ea0299db915cc230743c28ebe77c684d3fec"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "hdf5-reader"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f147d89399f49b290927d496a53a256abf472f31b4b8415cec8268aa6f23f0bd"
+dependencies = [
+ "flate2",
+ "hdf5-core",
+ "libc",
+ "lru 0.19.3",
+ "lz4_flex",
+ "memmap2",
+ "ndarray",
+ "parking_lot",
+ "rayon",
+ "smallvec",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8162,6 +8192,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lru"
+version = "0.19.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a73e2c2d89a95379363dcc3c623d9775d3b198f7c381291b665d6976a3828b8a"
+dependencies = [
+ "hashbrown 0.17.1",
+]
+
+[[package]]
 name = "lyon_geom"
 version = "1.0.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9042,6 +9081,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "netcdf-core"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "35a605aec3e95a4dc8c9de3c9734a07d8176fcd1cb73c03a829de8584e187570"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "netcdf-reader"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d22ac7e58650cb7c6e9e499728b5d63b6e384d0173464e5e6ada58561907267a"
+dependencies = [
+ "hdf5-reader",
+ "memmap2",
+ "ndarray",
+ "netcdf-core",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "new_debug_unreachable"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9227,7 +9288,7 @@ checksum = "6de1394909173a98f21f28406f9d82f0e11d87be4bf36473364f37a5bd100741"
 dependencies = [
  "bitvec",
  "either",
- "lru",
+ "lru 0.16.4",
  "num-bigint 0.4.8",
  "num-integer",
  "num-modular",

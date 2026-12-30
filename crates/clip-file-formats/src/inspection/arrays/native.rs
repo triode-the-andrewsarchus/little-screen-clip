@@ -30,7 +30,7 @@ pub(super) fn read(
     let n = usize::try_from(file.metadata().ok()?.len()).ok()?;
     let mut magic = [0; 8];
     file.read_exact_at(&mut magic, 0).ok()?;
-    if n > MAX_INPUT || magic == *b"\x89HDF\r\n\x1a\n" {
+    if n > MAX_INPUT || magic == *b"\x89HDF\r\n\x1a\n" || (ext == "mat" && magic == *b"MATLAB 7") {
         return None;
     }
     // Positional reads leave the shared descriptor untouched for concurrent

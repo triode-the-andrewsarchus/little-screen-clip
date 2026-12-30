@@ -14,26 +14,12 @@ fn native(
     if !matches!(ext, "parquet" | "arrow" | "feather") {
         return Ok(None);
     }
-    let Some(worker) = std::env::current_exe()
-        .ok()
-        .and_then(|host| little_clip_core::process::bundled_worker(&host, "clip-table-worker"))
-    else {
-        return Ok(None);
-    };
-    let output = sandbox::bind_input(sandbox::request(false), file)?
-        .arg("--ro-bind")
-        .arg(worker)
-        .args(["/reader", "--", "/reader", ext])
-        .arg(location.page.to_string())
-        .arg(location.column.to_string())
-        .run_cancellable(token)
-        .map_err(|error| error.to_string())?;
-    // Only an explicit unsupported page can fall back. Do not retry a
-    // crash, a rejected table, cancellation or a resource-limit failure.
-    if output.status.code() == Some(3) && output.stdout.is_empty() && !output.stdout_truncated {
-        return Ok(None);
-    }
-    sandbox::checked_output(output).map(Some)
+    let args = [
+        ext.to_owned(),
+        location.page.to_string(),
+        location.column.to_string(),
+    ];
+    sandbox::table_worker(file, &args, token)
 }
 
 pub(super) fn page(
