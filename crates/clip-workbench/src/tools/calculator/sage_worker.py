@@ -1,10 +1,12 @@
 """Persistent Sage sidecar. Accept only structured calculator operations."""
+import decimal
 import json
 import math
 import operator
 import sys
 
 import sage.all as sa
+from sage.rings.real_mpfr import RealNumber
 
 OPS = {
     "+": operator.add, "-": operator.sub, "*": operator.mul, "/": operator.truediv,
@@ -280,12 +282,13 @@ def as_exact_int(val):
     if isinstance(val, bool):
         raise ValueError(f"Expected integer bound, got {val}")
     try:
-        f = float(val)
-    except (TypeError, ValueError):
-        raise ValueError(f"Expected integer bound, got {val}") from None
-    if not math.isfinite(f) or f != math.trunc(f):
-        raise ValueError(f"Expected integer bound, got {val}")
-    return int(f)
+        # A float round trip changes the low bits of integers above 2^53.
+        integer = int(val)
+        if val == integer:
+            return integer
+    except (TypeError, ValueError, OverflowError):
+        pass
+    raise ValueError(f"Expected an integer, got {val}")
 
 
 def eval_indexed(op, children):
@@ -410,6 +413,24 @@ def parse_ic_entry(ic_tree, func_name):
     raise ValueError("Initial condition must be of the form y(t0) = v or y'(t0) = v")
 
 
+def sage_initial_conditions(entries):
+    """Translate a checked IVP or two endpoint values into Sage's flat list."""
+    if not entries:
+        return None
+    points = {point for _, point, _ in entries}
+    if len(points) == 1:
+        by_order = {order: val for order, _, val in entries}
+        if len(by_order) != len(entries):
+            raise ValueError("Duplicate initial condition at the same point")
+        if set(by_order) != set(range(len(entries))):
+            raise ValueError("Sage needs y(t0) followed by consecutive derivatives at t0")
+        return [entries[0][1]] + [by_order[k] for k in range(len(entries))]
+    if len(entries) == 2 and all(order == 0 for order, _, _ in entries):
+        entries.sort(key=lambda e: e[1])
+        return [entries[0][1], entries[0][2], entries[1][1], entries[1][2]]
+    raise ValueError("Initial conditions must share a point or give two boundary values")
+
+
 def eval_dsolve(children):
     if len(children) not in (3, 4):
         raise ValueError("dsolve expects (ode, func, ivar[, ics])")
@@ -427,20 +448,13 @@ def eval_dsolve(children):
         ic_list = children[3]
         if ic_list[0] != "list":
             raise ValueError("ODE initial conditions must be a list")
-        if ic_list[1]:
-            entries = [parse_ic_entry(c, func_name) for c in ic_list[1]]
-            pts = sorted({t0 for _, t0, _ in entries})
-            if len(pts) == 1:
-                t0 = pts[0]
-                by_order = {order: val for order, _, val in entries}
-                max_order = max(by_order)
-                ics = [t0] + [by_order[k] for k in range(max_order + 1)]
-            elif len(entries) == 2 and all(order == 0 for order, _, _ in entries):
-                entries.sort(key=lambda e: e[1])
-                ics = [entries[0][1], entries[0][2], entries[1][1], entries[1][2]]
-            else:
-                raise ValueError("Initial conditions must share a point y(t0)=v0, y'(t0)=v1 or be a 2-point boundary condition")
+        ics = sage_initial_conditions([parse_ic_entry(c, func_name) for c in ic_list[1]])
     return sa.desolve(ode_expr, y_func, ivar=t_sym, ics=ics)
+
+
+def precision_digits(value):
+    """Use the same integer precision range as the Rust workers."""
+    return max(1, min(500, as_exact_int(value)))
 
 
 def evaluate(tree, quantity=False):
@@ -505,8 +519,7 @@ def evaluate(tree, quantity=False):
     if op in ("N", "n") and len(children) in (1, 2):
         val = evaluate(children[0], quantity)
         if len(children) == 2:
-            digits = max(1, min(500, as_exact_int(evaluate(children[1], quantity))))
-            return sa.N(val, digits=digits)
+            return sa.N(val, digits=precision_digits(evaluate(children[1], quantity)))
         return sa.N(val)
     if op in ("bitand", "bitor", "bitxor") and len(children) == 2:
         a = as_exact_int(evaluate(children[0], quantity))
@@ -653,30 +666,77 @@ def approximate(result, expr):
         return None
 
 
+def precision_answer(value, digits):
+    # Keep exact decimal ties on the right side of a rounding boundary.
+    # Converting 107/40 to a binary float first can turn 2.675 into 2.67.
+    ctx = decimal.Context(prec=digits, rounding=decimal.ROUND_HALF_UP,
+                          Emin=decimal.MIN_EMIN, Emax=decimal.MAX_EMAX)
+    if isinstance(value, (sa.Integer, sa.Rational)):
+        num, den = value.numerator(), value.denominator()
+        # Avoid materializing decimal copies of unbounded computed integers.
+        if max(num.nbits(), den.nbits()) <= 16384:
+            return precision_output(ctx.divide(int(num), int(den)))
+    try:
+        result = sa.N(value, digits=digits + 32)
+    except (ArithmeticError, TypeError, ValueError):
+        # Inexact inputs may not have enough extra digits.
+        return None
+    if not isinstance(result, RealNumber) or result.is_NaN() or result.is_infinity():
+        return None
+    return precision_output(ctx.create_decimal(result.str(digits=digits + 24)))
+
+
+def precision_output(rounded):
+    plain = str(rounded).lower().replace("e+", "e")
+    mantissa, _, exponent = plain.partition("e")
+    latex = mantissa + (r"\times 10^{" + exponent + "}" if exponent else "")
+    numeric = number(plain)
+    if numeric == 0 and rounded:
+        numeric = None
+    return dict(plain=plain, latex=latex, value=numeric, approximation=plain)
+
+
 def answer(request):
     tree = request["expr"]
-    result = evaluate(tree)
+    is_high_prec = tree[0] in ("N", "n") and len(tree[1]) == 2
+    if is_high_prec:
+        val = evaluate(tree[1][0])
+        digits = precision_digits(evaluate(tree[1][1]))
+        formatted = precision_answer(val, digits)
+        if formatted is not None:
+            return formatted
+        result = sa.N(val, digits=digits)
+    else:
+        result = evaluate(tree)
     if tree[0] == "==" and len(tree[1]) == 2:
         free_vars = set()
         collect_vars(tree, free_vars)
         if not free_vars:
             result = bool(result)
+    return format_answer(request, result, is_high_prec)
+
+
+def format_answer(request, result, is_high_prec):
     plain = str(result)
     if len(plain) > 16384:
         raise ValueError("Result is too large")
     value = number(result)
-    is_high_prec = tree[0] in ("N", "n") and len(tree[1]) == 2
     samples = []
     if value is None and hasattr(result, "subs") and request["points"] and is_variable(request["variable"]):
         variable = sa.SR.var(request["variable"])
         samples = [number(result, variable, p) for p in request["points"]]
     warning = ""
-    if plain in ("ind", "und", "NaN", "Infinity", "+Infinity", "-Infinity", "unsigned_infinity") or "integrate(" in plain or "limit(" in plain or "desolve(" in plain:
+    if plain in ("ind", "und", "NaN", "Infinity", "+Infinity", "-Infinity", "unsigned_infinity") or any(
+        head in plain for head in ("integrate(", "limit(", "desolve(")
+    ):
         warning = "No conclusive result"
     decimal = plain if is_high_prec and not warning else (approximate(result, request["expr"]) if value is None and not warning else None)
     return dict(plain=plain, latex=str(sa.latex(result)), value=value, samples=samples,
                 warning=warning, approximation=decimal)
 
+
+if "--ready" in sys.argv:
+    print("ready", flush=True)
 
 for line in sys.stdin:
     try:

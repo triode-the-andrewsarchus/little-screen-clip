@@ -57,6 +57,26 @@ pub fn is_variable(s: &str) -> bool {
         )
 }
 
+/// The host sends exact ratios for decimal inputs that need precision beyond
+/// a machine float. Their integer parts may exceed the floating-point range.
+pub fn is_numeric_literal(s: &str) -> bool {
+    let digits = s.strip_prefix(['+', '-']).unwrap_or(s);
+    s.len() <= 4096
+        && (s.parse::<f64>().is_ok_and(f64::is_finite)
+            || (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())))
+}
+
+/// A long exact ratio can lie on either side of a short decimal midpoint.
+/// Retain the input digits and guard places until the final scalar is rounded.
+pub fn working_digits(source: &str, requested: usize) -> usize {
+    let width = source
+        .split(|c: char| !c.is_ascii_digit())
+        .map(str::len)
+        .max()
+        .unwrap_or_default();
+    requested.max(width.min(1024)) + 24
+}
+
 /// Bound dummy variables in `\sum`, `\prod`, `\bigcup`, etc. may also use `i` or `e`.
 pub fn is_loop_variable(s: &str) -> bool {
     (s.len() == 1 && s.as_bytes()[0].is_ascii_lowercase()) || is_variable(s)
@@ -221,6 +241,131 @@ pub fn is_matrix_expr(expr: &Expr) -> bool {
     }
 }
 
+/// Round an unsigned decimal digit sequence in place, returning the carry
+/// into the exponent. A discarded 5 rounds up for either sign.
+fn round_coefficient(coefficient: &mut Vec<u8>, places: usize) -> i32 {
+    let up = coefficient.get(places).is_some_and(|&b| b >= b'5');
+    coefficient.truncate(places);
+    if !up {
+        return 0;
+    }
+    if let Some(i) = coefficient.iter().rposition(|&b| b != b'9') {
+        coefficient[i] += 1;
+        coefficient[i + 1..].fill(b'0');
+        return 0;
+    }
+    coefficient.fill(b'0');
+    coefficient[0] = b'1';
+    1
+}
+
+fn rounded_coefficient(text: &str, digits: usize, working: usize) -> Option<(String, i32)> {
+    let (mantissa, power) = text.split_once('e').unwrap_or((text, "0"));
+    let power = power.parse::<i32>().ok()?;
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let raw = format!("{whole}{fraction}");
+    if raw.is_empty() || raw.len() > 2048 || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let significant = raw.trim_start_matches('0');
+    if significant.is_empty() {
+        return Some(("0".into(), 0));
+    }
+    let mut coefficient = significant.as_bytes().to_vec();
+    // Discard binary noise in the last few working places. Giac, for
+    // example, can return 0.99499...999 instead of 0.995 for 199/200.
+    let carry = round_coefficient(&mut coefficient, working - 8)
+        + round_coefficient(&mut coefficient, digits);
+    let exponent =
+        power.checked_add(significant.len() as i32 - fraction.len() as i32 - 1 + carry)?;
+    coefficient.resize(digits, b'0');
+    Some((String::from_utf8(coefficient).ok()?, exponent))
+}
+
+/// Format a real scalar from guarded decimal output. Preserve its exponent
+/// even when a machine float would underflow, and use the rounded value
+/// for display, comparison and copying.
+pub fn precision_output(text: &str, digits: usize, working: usize) -> Option<Value> {
+    if !(1..=500).contains(&digits) || working < digits + 8 {
+        return None;
+    }
+    let (sign, magnitude) = text.strip_prefix('-').map_or(("", text), |s| ("-", s));
+    let (mut coefficient, exponent) = rounded_coefficient(magnitude, digits, working)?;
+    let scientific = !(-5..digits.min(6) as i32).contains(&exponent);
+    let point = if scientific { 1 } else { exponent + 1 };
+    if point <= 0 {
+        coefficient = format!("0.{}{coefficient}", "0".repeat((-point) as usize));
+    } else if (point as usize) < coefficient.len() {
+        coefficient.insert(point as usize, '.');
+    }
+    if let Some(point) = coefficient.find('.')
+        && coefficient[point + 1..].bytes().all(|b| b == b'0')
+    {
+        coefficient.truncate(point);
+    }
+    let m = format!("{sign}{coefficient}");
+    let (plain, latex) = if scientific {
+        (
+            format!("{m}e{exponent}"),
+            format!(r"{m}\times 10^{{{exponent}}}"),
+        )
+    } else {
+        (m.clone(), m)
+    };
+    let value = plain
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && (*v != 0. || coefficient == "0"));
+    Some(json!({"plain":plain, "latex":latex, "value":value, "approximation":plain}))
+}
+
+impl Request {
+    pub fn explicit_precision(&self) -> Option<(&Expr, &Expr)> {
+        match (self.expr.0.as_str(), self.expr.1.as_slice()) {
+            ("N" | "n", [value, digits]) => Some((value, digits)),
+            _ => None,
+        }
+    }
+
+    /// Both workers compare closed values directly. Only sample symbolic
+    /// results, and never ask for a machine approximation of a precision request.
+    pub fn finish(
+        &self,
+        plain: String,
+        latex: Option<String>,
+        warning: &str,
+        approximate: impl FnOnce() -> String,
+        sample: impl FnMut(f64) -> Option<String>,
+    ) -> Value {
+        let (value, approximation) = if self.explicit_precision().is_some() {
+            (finite_number(&plain), Some(plain.clone()))
+        } else {
+            let decimal = approximate();
+            (
+                finite_number(&decimal),
+                decimal_output(&decimal, &self.variable),
+            )
+        };
+        let samples: Vec<_> = if value.is_none() && is_variable(&self.variable) {
+            self.points
+                .iter()
+                .copied()
+                .take(20)
+                .map(sample)
+                .map(|v| v.as_deref().and_then(finite_number))
+                .collect()
+        } else {
+            vec![]
+        };
+        json!({"plain":plain, "latex":latex, "value":value, "approximation":approximation,
+               "samples":samples, "warning":warning})
+    }
+}
+
+fn finite_number(s: &str) -> Option<f64> {
+    s.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
 /// Native numeric output for closed expressions. Preserve the engine's
 /// grouping and solution order. A partially evaluated symbolic expression
 /// (for example, Sin[x] + 0.5) is not a numerical answer.
@@ -275,6 +420,73 @@ mod tests {
         }
         for bad in ["pi", "e", "i", "oo", "sin", "alpha_1", "A", "xy", "1x", ""] {
             assert!(!is_variable(bad), "{bad}");
+        }
+    }
+    #[test]
+    fn numeric_atoms_allow_wide_integers_and_reject_non_numeric_input() {
+        for literal in ["-21", "2.3e-10", &"9".repeat(500)] {
+            assert!(is_numeric_literal(literal));
+        }
+        for bad in [
+            "",
+            "+",
+            "-",
+            "1+2",
+            "NaN",
+            "inf",
+            "1e500",
+            "2.0e",
+            &"1".repeat(4097),
+        ] {
+            assert!(!is_numeric_literal(bad));
+        }
+    }
+    #[test]
+    fn sample_only_unresolved_values_and_preserve_missing_points() {
+        let atom = |s: &str| Expr(s.into(), vec![]);
+        let mut request = Request {
+            expr: atom("x"),
+            variable: "x".into(),
+            points: (0..25).map(f64::from).collect(),
+        };
+        let symbolic = request.finish(
+            "x".into(),
+            None,
+            "",
+            || "x".into(),
+            |x| (x != 1.).then(|| (1. / x).to_string()),
+        );
+        let samples = symbolic["samples"].as_array().unwrap();
+        assert_eq!(samples.len(), 20);
+        assert_eq!(&samples[..3], &[Value::Null, Value::Null, json!(0.5)]);
+        request.expr = Expr("N".into(), vec![atom("pi"), atom("4")]);
+        let rounded = request.finish("3.142".into(), None, "", || panic!(), |_| panic!());
+        assert_eq!(rounded["approximation"], "3.142");
+        assert_eq!(rounded["samples"], json!([]));
+    }
+    #[test]
+    fn guarded_decimal_results_preserve_ties_carries_and_scale() {
+        for (input, digits, expected) in [
+            ("1.44999999999999999999", 2, "1.4"),
+            ("1.45000000000000000001", 2, "1.5"),
+            ("-2.675", 3, "-2.68"),
+            ("0.00995", 2, "0.010"),
+            ("9.95", 2, "10"),
+            ("-0.99995e-399", 4, "-1e-399"),
+            ("9.9995e400", 4, "1e401"),
+            ("0.00000000", 8, "0"),
+        ] {
+            let out = precision_output(input, digits, working_digits(input, digits)).unwrap();
+            assert_eq!(out["plain"], expected, "{input}");
+            assert_eq!(out["approximation"], expected);
+            if expected.contains('e') {
+                assert!(out["value"].is_null());
+            }
+        }
+        let near = precision_output("0.994999999999999999999999999", 2, 27).unwrap();
+        assert_eq!(near["plain"], "1");
+        for text in ["1.2+3*i", "1.23e", "0e?", "[1.5]", "", "."] {
+            assert!(precision_output(text, 2, 26).is_none(), "{text}");
         }
     }
     #[test]

@@ -2,7 +2,7 @@
 //! isolates implicit assignments and the previous-answer history.
 use clip_calc_engines::{Expr, Request, Result, expand_indexed, is_matrix_expr, render_arguments};
 use giacrs::context::Context;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 fn atom(s: &str) -> Result<String> {
     Ok(match s {
@@ -12,7 +12,7 @@ fn atom(s: &str) -> Result<String> {
         "oo" | "infinity" => "(+infinity)".into(),
         "true" => "true".into(),
         "false" => "false".into(),
-        _ if variable(s) || s.parse::<f64>().is_ok_and(f64::is_finite) => s.into(),
+        _ if variable(s) || clip_calc_engines::is_numeric_literal(s) => s.into(),
         _ => return Err(format!("Unknown symbol {s}")),
     })
 }
@@ -255,7 +255,14 @@ fn render_operation(op: &str, children: &[Expr], args: &[String]) -> Result<Stri
             };
             fold_left(fn_name, args)?
         }
-        ("tensor_product", _) => fold_left("kron", args)?,
+        ("tensor_product", _) => {
+            // Giac leaves kron(A,B) symbolic. Build the matrix of blocks
+            // A[i,j] * B in row-major order, evaluating each operand once.
+            const KRONECKER: &str = "((calcLeft,calcRight)->blockmatrix(\
+                rowdim(calcLeft),coldim(calcLeft),\
+                map(flatten(calcLeft),calcEntry->calcEntry*calcRight)))";
+            fold_left(KRONECKER, args)?
+        }
         ("log", [x, base]) => format!("(ln({x})/ln({base}))"),
         ("bitnot", [x]) => format!("(-({x})-1)"),
         ("modinv", [a, m]) => format!("powmod({a},-1,{m})"),
@@ -275,8 +282,26 @@ fn expr_has_variable(expr: &Expr) -> bool {
     expr.1.iter().any(expr_has_variable)
 }
 
+// Giac uses doubles below 15 digits and can print only 12 significant
+// places there. Request guard digits for all real scalar approximations.
+fn precision_answer(ctx: &Context, arg: &Expr, precision: &Expr) -> Option<Value> {
+    let digits = eval_int_bound(ctx, precision).ok()?.clamp(1, 500) as usize;
+    let value = render(ctx, arg).ok()?;
+    let working = clip_calc_engines::working_digits(&value, digits);
+    let guarded = ctx
+        .eval(&format!("evalf({value},{working})"))
+        .ok()?
+        .to_string();
+    clip_calc_engines::precision_output(&guarded, digits, working)
+}
+
 fn evaluate(req: Request) -> Result<Value> {
     let ctx = Context::new();
+    if let Some((arg, precision)) = req.explicit_precision()
+        && let Some(number) = precision_answer(&ctx, arg, precision)
+    {
+        return Ok(number);
+    }
     let code = if req.expr.0 == "==" && req.expr.1.len() == 2 && !expr_has_variable(&req.expr) {
         let lhs = render(&ctx, &req.expr.1[0])?;
         let rhs = render(&ctx, &req.expr.1[1])?;
@@ -295,38 +320,6 @@ fn evaluate(req: Request) -> Result<Value> {
         let text = v.to_string();
         Some(text.strip_prefix('"')?.strip_suffix('"')?.to_owned())
     });
-    let numeric = |s: &str| {
-        ctx.eval(s)
-            .ok()?
-            .to_string()
-            .parse::<f64>()
-            .ok()
-            .filter(|x| x.is_finite())
-    };
-    let is_high_prec = matches!(req.expr.0.as_str(), "N" | "n") && req.expr.1.len() == 2;
-    let decimal = if is_high_prec {
-        plain.clone()
-    } else {
-        ctx.eval("evalf(calcvalue)")
-            .ok()
-            .map(|v| v.to_string())
-            .unwrap_or_default()
-    };
-    let value = decimal.parse::<f64>().ok().filter(|v| v.is_finite());
-    let approximation = if is_high_prec {
-        Some(decimal.clone())
-    } else {
-        clip_calc_engines::decimal_output(&decimal, &req.variable)
-    };
-    let mut samples = vec![];
-    if value.is_none() && variable(&req.variable) {
-        for x in req.points.into_iter().take(20) {
-            samples.push(numeric(&format!(
-                "evalf(subst(calcvalue,{},({x:.14})))",
-                req.variable
-            )));
-        }
-    }
     let warning = if ["undef", "integrate(", "limit(", "solve(", "desolve(", "?"]
         .iter()
         .any(|k| plain.contains(k))
@@ -335,9 +328,25 @@ fn evaluate(req: Request) -> Result<Value> {
     } else {
         ""
     };
-    Ok(
-        json!({"plain":plain,"latex":latex,"value":value,"approximation":approximation,"samples":samples,"warning":warning}),
-    )
+    Ok(req.finish(
+        plain,
+        latex,
+        warning,
+        || {
+            ctx.eval("evalf(calcvalue)")
+                .ok()
+                .map(|v| v.to_string())
+                .unwrap_or_default()
+        },
+        |x| {
+            ctx.eval(&format!(
+                "evalf(subst(calcvalue,{},({x:.14})))",
+                req.variable
+            ))
+            .ok()
+            .map(|v| v.to_string())
+        },
+    ))
 }
 fn main() -> std::io::Result<()> {
     clip_calc_engines::start(evaluate)
@@ -364,6 +373,41 @@ fn set_operators_use_giac_infix_syntax_and_preserve_negative_bases() {
     let power = Expr("^".into(), vec![atom("i"), atom("2")]);
     let code = render(&ctx, &clip_calc_engines::subst_expr(&power, "i", "-2")).unwrap();
     assert_eq!(ctx.eval(&code).unwrap().to_string(), "4");
+}
+
+#[test]
+fn precision_retains_significant_digits_and_extreme_exponents() {
+    let atom = |s: &str| Expr(s.into(), vec![]);
+    let denominator = Expr("^".into(), vec![atom("10"), atom("400")]);
+    let arg = Expr("/".into(), vec![atom("pi"), denominator]);
+    let result = evaluate(Request {
+        expr: Expr("N".into(), vec![arg, atom("6")]),
+        variable: "x".into(),
+        points: vec![],
+    })
+    .unwrap();
+    assert_eq!(result["plain"], "3.14159e-400");
+    assert_eq!(result["latex"], r"3.14159\times 10^{-400}");
+    assert_eq!(result["approximation"], result["plain"]);
+    assert_eq!(result["value"], Value::Null);
+    let pi = evaluate(Request {
+        expr: Expr("N".into(), vec![atom("pi"), atom("14")]),
+        variable: "x".into(),
+        points: vec![],
+    })
+    .unwrap();
+    assert_eq!(pi["plain"], "3.1415926535898");
+}
+
+#[test]
+fn matrix_tensor_product_evaluates_the_blocks_in_row_major_order() {
+    let ctx = Context::new();
+    let operands = ["[[1,2],[3,4]]".into(), "[[5,6],[7,8]]".into()];
+    let code = render_operation("tensor_product", &[], &operands).unwrap();
+    assert_eq!(
+        ctx.eval(&code).unwrap().to_string(),
+        "[[5,6,10,12],[7,8,14,16],[15,18,20,24],[21,24,28,32]]"
+    );
 }
 
 #[test]
