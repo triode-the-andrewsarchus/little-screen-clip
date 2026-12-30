@@ -2,6 +2,8 @@
 
 Enhancements inspired by comparison against `tom-pytel/sympad` and Qalculate, tailored to our 3-engine CAS architecture (Woxi, Sage, Giac) in `crates/clip-workbench/src/tools/calculator/` and `crates/clip-calc-engines/`.
 
+See the [calculator guide](docs/calculator-user.md) for examples and the [development guide](docs/calculator-dev.md#verification) for the ordinary and live three-engine checks.
+
 ## Explicit Non-Goals (Out of Scope)
 
 - **RPN mode / stack calculator:** Explicitly excluded per user preference.
@@ -22,9 +24,9 @@ Support defining and calling 1+ argument mathematical functions across both plai
 - [x] Enforce validation guards:
   - Reject redefining built-in function names (`sin`, `cos`, `diff`, `integral`, `solve`, `plot`, `sum`, `product`, etc.) and constants (`pi`, `e`, `i`, `oo`).
   - Reject duplicate parameter names (`f(x, x)`) and mismatched arity at call sites (`f(1, 2)` when `f` takes 1 arg).
-  - Enforce cycle/recursion detection and bounded expansion depth/node budget so self-referential definitions (`f(x) = f(x) + 1`) fail cleanly.
-- [x] Implement capture-avoiding substitution in `Scope::resolve_with_bound` so function parameters shadow same-named globals in `Scope.vars` and inner loop/calculus binders (`sum`, `integrate`, `diff`, `limit`, `solve`) inside function bodies.
-- [x] Integrate function bindings into `Calculator::poll`, `Calculator::binding_row` (or `binding_func_row` so out-of-order engine completion keeps newer redefinitions), `Calculator::clear_tape`, `FollowupAction`, `#row` substitution, calculus (`diff(f(x), x)`), solving (`solve f(x) = 0 for x`), and plotting (`plot f(x)` / `onplot f(2*x)`).
+  - Reject recursive definitions and stop expansion beyond 512 nodes or depth 36. Repeated substitutions each count the full replacement expression.
+- [x] Share capture-avoiding substitution across function parameters and local values. A loop index binds the body, and the limits retain their enclosing scope.
+- [x] Store definitions immediately on submission, publish the function body for tape references and clear definitions with the tape. Resolve calls in calculus, solves and plots.
 - [x] Display function definitions cleanly on tape cards without mis-triggering `solve`.
 - [x] Add unit tests in `expression.rs`, `latex/tests.rs`, and `calculator.rs` covering 1-arg and multi-arg functions, parameter shadowing, nested calls `g(f(x))`, `diff`/`integral`/`plot` with `f(x)`, out-of-order poll safety, and recursive-definition rejection.
 
@@ -36,7 +38,7 @@ Make everyday symbolic typing faster without compromising parsing safety or ambi
 
 - [x] Support `**` exponentiation consistently in both plain mode (`expression.rs`, `math.pest`, `vendor/casette-compiler` normalization/pass-through) and LaTeX mode (`latex/lexer.rs`, `latex/parser.rs`) with right-associative precedence matching `^`.
 - [x] Support prime derivative shorthand (`'`, `''`, `'''`, and LaTeX `^{(n)}`) in both plain and LaTeX modes:
-  - Lower `f'(x)` / `f''(x)` on a defined function or single-variable call into `diff(f(x), x, order)`; evaluate `f'(2)` by substituting `x = 2` into the derivative.
+  - Differentiate the symbolic call before substituting the point for defined and supported built-in functions. Check both `sin'(0)` and `f'(2)`.
   - Lower `(expr)'` / `(expr)''` when `expr` has a single free variable; emit an ambiguity diagnostic if multiple free variables exist.
   - Keep differential-equation occurrences (`y'`, `y''`) representable for Task 6 (`dsolve`).
 - [x] Tighten implicit multiplication across plain and LaTeX inputs (`196x^2`, `3x+2=0`, `2(x+1)`, `3e^{5t}`, `(x+1)(x-1)`) without breaking multi-char function calls (`sin(x)`, `f(x)`) or prefixed unit identifiers (`10*J`, `4*kW/s`, `25/7 ms`).
@@ -51,7 +53,7 @@ Infer `solve` automatically for equations like `3*x+2=0` or `10*J/(196x^2)=4*kW/
 
 - [x] Unify top-level `=` classification across plain mode (`expression.rs` / `casette-compiler` boundary) and LaTeX mode (`latex/mod.rs`) with explicit precedence:
   1. Explicit commands (`solve ...`, `plot ...`, `onplot ...`, `limit ...`) preserve current behavior.
-  2. Function definition (`name(p1, ...) = body`): defines `name` when undefined or when explicitly using `:=` (or redefinition rules); if `name` is already defined and LHS is called in a constraint equation (e.g. `f(x) = 0`), treat it as an equation to solve. Surface the chosen interpretation explicitly in the live preview (`define f(x)` vs `solve for x`).
+  2. Treat a new `f(x) = body` as a definition. After defining `f`, use `f(x) = 0` to solve and `f(x) := 0` to replace it with a constant. Show the interpretation in the preview.
   3. Variable binding (`a = expr` where LHS is a bare variable name and RHS does not reference `a`).
   4. Equation solving for any other top-level `LHS = RHS`:
      - Collect free variables in `LHS == RHS` (excluding constants, resolved unit atoms, and user-defined functions).
@@ -85,11 +87,11 @@ Move beyond the tiny 18-unit Sage-only `__casette_convert` whitelist so unit exp
   - Propagate `(scale_expr, DimensionVector)` bottom-up through AST nodes (`+`, `-`, `*`, `/`, `^`, `sqrt`, `nthroot`, `==`, `solve`).
   - Reject dimensionally inconsistent sums/equations (`10*m + 5*s`, `10*m = 5*s`) immediately with a descriptive dimension-mismatch message (`Cannot equate length [L] and time [T]`).
   - For equations `LHS = RHS` solved for unknown `x` (`x^n`), solve the linear exponent equation for `dim(x)` and check solvability.
-  - Substitute `x -> x_val * base_unit_scale` into a purely dimensionless AST so **Woxi, Sage, and Giac all solve the equation and vote** instead of failing on unknown units.
-  - Reattach `dim(x)` to every returned root/value, verify numerically via `check.rs`, and format exact fractional results with automatic readable SI prefix selection (`25/7 ms`) alongside formatted decimal approximations.
+  - Dispatch a dimensionless equation to each available engine. An absent or unsupported engine abstains.
+  - Check supported roots, restore dimensions and format an exact fractional quantity such as `25/7 ms`. Retain the quantity separately for bindings, `ans` and `#1`. Re-entering `25/7 ms to s` gives `1/280 s`.
 - [x] Support explicit unit conversions (`... to <unit>`, `... in <unit>`) using the same unified engine-independent dimensional converter (eliminating Sage-only unit failures when Woxi/Giac participate).
 - [x] Update `crates/clip-workbench/src/tools/calculator/panel.rs` constants/units browser if needed to align unit symbols/descriptions.
-- [x] Add persisted custom user-defined units & prefixes in config, layered strictly on top of (and never replacing) the built-in ~400+ unit catalog, with conflict warnings if a custom symbol shadows a built-in unit.
+- [x] Save custom units and their prefix settings. Reject built-in and prefixed collisions in the editor and skip conflicting saved definitions with a warning.
 - [x] **Mandatory flagship acceptance test case:**
   - Input: `10*J/(196x^2)=4*kW/s`
   - Dimensional check: `[M L^2 T^-2] / dim(x)^2 = [M L^2 T^-4]` -> `dim(x) = [T]` (time)
@@ -117,23 +119,23 @@ Give the user Qalculate-style transparency into how the calculator parses units,
 
 Add bounded, cross-checked ODE solving so prime-notation ODEs work naturally in both plain and LaTeX inputs.
 
-- [x] Add a structured `dsolve` operation (`dsolve(ode, func, indep_var)`) to `expression.rs`, `latex/`, and worker IPC serialization.
-- [x] Support `dsolve(y'' - 4y' - 12y = 3e^{5t})` (and optional initial conditions `y(0) = 1, y'(0) = 0`) in `sage_worker.py` (`sa.desolve`) and investigate Giac (`desolve`) / Woxi support in `crates/clip-calc-engines/src/`.
-- [x] Add ODE residual checking in `crates/clip-workbench/src/tools/calculator/check.rs` by substituting the returned solution and its numerical/symbolic derivatives back into the ODE.
+- [x] Support structured `dsolve(ode, func, indep_var)` requests and optional initial conditions in plain and LaTeX input. Reject duplicate initial conditions.
+- [x] Use Sage and Giac for `dsolve(y'' - 4y' - 12y = 3*exp(5*t), y(0)=1, y'(0)=0)`. Woxi can abstain. Sage needs consecutive derivative orders starting at zero or a pair of boundary values.
+- [x] Check supported ODE solutions and initial conditions with bounded numerical samples in `check.rs`.
 - [x] Add unit tests covering 1st- and 2nd-order linear ODEs with constants/forcing terms (including `dsolve(y'' - 4y' - 12y = 3*exp(5*t))` and LaTeX equivalent).
 
 ---
 
 ## Task 7 — Global `to` / `->` Output Modifiers & `where` / `/.` Local Substitutions & Constraints
 
-Match Qalculate's global pipeline semantics where `where` / `/.` binds local substitutions or constraints before `to` / `->` transforms the entire expression output regardless of inner parentheses.
+Apply local substitutions and constraints to one expression, then apply the requested output format to the result.
 
 - [x] Support the global `where` (and `/.`) operator in both plain and LaTeX modes, applied before any trailing `to` / `->`:
-  - **Local substitution without mutating `Scope.vars`:** e.g. `x^2 + y where x = 3 and y = 4` (or comma/semicolon-separated assignments).
-  - **Domain constraints on solves:** filter returned roots and hint engines for inequalities like `x^2 = 4 where x > 0` or `10*J/(196x^2) = 4*kW/s where x > 0` → `x = 25/7 ms`.
+  - Resolve local assignments in order without mutating `Scope.vars`. Check that `sum(x,t,1,3) where x=t` leaves `t` free.
+  - For `x^2 = 4 where x > 0`, filter returned real roots before voting. Reject a different constraint variable. Workers with complex or symbolic solutions that cannot be checked abstain.
 - [x] Support the global `to` / `->` operator across the full preceding expression (ignoring inner parentheses boundaries, e.g. `(5 ft + 2 in) to cm`):
-  - **Extended unit targets:** `to optimal`, `to base`, `to mixed` (`1.75 h to mixed` → `1 h 45 min`, `67 in to mixed` → `5 ft 7 in`), `to ?m` (auto-choose optimal SI prefix on target unit), and `to b` / `to d` (prefer binary vs decimal prefixes).
-  - **Representation / base targets:** `to frac` / `to fraction`, `to factors` (prime factorization), `to polar` / `to rect` (complex numbers), `to dms` (`° ′ ″`), and `to hex` / `to bin` / `to oct` / `to roman`.
+  - Support `to optimal`, `to base`, `to mixed` (`1.75 h to mixed` gives `1 h 45 min`) and `to ?m`. For data quantities, `to b` selects binary prefixes and `to d` selects decimal prefixes. For time, `24 h to d` gives `1 d`.
+  - Preserve units in `to frac` and convert angles to degrees for `to dms`. Support `to decimal`, `to polar` and `to rect` for compatible values. Require dimensionless integers for `to hex`, `to bin`, `to oct`, `to factors` and `to roman`.
 - [x] Add unit tests in `expression.rs`, `latex/tests.rs`, `units.rs`, and `calculator.rs` covering `where` local scoping/root filtering and `to mixed` / `to optimal` / `to ?m` / `to factors` / `to hex` / `to dms`.
 
 ---
@@ -146,7 +148,7 @@ Integrate the workbench's existing CODATA physical constants into symbolic calcu
 - [x] Support percentage arithmetic (`20%` → `0.2`, `100 + 10%` → `110`, `250 - 15%` → `212.5`) consistently in plain and LaTeX inputs, rendering the expanded interpretation in the live preview so relative additions/subtractions are transparent.
 - [x] Support inline integer base literals (`0xFF`, `0b1010`, `0o755`) in plain arithmetic alongside `to hex` / `to bin` / `to oct`.
 - [x] Support inline bitwise operators for mixed arithmetic + bit-level expressions: `bitand`, `bitor`, `bitxor`, `bitnot`, `<<`, `>>`, plus plain-mode `&` / `|` / `~` (safely disambiguated from LaTeX `|x|` absolute value and matrix/cases `&` column separators) evaluated across integer operands and cross-checked across engines.
-- [x] Support arbitrary-precision numerical evaluation (`N(expr, digits)` and a configurable display/approximation digit count) routed cleanly to Woxi/Sage/Giac arbitrary-precision evaluation and preserved beyond `f64` string limits.
+- [x] Forward `N(expr, digits)` to the engines. Preserve scientific exponents, keep high-precision text separate from machine approximations and compare long decimals at their shared precision.
 - [x] Add unit tests covering dimensional constant calculations, additive/subtractive `%` expressions, mixed-base + bitwise arithmetic, and arbitrary-precision `N(pi, 50)`.
 
 ---
@@ -157,7 +159,7 @@ Support offline calendar date and time arithmetic in plain text inputs with a us
 
 - [x] Add a configurable input/display date format preference (e.g., ISO `YYYY-MM-DD`, US `MM/DD/YYYY`, EU `DD/MM/YYYY`, optional `HH:MM[:SS]` and numeric/UTC offsets) in calculator settings (`panel.rs` / persisted config).
 - [x] Disambiguate date literals (such as `2026-12-29` under ISO mode) cleanly from ordinary subtraction (`2026 - 12 - 29`) based on format matching and delimiter shape without breaking arithmetic.
-- [x] Support `now` / `today`, date + duration (`2026-12-29 + 45 days`, `2026-12-29 + 3 weeks`), date differences (`2027-01-01 - 2026-12-29` → `3 days`), and local/UTC offset conversions (`... to UTC`) offline using pure calendar math (no network calls).
+- [x] Support `today`, `now`, date differences and UTC conversions. Use the local offset at the input date or an explicit fixed offset. Reject missing and repeated local clock times without an offset. Distinguish calendar days from 24 elapsed hours.
 - [x] Add unit tests covering ISO/US/EU date parsing, leap years, duration addition/subtraction, date subtraction vs integer subtraction, and timezone offset conversions.
 
 ---
@@ -166,7 +168,7 @@ Support offline calendar date and time arithmetic in plain text inputs with a us
 
 Expose domain functions directly inside the main calculator rather than requiring users to switch to separate tabs.
 
-- [x] **Statistics & Distributions:** Add `median`, `mode`, `stdev` / `std`, `cov`, `corr`, `linreg`, `normpdf` / `normcdf`, `binompdf` / `binomcdf`, `poissonpdf` / `poissoncdf`, and `quantile` / `percentile` (accepting vectors/lists or variadic arguments).
+- [x] Add `median`, `mode`, `stdev` / `std`, `cov`, `corr`, `linreg`, `quantile` / `percentile` and normal, binomial and Poisson functions. Check integer trial counts and small nonzero cumulative probabilities independently of worker agreement.
 - [x] **Finance / Economics:** Add `pmt`, `fv`, `pv`, `nper`, `rate`, `npv`, `irr`, and compound-interest / effective-rate helpers cleanly on the AST and workers.
 - [x] **Number Theory & Combinatorics:** Add `perm` (`nPr`), `comb` (`nCr`), `isprime`, `nextprime`, `primefactors` / `factorint`, `totient` (`phi`), `modpow`, and `modinv` with cross-engine voting and `check.rs` verification where applicable.
 - [x] Update the calculator Syntax guide (`calculator.rs`) and add unit tests covering each function group across edge cases (empty lists, negative rates, non-prime/coprime inputs).
@@ -177,7 +179,7 @@ Expose domain functions directly inside the main calculator rather than requirin
 
 Extend `crates/clip-workbench/src/tools/calculator/plot.rs` (and `plot/` submodules) beyond 2D Cartesian `y = f(x)` curves.
 
-- [x] **2D Parametric plots:** Support `plot (cos(t), sin(t)), t=0..2*pi` (and LaTeX equivalents) with live parameter sliders (`plot (a*cos(t), b*sin(t))`) and `onplot` overlay compatibility.
-- [x] **2D Polar plots:** Support `plot polar 1 + cos(theta)` / `plot r = 1 + cos(theta)` with polar gridguides, angular domain defaults (`0..2*pi`), and polar hover readout `(r, θ)` alongside Cartesian `(x, y)`.
-- [x] **3D Surface plots:** Support `plot3d sin(x)*cos(y)` / `plot z = x^2 - y^2` with bounded off-thread/cached mesh sampling, interactive orbit + zoom controls, color-mapped height/contours, and live parameter sliders.
-- [x] Keep mesh/curve evaluation bounded and responsive during slider drags and add unit tests in `plot.rs` covering parametric, polar, and 3D command parsing, domain defaults, bounds checks, and parameter slider extraction.
+- [x] Support parametric curves such as `plot (cos(t), sin(t)), t=0..pi`. Overlays reuse the selected plot’s variable and interval, including custom names.
+- [x] Support polar curves such as `plot polar 1 + cos(theta)` and `plot r = 1` with default angular range `0..2*pi`, polar guides and a hover readout. Respect an explicit local angle variable.
+- [x] Support `plot3d sin(x)*cos(y)` and `plot z = x^2 - y^2` with named ranges, orbit, zoom, parameter sliders, height colors and contours. Use fitted triangles and omit the 2D overlay action on surfaces.
+- [x] Queue initial and refined surface samples off the UI thread. Check cancellation, repaint while pending and test range parsing, parameter extraction, mesh projection and refinement after a drag.
