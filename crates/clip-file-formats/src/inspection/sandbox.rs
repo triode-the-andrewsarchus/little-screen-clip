@@ -89,6 +89,10 @@ pub(super) fn run(
 
 pub(super) fn output(request: CommandRequest, token: &AtomicBool) -> Result<Vec<u8>, String> {
     let out = request.run_cancellable(token).map_err(|e| e.to_string())?;
+    checked_output(out)
+}
+
+pub(super) fn checked_output(out: little_clip_core::CommandOutput) -> Result<Vec<u8>, String> {
     if !out.status.success() || out.stdout_truncated {
         return Err(format!(
             "Isolated preview failed. {}",

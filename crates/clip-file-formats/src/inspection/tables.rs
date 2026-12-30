@@ -4,24 +4,59 @@ use paging::{Location, Navigation};
 pub(super) fn read(file: &File, ext: &str, token: &AtomicBool) -> Result<Report, String> {
     page(file, ext, Location::default(), token)
 }
+
+fn native(
+    file: &File,
+    ext: &str,
+    location: Location,
+    token: &AtomicBool,
+) -> Result<Option<Vec<u8>>, String> {
+    if !matches!(ext, "parquet" | "arrow" | "feather") {
+        return Ok(None);
+    }
+    let Some(worker) = std::env::current_exe()
+        .ok()
+        .and_then(|host| little_clip_core::process::bundled_worker(&host, "clip-table-worker"))
+    else {
+        return Ok(None);
+    };
+    let output = sandbox::bind_input(sandbox::request(false), file)?
+        .arg("--ro-bind")
+        .arg(worker)
+        .args(["/reader", "--", "/reader", ext])
+        .arg(location.page.to_string())
+        .arg(location.column.to_string())
+        .run_cancellable(token)
+        .map_err(|error| error.to_string())?;
+    // Only an explicit unsupported page can fall back. Do not retry a
+    // crash, a rejected table, cancellation or a resource-limit failure.
+    if output.status.code() == Some(3) && output.stdout.is_empty() && !output.stdout_truncated {
+        return Ok(None);
+    }
+    sandbox::checked_output(output).map(Some)
+}
+
 pub(super) fn page(
     file: &File,
     ext: &str,
     location: Location,
     token: &AtomicBool,
 ) -> Result<Report, String> {
-    let output = sandbox::run(
-        file,
-        include_str!("tables.py"),
-        &[
-            ext.to_owned(),
-            location.page.to_string(),
-            location.section.to_string(),
-            location.column.to_string(),
-        ],
-        false,
-        token,
-    )?;
+    let output = match native(file, ext, location, token)? {
+        Some(bytes) => bytes,
+        None => sandbox::run(
+            file,
+            include_str!("tables.py"),
+            &[
+                ext.to_owned(),
+                location.page.to_string(),
+                location.section.to_string(),
+                location.column.to_string(),
+            ],
+            false,
+            token,
+        )?,
+    };
     #[derive(serde::Deserialize)]
     struct Page {
         info: String,

@@ -1,0 +1,19 @@
+[package]
+name = "clip-table-worker"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+arrow-array = "60.1"
+arrow-ipc = { version = "60.1", features = ["lz4", "zstd"] }
+arrow-schema = "60.1"
+hex = "0.4"
+parquet = { version = "60.1", default-features = false, features = ["arrow", "brotli", "flate2-rust_backend", "lz4", "snap", "zstd"] }
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
