@@ -5,7 +5,7 @@ use clip_ui::buttons::ButtonRole;
 
 mod controls;
 pub(in crate::file_manager) mod globe;
-mod thumbnails;
+pub(super) mod thumbnails;
 
 const MIN_THUMBNAIL_EDGE: f32 = 80.0;
 const MAX_THUMBNAIL_EDGE: f32 = 280.0;
@@ -36,7 +36,11 @@ impl FileManager {
             self.constellation.check_and_load_folder(&path);
         }
         self.view_epoch = self.view_epoch.wrapping_add(1);
+        let was_masonry = self.inline_image_masonry_active();
         self.view = view;
+        if was_masonry != self.inline_image_masonry_active() {
+            self.rebuild_list_offsets();
+        }
         if self.is_photo_globe() {
             self.reconcile_selection();
         }
@@ -55,6 +59,7 @@ impl FileManager {
         self.constellation.stop_playback();
         self.midi.stop();
         self.gallery_layout.retire();
+        self.inline_masonry.retire();
         self.photo_globe.suspend();
         self.similarity_canvas.retire();
         self.video_previews.clear();
@@ -771,7 +776,7 @@ impl FileManager {
     clippy::too_many_arguments,
     reason = "Drawing keeps target, geometry, content and palette explicit at the rendering boundary"
 )]
-fn paint_gallery_tile(
+pub(super) fn paint_gallery_tile(
     ui: &mut Ui,
     response: &egui::Response,
     entry: &super::super::filesystem::Entry,

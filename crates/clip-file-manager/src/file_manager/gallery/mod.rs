@@ -98,10 +98,10 @@ impl Placement {
     }
 }
 #[derive(Clone, Copy)]
-struct Anchor {
+pub(super) struct Anchor {
     chunk: usize,
-    item: Option<usize>,
-    delta: f32,
+    pub(super) item: Option<usize>,
+    pub(super) delta: f32,
 }
 impl Gallery {
     pub fn set_context(&mut self, context: &super::search::PreviewContext) {
@@ -174,7 +174,7 @@ impl Gallery {
             self.metadata_cache.clear();
         }
     }
-    fn anchor(&self, offset: f32) -> Anchor {
+    pub(super) fn anchor(&self, offset: f32) -> Anchor {
         let chunk = self.chunk_at(offset);
         let base = self.offsets.get(chunk).copied().unwrap_or(0.0);
         let tile = self
@@ -312,17 +312,51 @@ impl Gallery {
         placements
     }
     pub fn item_offset(&self, index: usize) -> f32 {
+        self.item_rect(index).top()
+    }
+
+    /// Geometry in packing units, including the chunk's vertical offset.
+    pub(super) fn item_rect(&self, index: usize) -> egui::Rect {
         let chunk_index = index / self.chunk_size.max(1);
         let item = index % self.chunk_size.max(1);
-        self.offsets.get(chunk_index).copied().unwrap_or(0.0)
-            + self
-                .chunks
-                .get(chunk_index)
-                .and_then(|chunk| chunk.layout.as_ref())
-                .and_then(|layout| layout.tiles.get(item))
-                .map_or((item / (self.width.max(2) / 2)) as f32 * 2.0, |tile| {
-                    tile.y as f32
-                })
+        let base = self.offsets.get(chunk_index).copied().unwrap_or(0.0);
+        let tile = self
+            .chunks
+            .get(chunk_index)
+            .and_then(|chunk| chunk.layout.as_ref())
+            .and_then(|layout| layout.tiles.get(item))
+            .copied()
+            .unwrap_or_else(|| packing::square_tile(item, self.width));
+        egui::Rect::from_min_size(
+            egui::pos2(tile.x as f32, base + tile.y as f32),
+            egui::vec2(tile.width as f32, tile.height as f32),
+        )
+    }
+
+    pub(super) fn vertical_neighbor(&self, index: usize, down: bool) -> Option<usize> {
+        let current = self.item_rect(index);
+        let edge = if down {
+            current.bottom()
+        } else {
+            current.top()
+        };
+        // A tile spans at most four units. Inspect just the adjacent band,
+        // including the neighboring chunk when crossing a chunk boundary.
+        self.placements((edge - 4.0).max(0.0), edge + 4.0)
+            .into_iter()
+            .filter_map(|tile| {
+                let gap = if down {
+                    tile.y - edge
+                } else {
+                    edge - (tile.y + tile.height as f32)
+                };
+                // Double both centers to preserve half-unit offsets in the ordering.
+                let center = 2 * tile.x + tile.width;
+                let distance = center.abs_diff((current.center().x * 2.0) as usize);
+                (gap >= 0.0).then_some((gap as usize, distance, tile.index))
+            })
+            .min()
+            .map(|(_, _, index)| index)
     }
 }
 

@@ -153,6 +153,7 @@ impl FileManagerApp {
         browser.photo_globe.configure(&config);
         browser.photo_mode = super::gallery::PhotoMode::from_str(&config.file_manager.photo_mode);
         browser.photo_recurse = config.file_manager.photo_recurse;
+        browser.set_inline_image_masonry(config.file_manager.inline_image_masonry);
         browser.photo_recursive_limit = config.file_manager.photo_recursive_limit;
         browser.photo_recursive_depth = config.file_manager.photo_recursive_depth;
         browser.photo_recursive_timeout_seconds =
@@ -472,6 +473,20 @@ impl FileManagerApp {
                                         );
                                         self.browser.similarity_canvas.reset_view();
                                         self.browser.refresh();
+                                    }
+                                    let mut inline_masonry = self.browser.inline_image_masonry();
+                                    if ui
+                                        .add_enabled(
+                                            !self.browser.view_preferences.saving_masonry(),
+                                            egui::Checkbox::new(
+                                                &mut inline_masonry,
+                                                "Use masonry in type-sorted list view",
+                                            ),
+                                        )
+                                        .changed()
+                                    {
+                                        self.browser.set_inline_image_masonry(inline_masonry);
+                                        self.browser.view_preferences.save_masonry(inline_masonry);
                                     }
                                 });
                                 ui.menu_button("Audio", |ui| self.audio_menu(ui));

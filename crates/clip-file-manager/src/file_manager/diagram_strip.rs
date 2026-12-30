@@ -182,10 +182,22 @@ pub(super) fn show(ui: &mut egui::Ui, rect: egui::Rect, id: uuid::Uuid, ready: &
         return false;
     };
     paint(ui, layout.overview, ready, texture);
-    let painter = ui.painter();
     for (section, uv) in layout.sections() {
-        painter.rect_filled(section, 3., egui::Color32::WHITE);
-        painter.image(texture.id(), section, uv, egui::Color32::WHITE);
+        ui.painter().rect_filled(section, 3., egui::Color32::WHITE);
+        let full_h = section.height() / uv.height();
+        let image_rect = egui::Rect::from_min_size(
+            egui::pos2(section.left(), section.top() - uv.top() * full_h),
+            egui::vec2(section.width(), full_h),
+        );
+        if let Some(scene) = &ready.data.diagram_vector
+            && scene
+                .paint(ui, section, image_rect, Default::default())
+                .is_ok()
+        {
+            continue;
+        }
+        ui.painter()
+            .image(texture.id(), section, uv, egui::Color32::WHITE);
     }
     if super::ui::preview_hovered(ui, rect) {
         egui::Tooltip::always_open(

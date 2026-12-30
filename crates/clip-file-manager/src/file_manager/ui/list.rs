@@ -38,15 +38,12 @@ impl<'a> ListPreviews<'a> {
     ) -> egui::Response {
         if entry.system.is_some()
             || entry.has_content_strip()
-            || (rect.height() > ROW_HEIGHT && self.files.license(entry).is_some())
-            || self.files.cached(entry).is_some_and(|ready| {
-                ready.data.reference().is_some()
-                    || ready
-                        .data
-                        .document
-                        .as_ref()
-                        .is_some_and(|doc| doc.workflow.is_some())
-            })
+            || (rect.height() > ROW_HEIGHT
+                && (self.files.license(entry).is_some() || self.files.has_workflow(entry)))
+            || self
+                .files
+                .cached(entry)
+                .is_some_and(|ready| ready.data.reference().is_some())
             || self.files.is_binary(entry)
             || self.files.is_multisample(entry)
             || self.files.solar_trajectory(entry).is_some()
@@ -183,6 +180,179 @@ impl<'a> ListPreviews<'a> {
             }
         }
         (response, engaged)
+    }
+    fn side_by_side_row(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        entries: &'a [Entry],
+        visible_indices: &[usize],
+        colors: WorkbenchColors,
+        actions: &mut ListActions,
+    ) {
+        if visible_indices.is_empty() || !rect.is_positive() {
+            return;
+        }
+        let area = Rect::from_min_max(rect.min + vec2(4.0, 4.0), rect.max - vec2(4.0, 4.0));
+        if !area.is_positive() {
+            return;
+        }
+        let count = visible_indices.len();
+        let gap = super::super::strip_height::CARD_GAP;
+        let card_width =
+            ((area.width() - gap * (count.saturating_sub(1) as f32)) / count as f32).max(1.0);
+        ui.advance_cursor_after_rect(rect);
+        let _gap_absorber = ui.interact(
+            rect,
+            ui.make_persistent_id(("side_row_gap", &entries[visible_indices[0]].path)),
+            Sense::click(),
+        );
+        for (slot, &entry_idx) in visible_indices.iter().enumerate() {
+            let entry = &entries[entry_idx];
+            let left = area.left() + slot as f32 * (card_width + gap);
+            let card = Rect::from_min_size(pos2(left, area.top()), vec2(card_width, area.height()));
+            let marked = self
+                .selected
+                .is_some_and(|paths| paths.contains(&entry.path));
+            let response = ui.interact(
+                card,
+                ui.make_persistent_id(("file_row", &entry.path)),
+                Sense::click_and_drag(),
+            );
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::Role::ListItem,
+                    response.enabled(),
+                    marked,
+                    &entry.name,
+                )
+            });
+            let hovered = response.hovered();
+            let fill = if marked {
+                colors.accent.gamma_multiply(0.18)
+            } else if hovered {
+                colors.raised
+            } else {
+                colors.panel
+            };
+            let stroke = if marked {
+                egui::Stroke::new(1.5, colors.accent)
+            } else if hovered {
+                egui::Stroke::new(1.0, colors.accent.gamma_multiply(0.55))
+            } else {
+                egui::Stroke::new(1.0, colors.border)
+            };
+            ui.painter()
+                .rect(card, 6.0, fill, stroke, egui::StrokeKind::Inside);
+            let header = Rect::from_min_size(card.min, vec2(card.width(), 28.0));
+            ui.painter().hline(
+                card.left() + 1.0..=card.right() - 1.0,
+                header.bottom(),
+                egui::Stroke::new(1.0, colors.border),
+            );
+            let icon_rect = Rect::from_center_size(
+                pos2(header.left() + 15.0, header.center().y),
+                vec2(14.0, 14.0),
+            );
+            Icon::Text.paint(ui.painter(), icon_rect, colors.text_secondary);
+
+            let body = Rect::from_min_max(
+                pos2(card.left() + 6.0, header.bottom() + 6.0),
+                card.max - vec2(6.0, 6.0),
+            );
+            let detail = if !entry.directory && self.paths.len() < 128 {
+                self.paths.insert(entry.path.clone());
+                self.files.show_diagram_card(ui, body, entry, colors)
+            } else {
+                None
+            };
+
+            let right_text = if header.width() >= 240.0 {
+                detail
+                    .as_deref()
+                    .map_or_else(|| entry.size.clone(), |d| format!("{d} · {}", entry.size))
+            } else {
+                entry.size.clone()
+            };
+            let right_width = ui
+                .painter()
+                .layout_no_wrap(
+                    right_text.clone(),
+                    egui::FontId::proportional(12.0),
+                    colors.text_secondary,
+                )
+                .size()
+                .x
+                .ceil()
+                + 4.0;
+            let name_left = 28.0;
+            let name_budget = (header.width() - name_left - right_width - 14.0).max(0.0);
+            paint_text(
+                ui,
+                header,
+                name_left,
+                name_budget,
+                &entry.name,
+                colors.text_primary,
+            );
+            if !right_text.is_empty() && header.width() > name_left + right_width + 24.0 {
+                let right_rect = Rect::from_min_max(
+                    pos2(header.right() - right_width - 8.0, header.top()),
+                    pos2(header.right() - 8.0, header.bottom()),
+                );
+                ui.painter()
+                    .with_clip_rect(right_rect.intersect(ui.clip_rect()))
+                    .text(
+                        pos2(right_rect.right(), right_rect.center().y),
+                        egui::Align2::RIGHT_CENTER,
+                        &right_text,
+                        egui::FontId::proportional(12.0),
+                        colors.text_secondary,
+                    );
+            }
+            if response.hovered()
+                && !popup_open(ui.ctx())
+                && ui
+                    .ctx()
+                    .pointer_hover_pos()
+                    .is_some_and(|point| header.contains(point))
+            {
+                let tooltip = format!(
+                    "{}\n{}{}{}{}",
+                    entry.name,
+                    detail
+                        .as_deref()
+                        .map_or_else(|| entry.size.clone(), |d| format!("{d} · {}", entry.size)),
+                    format_args!("\n{}", entry.modified),
+                    entry
+                        .catalog_status
+                        .map(|status| format!("\n{}: {}", status.label(), status.explanation()))
+                        .unwrap_or_default(),
+                    entry
+                        .warning
+                        .as_ref()
+                        .map(|warning| format!("\nMetadata unavailable: {warning}"))
+                        .unwrap_or_default(),
+                );
+                egui::Tooltip::always_open(
+                    ui.ctx().clone(),
+                    ui.layer_id(),
+                    Id::unique(("side_card_header", &entry.path)),
+                    egui::PopupAnchor::Pointer,
+                )
+                .show(|ui| {
+                    ui.label(tooltip);
+                });
+            }
+            actions.row(
+                ui,
+                &response,
+                entry,
+                self.selected,
+                self.can_edit,
+                self.selection_count,
+            );
+        }
     }
     #[expect(
         clippy::too_many_arguments,
@@ -393,6 +563,7 @@ impl FileManager {
                 None,
                 &self.metadata,
                 colors,
+                "top",
             )
             .1
         } else {
@@ -429,11 +600,56 @@ impl FileManager {
     ) -> Option<ListOutput> {
         self.tick_metadata(ui.ctx());
         let columns = self.list_header(ui, colors);
+        self.midi.render_feedback(ui, palette);
+        let viewport = ui.available_size();
+        let masonry_width = (ui.available_width() - ui.spacing().scroll.allocated_width()).max(1.0);
+        let mut layout_changed = if viewport.x > 0.0 && viewport.y > 0.0 {
+            let next = super::super::strip_height::ListLayoutMetrics::from_viewport(
+                viewport,
+                self.grouped_by_type(),
+            );
+            if next != self.list_layout {
+                self.list_layout = next;
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if (masonry_width - self.inline_masonry_width).abs() > 0.5 {
+            self.inline_masonry_width = masonry_width;
+            if self.inline_image_masonry_active() {
+                layout_changed = true;
+            }
+        }
         let anchor = self.list_anchor();
-        if self.containers.poll(ui.ctx()) | self.previews.poll(ui.ctx()) {
+        if self.inline_image_masonry_active() {
+            self.gallery_previews.poll(ui.ctx());
+            self.gallery_hover.poll(ui.ctx());
+            if let Some((row_idx, row)) = self
+                .list_rows
+                .iter()
+                .enumerate()
+                .find(|(_, row)| row.masonry)
+            {
+                let content_top = self.list_offsets[row_idx] + row.content_offset();
+                let scroll_y = self.location().map_or(0.0, |location| location.scroll);
+                let unit = self.inline_masonry_unit.max(1.0);
+                let local_offset = (scroll_y - content_top).max(0.0) / unit;
+                let local_extent = ui.available_height().max(1.0) / unit;
+                let prev_h = self.inline_masonry.height();
+                let corrected = self
+                    .inline_masonry
+                    .prepare(ui.ctx(), local_offset, local_extent);
+                layout_changed |=
+                    corrected.is_some() || (self.inline_masonry.height() - prev_h).abs() > 0.01;
+            }
+        }
+        if self.containers.poll(ui.ctx()) | self.previews.poll(ui.ctx()) | layout_changed {
             self.reconcile_selection();
             self.rebuild_list_offsets();
-            self.restore_list_anchor(anchor);
+            self.restore_list_anchor_smooth(anchor);
         }
         self.music_previews.poll(ui.ctx());
         self.video_previews.poll(ui.ctx());
@@ -444,7 +660,6 @@ impl FileManager {
                 Sense::focusable_noninteractive(),
             );
         }
-        self.midi.render_feedback(ui, palette);
         let scroll = self.list_scroll(ui, ROW_HEIGHT);
         let Some(directory) = &self.directory else {
             let loading_visible = clip_ui::ui_ext::debounced_busy(
@@ -507,6 +722,9 @@ impl FileManager {
         let sort = self.list_sort();
         let grouped = self.grouped_by_type();
         let typed = grouped || self.single_family.is_some();
+        let inline_masonry_active = self.inline_image_masonry_active();
+        let masonry_unit = self.inline_masonry_unit.max(1.0);
+        let check_color = crate::ui_ext::contrast_text_c32(colors.accent, None, palette);
         let mut previews = ListPreviews {
             selected,
             can_edit,
@@ -539,6 +757,16 @@ impl FileManager {
         let images = &self.search.images;
         let answers = &self.search.answers;
         let mut answer_priority = Vec::new();
+        let list_rows = &self.list_rows;
+        let visible = &self.visible;
+        let inline_masonry = &self.inline_masonry;
+        let gallery_previews = &mut self.gallery_previews;
+        let gallery_hover = &mut self.gallery_hover;
+        let gallery_last_scroll_y = &mut self.gallery_last_scroll_y;
+        let gallery_last_scroll_time = &mut self.gallery_last_scroll_time;
+        let mut masonry_rendered = false;
+        let mut masonry_retain_paths = std::collections::BTreeSet::new();
+        let mut masonry_hovered_path = None;
         let output = media_rows(
             ui,
             scroll,
@@ -554,16 +782,191 @@ impl FileManager {
                     Some(group_sorts),
                     metadata,
                     colors,
+                    "pinned",
                 )
                 .1
             },
-            |ui, index, rect| {
-                let entry = &directory.entries[self.visible[index]];
+            |ui, visual_index, rect| {
+                let list_row = &list_rows[visual_index];
+                if list_row.masonry {
+                    let row_columns =
+                        columns.for_family(typed.then_some(super::super::sorting::Category::Image));
+                    let (rect, clicked) = group_header(
+                        ui,
+                        rect,
+                        list_row.group,
+                        row_columns,
+                        sort,
+                        Some(group_sorts),
+                        metadata,
+                        colors,
+                        "inline",
+                    );
+                    let grid_origin = pos2(
+                        rect.left(),
+                        rect.top() + super::super::strip_height::INLINE_MASONRY_PAD,
+                    );
+                    let visible_rect = rect.intersect(ui.clip_rect());
+                    let min_units =
+                        ((visible_rect.min.y - grid_origin.y) / masonry_unit - 2.0).max(0.0);
+                    let max_units =
+                        ((visible_rect.max.y - grid_origin.y) / masonry_unit + 2.0).max(min_units);
+                    let tiles = inline_masonry.placements(min_units, max_units);
+                    let retain_tiles =
+                        inline_masonry.placements((min_units - 20.0).max(0.0), max_units + 20.0);
+                    let mut priority: Vec<_> = tiles.iter().collect();
+                    let center_y = visible_rect.center().y;
+                    priority.sort_by(|a, b| {
+                        let dist = |t: &&super::super::gallery::Placement| {
+                            (grid_origin.y + t.y * masonry_unit - center_y).abs()
+                        };
+                        dist(a).total_cmp(&dist(b))
+                    });
+                    let paths: std::collections::BTreeSet<PathBuf> = priority
+                        .iter()
+                        .filter_map(|tile| {
+                            visible
+                                .get(list_row.entries.start + tile.index)
+                                .map(|&i| directory.entries[i].path.clone())
+                        })
+                        .collect();
+                    masonry_retain_paths = retain_tiles
+                        .iter()
+                        .filter_map(|tile| {
+                            visible
+                                .get(list_row.entries.start + tile.index)
+                                .map(|&i| directory.entries[i].path.clone())
+                        })
+                        .collect();
+                    masonry_rendered = true;
+                    gallery_previews.retain(&masonry_retain_paths);
+
+                    let current_scroll_y = visible_rect.min.y - grid_origin.y;
+                    let now = ui.input(|i| i.time);
+                    if (current_scroll_y - *gallery_last_scroll_y).abs() > 1.0 {
+                        *gallery_last_scroll_y = current_scroll_y;
+                        *gallery_last_scroll_time = now;
+                    }
+                    let dpi = ui.ctx().pixels_per_point();
+                    let requests: Vec<_> = priority
+                        .iter()
+                        .filter_map(|tile| {
+                            let idx = *visible.get(list_row.entries.start + tile.index)?;
+                            super::gallery::thumbnails::Request::from_tile(
+                                tile,
+                                &directory.entries[idx],
+                                masonry_unit,
+                                dpi,
+                            )
+                        })
+                        .collect();
+                    let mut neighbors: Vec<_> = retain_tiles
+                        .iter()
+                        .filter(|tile| {
+                            visible
+                                .get(list_row.entries.start + tile.index)
+                                .is_some_and(|&i| !paths.contains(&directory.entries[i].path))
+                        })
+                        .collect();
+                    neighbors.sort_by(|a, b| {
+                        let dist = |t: &&super::super::gallery::Placement| {
+                            (grid_origin.y + t.y * masonry_unit - center_y).abs()
+                        };
+                        dist(a).total_cmp(&dist(b))
+                    });
+                    let neighbors: Vec<_> = neighbors
+                        .into_iter()
+                        .filter_map(|tile| {
+                            let idx = *visible.get(list_row.entries.start + tile.index)?;
+                            super::gallery::thumbnails::Request::from_tile(
+                                tile,
+                                &directory.entries[idx],
+                                masonry_unit,
+                                dpi,
+                            )
+                        })
+                        .collect();
+                    super::gallery::thumbnails::schedule(
+                        gallery_previews,
+                        ui.ctx(),
+                        &requests,
+                        &neighbors,
+                        now - *gallery_last_scroll_time,
+                    );
+
+                    for tile in &tiles {
+                        let Some(&entry_idx) = visible.get(list_row.entries.start + tile.index)
+                        else {
+                            continue;
+                        };
+                        let entry = &directory.entries[entry_idx];
+                        let tile_rect = Rect::from_min_size(
+                            grid_origin + vec2(tile.x as f32 * masonry_unit, tile.y * masonry_unit),
+                            vec2(
+                                (tile.width as f32 * masonry_unit - 2.0).max(1.0),
+                                (tile.height as f32 * masonry_unit - 2.0).max(1.0),
+                            ),
+                        );
+                        let response = ui.interact(
+                            tile_rect,
+                            Id::unique(("inline_masonry_tile", &entry.path)),
+                            Sense::click_and_drag(),
+                        );
+                        let marked = selected.is_some_and(|s| s.contains(&entry.path));
+                        let preview =
+                            if entry.is_photo() && masonry_retain_paths.contains(&entry.path) {
+                                Some(&mut *gallery_previews)
+                            } else {
+                                None
+                            };
+                        super::gallery::paint_gallery_tile(
+                            ui,
+                            &response,
+                            entry,
+                            marked,
+                            colors,
+                            check_color,
+                            preview,
+                            Some(&mut *gallery_hover),
+                            &mut masonry_hovered_path,
+                        );
+                        if !super::popup_open(ui.ctx()) {
+                            search.result_hover(&response, entry);
+                        }
+                        actions.row(ui, &response, entry, selected, can_edit, selection_count);
+                    }
+                    return clicked;
+                }
+                if list_row.side_by_side {
+                    let first_entry = &directory.entries[visible[list_row.entries.start]];
+                    let columns = columns
+                        .for_family(typed.then_some(super::super::sorting::family(first_entry)));
+                    let (rect, clicked) = group_header(
+                        ui,
+                        rect,
+                        list_row.group,
+                        columns,
+                        sort,
+                        Some(group_sorts),
+                        metadata,
+                        colors,
+                        "inline",
+                    );
+                    previews.side_by_side_row(
+                        ui,
+                        rect,
+                        &directory.entries,
+                        &visible[list_row.entries.clone()],
+                        colors,
+                        &mut actions,
+                    );
+                    return clicked;
+                }
+                let index = list_row.entries.start;
+                let entry = &directory.entries[visible[index]];
                 let columns =
                     columns.for_family(typed.then_some(super::super::sorting::family(entry)));
-                let family = sort
-                    .filter(|_| grouped)
-                    .and_then(|sort| sort.group_at(directory, &self.visible, index));
+                let family = list_row.group;
                 previews.columns = columns;
                 let (rect, clicked) = group_header(
                     ui,
@@ -574,6 +977,7 @@ impl FileManager {
                     Some(group_sorts),
                     metadata,
                     colors,
+                    "inline",
                 );
                 let marked = selected.is_some_and(|paths| paths.contains(&entry.path));
                 let (rect, detail) = search.result_row(ui, rect, entry, colors);
@@ -593,7 +997,7 @@ impl FileManager {
                     usize::from(images.active()),
                     colors,
                 );
-                answer_priority.push(self.visible[index]);
+                answer_priority.push(visible[index]);
                 if entry.directory && ui.is_enabled() {
                     targets.push((response.rect.intersect(ui.clip_rect()), entry.path.clone()));
                 }
@@ -609,6 +1013,17 @@ impl FileManager {
         );
         self.search.images.prioritize(hash_priority);
         self.search.answers.priority = answer_priority;
+        if masonry_rendered {
+            self.gallery_previews.retain(&masonry_retain_paths);
+            self.gallery_hover.retain(masonry_hovered_path.as_deref());
+        } else if inline_masonry_active {
+            self.gallery_previews
+                .retain(&std::collections::BTreeSet::new());
+            self.gallery_hover.retain(None);
+        } else {
+            self.gallery_previews.retire();
+            self.gallery_hover.retain(None);
+        }
         if previews.paths.is_empty() {
             previews.files.retire();
         } else {
@@ -684,28 +1099,48 @@ enum GroupSort {
 impl GroupSort {
     fn apply(self, manager: &mut FileManager) {
         let scroll = manager.location().map_or(0.0, |location| location.scroll);
+        let anchor = manager.list_anchor();
+        let was_grouped = manager.grouped_by_type();
+        let group_family = match self {
+            Self::GroupFile(family, _) | Self::Metadata(family, _) => Some(family),
+            Self::File(_) => None,
+        };
+        let header_before = group_family.and_then(|family| manager.group_offset(family));
         match self {
             Self::File(column) => manager.sort_by(column),
             Self::GroupFile(family, column) => manager.sort_group_by(family, column),
             Self::Metadata(family, field) => {
                 manager.group_sorts.remove(&family);
                 manager.metadata.toggle_sort(family, field);
-                if manager.single_family.is_some()
-                    && field == super::super::metadata::Field::Filename
-                {
-                    // This menu action resets ordering; unlike a Name header
-                    // click, repeating it must never reverse the direction.
-                    manager.sort = super::super::sorting::Sort {
-                        column: super::super::sorting::Column::Name,
-                        descending: false,
-                    };
+                if field == super::super::metadata::Field::Filename {
+                    // The menu always selects ascending Name, even when the
+                    // group's default is extension order.
+                    if manager.single_family.is_some() {
+                        manager.sort = Default::default();
+                    } else {
+                        manager.group_sorts.insert(family, Default::default());
+                    }
                 }
                 manager.finish_sort();
             }
         }
-        // In-content headers must stay under the pointer while their rows
-        // reorder. Do not jump to the top or reveal an offscreen selection.
-        if let Some(location) = manager.location_mut() {
+        // Preserve viewport anchoring when switching Name <-> Type, keep clicked
+        // group headers aligned under the pointer when group sizes shift, and
+        // preserve raw scroll otherwise. Never jump to reveal offscreen selection.
+        if matches!(self, Self::File(_)) && was_grouped != manager.grouped_by_type() {
+            if let Some(location) = manager.location_mut() {
+                location.scroll = scroll;
+            }
+            manager.restore_list_anchor(anchor);
+            manager.restore_scroll = true;
+        } else if let (Some(before), Some(after)) = (
+            header_before,
+            group_family.and_then(|family| manager.group_offset(family)),
+        ) {
+            if let Some(location) = manager.location_mut() {
+                location.scroll = (scroll + (after - before)).max(0.0);
+            }
+        } else if let Some(location) = manager.location_mut() {
             location.scroll = scroll;
         }
         manager.reveal_selection = false;
@@ -726,6 +1161,7 @@ fn group_header(
     >,
     metadata: &super::super::metadata::Metadata,
     colors: WorkbenchColors,
+    id_salt: &'static str,
 ) -> (Rect, Option<GroupSort>) {
     let Some(family) = family else {
         return (rect, None);
@@ -761,10 +1197,7 @@ fn group_header(
                     group_sorts
                         .get(&family)
                         .copied()
-                        .unwrap_or(super::super::sorting::Sort {
-                            column: super::super::sorting::Column::Name,
-                            descending: false,
-                        }),
+                        .unwrap_or_else(|| super::super::sorting::default_group_sort(family)),
                 )
             },
             |_| None,
@@ -772,10 +1205,11 @@ fn group_header(
     } else {
         metadata.sort(family).map_or(sort, |_| None)
     };
+    let show_type = group_sorts.is_some() && family != super::super::sorting::Category::Folder;
     let clicked = ui
-        .push_id(("family_header", family), |ui| {
+        .push_id(("family_header", family, id_salt), |ui| {
             let file = columns
-                .sort_header(ui, header, file_sort, colors, false)
+                .sort_header(ui, header, file_sort, colors, show_type)
                 .map(|column| {
                     if group_sorts.is_some() {
                         GroupSort::GroupFile(family, column)
@@ -1449,6 +1883,7 @@ mod tests {
                         None,
                         &manager.metadata,
                         colors,
+                        "test",
                     );
                 })
             });
@@ -1511,9 +1946,11 @@ mod tests {
     fn subgroup_file_sorts_preserve_global_type_grouping_and_other_groups() {
         let root = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join("alpha.txt"), "1").unwrap();
+        std::fs::write(root.path().join("beta.md"), "111").unwrap();
         std::fs::write(root.path().join("zeta.txt"), "111111").unwrap();
         std::fs::write(root.path().join("alpha.png"), "1").unwrap();
         std::fs::write(root.path().join("beta.png"), "11").unwrap();
+        std::fs::write(root.path().join("zeta.jpg"), "1111").unwrap();
 
         let mut manager = FileManager {
             pending: None,
@@ -1535,52 +1972,53 @@ mod tests {
                 .map(|&index| directory.entries[index].name.clone())
                 .collect::<Vec<_>>()
         };
-        let initial = visible_names(&manager);
-        let initial_images: Vec<_> = initial
-            .iter()
-            .filter(|n| n.ends_with(".png"))
-            .cloned()
-            .collect();
-        let initial_texts: Vec<_> = initial
-            .iter()
-            .filter(|n| n.ends_with(".txt"))
-            .cloned()
-            .collect();
-        assert_eq!(initial_images, vec!["alpha.png", "beta.png"]);
-        assert_eq!(initial_texts, vec!["alpha.txt", "zeta.txt"]);
+        let group_items = |manager: &FileManager, cat: Category| {
+            let directory = manager.directory.as_ref().unwrap();
+            manager
+                .visible
+                .iter()
+                .filter(|&&index| {
+                    super::super::super::sorting::family(&directory.entries[index]) == cat
+                })
+                .map(|&index| directory.entries[index].name.clone())
+                .collect::<Vec<_>>()
+        };
+        let initial_images = group_items(&manager, Category::Image);
+        let initial_texts = group_items(&manager, Category::Text);
+        assert_eq!(initial_images, vec!["zeta.jpg", "alpha.png", "beta.png"]);
+        assert_eq!(initial_texts, vec!["beta.md", "alpha.txt", "zeta.txt"]);
 
-        // Clicking Name in the Images subgroup reverses ONLY Images and keeps Column::Type!
-        GroupSort::GroupFile(Category::Image, Column::Name).apply(&mut manager);
+        // Clicking Type in the Images subgroup reverses ONLY Images extensions and keeps Column::Type!
+        GroupSort::GroupFile(Category::Image, Column::Type).apply(&mut manager);
         assert_eq!(manager.sort.column, Column::Type);
         assert!(manager.grouped_by_type());
-        let after_rev = visible_names(&manager);
         assert_eq!(
-            after_rev
-                .iter()
-                .filter(|n| n.ends_with(".png"))
-                .cloned()
-                .collect::<Vec<_>>(),
-            vec!["beta.png", "alpha.png"]
+            group_items(&manager, Category::Image),
+            vec!["alpha.png", "beta.png", "zeta.jpg"]
         );
+        assert_eq!(group_items(&manager, Category::Text), initial_texts);
+
+        // Clicking Name in the Images subgroup overrides ONLY Images to ascending Name, then descending Name.
+        GroupSort::GroupFile(Category::Image, Column::Name).apply(&mut manager);
+        assert_eq!(manager.sort.column, Column::Type);
         assert_eq!(
-            after_rev
-                .iter()
-                .filter(|n| n.ends_with(".txt"))
-                .cloned()
-                .collect::<Vec<_>>(),
-            initial_texts
+            group_items(&manager, Category::Image),
+            vec!["alpha.png", "beta.png", "zeta.jpg"]
         );
+        assert_eq!(group_items(&manager, Category::Text), initial_texts);
+        GroupSort::GroupFile(Category::Image, Column::Name).apply(&mut manager);
+        assert_eq!(
+            group_items(&manager, Category::Image),
+            vec!["zeta.jpg", "beta.png", "alpha.png"]
+        );
+        assert_eq!(group_items(&manager, Category::Text), initial_texts);
 
         // Switching Images subgroup to Size keeps global Type grouping intact.
         GroupSort::GroupFile(Category::Image, Column::Size).apply(&mut manager);
         assert_eq!(manager.sort.column, Column::Type);
         assert_eq!(
-            visible_names(&manager)
-                .iter()
-                .filter(|n| n.ends_with(".png"))
-                .cloned()
-                .collect::<Vec<_>>(),
-            vec!["alpha.png", "beta.png"]
+            group_items(&manager, Category::Image),
+            vec!["alpha.png", "beta.png", "zeta.jpg"]
         );
 
         // Switching from a metadata sort back to Name gives ascending Name and keeps Type grouping.
@@ -1589,17 +2027,1022 @@ mod tests {
         assert_eq!(manager.sort.column, Column::Type);
         assert!(manager.metadata.sort(Category::Image).is_none());
         assert_eq!(
-            visible_names(&manager)
-                .iter()
-                .filter(|n| n.ends_with(".png"))
-                .cloned()
-                .collect::<Vec<_>>(),
-            vec!["alpha.png", "beta.png"]
+            group_items(&manager, Category::Image),
+            vec!["alpha.png", "beta.png", "zeta.jpg"]
         );
 
+        // Clicking Type returns Images to the default extension ascending order and clears its override.
+        GroupSort::GroupFile(Category::Image, Column::Type).apply(&mut manager);
+        assert_eq!(group_items(&manager, Category::Image), initial_images);
+        assert!(!manager.group_sorts.contains_key(&Category::Image));
+
         // Clicking the global Name header still changes global sort and clears subgroup overrides.
+        GroupSort::GroupFile(Category::Image, Column::Size).apply(&mut manager);
         GroupSort::File(Column::Name).apply(&mut manager);
         assert_eq!(manager.sort.column, Column::Name);
         assert!(!manager.grouped_by_type());
+        assert!(manager.group_sorts.is_empty());
+        assert_eq!(
+            visible_names(&manager),
+            vec![
+                "alpha.png",
+                "alpha.txt",
+                "beta.md",
+                "beta.png",
+                "zeta.jpg",
+                "zeta.txt"
+            ]
+        );
+    }
+
+    #[test]
+    fn type_subgroup_extension_order_packs_interleaved_diagrams_and_reverses_single_family() {
+        use super::super::super::strip_height::ListLayoutMetrics;
+
+        let root = tempfile::tempdir().unwrap();
+        for name in [
+            "a.rackdiag",
+            "b.seqdiag",
+            "c.rackdiag",
+            "d.rackdiag",
+            "photo.png",
+        ] {
+            std::fs::write(root.path().join(name), "diagram { * A; }").unwrap();
+        }
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+        manager.list_layout = ListLayoutMetrics::from_viewport(vec2(900.0, 560.0), true);
+        manager.sort_by(Column::Type);
+
+        // In a mixed folder, default extension order groups the three .rackdiag files consecutively.
+        let names_in = |manager: &FileManager| {
+            let directory = manager.directory.as_ref().unwrap();
+            manager
+                .visible
+                .iter()
+                .map(|&index| directory.entries[index].name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names_in(&manager),
+            vec![
+                "photo.png",
+                "a.rackdiag",
+                "c.rackdiag",
+                "d.rackdiag",
+                "b.seqdiag"
+            ]
+        );
+        assert_eq!(manager.list_rows.len(), 3);
+        assert!(manager.list_rows[1].side_by_side);
+        assert_eq!(manager.list_rows[1].entries, 1..4);
+
+        // Overriding Text & code to Name separates a.rackdiag from c.rackdiag/d.rackdiag.
+        GroupSort::GroupFile(Category::Text, Column::Name).apply(&mut manager);
+        assert_eq!(
+            names_in(&manager),
+            vec![
+                "photo.png",
+                "a.rackdiag",
+                "b.seqdiag",
+                "c.rackdiag",
+                "d.rackdiag"
+            ]
+        );
+        assert_eq!(manager.list_rows.len(), 4);
+        assert!(!manager.list_rows[1].side_by_side);
+        assert_eq!(manager.list_rows[1].entries, 1..2);
+        assert!(!manager.list_rows[2].side_by_side);
+        assert_eq!(manager.list_rows[2].entries, 2..3);
+        assert!(manager.list_rows[3].side_by_side);
+        assert_eq!(manager.list_rows[3].entries, 3..5);
+
+        // Single-family folder: clicking Type twice toggles extension ascending/descending.
+        let single_root = tempfile::tempdir().unwrap();
+        for name in ["a.rackdiag", "b.seqdiag", "c.rackdiag"] {
+            std::fs::write(single_root.path().join(name), "diagram { * A; }").unwrap();
+        }
+        let mut single = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        single.commit(
+            filesystem::read_directory(
+                single_root.path(),
+                &std::sync::atomic::AtomicBool::new(false),
+            )
+            .unwrap(),
+            Navigation::New,
+        );
+        assert_eq!(single.single_family, Some(Category::Text));
+        single.sort_by(Column::Type);
+        assert_eq!(
+            names_in(&single),
+            vec!["a.rackdiag", "c.rackdiag", "b.seqdiag"]
+        );
+        single.sort_by(Column::Type);
+        assert_eq!(
+            names_in(&single),
+            vec!["b.seqdiag", "a.rackdiag", "c.rackdiag"]
+        );
+    }
+
+    #[test]
+    fn strip_heights_assign_tiers_for_minecraft_diagrams_and_plain_text() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("a.txt"), "plain").unwrap();
+        std::fs::write(root.path().join("b.wavedrom"), "{}").unwrap();
+        std::fs::write(root.path().join("c.pikchr"), "box \"A\"").unwrap();
+        std::fs::write(root.path().join("d.mermaid"), "graph TD; A-->B;").unwrap();
+        std::fs::write(root.path().join("level.dat"), b"nbt").unwrap();
+
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+
+        let directory = manager.directory.as_ref().unwrap();
+        let row_height_for = |name: &str| {
+            let visible_idx = manager
+                .visible
+                .iter()
+                .position(|&idx| directory.entries[idx].name == name)
+                .unwrap();
+            let visual_row = manager.row_for_visible(visible_idx);
+            manager.list_offsets[visual_row + 1] - manager.list_offsets[visual_row]
+        };
+
+        assert_eq!(row_height_for("a.txt"), 108.0);
+        assert_eq!(row_height_for("b.wavedrom"), 108.0);
+        assert_eq!(row_height_for("c.pikchr"), 216.0);
+        assert_eq!(row_height_for("d.mermaid"), 324.0);
+        assert_eq!(row_height_for("level.dat"), 432.0);
+    }
+
+    #[test]
+    fn consecutive_tall_narrow_diagrams_pack_by_format_and_respect_bounds_and_groups() {
+        use super::super::super::strip_height::ListLayoutMetrics;
+
+        let root = tempfile::tempdir().unwrap();
+        for name in ["r1.rackdiag", "r2.rackdiag", "r3.rackdiag", "s1.seqdiag"] {
+            std::fs::write(root.path().join(name), "diagram { * A; }").unwrap();
+        }
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+
+        manager.list_layout = ListLayoutMetrics::from_viewport(vec2(900.0, 560.0), false);
+        manager.rebuild_list_offsets();
+        assert_eq!(manager.list_rows.len(), 2);
+        assert!(manager.list_rows[0].side_by_side);
+        assert_eq!(manager.list_rows[0].entries, 0..3);
+        assert_eq!(manager.list_offsets[1] - manager.list_offsets[0], 540.0);
+        assert!(!manager.list_rows[1].side_by_side);
+        assert_eq!(manager.list_rows[1].entries, 3..4);
+        assert_eq!(manager.list_offsets[2] - manager.list_offsets[1], 324.0);
+
+        // Narrow viewport drops back to 3 separate 3x rows.
+        manager.list_layout = ListLayoutMetrics::from_viewport(vec2(400.0, 560.0), false);
+        manager.rebuild_list_offsets();
+        assert_eq!(manager.list_rows.len(), 4);
+        assert!(manager.list_rows.iter().all(|row| !row.side_by_side));
+
+        // Even when grouped/sorted by Type, different formats remain separate rows.
+        manager.list_layout = ListLayoutMetrics::from_viewport(vec2(900.0, 560.0), true);
+        manager.sort_by(Column::Type);
+        assert_eq!(manager.list_rows.len(), 2);
+        assert_eq!(manager.list_rows[0].entries, 0..3);
+        assert!(!manager.list_rows[1].side_by_side);
+    }
+
+    #[test]
+    fn list_anchor_keeps_rows_below_stable_when_above_or_partial_top_row_grows() {
+        use super::super::super::strip_height::{StripHeight, StripProfile};
+        use little_clip_core::diagram::Format as DiagramFormat;
+
+        let root = tempfile::tempdir().unwrap();
+        for name in ["01-top.json", "02-mid.json", "03-bot.json"] {
+            std::fs::write(root.path().join(name), "{}").unwrap();
+        }
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+        // Simulate all rows initially 1x = 108px, scrolled partway into row 1 ("02-mid.json").
+        manager.location_mut().unwrap().scroll = manager.list_offsets[1] + 20.0;
+        let anchor = manager.list_anchor().unwrap();
+        let remaining_in_mid_before = (manager.list_offsets[2] - manager.list_offsets[1]) - 20.0;
+
+        // Grow row 0 (offscreen above) AND row 1 (partially scrolled off at top) to 3x.
+        let path0 = root.path().join("01-top.json");
+        let path1 = root.path().join("02-mid.json");
+        let dir = manager.directory.as_ref().unwrap();
+        let rev0 = dir
+            .entries
+            .iter()
+            .find(|e| e.path == path0)
+            .unwrap()
+            .revision;
+        let rev1 = dir
+            .entries
+            .iter()
+            .find(|e| e.path == path1)
+            .unwrap()
+            .revision;
+        manager.previews.record_strip_profile_for_test(
+            path0,
+            rev0,
+            StripProfile {
+                height: StripHeight::Triple,
+                tall_narrow_format: None,
+            },
+        );
+        manager.previews.record_strip_profile_for_test(
+            path1,
+            rev1,
+            StripProfile {
+                height: StripHeight::Triple,
+                tall_narrow_format: Some(DiagramFormat::Mermaid),
+            },
+        );
+        manager.rebuild_list_offsets();
+        manager.restore_list_anchor(Some(anchor));
+
+        let new_scroll = manager.location().unwrap().scroll;
+        assert_eq!(
+            manager.list_offsets[2] - new_scroll,
+            remaining_in_mid_before,
+            "bottom edge of row 1 (and start of row 2 below) must remain stationary"
+        );
+    }
+
+    #[test]
+    fn list_scroll_aligns_oversized_row_top_without_oscillating() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("level.dat"), b"nbt").unwrap();
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+        let world_path = root.path().join("level.dat");
+        manager.select(world_path);
+        manager.location_mut().unwrap().scroll = 250.0;
+        manager.reveal_selection = true;
+
+        let ctx = egui::Context::default();
+        let mut resolved = None;
+        let _ = clip_ui::test_support::run_frame(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(700.0, 220.0))),
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let height = *manager.list_offsets.last().unwrap();
+                        let output = manager
+                            .list_scroll(ui, ROW_HEIGHT)
+                            .show(ui, |ui| ui.set_min_height(height));
+                        resolved = Some(output.state.clamped_offset().y);
+                    })
+                });
+            },
+        );
+        assert_eq!(resolved, Some(0.0));
+    }
+
+    #[test]
+    fn left_right_arrows_step_inside_side_by_side_row_without_leaving() {
+        use super::super::super::strip_height::ListLayoutMetrics;
+
+        let root = tempfile::tempdir().unwrap();
+        for name in ["a.rackdiag", "b.rackdiag", "c.rackdiag", "d.txt"] {
+            std::fs::write(root.path().join(name), "diagram { * A; }").unwrap();
+        }
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+        manager.list_layout = ListLayoutMetrics::from_viewport(vec2(900.0, 560.0), false);
+        manager.rebuild_list_offsets();
+        manager.select(root.path().join("a.rackdiag"));
+
+        let ctx = egui::Context::default();
+        let press = |manager: &mut FileManager, key: egui::Key| {
+            let mut remaining = false;
+            let _ = clip_ui::test_support::run_frame(
+                &ctx,
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 560.0))),
+                    events: vec![egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: Modifiers::NONE,
+                    }],
+                    ..Default::default()
+                },
+                |ctx| {
+                    manager.list_shortcuts(ctx);
+                    remaining = ctx.input(|i| i.key_pressed(key));
+                },
+            );
+            remaining
+        };
+
+        assert!(!press(&mut manager, egui::Key::ArrowRight));
+        assert_eq!(
+            manager.location().unwrap().selected.as_deref(),
+            Some(root.path().join("b.rackdiag").as_path())
+        );
+        assert!(!press(&mut manager, egui::Key::ArrowRight));
+        assert_eq!(
+            manager.location().unwrap().selected.as_deref(),
+            Some(root.path().join("c.rackdiag").as_path())
+        );
+        assert!(!press(&mut manager, egui::Key::ArrowRight));
+        assert_eq!(
+            manager.location().unwrap().selected.as_deref(),
+            Some(root.path().join("c.rackdiag").as_path())
+        );
+        assert!(!press(&mut manager, egui::Key::ArrowLeft));
+        assert_eq!(
+            manager.location().unwrap().selected.as_deref(),
+            Some(root.path().join("b.rackdiag").as_path())
+        );
+
+        let plain = root.path().join("d.txt");
+        manager.select(plain.clone());
+        assert!(
+            press(&mut manager, egui::Key::ArrowRight),
+            "ArrowRight on non-side-by-side row must remain unconsumed"
+        );
+        assert_eq!(
+            manager.location().unwrap().selected.as_deref(),
+            Some(plain.as_path())
+        );
+    }
+
+    #[test]
+    fn previews_retain_preserves_strip_profile_for_offscreen_entries() {
+        use super::super::super::strip_height::{StripHeight, StripProfile};
+        use little_clip_core::diagram::Format as DiagramFormat;
+
+        let root = tempfile::tempdir().unwrap();
+        let offscreen = root.path().join("offscreen.json");
+        let onscreen = root.path().join("onscreen.txt");
+        std::fs::write(&offscreen, "{}").unwrap();
+        std::fs::write(&onscreen, "ok").unwrap();
+        let directory =
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap();
+        let off_entry = directory
+            .entries
+            .iter()
+            .find(|e| e.path == offscreen)
+            .unwrap()
+            .clone();
+
+        let mut previews = EntryPreviews::default();
+        let profile = StripProfile {
+            height: StripHeight::Triple,
+            tall_narrow_format: Some(DiagramFormat::Mermaid),
+        };
+        previews.record_strip_profile_for_test(offscreen, off_entry.revision, profile);
+
+        let visible = std::collections::BTreeSet::from([onscreen]);
+        previews.retain(&visible);
+        assert_eq!(previews.strip_profile(&off_entry), profile);
+    }
+
+    #[test]
+    fn live_refresh_anchors_through_deletions_and_prunes_removed_profiles() {
+        use super::super::super::strip_height::{StripHeight, StripProfile};
+
+        let root = tempfile::tempdir().unwrap();
+        for name in ["02-anchor.json", "03-survivor.txt"] {
+            std::fs::write(root.path().join(name), "{}").unwrap();
+        }
+        let world = root.path().join("01_world");
+        std::fs::create_dir(&world).unwrap();
+        std::fs::write(world.join("level.dat"), b"nbt").unwrap();
+
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+
+        manager.restore_scroll = false;
+
+        let anchor_path = root.path().join("02-anchor.json");
+        let rev = manager
+            .directory
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .find(|e| e.path == anchor_path)
+            .unwrap()
+            .revision;
+        manager.previews.record_strip_profile_for_test(
+            anchor_path.clone(),
+            rev,
+            StripProfile {
+                height: StripHeight::Triple,
+                tall_narrow_format: None,
+            },
+        );
+        manager.rebuild_list_offsets();
+        // Scroll 15px into `02-anchor.json` (row 1, past `01_world` at 4x = 432px).
+        manager.location_mut().unwrap().scroll = manager.list_offsets[1] + 15.0;
+
+        // Case 1: `01_world` above is deleted -> refresh keeps `02-anchor.json` at 15px scrolled.
+        std::fs::remove_dir_all(&world).unwrap();
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::Refresh,
+        );
+        assert_eq!(manager.location().unwrap().scroll, 15.0);
+        assert!(manager.adjust_scroll);
+        assert!(!manager.restore_scroll);
+        manager.adjust_scroll = false;
+
+        // Case 2: Delete `02-anchor.json` itself -> refresh falls back to `03-survivor.txt` (now row 0) and prunes `02-anchor.json`.
+        std::fs::remove_file(&anchor_path).unwrap();
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::Refresh,
+        );
+        assert_eq!(manager.location().unwrap().scroll, 0.0);
+        let deleted_entry = filesystem::Entry {
+            path: anchor_path,
+            name: "02-anchor.json".into(),
+            directory: false,
+            minecraft_world: None,
+            regular_file: true,
+            system: None,
+            typescript: false,
+            recognized_format: None,
+            symlink: false,
+            hidden: false,
+            size: "0 B".into(),
+            size_bytes: 0,
+            modified: String::new(),
+            modified_time: None,
+            created_time: None,
+            warning: None,
+            catalog_status: None,
+            revision: rev,
+            identity: None,
+        };
+        assert_eq!(
+            manager.previews.strip_profile(&deleted_entry).height,
+            StripHeight::Standard,
+            "deleted entry's cached profile must be pruned on live refresh"
+        );
+    }
+
+    #[test]
+    fn group_header_partial_scroll_does_not_push_grown_diagram_off_top() {
+        use super::super::super::strip_height::{StripHeight, StripProfile};
+        use little_clip_core::diagram::Format as DiagramFormat;
+
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("01-first.json"), "{}").unwrap();
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+        manager.sort_by(Column::Type);
+        // Simulate a 52px group header on row 0 by populating a multi-group directory:
+        std::fs::write(root.path().join("02-pic.png"), "png").unwrap();
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+        manager.sort_by(Column::Type);
+        let first = root.path().join("01-first.json");
+        let vis_idx = manager
+            .visible
+            .iter()
+            .position(|&idx| manager.directory.as_ref().unwrap().entries[idx].path == first)
+            .unwrap();
+        let row_idx = manager.row_for_visible(vis_idx);
+        let row_start = manager.list_offsets[row_idx];
+        // Scroll 12px into the 52px group header (`within = 12 < heading = 52`).
+        manager.location_mut().unwrap().scroll = row_start + 12.0;
+        let anchor = manager.list_anchor().unwrap();
+
+        let rev = manager.directory.as_ref().unwrap().entries[manager.visible[vis_idx]].revision;
+        manager.previews.record_strip_profile_for_test(
+            first,
+            rev,
+            StripProfile {
+                height: StripHeight::Triple,
+                tall_narrow_format: Some(DiagramFormat::Mermaid),
+            },
+        );
+        manager.rebuild_list_offsets();
+        manager.restore_list_anchor_smooth(Some(anchor));
+        assert_eq!(
+            manager.location().unwrap().scroll,
+            row_start + 12.0,
+            "scrolling partway through only the group header must keep the newly-grown content visible"
+        );
+    }
+
+    #[test]
+    fn sort_mode_switch_preserves_anchor_across_packing_changes() {
+        use super::super::super::strip_height::ListLayoutMetrics;
+
+        let root = tempfile::tempdir().unwrap();
+        for name in [
+            "a1.rackdiag",
+            "a2.rackdiag",
+            "a3.rackdiag",
+            "b.txt",
+            "c.png",
+        ] {
+            std::fs::write(root.path().join(name), "diagram { * A; }").unwrap();
+        }
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+        manager.list_layout = ListLayoutMetrics::from_viewport(vec2(900.0, 560.0), false);
+        manager.rebuild_list_offsets();
+        // Scroll into `b.txt` (row 1).
+        manager.location_mut().unwrap().scroll = manager.list_offsets[1] + 8.0;
+        GroupSort::File(Column::Type).apply(&mut manager);
+        assert!(manager.grouped_by_type());
+        let directory = manager.directory.as_ref().unwrap();
+        let vis_b = manager
+            .visible
+            .iter()
+            .position(|&idx| directory.entries[idx].name == "b.txt")
+            .unwrap();
+        let row_b = manager.row_for_visible(vis_b);
+        assert_eq!(
+            manager.location().unwrap().scroll,
+            manager.list_offsets[row_b] + 8.0
+        );
+        assert!(manager.restore_scroll);
+        assert!(!manager.reveal_selection);
+    }
+
+    #[test]
+    fn list_vertical_navigation_steps_across_side_by_side_rows_while_columns_stays_linear() {
+        use super::super::super::strip_height::ListLayoutMetrics;
+
+        let root = tempfile::tempdir().unwrap();
+        for name in [
+            "r1.rackdiag",
+            "r2.rackdiag",
+            "r3.rackdiag",
+            "r4.rackdiag",
+            "r5.rackdiag",
+            "r6.rackdiag",
+        ] {
+            std::fs::write(root.path().join(name), "diagram { * A; }").unwrap();
+        }
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+        manager.list_layout = ListLayoutMetrics::from_viewport(vec2(900.0, 560.0), false);
+        manager.rebuild_list_offsets();
+        assert_eq!(manager.list_rows.len(), 2);
+
+        manager.select(root.path().join("r2.rackdiag"));
+        manager.move_selection(true, false);
+        assert_eq!(
+            manager.location().unwrap().selected.as_deref(),
+            Some(root.path().join("r5.rackdiag").as_path())
+        );
+        manager.move_selection(false, false);
+        assert_eq!(
+            manager.location().unwrap().selected.as_deref(),
+            Some(root.path().join("r2.rackdiag").as_path())
+        );
+
+        manager.set_view(BrowserView::Columns);
+        manager.move_selection(true, false);
+        assert_eq!(
+            manager.location().unwrap().selected.as_deref(),
+            Some(root.path().join("r3.rackdiag").as_path())
+        );
+    }
+
+    #[test]
+    fn history_navigation_restores_scroll_anchor_after_layout_change() {
+        use super::super::super::strip_height::ListLayoutMetrics;
+
+        let root = tempfile::tempdir().unwrap();
+        let sub = root.path().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        for name in ["01.rackdiag", "02.rackdiag", "03.rackdiag", "04.txt"] {
+            std::fs::write(root.path().join(name), "diagram { * A; }").unwrap();
+        }
+
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+        // Simulate wide layout (`sub/` row 0, packed racks row 1, `04.txt` row 2).
+        manager.list_layout = ListLayoutMetrics::from_viewport(vec2(900.0, 460.0), false);
+        manager.rebuild_list_offsets();
+        let row_04_before = {
+            let directory = manager.directory.as_ref().unwrap();
+            let vis_04_before = manager
+                .visible
+                .iter()
+                .position(|&idx| directory.entries[idx].name == "04.txt")
+                .unwrap();
+            manager.row_for_visible(vis_04_before)
+        };
+        let scroll_in_root = manager.list_offsets[row_04_before] + 10.0;
+        let anchor_in_root = {
+            manager.location_mut().unwrap().scroll = scroll_in_root;
+            manager.list_anchor().unwrap()
+        };
+        manager.location_mut().unwrap().scroll_anchor = Some(anchor_in_root);
+
+        // Navigate away to `sub`, resize viewport to narrow (unpacking racks into 3 separate rows), then go Back.
+        manager.commit(
+            filesystem::read_directory(&sub, &std::sync::atomic::AtomicBool::new(false)).unwrap(),
+            Navigation::New,
+        );
+        manager.list_layout = ListLayoutMetrics::from_viewport(vec2(400.0, 460.0), false);
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::History(0),
+        );
+        // `04.txt` is now at `list_rows[4]` (`sub` + 3 unpacked racks) -> History restores to `list_offsets[4] + 10.0`!
+        let directory = manager.directory.as_ref().unwrap();
+        let vis_04 = manager
+            .visible
+            .iter()
+            .position(|&idx| directory.entries[idx].name == "04.txt")
+            .unwrap();
+        let row_04 = manager.row_for_visible(vis_04);
+        assert_eq!(
+            manager.location().unwrap().scroll,
+            manager.list_offsets[row_04] + 10.0
+        );
+        assert!(manager.restore_scroll);
+    }
+
+    #[test]
+    fn list_anchor_clamps_bottom_scroll_and_survives_multi_row_deletion() {
+        let root = tempfile::tempdir().unwrap();
+        for i in 1..=6 {
+            std::fs::write(root.path().join(format!("{i:02}.txt")), "hello").unwrap();
+        }
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+        manager.restore_scroll = false;
+
+        // 1. Scroll >= total height must still anchor to the last visual row.
+        let total = *manager.list_offsets.last().unwrap();
+        manager.location_mut().unwrap().scroll = total;
+        let bottom_anchor = manager.list_anchor().expect("bottom anchor must exist");
+        std::fs::remove_file(root.path().join("06.txt")).unwrap();
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::Refresh,
+        );
+        let new_total = *manager.list_offsets.last().unwrap();
+        assert!(
+            manager.location().unwrap().scroll <= new_total,
+            "removing trailing file must clamp scroll at or below new list height"
+        );
+        assert_ne!(bottom_anchor, manager.list_anchor().unwrap());
+
+        // 2. Deleting 3 consecutive rows at the anchor falls back to the 4th row (04.txt).
+        manager.location_mut().unwrap().scroll = manager.list_offsets[0] + 12.0;
+        for name in ["01.txt", "02.txt", "03.txt"] {
+            std::fs::remove_file(root.path().join(name)).unwrap();
+        }
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::Refresh,
+        );
+        assert_eq!(manager.location().unwrap().scroll, manager.list_offsets[0]);
+        assert!(manager.adjust_scroll);
+        assert!(!manager.restore_scroll);
+    }
+
+    #[test]
+    fn inline_image_masonry_setting_applies_only_in_type_sorted_list_view() {
+        let root = tempfile::tempdir().unwrap();
+        for name in [
+            "alpha.png",
+            "beta.jpg",
+            "gamma.png",
+            "delta.jpg",
+            "notes.txt",
+            "readme.txt",
+        ] {
+            std::fs::write(root.path().join(name), "fixture").unwrap();
+        }
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        manager.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+        // Enabling while sorted by Name keeps normal flat list rows.
+        manager.set_inline_image_masonry(true);
+        assert!(manager.inline_image_masonry());
+        assert!(!manager.inline_image_masonry_active());
+        assert_eq!(manager.list_rows.len(), 6);
+        assert!(manager.list_rows.iter().all(|row| !row.masonry));
+
+        // Sorting by Type activates inline masonry only for Images; Text stays normal rows.
+        manager.sort_by(Column::Type);
+        assert!(manager.inline_image_masonry_active());
+        assert_eq!(manager.list_rows.len(), 3);
+        assert!(manager.list_rows[0].masonry);
+        assert_eq!(manager.list_rows[0].entries, 0..4);
+        assert_eq!(manager.list_rows[0].group, Some(Category::Image));
+        assert!(!manager.list_rows[1].masonry);
+        assert!(!manager.list_rows[2].masonry);
+
+        // No inline "Masonry grid" checkbox is painted in the group header.
+        let ctx = egui::Context::default();
+        let output = list_frame(&mut manager, &ctx, vec![]);
+        let masonry_labels = output
+            .shapes
+            .iter()
+            .filter(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == "Masonry grid")
+            })
+            .count();
+        assert_eq!(
+            masonry_labels, 0,
+            "Images section must not show an inline 'Masonry grid' checkbox"
+        );
+
+        // Turning the setting off restores individual image rows cleanly.
+        manager.set_inline_image_masonry(false);
+        assert!(!manager.inline_image_masonry());
+        assert_eq!(manager.list_rows.len(), 6);
+        assert!(manager.list_rows.iter().all(|row| !row.masonry));
+    }
+
+    #[test]
+    fn inline_masonry_keyboard_navigation_and_subgroup_sort_reorder_cleanly() {
+        let (_root, mut manager) = masonry_listing(&[
+            "a.png", "b.jpg", "c.png", "d.jpg", "e.png", "f.jpg", "note.txt",
+        ]);
+        assert!(manager.list_rows[0].masonry);
+        // Before packing completes, the 500px viewport fits three square tiles.
+        assert_eq!(manager.inline_masonry.item_offset(3), 2.0);
+
+        let selected_name = |m: &FileManager| {
+            m.location()
+                .and_then(|l| l.selected.as_ref())
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+        };
+        let vis_name = |m: &FileManager, vis_idx: usize| {
+            m.directory.as_ref().unwrap().entries[m.visible[vis_idx]]
+                .name
+                .clone()
+        };
+
+        // Select first image, step right within masonry, then step down by column stride.
+        let first = manager.directory.as_ref().unwrap().entries[manager.visible[0]]
+            .path
+            .clone();
+        manager.select(first);
+        manager.move_side_by_side_selection(1, false);
+        assert_eq!(selected_name(&manager), Some(vis_name(&manager, 1)));
+        manager.move_selection(true, false);
+        assert_eq!(selected_name(&manager), Some(vis_name(&manager, 4)));
+        // Keep stepping down until we exit the masonry block into `note.txt`.
+        for _ in 0..8 {
+            manager.move_selection(true, false);
+        }
+        assert_eq!(selected_name(&manager).as_deref(), Some("note.txt"));
+        // Step back up lands on the last image inside the masonry block.
+        manager.move_selection(false, false);
+        assert_eq!(selected_name(&manager), Some(vis_name(&manager, 5)));
+
+        // Reordering Images subgroup keeps masonry active and updates entry order.
+        GroupSort::GroupFile(Category::Image, Column::Name).apply(&mut manager);
+        assert!(manager.list_rows[0].masonry);
+        assert_eq!(vis_name(&manager, 0), "a.png");
+        assert_eq!(vis_name(&manager, 1), "b.jpg");
+        assert_eq!(vis_name(&manager, 5), "f.jpg");
+    }
+
+    fn masonry_listing(names: &[&str]) -> (tempfile::TempDir, FileManager) {
+        let root = tempfile::tempdir().unwrap();
+        for name in names {
+            if name.ends_with(".png") || name.ends_with(".jpg") {
+                let width = if name.starts_with('a') { 200 } else { 100 };
+                ::image::RgbImage::new(width, 100)
+                    .save(root.path().join(name))
+                    .unwrap();
+            } else {
+                std::fs::write(root.path().join(name), "input").unwrap();
+            }
+        }
+        let mut m = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        m.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+        m.set_view(BrowserView::List);
+        m.sort_by(Column::Type);
+        m.inline_masonry_width = 500.0;
+        m.set_inline_image_masonry(true);
+        (root, m)
+    }
+
+    #[test]
+    fn filename_order_overrides_extension_order_in_a_mixed_folder() {
+        let (_root, mut m) = masonry_listing(&["z.jpg", "a.png", "b.txt"]);
+        GroupSort::Metadata(Category::Image, Field::Width).apply(&mut m);
+        GroupSort::Metadata(Category::Image, Field::Filename).apply(&mut m);
+        let d = m.directory.as_ref().unwrap();
+        let names: Vec<_> = m
+            .visible
+            .iter()
+            .map(|&i| d.entries[i].name.as_str())
+            .collect();
+        assert_eq!(&names[..2], ["a.png", "z.jpg"]);
+    }
+
+    #[test]
+    fn columns_and_list_rebuild_image_rows_even_at_the_same_width() {
+        let (_root, mut m) = masonry_listing(&["a.png", "b.png", "b.txt"]);
+        let ctx = egui::Context::default();
+        list_frame(&mut m, &ctx, vec![]);
+        assert!(m.list_rows[0].masonry);
+        m.set_view(BrowserView::Columns);
+        list_frame(&mut m, &ctx, vec![]);
+        assert!(!m.inline_image_masonry_active());
+        assert!(!m.list_rows[0].masonry, "Columns kept the masonry block");
+        m.set_view(BrowserView::List);
+        list_frame(&mut m, &ctx, vec![]);
+        assert!(m.list_rows[0].masonry);
+    }
+
+    #[test]
+    fn async_width_sort_rebinds_masonry_aspects_to_the_sorted_paths() {
+        let (_root, mut m) = masonry_listing(&["a.png", "b.png", "b.txt"]);
+        let ctx = egui::Context::default();
+        GroupSort::Metadata(Category::Image, Field::Width).apply(&mut m);
+        for _ in 0..300 {
+            m.tick_metadata(&ctx);
+            let _ = m.inline_masonry.prepare(&ctx, 0., 6.);
+            let ts = m.inline_masonry.placements(0., 10.);
+            let e = &m.directory.as_ref().unwrap().entries[m.visible[0]];
+            if e.name == "b.png" && ts.len() == 2 && ts[0].ready {
+                assert_eq!(
+                    (ts[0].aspect, ts[1].aspect),
+                    (1., 2.),
+                    "visible order b.png then a.png"
+                );
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("metadata or packing did not settle");
+    }
+
+    #[test]
+    fn settled_visible_thumbnail_keeps_its_quality_upgrade() {
+        let (_root, mut m) = masonry_listing(&["a.png", "b.png", "b.txt"]);
+        let ctx = egui::Context::default();
+        let e = &m.directory.as_ref().unwrap().entries[m.visible[0]];
+        let requests = [super::super::gallery::thumbnails::Request {
+            entry: e,
+            edge: 192,
+            orientation: 1,
+        }];
+        let p = &mut m.gallery_previews;
+        let mut observed = vec![];
+        for _ in 0..200 {
+            p.poll(&ctx);
+            super::super::gallery::thumbnails::schedule(p, &ctx, &requests, &[], 10.);
+            let edge = p.gallery_size(&e.path);
+            if observed.last() != Some(&edge) {
+                observed.push(edge);
+            }
+            if observed.len() >= 8 || (p.is_ready(e) && !p.has_pending()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            !p.has_pending(),
+            "idle thumbnail never settled, requested sizes {observed:?}"
+        );
+        assert_eq!(observed, [192, 1024]);
+    }
+
+    #[test]
+    fn masonry_toggle_preserves_the_top_image_at_a_row_boundary() {
+        let names: Vec<_> = (0..40).map(|i| format!("b{i:02}.png")).collect();
+        let mut list: Vec<_> = names.iter().map(String::as_str).collect();
+        list.push("z.txt");
+        let (_root, mut m) = masonry_listing(&list);
+        m.set_inline_image_masonry(false);
+        m.location_mut().unwrap().scroll = m.list_offsets[24];
+        let before = m.list_anchor().unwrap();
+        m.set_inline_image_masonry(true);
+        let after = m.list_anchor().unwrap();
+        assert_eq!(
+            before.paths[0],
+            after.paths[0],
+            "toggle jumped to {:?}",
+            m.location().unwrap().scroll
+        );
+        m.location_mut().unwrap().scroll += 12.0;
+        m.set_inline_image_masonry(false);
+        assert_eq!(m.location().unwrap().scroll, m.list_offsets[24] + 12.0);
     }
 }

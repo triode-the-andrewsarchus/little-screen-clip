@@ -256,6 +256,7 @@ impl FileManager {
         self.gallery_previews.set_context(context);
         self.video_previews.set_context(context);
         self.gallery_layout.set_context(context);
+        self.inline_masonry.set_context(context);
         self.gallery_hover.set_context(context);
         self.similarity_canvas.set_context(context);
     }

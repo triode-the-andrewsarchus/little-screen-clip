@@ -194,7 +194,7 @@ Each row fits its subject into the available space. Use the dimensions and units
 | [Fitness activities](strip:fitness) | .fit | Activity track and recorded sensor values where available. |
 | [Astronomical images](strip:astronomy) | .fits .xisf | Image preview with saved header and capture information. |
 | [Solar system trajectories](strip:orbits) | .txt .csv .dat .eph .horizons .json .oem .kvn .xml | Recognized [JPL Horizons, CCSDS and CSV paths](../examples/solar-system/README-user.md). |
-| [Minecraft Java](strip:minecraft) | level.dat level.dat_old .mca | Map preview for a recognized world folder, level or region. |
+| [Minecraft Java](strip:minecraft) | level.dat level.dat_old .mca | 4x-tall map preview for a recognized world folder, level or region. |
 | [Block structures](strip:voxel) | .schematic .schem .litematic | Drag to orbit, slice the model and select a block type from its palette. Colors are approximate. |
 | [Named binary tags](strip:nbt) | .nbt | Expand groups and search tag names, types and sampled values. |
 | [McRegion maps](strip:mc-region) | .mcr | Locate occupied chunk slots and inspect storage offsets and modification times. |
@@ -301,7 +301,7 @@ A **File layout** uses offsets within the saved file. In the x86 examples, the f
 Compare the first two examples. Pikchr and Mermaid describe the same three steps in different languages. Follow the arrows from **Source** through **Native renderer** to **Preview**, then hover over each drawing to check the detected format.
 
 - **File header** The name and line count describe the source file. A single line can draw many objects. Files looks inside shared formats such as XML, JSON and YAML to choose a renderer.
-- **Drawing area** The first thumbnail shows the whole diagram. When space permits, enlarged sections follow it from left to right, starting at the top of the drawing. Wide timing diagrams stay in one piece. Hover anywhere on the row for a larger view and the first rendering note. Open the file to zoom in or read the remaining notes.
+- **Drawing area** The first thumbnail shows the whole diagram. When space permits, enlarged sections follow it from left to right, starting at the top of the drawing. Most diagram strips expand to 2x or 3x height, while wide timing diagrams stay at standard height. Consecutive tall-narrow diagrams of the same format can appear side by side in separate cards (up to 3 across at 4x–6x height to fit the frame). Hover anywhere on the row for a larger view and the first rendering note. Open the file to zoom in or read the remaining notes.
 - **Source fallback** Unrecognized text can appear as a [minimap](strip:text). An alert over the minimap means Files identified a diagram but has no drawing to show yet. Hover to read the format and any available diagnostic.
 
 [Browse the diagram examples](../examples/diagrams/README-user.md) to inspect the source files.

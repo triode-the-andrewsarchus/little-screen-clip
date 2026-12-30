@@ -129,6 +129,23 @@ impl Preferences {
 }
 impl FileManager {
     pub(in crate::file_manager) fn tick_view_preferences(&mut self, jobs: &BackgroundJobs) {
+        if let Some(result) = self
+            .view_preferences
+            .masonry_write
+            .as_ref()
+            .and_then(|write| write.poll())
+        {
+            self.view_preferences.masonry_write = None;
+            if matches!(result, Err(little_clip_core::JobError::QueueFull)) {
+                self.view_preferences
+                    .save_masonry(self.inline_image_masonry());
+            } else if let Err(error) = result
+                .map_err(|error| error.to_string())
+                .and_then(|saved| saved)
+            {
+                self.set_error(format!("Cannot save masonry preference: {error}"));
+            }
+        }
         let update = self.view_preferences.tick(jobs);
         let mut explicit = false;
         if let Some((path, epoch)) = update.applied

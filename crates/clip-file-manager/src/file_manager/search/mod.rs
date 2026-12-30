@@ -406,6 +406,9 @@ impl FileManager {
             *location = restore;
         }
         self.rebuild_visible();
+        if let Some(anchor) = self.location().and_then(|l| l.scroll_anchor.clone()) {
+            self.restore_list_anchor(Some(anchor));
+        }
         self.restore_scroll = true;
     }
     pub(in crate::file_manager) fn search_service(&mut self) -> Result<&service::Service, String> {
@@ -456,7 +459,9 @@ impl FileManager {
                 self.search.error = Some(error);
             }
             if changed {
+                let anchor = self.list_anchor();
                 self.rebuild_visible();
+                self.restore_list_anchor_smooth(anchor);
             }
         }
         let result = self
@@ -546,7 +551,9 @@ impl FileManager {
             changed |= self.search.answers.accept(result);
         }
         if changed {
+            let anchor = self.list_anchor();
             self.rebuild_visible();
+            self.restore_list_anchor_smooth(anchor);
         }
         if self.pending.is_some()
             || self.search.pending

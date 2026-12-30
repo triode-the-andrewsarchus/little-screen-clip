@@ -1793,14 +1793,14 @@ fn header_type_sorting_groups_broad_families_with_natural_names() {
     assert_eq!(
         visible_names(&manager),
         [
-            "a.wav", "b.WAV", "e.mp3", "f.MP3", "c.jpg", "d.JPG", "g.png", "h.PNG"
+            "e.mp3", "f.MP3", "a.wav", "b.WAV", "c.jpg", "d.JPG", "g.png", "h.PNG"
         ]
     );
     manager.sort_by(Column::Type);
     assert_eq!(
         visible_names(&manager),
         [
-            "c.jpg", "d.JPG", "g.png", "h.PNG", "a.wav", "b.WAV", "e.mp3", "f.MP3"
+            "c.jpg", "d.JPG", "g.png", "h.PNG", "e.mp3", "f.MP3", "a.wav", "b.WAV"
         ]
     );
 }

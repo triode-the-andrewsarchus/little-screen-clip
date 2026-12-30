@@ -649,6 +649,8 @@ pub(in crate::file_manager) struct Previews {
     last_used: BTreeMap<uuid::Uuid, u64>,
     access_tick: u64,
     budget: Option<(usize, usize)>,
+    #[cfg(test)]
+    test_completed: Vec<(uuid::Uuid, Result<Data, JobError>)>,
 }
 
 const DEFAULT_BUDGET: (usize, usize) = (512, 128 * 1024 * 1024);
@@ -844,6 +846,8 @@ impl Previews {
         if !self.pending.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
+        #[cfg(test)]
+        completed.append(&mut self.test_completed);
         let changed = !completed.is_empty();
         for (id, result) in completed {
             self.complete(ctx, id, result);
@@ -854,6 +858,15 @@ impl Previews {
             Vec::new()
         };
         (changed, evicted)
+    }
+
+    #[cfg(test)]
+    pub(in crate::file_manager) fn enqueue_result_for_test(
+        &mut self,
+        id: uuid::Uuid,
+        result: Result<Data, JobError>,
+    ) {
+        self.test_completed.push((id, result));
     }
 
     fn complete(&mut self, ctx: &egui::Context, id: uuid::Uuid, result: Result<Data, JobError>) {
@@ -871,6 +884,7 @@ impl Previews {
                 Icon::Alert,
             );
             data.text = error.to_string();
+            data.transient_error = true;
             data
         });
         if data.system.is_none()

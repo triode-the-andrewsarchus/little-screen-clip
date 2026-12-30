@@ -23,6 +23,58 @@ pub(super) mod video;
 const ROW_HEIGHT: f32 = 28.0;
 pub(super) const GROUP_HEADER_HEIGHT: f32 = 52.0;
 
+#[derive(Clone, Debug)]
+pub(super) struct ListAnchor {
+    paths: Vec<PathBuf>,
+    fallbacks: Vec<PathBuf>,
+    within: f32,
+    content_offset: f32,
+    height: f32,
+    masonry: bool,
+}
+
+impl ListAnchor {
+    fn restored_within(
+        &self,
+        primary: bool,
+        content_offset: f32,
+        tile_y: Option<f32>,
+        height: f32,
+    ) -> f32 {
+        if self.masonry || tile_y.is_some() {
+            // Keep a partially visible header in place. An exact tile boundary
+            // belongs to the image below it, including when toggling the grid.
+            if primary && self.within < self.content_offset {
+                return self.within.min(content_offset);
+            }
+            let delta = if primary {
+                self.within - self.content_offset
+            } else {
+                0.0
+            };
+            return (content_offset + tile_y.unwrap_or_default() + delta).min(height);
+        }
+        if !primary {
+            return 0.0;
+        }
+        if self.within > self.content_offset && (height - self.height).abs() > 0.5 {
+            let remaining = (self.height - self.within).max(0.0);
+            return (height - remaining).clamp(0.0, height);
+        }
+        self.within.min(height)
+    }
+}
+
+impl PartialEq for ListAnchor {
+    fn eq(&self, other: &Self) -> bool {
+        self.paths == other.paths
+            && self.within == other.within
+            && self.content_offset == other.content_offset
+            && self.height == other.height
+            && self.masonry == other.masonry
+    }
+}
+
 pub(super) fn address_id() -> Id {
     Id::unique("file_manager_address")
 }
@@ -487,6 +539,14 @@ impl FileManager {
                     self.move_selection_by(delta, false);
                 } else if key(ctx, Modifiers::SHIFT, key_code) {
                     self.move_selection_by(delta, true);
+                }
+            }
+        } else if self.view == super::BrowserView::List && self.selected_in_side_by_side_row() {
+            for (key_code, delta) in [(Key::ArrowLeft, -1), (Key::ArrowRight, 1)] {
+                if key(ctx, Modifiers::NONE, key_code) {
+                    self.move_side_by_side_selection(delta, false);
+                } else if key(ctx, Modifiers::SHIFT, key_code) {
+                    self.move_side_by_side_selection(delta, true);
                 }
             }
         }
@@ -958,6 +1018,10 @@ impl FileManager {
         if let Some(location) = self.location_mut() {
             location.scroll = scroll;
         }
+        let anchor = self.list_anchor();
+        if let Some(location) = self.location_mut() {
+            location.scroll_anchor = anchor;
+        }
         if actions.transfer.is_none() {
             actions.transfer = drop_files(ui, background, self.path());
         }
@@ -1055,7 +1119,10 @@ impl FileManager {
             .id_salt(salt)
             .auto_shrink([false, false]);
         let current = self.location().map_or(0.0, |location| location.scroll);
-        let mut target = std::mem::take(&mut self.restore_scroll).then_some(current);
+        let reset_state = std::mem::take(&mut self.restore_scroll);
+        let adjust_only = std::mem::take(&mut self.adjust_scroll);
+        let mut target = (reset_state || adjust_only).then_some(current);
+        let mut force_reset = reset_state;
         if self.reveal_selection {
             if let Some(index) = self.visible.iter().position(|i| {
                 self.location()
@@ -1071,9 +1138,10 @@ impl FileManager {
                     })
             }) {
                 let offset = {
+                    let visual_row = self.row_for_visible(index);
                     let base = self
                         .list_offsets
-                        .get(index)
+                        .get(visual_row)
                         .copied()
                         .unwrap_or(index as f32 * row_height);
                     let nested = self
@@ -1088,24 +1156,30 @@ impl FileManager {
                             self.containers
                                 .selection_offset(entry, selected, self.show_hidden)
                         });
-                    let heading = self
-                        .list_sort()
-                        .and_then(|sort| {
-                            sort.group_at(self.directory.as_ref()?, &self.visible, index)
-                        })
-                        .map_or(0.0, |_| GROUP_HEADER_HEIGHT);
-                    let top = base + heading + nested;
+                    let row_ref = self.list_rows.get(visual_row);
+                    let content_top = base + row_ref.map_or(0.0, |row| row.content_offset());
+                    let row_bottom = self
+                        .list_offsets
+                        .get(visual_row + 1)
+                        .copied()
+                        .unwrap_or(content_top + row_height);
+                    let (top, bottom) = if let Some(row) = row_ref.filter(|row| row.masonry) {
+                        let local_idx = index.saturating_sub(row.entries.start);
+                        let tile = self.inline_masonry.item_rect(local_idx);
+                        (
+                            content_top + tile.top() * self.inline_masonry_unit,
+                            (content_top + tile.bottom() * self.inline_masonry_unit)
+                                .min(row_bottom),
+                        )
+                    } else {
+                        (content_top + nested, row_bottom)
+                    };
                     let pinned = if self.grouped_by_type() {
                         GROUP_HEADER_HEIGHT
                     } else {
                         0.0
                     };
                     let height = (ui.available_height() - pinned).max(1.0);
-                    let bottom = self
-                        .list_offsets
-                        .get(index + 1)
-                        .copied()
-                        .unwrap_or(top + row_height);
                     // Reveal only the part outside the viewport. A selection
                     // change inside it must not evict and reload visible strips.
                     // Oversized rows align their top instead of oscillating.
@@ -1114,50 +1188,207 @@ impl FileManager {
                 };
                 if offset != current {
                     target = Some(offset);
+                    force_reset = true;
                 }
             }
             self.reveal_selection = false;
         }
         let Some(target) = target else { return scroll };
-        // The browser restores a measured offset. Retire velocity and animation
-        // from the previous contents before egui paints the new viewport.
-        // ScrollArea hashes its salt before resolving the ID inside the Ui.
-        let id = ui.make_persistent_id(egui::IdSalt::new(salt));
-        egui::scroll_area::State::default().store(ui.ctx(), id);
+        // Retire prior velocity/animation only when navigating or revealing a
+        // selection; in-place height adjustments preserve wheel/drag momentum.
+        if force_reset {
+            let id = ui.make_persistent_id(egui::IdSalt::new(salt));
+            egui::scroll_area::State::default().store(ui.ctx(), id);
+        }
         let height = self.list_offsets.last().copied().unwrap_or_default();
         scroll.vertical_scroll_offset(target.clamp(0.0, (height - ui.available_height()).max(0.0)))
     }
 
-    pub(super) fn list_anchor(&self) -> Option<(PathBuf, f32)> {
+    pub(super) fn list_anchor(&self) -> Option<ListAnchor> {
         let scroll = self.location()?.scroll;
-        let row = self
+        if self.list_rows.is_empty() {
+            return None;
+        }
+        let visual_row = self
             .list_offsets
             .partition_point(|offset| *offset <= scroll)
-            .saturating_sub(1);
-        let entry = self
-            .directory
-            .as_ref()?
+            .saturating_sub(1)
+            .min(self.list_rows.len() - 1);
+        let row = self.list_rows.get(visual_row)?;
+        let directory = self.directory.as_ref()?;
+        let content_offset = row.content_offset();
+        let height =
+            (self.list_offsets.get(visual_row + 1)? - self.list_offsets[visual_row]).max(0.0);
+        if row.masonry {
+            let content_top = self.list_offsets[visual_row] + content_offset;
+            let unit = self.inline_masonry_unit.max(1.0);
+            let local_y = (scroll - content_top).max(0.0) / unit;
+            let tile = self.inline_masonry.anchor(local_y);
+            let primary = row.entries.start + tile.item?;
+            let within = if scroll < content_top {
+                scroll - self.list_offsets[visual_row]
+            } else {
+                content_offset + tile.delta * unit
+            };
+            return Some(ListAnchor {
+                paths: vec![directory.entries[*self.visible.get(primary)?].path.clone()],
+                fallbacks: self.visible[primary + 1..row.entries.end]
+                    .iter()
+                    .take(3)
+                    .map(|&idx| directory.entries[idx].path.clone())
+                    .collect(),
+                within,
+                content_offset,
+                height,
+                masonry: true,
+            });
+        }
+        let paths = row
             .entries
-            .get(*self.visible.get(row)?)?;
-        Some((entry.path.clone(), scroll - self.list_offsets[row]))
+            .clone()
+            .filter_map(|vis_idx| {
+                self.visible
+                    .get(vis_idx)
+                    .map(|&idx| directory.entries[idx].path.clone())
+            })
+            .collect::<Vec<_>>();
+        if paths.is_empty() {
+            return None;
+        }
+        let fallbacks = self
+            .list_rows
+            .iter()
+            .skip(visual_row + 1)
+            .take(8)
+            .filter_map(|next| self.visible.get(next.entries.start))
+            .map(|&idx| directory.entries[idx].path.clone())
+            .collect();
+        Some(ListAnchor {
+            paths,
+            fallbacks,
+            within: scroll - self.list_offsets[visual_row],
+            content_offset,
+            height,
+            masonry: false,
+        })
     }
-    pub(super) fn restore_list_anchor(&mut self, anchor: Option<(PathBuf, f32)>) {
-        let Some((path, within)) = anchor else { return };
-        let Some(row) = self.visible.iter().position(|index| {
-            self.directory
-                .as_ref()
-                .is_some_and(|directory| directory.entries[*index].path == path)
-        }) else {
+    pub(super) fn restore_list_anchor(&mut self, anchor: Option<ListAnchor>) {
+        self.restore_list_anchor_with(anchor, false);
+    }
+    pub(super) fn restore_list_anchor_smooth(&mut self, anchor: Option<ListAnchor>) {
+        self.restore_list_anchor_with(anchor, true);
+    }
+    fn restore_list_anchor_with(&mut self, anchor: Option<ListAnchor>, smooth: bool) {
+        let Some(anchor) = anchor else { return };
+        let Some(directory) = &self.directory else {
             return;
         };
-        let offset = self.list_offsets[row]
-            + within.min((self.list_offsets[row + 1] - self.list_offsets[row]).max(0.0));
+        let mut matched_primary = true;
+        let visible_idx = anchor
+            .paths
+            .iter()
+            .find_map(|path| {
+                self.visible
+                    .iter()
+                    .position(|&index| directory.entries[index].path == *path)
+            })
+            .or_else(|| {
+                matched_primary = false;
+                anchor.fallbacks.iter().find_map(|fallback| {
+                    self.visible
+                        .iter()
+                        .position(|&index| directory.entries[index].path == *fallback)
+                })
+            });
+        let Some(visible_idx) = visible_idx else {
+            let max_scroll = self.list_offsets.last().copied().unwrap_or(0.0);
+            if let Some(location) = self.location_mut()
+                && location.scroll > max_scroll
+            {
+                location.scroll = max_scroll;
+                if smooth {
+                    self.adjust_scroll = true;
+                } else {
+                    self.restore_scroll = true;
+                }
+            }
+            return;
+        };
+        let visual_row = self.row_for_visible(visible_idx);
+        if visual_row + 1 >= self.list_offsets.len() {
+            return;
+        }
+        let start = self.list_offsets[visual_row];
+        let new_height = (self.list_offsets[visual_row + 1] - start).max(0.0);
+        let row = &self.list_rows[visual_row];
+        let tile_y = row.masonry.then(|| {
+            self.inline_masonry
+                .item_offset(visible_idx - row.entries.start)
+                * self.inline_masonry_unit
+        });
+        let within =
+            anchor.restored_within(matched_primary, row.content_offset(), tile_y, new_height);
+        let offset = start + within;
         if let Some(location) = self.location_mut()
             && location.scroll != offset
         {
             location.scroll = offset;
-            self.restore_scroll = true;
+            if smooth {
+                self.adjust_scroll = true;
+            } else {
+                self.restore_scroll = true;
+            }
         }
+    }
+    fn selected_in_side_by_side_row(&self) -> bool {
+        let Some(selected) = self
+            .location()
+            .and_then(|location| location.selected.as_ref())
+        else {
+            return false;
+        };
+        let Some(directory) = &self.directory else {
+            return false;
+        };
+        self.visible
+            .iter()
+            .position(|&idx| &directory.entries[idx].path == selected)
+            .and_then(|vis_idx| self.list_rows.get(self.row_for_visible(vis_idx)))
+            .is_some_and(|row| row.side_by_side || row.masonry)
+    }
+    fn move_side_by_side_selection(&mut self, delta: isize, extend: bool) {
+        let Some(selected) = self
+            .location()
+            .and_then(|location| location.selected.as_ref())
+        else {
+            return;
+        };
+        let Some(directory) = &self.directory else {
+            return;
+        };
+        let Some(visible_idx) = self
+            .visible
+            .iter()
+            .position(|&idx| &directory.entries[idx].path == selected)
+        else {
+            return;
+        };
+        let visual_row = self.row_for_visible(visible_idx);
+        let Some(row) = self.list_rows.get(visual_row) else {
+            return;
+        };
+        if !(row.side_by_side || row.masonry) {
+            return;
+        }
+        let target = visible_idx
+            .saturating_add_signed(delta)
+            .clamp(row.entries.start, row.entries.end - 1);
+        if target == visible_idx {
+            return;
+        }
+        let path = directory.entries[self.visible[target]].path.clone();
+        self.select_with(path, false, extend);
+        self.reveal_selection = true;
     }
     fn tree_ui(&mut self, ui: &mut Ui, colors: WorkbenchColors, palette: &AppPalette) {
         ui_ext::section_header(ui, "Folders", palette);
@@ -2814,6 +3045,7 @@ mod tests {
                 anchor: None,
                 selection_undo: None,
                 scroll: 0.0,
+                scroll_anchor: None,
                 manual_view: None,
             },
             super::super::Location {
@@ -2823,6 +3055,7 @@ mod tests {
                 anchor: None,
                 selection_undo: None,
                 scroll: 0.0,
+                scroll_anchor: None,
                 manual_view: None,
             },
         ];

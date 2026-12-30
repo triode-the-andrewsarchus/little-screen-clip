@@ -2,7 +2,7 @@
 use super::*;
 use crate::file_manager::{filesystem::Entry, previews::EntryPreviews};
 
-pub(super) struct Request<'a> {
+pub(in crate::file_manager::ui) struct Request<'a> {
     pub entry: &'a Entry,
     pub edge: u32,
     pub orientation: u8,
@@ -23,15 +23,21 @@ impl<'a> Request<'a> {
     }
 }
 
-pub(super) fn schedule(
+pub(in crate::file_manager::ui) fn schedule(
     previews: &mut EntryPreviews,
     ctx: &egui::Context,
     visible: &[Request<'_>],
     neighbors: &[Request<'_>],
     seconds_since_scroll: f64,
 ) {
+    // A settled visible tile may already have its full-size upgrade. Only
+    // allow downsizing once it leaves the viewport and becomes a neighbor.
     for request in visible {
-        previews.request_gallery(request.entry, request.edge, Some(request.orientation));
+        if previews.gallery_size(&request.entry.path) < request.edge
+            || !previews.is_ready(request.entry)
+        {
+            previews.request_gallery(request.entry, request.edge, Some(request.orientation));
+        }
     }
     if !visible
         .iter()

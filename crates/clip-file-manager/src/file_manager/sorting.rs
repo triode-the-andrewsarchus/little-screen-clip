@@ -23,22 +23,59 @@ pub(super) struct Sort {
     pub descending: bool,
 }
 
+fn extension_key(entry: &Entry) -> String {
+    if entry.directory {
+        return String::new();
+    }
+    entry
+        .path
+        .extension()
+        .map(|v| v.to_string_lossy().to_lowercase())
+        .unwrap_or_default()
+}
+
+pub(super) fn default_group_sort(family: Category) -> Sort {
+    if family == Category::Folder {
+        Sort {
+            column: Column::Name,
+            descending: false,
+        }
+    } else {
+        Sort {
+            column: Column::Type,
+            descending: false,
+        }
+    }
+}
+
 impl Sort {
     pub fn apply(self, directory: &Directory, visible: &mut [usize]) {
+        self.apply_with_mode(directory, visible, false);
+    }
+
+    pub fn apply_in_group(self, directory: &Directory, group: &mut [usize]) {
+        self.apply_with_mode(directory, group, true);
+    }
+
+    fn apply_with_mode(self, directory: &Directory, visible: &mut [usize], in_group: bool) {
         // Normalize once per entry, rather than allocating inside O(n log n)
         // comparisons. Type categories reuse the browser's path classifiers.
         let mut keys: Vec<_> = visible
             .iter()
             .map(|index| {
                 let entry = &directory.entries[*index];
-                let kind = (self.column == Column::Type).then(|| family(entry));
-                (*index, entry, entry.name.to_lowercase(), kind)
+                let kind = (self.column == Column::Type && !in_group).then(|| family(entry));
+                let ext = (self.column == Column::Type).then(|| extension_key(entry));
+                (*index, entry, entry.name.to_lowercase(), kind, ext)
             })
             .collect();
         keys.sort_by(|a, b| {
             let primary = match self.column {
                 Column::Name => directed(natural_cmp(&a.2, &b.2), self.descending),
-                Column::Type => directed(a.3.cmp(&b.3), self.descending),
+                Column::Type if in_group => directed(a.4.cmp(&b.4), self.descending),
+                Column::Type => {
+                    directed(a.3.cmp(&b.3), self.descending).then_with(|| a.4.cmp(&b.4))
+                }
                 Column::Size => available(
                     (!a.1.directory && a.1.warning.is_none()).then_some(a.1.size_bytes),
                     (!b.1.directory && b.1.warning.is_none()).then_some(b.1.size_bytes),
@@ -75,7 +112,7 @@ pub(super) fn apply_group_sorts(
     {
         let group_family = family(&directory.entries[group[0]]);
         if let Some(&sort) = group_sorts.get(&group_family) {
-            sort.apply(directory, group);
+            sort.apply_in_group(directory, group);
         }
     }
 }
@@ -93,8 +130,8 @@ pub(super) fn available<T: Ord>(a: Option<T>, b: Option<T>, descending: bool) ->
     }
 }
 
-// Families deliberately group related formats; natural names order all members
-// without splitting an image or audio family back into extension groups.
+// Families group related formats; within each non-folder family, members default
+// to case-insensitive extension order with natural-name tie-breaking unless overridden.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Category {
     Folder,
@@ -340,12 +377,12 @@ impl FileManager {
     }
 
     pub(super) fn sort_group_by(&mut self, family: Category, column: Column) {
-        let previous_file_sort = self.metadata.sort(family).is_none().then(|| {
-            self.group_sorts.get(&family).copied().unwrap_or(Sort {
-                column: Column::Name,
-                descending: false,
-            })
-        });
+        let default = default_group_sort(family);
+        let previous_file_sort = self
+            .metadata
+            .sort(family)
+            .is_none()
+            .then(|| self.group_sorts.get(&family).copied().unwrap_or(default));
         self.metadata
             .toggle_sort(family, super::metadata::Field::Filename);
         let descending = if let Some(prev) = previous_file_sort
@@ -355,7 +392,7 @@ impl FileManager {
         } else {
             matches!(column, Column::Modified | Column::Created)
         };
-        if column == Column::Name && !descending {
+        if column == default.column && descending == default.descending {
             self.group_sorts.remove(&family);
         } else {
             self.group_sorts.insert(family, Sort { column, descending });
@@ -364,7 +401,6 @@ impl FileManager {
     }
     pub(super) fn finish_sort(&mut self) {
         self.type_navigation.clear();
-        self.gallery_layout.invalidate_order();
         self.rebuild_visible();
         self.reveal_selection = self.selection_count() > 0;
         if let Some(location) = self.location_mut() {
