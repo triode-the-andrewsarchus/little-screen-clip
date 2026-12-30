@@ -7,7 +7,7 @@ mod manifests;
 mod tests;
 mod windows;
 
-use super::{File, ImageThumbnail, Package, icon};
+use super::{File, ImageThumbnail, Inventory, Package, icon};
 use little_clip_core::zip_content;
 use std::{
     collections::BTreeMap,
@@ -62,69 +62,6 @@ fn crx_prefix(file: &File) -> Result<u64> {
     }
 }
 
-impl Package {
-    fn field(&mut self, key: &str, value: &str) {
-        if value.is_empty() {
-            return;
-        }
-        if self.fields.len() >= 384 {
-            self.limited = true;
-            return;
-        }
-        let clipped: String = value.chars().take(2048).collect();
-        self.limited |= clipped.len() < value.len();
-        self.fields.push((key.chars().take(64).collect(), clipped));
-    }
-}
-
-#[derive(Default)]
-struct Inventory {
-    files: BTreeMap<String, (&'static str, u64)>,
-    name_bytes: usize,
-    limited: bool,
-}
-
-impl Inventory {
-    fn add(&mut self, path: &str, directory: bool, size: u64) -> Option<String> {
-        if self.name_bytes >= 1 << 20
-            || self.files.len() >= 10_000
-            || path.len() > 512
-            || size > 1 << 46
-            || path.chars().any(char::is_control)
-        {
-            self.limited = true;
-            return None;
-        }
-        let parts: Vec<_> = path
-            .split('/')
-            .filter(|s| !matches!(*s, "" | "."))
-            .collect();
-        if parts.len() > 32 || parts.contains(&"..") {
-            self.limited = true;
-            return None;
-        }
-        let name = parts.join("/");
-        if name.is_empty() || self.files.contains_key(&name) {
-            return None;
-        }
-        let kind = if directory { "Directory" } else { "File" };
-        let size = if directory { 0 } else { size };
-        self.name_bytes += name.len();
-        self.files.insert(name.clone(), (kind, size));
-        for (end, _) in name.match_indices('/') {
-            let parent = &name[..end];
-            let (kind, total) = self.files.entry(parent.into()).or_insert_with(|| {
-                self.name_bytes += parent.len();
-                ("Directory", 0)
-            });
-            if *kind == "Directory" {
-                *total += size;
-            }
-        }
-        Some(name)
-    }
-}
-
 struct Contents {
     archive: zip::ZipArchive<File>,
     names: BTreeMap<String, usize>,
@@ -170,7 +107,8 @@ impl Contents {
             {
                 required.insert(name, i);
             }
-            if let Some(name) = inventory.add(&path, entry.is_dir(), entry.size()) {
+            let kind = if entry.is_dir() { "Directory" } else { "File" };
+            if let Some(name) = inventory.add(&path, kind, entry.size()) {
                 names.insert(name, i);
             }
         }
@@ -178,12 +116,7 @@ impl Contents {
             return Err("Missing AppxManifest.xml".into());
         }
         names.extend(required.into_iter().map(|(k, i)| (k.to_owned(), i)));
-        package.files = inventory
-            .files
-            .into_iter()
-            .map(|(name, (kind, size))| (name, kind.into(), size))
-            .collect();
-        package.limited = inventory.limited;
+        inventory.finish(package);
         Ok(Self { archive, names })
     }
 

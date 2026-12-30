@@ -1,10 +1,11 @@
 //! Inspect package and disk inventories without mounting images or invoking
 //! installers, scripts, binaries from packages or commands in desktop entries.
 mod applications;
+mod arch;
 
 use super::{ImageThumbnail, Inspection, Report, sandbox};
 use little_clip_core::file_inventory::format_size;
-use std::{fs::File, io::Cursor, sync::atomic::AtomicBool};
+use std::{collections::BTreeMap, fs::File, io::Cursor, sync::atomic::AtomicBool};
 
 /// Shared with Files' read-only RAR, Cabinet and 7-Zip stream worker.
 pub const LIBARCHIVE_READER: &str = include_str!("libarchive.py");
@@ -17,11 +18,82 @@ struct Package {
     limited: bool,
 }
 
+impl Package {
+    fn field(&mut self, key: &str, value: &str) {
+        if value.is_empty() {
+            return;
+        }
+        if self.fields.len() >= 384 {
+            self.limited = true;
+            return;
+        }
+        let clipped: String = value.chars().take(2048).collect();
+        self.limited |= clipped.len() < value.len();
+        self.fields.push((key.chars().take(64).collect(), clipped));
+    }
+}
+
+#[derive(Default)]
+struct Inventory {
+    files: BTreeMap<String, (&'static str, u64)>,
+    name_bytes: usize,
+    limited: bool,
+}
+
+impl Inventory {
+    fn full(&self) -> bool {
+        self.name_bytes >= 1 << 20 || self.files.len() >= 10_000
+    }
+
+    fn finish(self, package: &mut Package) {
+        package.files = self
+            .files
+            .into_iter()
+            .map(|(name, (kind, size))| (name, kind.into(), size))
+            .collect();
+        package.limited |= self.limited;
+    }
+
+    fn add(&mut self, path: &str, kind: &'static str, size: u64) -> Option<String> {
+        if self.full() || path.len() > 512 || size > 1 << 46 || path.chars().any(char::is_control) {
+            self.limited = true;
+            return None;
+        }
+        let parts: Vec<_> = path
+            .split('/')
+            .filter(|s| !matches!(*s, "" | "."))
+            .collect();
+        if parts.len() > 32 || parts.contains(&"..") {
+            self.limited = true;
+            return None;
+        }
+        let name = parts.join("/");
+        if name.is_empty() || self.files.contains_key(&name) {
+            return None;
+        }
+        let size = if kind == "Directory" { 0 } else { size };
+        self.name_bytes += name.len();
+        self.files.insert(name.clone(), (kind, size));
+        for (end, _) in name.match_indices('/') {
+            let parent = &name[..end];
+            let (kind, total) = self.files.entry(parent.into()).or_insert_with(|| {
+                self.name_bytes += parent.len();
+                ("Directory", 0)
+            });
+            if *kind == "Directory" {
+                *total += size;
+            }
+        }
+        Some(name)
+    }
+}
+
 pub(super) fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
     let (package, image) = match ext {
         "jar" | "war" | "ear" | "crx" | "xpi" | "apk" | "appx" | "msix" => {
             applications::read(file, ext, cancel)?
         }
+        "pkg.tar.zst" | "pkg.tar.xz" => arch::read(file, ext, cancel)?,
         _ => isolated(file, ext, cancel)?,
     };
     let packed = file.metadata().map_err(|e| e.to_string())?.len();
@@ -34,12 +106,16 @@ fn isolated(
     ext: &str,
     cancel: &AtomicBool,
 ) -> Result<(Package, Option<ImageThumbnail>), String> {
-    let script = format!(
-        "{LIBARCHIVE_READER}\n{}\n{}\n{}",
-        include_str!("windows.py"),
-        include_str!("disk.py"),
-        include_str!("software.py")
-    );
+    let archive = match ext {
+        "deb" | "rpm" | "cab" => LIBARCHIVE_READER,
+        _ => "",
+    };
+    let adapter = match ext {
+        "cab" => include_str!("windows.py"),
+        "deb" | "rpm" => "",
+        _ => include_str!("disk.py"),
+    };
+    let script = format!("{archive}\n{adapter}\n{}", include_str!("software.py"));
     let out = sandbox::run(file, &script, &[ext.to_owned()], false, cancel)?;
     let split = out
         .iter()
@@ -211,7 +287,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires bubblewrap, libarchive and 7-Zip"]
+    #[ignore = "requires bubblewrap and 7-Zip"]
     fn installer_follows_directory_refs_and_decodes_column_major_sizes() {
         let bytes = sample("msi");
         let report = inspect("msi", &bytes).unwrap();
@@ -233,7 +309,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires bubblewrap, libarchive and 7-Zip"]
+    #[ignore = "requires bubblewrap and 7-Zip"]
     fn disk_images_list_volume_files_and_reject_bad_offsets() {
         let image = sample("img");
         let mut mbr = vec![0_u8; 512];
@@ -303,7 +379,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires bubblewrap and libarchive"]
     fn arch_install_script_is_inspected_as_text() {
         let mut archive = tar::Builder::new(Vec::new());
         for (name, content) in [
@@ -321,7 +396,6 @@ mod tests {
                 .unwrap();
         }
         let zstd = zstd::stream::encode_all(&archive.into_inner().unwrap()[..], 1).unwrap();
-        // --ro-bind-fd needs a live path as well as a retained descriptor.
         let package = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(package.path(), zstd).unwrap();
         let mut file = File::open(package.path()).unwrap();

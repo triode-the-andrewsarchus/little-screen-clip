@@ -1,9 +1,9 @@
-"""Read package metadata and bytes on stdout. The host prepends libarchive.py,
-windows.py and disk.py.
+"""Read package metadata and bytes on stdout. The host selects the required adapter and loads libarchive only for DEB, RPM and CAB.
 No executable is invoked from the package and no archive path is written.
 """
 
-import email.parser
+import json
+import sys
 import os
 import struct
 import subprocess
@@ -75,9 +75,7 @@ class Inventory:
         name = self.add(path, kind, size)
         if self.ext == "cab" or not name or kind != "File" or not 0 < size <= 2 << 20:
             return
-        if self.ext.startswith("pkg.") and name in (".PKGINFO", ".BUILDINFO", ".INSTALL"):
-            arch_fields(self, name, payload())
-        elif name.endswith(".desktop") and not self.desktop:
+        if name.endswith(".desktop") and not self.desktop:
             self.desktop = True
             desktop(self, payload())
         else:
@@ -94,7 +92,7 @@ class Inventory:
         data = json.dumps(package, ensure_ascii=False).encode()
         if len(data) + len(self.icon) >= (5 << 20):
             self.icon = b""
-        out.write(data + b"\n" + self.icon)
+        sys.stdout.buffer.write(data + b"\n" + self.icon)
 
 
 def icon_rank(name):
@@ -121,38 +119,8 @@ def desktop(inv, data):
             inv.field(key, value)
 
 
-def arch_fields(inv, name, data):
-    if name == ".INSTALL":
-        inv.field("Install script", data.decode(errors="replace"))
-        return
-
-    labels = {
-        "pkgname": "Name",
-        "pkgver": "Version",
-        "pkgdesc": "Description",
-        "arch": "Architecture",
-        "license": "License",
-        "url": "Homepage",
-        "depend": "Depends",
-        "optdepend": "Optional",
-        "provides": "Provides",
-        "conflict": "Conflicts",
-        "packager": "Packager",
-    }
-    if name == ".BUILDINFO":
-        labels = {
-            "buildtool": "Build tool",
-            "buildtoolver": "Tool version",
-            "pkgbuild_sha256sum": "PKGBUILD digest",
-            "builddir": "Build directory",
-        }
-    for line in data.decode(errors="replace").splitlines():
-        key, _, value = line.partition(" = ")
-        if key in labels:
-            inv.field(labels[key], value)
-
-
 def control(inv, data):
+    import email.parser
     fields = email.parser.Parser().parsestr(data.decode(errors="replace"), headersonly=True)
     for key in (
         "Package",
@@ -442,7 +410,7 @@ def main(ext):
         elif ext == "appimage":
             appimage(inv, f)
         else:
-            unpack(inv, f)
+            raise ValueError("Unknown package type")
     if not inv.fields:
         raise ValueError("Missing package metadata")
     inv.emit()
