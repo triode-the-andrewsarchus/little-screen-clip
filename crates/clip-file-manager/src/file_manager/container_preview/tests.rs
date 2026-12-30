@@ -46,10 +46,11 @@ fn zip_metadata_never_extracts_or_follows_member_paths() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("example.zip");
     let mut writer = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    writer.set_comment("Archive release notes");
     writer
         .start_file(
             "images/picture.txt",
-            zip::write::SimpleFileOptions::default(),
+            zip::write::FullFileOptions::default().with_file_comment("Cover photo note"),
         )
         .unwrap();
     writer.write_all(b"contents").unwrap();
@@ -58,7 +59,19 @@ fn zip_metadata_never_extracts_or_follows_member_paths() {
     let result =
         inventory::load(&entry(root.path(), "example.zip"), &AtomicBool::new(false)).unwrap();
     assert!(result.archive && result.complete);
+    assert_eq!(result.comment.as_deref(), Some("Archive release notes"));
     assert_eq!(result.children[0].name(), "images/picture.txt");
+    match &result.children[0] {
+        inventory::Child::Member { comment, .. } => {
+            assert_eq!(comment.as_deref(), Some("Cover photo note"));
+        }
+        _ => panic!("expected archive member"),
+    }
+    let excerpt = inventory::excerpt(&path, &AtomicBool::new(false)).unwrap();
+    assert!(
+        excerpt.contains("Archive release notes"),
+        "excerpt={excerpt}"
+    );
     assert_eq!(std::fs::read(&path).unwrap(), original);
     assert!(!root.path().join("images").exists());
     let mut writer = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
@@ -134,6 +147,7 @@ fn automatic_small_folder_expansion_and_manual_override_have_separate_meanings()
         omitted: 0,
         archive: false,
         package: None,
+        comment: None,
         notice: None,
         source: None,
         archive_source: None,
@@ -153,6 +167,7 @@ fn automatic_small_folder_expansion_and_manual_override_have_separate_meanings()
         omitted: 0,
         archive: false,
         package: None,
+        comment: None,
         notice: None,
         source: None,
         archive_source: None,

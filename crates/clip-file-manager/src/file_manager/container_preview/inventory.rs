@@ -26,6 +26,7 @@ pub(super) enum Child {
         name: String,
         directory: bool,
         size: u64,
+        comment: Option<String>,
     },
 }
 
@@ -54,6 +55,7 @@ pub(super) struct Inventory {
     pub omitted: usize,
     pub archive: bool,
     pub package: Option<&'static str>,
+    pub comment: Option<String>,
     pub notice: Option<String>,
     pub source: Option<clip_search::source::SourceRoot>,
     pub archive_source: Option<FileSource>,
@@ -82,6 +84,10 @@ pub(in crate::file_manager) fn excerpt(path: &Path, cancel: &AtomicBool) -> Opti
     let suffix = if contents.complete { "" } else { "+" };
     let label = contents.package.unwrap_or("Archive");
     let mut text = format!("{label}  ·  {}{suffix} entries\n", contents.observed);
+    if let Some(comment) = &contents.comment {
+        text.push_str(&comment.chars().take(160).collect::<String>());
+        text.push('\n');
+    }
     for child in contents.children.iter().take(16) {
         text.push('\n');
         text.push_str(if child.directory() { "▸  " } else { "    " });
@@ -153,6 +159,7 @@ fn folder(entry: &Entry, cancel: &AtomicBool) -> Result<Inventory, String> {
         omitted: directory.skipped,
         archive: false,
         package: None,
+        comment: None,
         notice: None,
         source,
         archive_source: None,
@@ -249,9 +256,28 @@ fn zip(input: &mut File, cancel: &AtomicBool, mut members: Members) -> Result<In
         }
     }
     let package = package_hint(&members.names);
+    let comment = sanitize_comment(&String::from_utf8_lossy(archive.comment()), 512);
     let mut listing = members.finish(true);
     listing.package = package;
+    listing.comment = comment;
     Ok(listing)
+}
+
+fn sanitize_comment(raw: &str, max_chars: usize) -> Option<String> {
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .filter(|ch| !ch.is_control() || *ch == ' ')
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut out: String = trimmed.chars().take(max_chars).collect();
+    if trimmed.chars().count() > max_chars {
+        out.push('…');
+    }
+    Some(out)
 }
 
 // Structural hints only. Never launch a specialized decoder, execute a
@@ -385,7 +411,8 @@ impl Members {
         let ordinal = self.observed;
         let directory = member.is_dir() || kind == 0o040000;
         let name = member.name().map_err(|error| error.to_string())?;
-        self.add(&name, directory, member.size())?;
+        let comment = sanitize_comment(member.comment(), 256);
+        self.add_with_comment(&name, directory, member.size(), comment)?;
         Ok(((self.output.is_some() || self.target == Some(ordinal))
             && self.observed > ordinal
             && !directory)
@@ -453,6 +480,16 @@ impl Members {
     }
 
     fn add(&mut self, name: &str, directory: bool, size: u64) -> Result<(), String> {
+        self.add_with_comment(name, directory, size, None)
+    }
+
+    fn add_with_comment(
+        &mut self,
+        name: &str,
+        directory: bool,
+        size: u64,
+        comment: Option<String>,
+    ) -> Result<(), String> {
         // Retain full member provenance; do not join it onto the archive's parent.
         if name.len() > 4096 || name.contains(['\\', '\0']) || name.chars().any(char::is_control) {
             return Err("Unsafe archive member name".into());
@@ -492,6 +529,7 @@ impl Members {
                 name: canonical,
                 directory,
                 size,
+                comment,
             });
         }
         Ok(())
@@ -509,6 +547,7 @@ impl Members {
             observed: self.observed,
             archive: true,
             package: None,
+            comment: None,
             notice: self.notice,
             source: None,
             archive_source: None,

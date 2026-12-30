@@ -54,6 +54,7 @@ impl Snapshot {
                 name,
                 directory,
                 size,
+                ..
             } = child
             {
                 bytes += (Path::new(&name).components().count() as u64) * 4096;

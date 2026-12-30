@@ -1114,7 +1114,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [x] `.cab` — Windows Cabinet folder compression, file inventory and supported member previews via isolated libarchive. Split sets show header metadata only.
   - [x] `.tar`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz`, `.tbz2`, `.tar.xz`, `.txz`, `.tar.zst`, `.tzst` — TAR member inventories and previews.
   - [x] `.zip` — archive members and previews
-    - [ ] Central directory file comments and archive comment metadata
+    - [x] Central directory file comments and archive comment metadata
     - [x] ZIP package hints from member names for EPUB, KRA, ORA, 3MF, Office, OpenDocument, APK, JAR, XMind and ComicInfo.
       - [x] Open recognized ZIPs with the corresponding book, office, spreadsheet, 3MF, XMind, FreeCAD, MuseScore, DAWproject or dotLottie reader, or the saved KRA/ORA composite. Keep the archive accessible. APK and JAR remain inventories.
 - [ ] Development, build, and package formats

@@ -188,19 +188,25 @@ impl Previews {
             );
             return;
         };
+        let header = format!(
+            "{} · {}{} items{}",
+            if ready.archive {
+                ready.package.unwrap_or("Archive contents")
+            } else {
+                "Inside folder"
+            },
+            ready.observed,
+            if ready.complete { "" } else { "+" },
+            ready
+                .comment
+                .as_deref()
+                .map(|c| format!(" · {c}"))
+                .unwrap_or_default()
+        );
         ui.painter().text(
             body.min + vec2(4.0, 0.0),
             Align2::LEFT_TOP,
-            format!(
-                "{} · {}{} items",
-                if ready.archive {
-                    ready.package.unwrap_or("Archive contents")
-                } else {
-                    "Inside folder"
-                },
-                ready.observed,
-                if ready.complete { "" } else { "+" }
-            ),
+            header,
             FontId::proportional(10.0),
             colors.text_secondary,
         );
@@ -337,6 +343,13 @@ fn card(
             Child::File(entry) => super::super::filesystem::display_path(&entry.path),
             Child::Member { name, .. } => format!("Archive member: {name}"),
         });
+        if let Child::Member {
+            comment: Some(comment),
+            ..
+        } = &tile.child
+        {
+            ui.label(format!("Comment: {comment}"));
+        }
         if let Some(ready) = ready {
             ui.label(&ready.data.detail);
             if let Some(texture) = &ready.texture {
