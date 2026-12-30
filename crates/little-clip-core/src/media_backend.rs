@@ -1,6 +1,6 @@
 //! Requests to the separately linked FFmpeg library worker.
 
-use crate::process::CommandRequest;
+use crate::process::{CommandOutput, CommandRequest, bundled_companion};
 pub use clip_media_protocol::playback;
 pub use clip_media_protocol::{
     AUDIO_FORMATS, AudioFilter, AudioInput, AudioRender, EncodedVideoFrame, VIDEO_FORMATS,
@@ -147,19 +147,32 @@ fn cached_probe(
     })
 }
 
+fn run_preview(request: CommandRequest, cancel: &AtomicBool) -> Result<CommandOutput, String> {
+    let preferred = if std::env::var_os("LITTLE_CLIP_MEDIA_WORKER").is_some()
+        || std::env::var_os("LITTLE_CLIP_MEDIA_PREVIEW").is_some_and(|v| v == "0")
+    {
+        None
+    } else {
+        std::env::current_exe()
+            .ok()
+            .and_then(|host| bundled_companion(&host, "media-helper", "clip-media-preview"))
+    };
+    request
+        .run_preferred_preview(preferred, cancel)
+        .map_err(|e| e.to_string())
+}
+
 fn run_probe(
     file: &File,
     request: CommandRequest,
     timeout: Duration,
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>, String> {
-    let output = request
-        .preview_worker()
+    let request = request
         .arg_owned_content_file(file.try_clone().map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?
-        .timeout(timeout)
-        .run_cancellable(cancel)
-        .map_err(|e| e.to_string())?;
+        .timeout(timeout);
+    let output = run_preview(request, cancel)?;
     if !output.status.success() || output.stdout_truncated {
         return Err("Cannot inspect media. Check the file or open externally.".to_owned());
     }
@@ -244,6 +257,30 @@ pub fn video_preview_request(settings: &VideoPreview) -> Result<CommandRequest, 
 /// Returns settings serialization or request-budget errors.
 pub fn video_timeline_request(settings: &VideoTimeline) -> Result<CommandRequest, String> {
     Ok(settings_request("video-timeline", settings)?.max_output_bytes(4 * 1024 * 1024))
+}
+
+/// Decode timeline columns from a retained file within one read-only deadline.
+///
+/// # Errors
+/// Returns a worker error for invalid settings, cancellation or missing pixels.
+pub fn video_timeline(
+    input: File,
+    settings: &VideoTimeline,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, String> {
+    let request = video_timeline_request(settings)?
+        .arg_owned_content_file(input)
+        .map_err(|e| e.to_string())?
+        .timeout(timeout);
+    let result = run_preview(request, cancel)?;
+    if !result.status.success() || result.stdout_truncated || result.stdout.is_empty() {
+        return Err(format!(
+            "Video timeline decode failed: {}",
+            result.stderr_lossy().trim()
+        ));
+    }
+    Ok(result.stdout)
 }
 
 /// Checks process completion and parses the actual decoded frame record.

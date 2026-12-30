@@ -29,6 +29,7 @@ use wait_timeout::ChildExt;
 
 mod handoff;
 mod preview;
+pub(crate) use preview::bundled_companion;
 pub use preview::bundled_worker;
 
 type StderrObserver = Box<dyn FnMut(&[u8]) + Send>;

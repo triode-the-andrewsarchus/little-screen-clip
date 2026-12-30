@@ -3,6 +3,7 @@ use super::super::{filesystem, media};
 use crate::file_source::FileSource;
 use little_clip_core::{
     ImageThumbnail,
+    media_backend::{self, VideoFrame, VideoStream, VideoTimeline},
     process::{CommandError, CommandOutput, CommandRequest},
     staging::ArtifactStore,
 };
@@ -273,11 +274,11 @@ fn generate_library_timeline(
     // keyframe-only mode for long AV1 recordings.
     let window = (metadata.duration_ms <= 30_000).then_some(0..metadata.duration_ms);
     let timeout = if window.is_some() { 25 } else { 240 };
-    let request = library_timeline_request(metadata, width, window, threads)?
-        .arg_content_file(path)
-        .map_err(|error| error.to_string())?
-        .timeout(Duration::from_secs(timeout));
-    let bytes = collect_timeline(request, token)?;
+    let input = little_clip_core::kernel_interface::open_content(path, true)
+        .map_err(|error| error.to_string())?;
+    let settings = timeline_settings(metadata, width, window, threads);
+    let bytes =
+        media_backend::video_timeline(input, &settings, Duration::from_secs(timeout), token)?;
     metadata.source.check()?;
     output.install(&bytes)
 }
@@ -289,44 +290,27 @@ pub(super) fn detail_timeline(
     window: Range<u64>,
     token: &AtomicBool,
 ) -> Result<ImageThumbnail, String> {
-    let request = library_timeline_request(metadata, width, Some(window), 2)?
-        .arg_owned_content_file(input)
-        .map_err(|error| error.to_string())?
-        .timeout(Duration::from_secs(25));
-    decode(&collect_timeline(request, token)?, width, 64)
+    let settings = timeline_settings(metadata, width, Some(window), 2);
+    let bytes = media_backend::video_timeline(input, &settings, Duration::from_secs(25), token)?;
+    decode(&bytes, width, 64)
 }
 
-fn library_timeline_request(
+fn timeline_settings(
     metadata: &media::VideoMetadata,
     width: u32,
     window: Option<Range<u64>>,
     threads: u8,
-) -> Result<CommandRequest, String> {
-    use little_clip_core::media_backend::{VideoFrame, VideoStream, VideoTimeline};
-    let mut frame = VideoFrame::new(little_clip_core::media_backend::VIDEO_FORMATS, 1, 64);
+) -> VideoTimeline {
+    let mut frame = VideoFrame::new(media_backend::VIDEO_FORMATS, 1, 64);
     frame.stream = VideoStream::Ordinal(metadata.stream);
     frame.max_source_pixels = 4096 * 2160;
-    little_clip_core::media_backend::video_timeline_request(&VideoTimeline {
+    VideoTimeline {
         frame,
         columns: width,
         decoder_threads: (threads != 2).then_some(threads),
         start_ms: window.as_ref().map(|range| range.start),
         duration_ms: window.map_or(metadata.duration_ms, |range| range.end - range.start),
-    })
-}
-
-fn collect_timeline(request: CommandRequest, token: &AtomicBool) -> Result<Vec<u8>, String> {
-    let result = request
-        .preview_worker()
-        .run_cancellable(token)
-        .map_err(|error| error.to_string())?;
-    if !result.status.success() || result.stdout_truncated || result.stdout.is_empty() {
-        return Err(format!(
-            "Video timeline decode failed: {}",
-            result.stderr_lossy().trim()
-        ));
     }
-    Ok(result.stdout)
 }
 
 fn generate_indexed(
