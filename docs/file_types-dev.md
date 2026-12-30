@@ -968,6 +968,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] Cell count, evaluation state, front-end version
   - [x] `zarr.json`, `.zarray`, `.zgroup`, `.zarr` — Zarr v2 and v3 directory stores and ZIP stores, including shapes, types, chunk sizes and codecs. Directory slices request at most 256 chunks and 64 MiB of stored data including metadata.
   - [x] `.grib`, `.grib2`, `.grb`, `.grb2` — GRIB 1 and 2 weather fields, parameter tables, variable, valid time and level selectors. Rectangular grids up to four million points show a sampled map with latitude and longitude at the pointer. Regular latitude–longitude grids also have an offline World Atlas overlay.
+    - [x] Native sampling for simply packed regular pressure grids with known fields, with [ecCodes fallback](format-readers-dev.md#where-python-supplies-a-specialist-library) for other products.
     - [ ] Maps for reduced and unstructured grids, which currently show field metadata.
 - [ ] Machine learning, neural networks, and AI models
   - [x] `.safetensors` — named tensors, dimensions, types, parameter counts, metadata and byte range visualization. Reads a bounded header without loading weights.

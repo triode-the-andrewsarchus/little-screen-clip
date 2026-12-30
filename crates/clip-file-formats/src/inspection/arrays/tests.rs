@@ -147,7 +147,6 @@ fn tide_planes_change_and_dimension_bounds_are_checked() {
 }
 
 #[test]
-#[ignore = "requires bubblewrap and ecCodes"]
 fn forecast_grids_have_coordinates_times_and_levels() {
     let cancel = AtomicBool::new(false);
     for ext in ["grib", "grib2"] {

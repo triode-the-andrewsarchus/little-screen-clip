@@ -1,6 +1,7 @@
 //! Small dense arrays on a pinned regular file. Decline the entire packet on
 //! unsupported types, layouts or metadata so row indices, units and slice
 //! semantics always come from one reader. The specialist reader handles the rest.
+mod grib;
 mod matlab;
 mod netcdf;
 mod zarr;
@@ -19,7 +20,11 @@ pub(super) fn read(
     mode: &str,
     cancel: &AtomicBool,
 ) -> Option<Packet> {
-    if !matches!(ext, "mat" | "nc" | "nc4" | "zarr") || cancel.load(Ordering::Relaxed) {
+    if !matches!(
+        ext,
+        "mat" | "nc" | "nc4" | "zarr" | "grib" | "grb" | "grib2" | "grb2"
+    ) || cancel.load(Ordering::Relaxed)
+    {
         return None;
     }
     let n = usize::try_from(file.metadata().ok()?.len()).ok()?;
@@ -38,6 +43,7 @@ pub(super) fn read(
         file.read_exact_at(block, (i as u64) << 20).ok()?;
     }
     match ext {
+        "grib" | "grb" | "grib2" | "grb2" => grib::read(&bytes, row, fixed, cancel),
         "mat" => matlab::read(&bytes, row, fixed, cancel),
         "zarr" => zarr::read(&bytes, row, fixed, mode, cancel),
         _ => netcdf::read(&bytes, row, fixed, cancel),
