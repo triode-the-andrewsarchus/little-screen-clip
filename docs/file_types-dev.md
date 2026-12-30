@@ -286,33 +286,33 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.kdl`
     - [x] `.xsd` — XML Schema
     - [x] `.conf`, `.ini`, `.cfg`, `.properties` — configuration source highlighting, minimap and text editing
-    - [ ] `.dtd` — XML Document Type Definition
-    - [ ] `.hbs` — Handlebars template
-    - [ ] `.hjson` — Human JSON
+    - [x] `.dtd` — XML Document Type Definition
+    - [x] `.hbs` — Handlebars template
+    - [x] `.hjson` — Human JSON
     - [x] `.ipynb` — Jupyter Notebook v4; interactive cell map, source/Markdown viewer, saved text and PNG/JPEG results, and list-preview cell strips
       - [x] Notebook metadata (`kernelspec`, language info, authors) and cell execution counts / metadata
     - [x] `.json5` — source highlighting, minimap and text editing. Identified WaveJSON content also gets a timing diagram.
-    - [ ] `.jsonld` — JSON-LD linked data
+    - [x] `.jsonld` — JSON-LD linked data
     - [ ] `.map` — JavaScript / CSS source map (May need disambiguation with game engine level / GIS map files)
-    - [ ] `.mdx` — Markdown with embedded JSX components
+    - [x] `.mdx` — Markdown with embedded JSX components
       - [ ] Front matter parsing (YAML, TOML) and exported component / layout metadata
     - [x] `.parquet` — row and row-group counts, column schema, per-page statistics and a paged grid.
       - [ ] File metadata footer (schema, row group counts, creator string, key-value metadata dictionaries)
     - [x] `.arrow`, `.feather` — Arrow IPC and Feather v2 schema, rows across batches and column windows.
       - [ ] Per-batch encoding details.
-    - [ ] `.raml` — RESTful API Modeling Language
+    - [x] `.raml` — RESTful API Modeling Language
     - [ ] OpenAPI / Swagger (`openapi.yaml`, `openapi.json`, `swagger.yaml`, `swagger.json`) — RESTful API specifications (API info, paths, HTTP operations, request/response schemas, parameters, and security definitions)
     - [x] `.sqlite`, `.sqlite3`, `.db`, `.db3` — read-only bounded SQLite snapshot browser with clickable schema strips, table selection, 200-row paging, shared virtualized grid, declared columns/foreign keys and guarded rename
       - [x] Database schema definitions, `PRAGMA user_version` and `PRAGMA application_id`
       - [ ] Live WAL/journal merging, complete table row counts, query console, evaluated views/virtual/generated columns and database editing (checkpointed main file only; 128 MiB input, 512 objects, first 32 ordinary columns per page)
     - [x] `.duckdb`, `.ddb` — choose a base table, page through rows and columns, inspect schema and per-page statistics.
       - [x] View names are listed without executing the saved queries.
-    - [ ] `.styl`, `.stylus` — Stylus stylesheet
-    - [ ] `.ttl`, `.n3`, `.nq`, `.nt` — RDF semantic data formats (Turtle, Notation3, N-Quads, N-Triples)
-    - [ ] `.webmanifest`, `.webapp` — Web App Manifest
-    - [ ] `.wsdl`, `.wadl` — Web Services / Application Description Language
-    - [ ] `.xaml` — Extensible Application Markup Language
-    - [ ] `.xlf`, `.xliff` — XML Localization Interchange File Format
+    - [x] `.styl`, `.stylus` — Stylus stylesheet
+    - [x] `.ttl`, `.n3`, `.nq`, `.nt` — RDF semantic data formats (Turtle, Notation3, N-Quads, N-Triples)
+    - [x] `.webmanifest`, `.webapp` — Web App Manifest
+    - [x] `.wsdl`, `.wadl` — Web Services / Application Description Language
+    - [x] `.xaml` — Extensible Application Markup Language
+    - [x] `.xlf`, `.xliff` — XML Localization Interchange File Format
   - [ ] Code (language families follow the [programming language guide](https://opguides.info/engineering/programming/languages/))
     - [x] Low-level and systems languages
       - [x] `.c`, `.h` — C
@@ -336,7 +336,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [x] `.kt`, `.kts` — Kotlin
       - [x] `.js`, `.mjs`, `.cjs`, `.jsx` — JavaScript
       - [x] `.coffee` — CoffeeScript
-      - [ ] `.litcoffee` — Literate CoffeeScript
+      - [x] `.litcoffee` — Literate CoffeeScript
       - [x] `.ts`, `.tsx`, `.cts`, `.mts` — TypeScript
       - [x] `.php` — PHP (Hack also commonly uses `.php`)
       - [x] `.rb`, `.ruby` — Ruby
@@ -424,13 +424,13 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [x] `.vim`, `.vimrc` — Vim script
       - [x] `.awk` — AWK
       - [x] `.dot`, `.gv`, `.graphviz` — [Graphviz editor](diagrams/graphviz-editor-user.md) with node, port and link editing. A graph header distinguishes `.dot` from a Word template.
-      - [ ] `.spdx` — Software Package Data Exchange (SBOM)
-      - [ ] `.yang` — YANG data modeling language
+      - [x] `.spdx` — Software Package Data Exchange (SBOM)
+      - [x] `.yang` — YANG data modeling language
     - [x] Graphics and shader languages
       - [x] `.glsl`, `.vert`, `.frag`, `.geom`, `.comp` — GLSL
       - [x] `.hlsl`, `.fx`, `.fxh` — HLSL
       - [x] `.metal` — Metal Shading Language
-      - [ ] `.wgsl` — WebGPU Shading Language
+      - [x] `.wgsl` — WebGPU Shading Language
       - [ ] `.fs`, `.vs` (ISF) — Interactive Shader Format for real-time video synthesis and VJ effects (GLSL shader with embedded JSON header: inputs, parameter sliders, color uniforms, audio FFT textures, and multi-pass rendering)
     - [ ] Visual and node-based programming
       - [x] ComfyUI `.json` — graph strip, pan and zoom in Files and Canvas, and access to the original JSON. Graphs are displayed without running nodes.
@@ -449,7 +449,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [ ] Tasker task/profile export (format varies)
       - [ ] Tool-specific visual project formats for tooll.io (no stable extension)
       - [ ] `.vi` — LabVIEW virtual instrument
-      - [ ] `.pde` — Processing sketch (May need disambiguation with legacy Arduino sketches)
+      - [x] `.pde` — Processing sketch (May need disambiguation with legacy Arduino sketches)
     - [x] Esoteric programming languages
       - [x] `.bf` — Brainfuck
   - [x] `.doc`
