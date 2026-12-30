@@ -90,7 +90,14 @@ fn request(
         return Err("Notebook preview cancelled".into());
     }
     let (input, source) = ReadCheck::default().open(path, None, cancel)?;
-    let request = CommandRequest::new("/proc/self/exe")
+    // A small sibling runs this same CLI without loading the desktop stack.
+    // Preserve self-dispatch for standalone binaries and developer builds.
+    let program = std::env::current_exe()
+        .ok()
+        .and_then(|host| crate::process::bundled_worker(&host, "clip-notebook-worker"))
+        .unwrap_or_else(|| "/proc/self/exe".into());
+    let request = CommandRequest::new(program)
+        .preview_worker()
         .arg(FLAG)
         .arg(mode)
         .arg(page.to_string())
