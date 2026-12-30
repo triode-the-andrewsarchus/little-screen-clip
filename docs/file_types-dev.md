@@ -1003,7 +1003,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] Valve Source and GoldSrc engine
     - [x] `.bsp` — Source v17–21 and GoldSrc v30 header, lump directory, entities, map title when present and XY edge plan. Compressed lumps show directory metadata. Standard id Tech 3 mesh BSPs also have plan previews.
     - [x] `.vtf` — Valve 7.0–7.5 2D textures, mip levels, frames, cubemaps and channels. Common byte formats and DXT blocks have pixel previews. Unsupported encodings show metadata.
-      - [ ] VTF header (width, height, format, flags, frame count, low-res preview image)
+      - [x] VTF header (width, height, format, flags, frame count, low-res preview image)
     - [x] `.vpk` — Valve Pak package archive
       - [x] VPK v1/v2 header, directory tree item count, stored CRC32 and chunk checksums (no verification), archive offsets, preload sizes and split volume references
     - [x] `.vmt` — Valve Material Type

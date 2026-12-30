@@ -150,7 +150,7 @@ fn dx10(data: &[u8], h: &mut Header) -> Result<Alpha> {
     }
 }
 
-fn base_header(data: &[u8]) -> Result<Header> {
+fn base_header(data: &[u8]) -> Result<Header<'_>> {
     if !data.starts_with(b"DDS ") || dword(data, 4)? != 124 || dword(data, 76)? != 32 {
         return Err("Invalid DDS header".into());
     }
@@ -167,10 +167,11 @@ fn base_header(data: &[u8]) -> Result<Header> {
         encoding: String::new(),
         padded: false,
         frames: false,
+        vtf: None,
     })
 }
 
-fn header(data: &[u8]) -> Result<(Header, Alpha, &[u8])> {
+fn header(data: &[u8]) -> Result<(Header<'_>, Alpha, &[u8])> {
     let mut h = base_header(data)?;
     let flags = dword(data, 80)?;
     let code = at::<4>(data, 84)?;
@@ -226,7 +227,7 @@ fn row_alignment(data: &[u8], h: &mut Header, available: usize) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn parse(data: &[u8]) -> Result<(Header, Vec<Level<'_>>)> {
+pub(super) fn parse(data: &[u8]) -> Result<(Header<'_>, Vec<Level<'_>>)> {
     let (mut h, alpha, pixels) = header(data)?;
     if matches!(h.format, Format::Other) {
         return Ok((h, Vec::new()));

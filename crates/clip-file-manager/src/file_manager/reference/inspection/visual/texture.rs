@@ -52,11 +52,12 @@ impl Selection {
             return None;
         }
         let prev = (self.layer, self.mip, self.channel);
-        // Row zero describes the encoding. Subsequent rows each select a mip.
         if t.mip_rows
-            && let Some(row @ 1..) = selected
+            && let Some(row) = selected
+            && row >= t.mip_start
+            && row < t.mip_start + t.mips.len()
         {
-            self.mip = (row - 1).min(t.mips.len() - 1);
+            self.mip = row - t.mip_start;
         }
         let initial = self.mip;
         self.controls(ui, t);
@@ -91,7 +92,7 @@ impl Selection {
         } else {
             draw(&p, rect, &self.handles[self.face.saturating_sub(1)], c);
         }
-        (t.mip_rows && initial != self.mip).then_some(self.mip + 1)
+        (t.mip_rows && initial != self.mip).then_some(self.mip + t.mip_start)
     }
 }
 fn channel(source: &image::RgbaImage, channel: usize) -> egui::ColorImage {

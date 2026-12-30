@@ -72,6 +72,55 @@ fn valve_dxt1_reads_smallest_mip_first_and_locates_resource() {
     assert!(parse("vtf", &data).is_err());
 }
 
+#[test]
+fn valve_header_rows_flags_and_low_res_preview_align_with_mip_start() {
+    let mut data = vec![0u8; 104];
+    data[..4].copy_from_slice(b"VTF\0");
+    for (at, value) in [
+        (4, 7),
+        (8, 5),
+        (12, 96),
+        (16, 4),
+        (18, 4),
+        (20, 0x41), // PointSample | SRGB
+        (24, 2),    // 2 frames
+        (52, 13),   // DXT1
+        (56, 1),    // 1 mip
+        (57, 13),   // DXT1 low-res
+        (61, 4),
+        (62, 4),
+        (63, 1),
+        (68, 2),
+        (80, 0x01), // Low-res resource
+        (84, 96),
+        (88, 0x30), // High-res resource
+        (92, 104),
+    ] {
+        data[at] = value;
+    }
+    // Low-res 4x4 green DXT1 block at offset 96
+    data[96..104].copy_from_slice(&[0xe0, 0x07, 0, 0, 0, 0, 0, 0]);
+    // High-res 2 frames x 4x4 red/blue DXT1 blocks at offset 104
+    data.extend([0x00, 0xf8, 0, 0, 0, 0, 0, 0]);
+    data.extend([0x1f, 0x00, 0, 0, 0, 0, 0, 0]);
+    let mut report = Report::default();
+    let t = read(&data, "vtf", &mut report, &AtomicBool::new(false)).unwrap();
+    assert!(report.rows.iter().any(|r| r.name == "VTF header"
+        && r.value.contains("v7.5")
+        && r.value.contains("2 frames")));
+    assert!(report.rows.iter().any(|r| r.name == "VTF flags"
+        && r.detail.contains("PointSample")
+        && r.detail.contains("SRGB")));
+    assert!(report.rows.iter().any(|r| r.name == "Low-res preview"
+        && r.value == "4 × 4"
+        && r.detail.contains("decoded")));
+    assert_eq!(
+        t.low_res.as_ref().unwrap().get_pixel(0, 0).0,
+        [0, 255, 0, 255]
+    );
+    assert_eq!(report.rows[t.mip_start].name, "Mip 0");
+}
+
 fn dds(words: &[(usize, u32)]) -> Vec<u8> {
     let mut data = vec![0; 128];
     data[..4].copy_from_slice(b"DDS ");

@@ -13,6 +13,8 @@ const MAX_EXPANDED: usize = 128 << 20;
 
 pub struct Texture {
     pub mip_rows: bool,
+    pub mip_start: usize,
+    pub low_res: Option<RgbaImage>,
     pub mips: Vec<Mip>,
     pub format: String,
     pub faces: usize,
@@ -27,7 +29,11 @@ pub struct Mip {
 
 impl Texture {
     pub(super) fn thumbnail(&self) -> Option<ImageThumbnail> {
-        let first = self.mips.first()?.surfaces.first()?;
+        let first = self
+            .mips
+            .first()
+            .and_then(|m| m.surfaces.first())
+            .or(self.low_res.as_ref())?;
         let image = if first.width().max(first.height()) > 320 {
             image::DynamicImage::ImageRgba8(first.clone())
                 .thumbnail(320, 320)
@@ -39,6 +45,7 @@ impl Texture {
     }
     pub(super) fn heap_bytes(&self) -> usize {
         self.format.capacity()
+            + self.low_res.as_ref().map_or(0, |s| s.as_raw().capacity())
             + self.mips.capacity() * size_of::<Mip>()
             + self
                 .mips
@@ -54,7 +61,16 @@ impl Texture {
     }
 }
 
-struct Header {
+struct VtfInfo<'a> {
+    minor: usize,
+    flags: u32,
+    low_res_format: u32,
+    low_res_width: usize,
+    low_res_height: usize,
+    low_res_bytes: Option<&'a [u8]>,
+}
+
+struct Header<'a> {
     width: usize,
     height: usize,
     layers: usize,
@@ -64,8 +80,9 @@ struct Header {
     encoding: String,
     padded: bool,
     frames: bool,
+    vtf: Option<VtfInfo<'a>>,
 }
-impl Header {
+impl Header<'_> {
     fn validate(&self) -> Result<()> {
         if !(1..=32768).contains(&self.width)
             || !(1..=32768).contains(&self.height)
@@ -164,6 +181,8 @@ pub(super) fn read(
     let faces = h.faces.min(6); // VTF 7.0-7.4 can include a legacy sphere map.
     let mut texture = Texture {
         mip_rows: true,
+        mip_start: 1,
+        low_res: None,
         format: h.format.name(),
         layers,
         faces,
@@ -176,6 +195,62 @@ pub(super) fn read(
         h.width, h.height, h.levels, h.layers
     );
     report.row("Encoding", &h.encoding, &texture.format);
+    if let Some(vtf) = &h.vtf {
+        report.row(
+            "VTF header",
+            format!(
+                "v7.{} · {} × {} · {} {kind}",
+                vtf.minor, h.width, h.height, h.layers
+            ),
+            format!("{} · {faces} faces · {} mips", texture.format, h.levels),
+        );
+        let flag_names = headers::vtf_flag_names(vtf.flags);
+        report.row(
+            "VTF flags",
+            format!("0x{:08X}", vtf.flags),
+            if flag_names.is_empty() {
+                "None".into()
+            } else {
+                flag_names.join(", ")
+            },
+        );
+        if vtf.low_res_width > 0 && vtf.low_res_height > 0 {
+            let low_fmt = Format::valve(vtf.low_res_format as usize);
+            if let Some(bytes) = vtf.low_res_bytes
+                && vtf.low_res_format == 13
+            {
+                let pitch = vtf.low_res_width.div_ceil(4) * 8;
+                let size = pitch * vtf.low_res_height.div_ceil(4);
+                let layout = Layout {
+                    width: vtf.low_res_width,
+                    height: vtf.low_res_height,
+                    pitch,
+                    size,
+                };
+                if bytes.len() >= size
+                    && let Ok(img) = sample(
+                        &bytes[..size],
+                        low_fmt,
+                        &layout,
+                        vtf.low_res_width.max(vtf.low_res_height),
+                        token,
+                    )
+                {
+                    texture.low_res = Some(img);
+                }
+            }
+            report.row(
+                "Low-res preview",
+                format!("{} × {}", vtf.low_res_width, vtf.low_res_height),
+                if texture.low_res.is_some() {
+                    format!("{} (decoded)", low_fmt.name())
+                } else {
+                    format!("VTF format {}", vtf.low_res_format)
+                },
+            );
+        }
+    }
+    texture.mip_start = report.rows.len();
     report.limited = layers < h.layers;
     if matches!(h.format, Format::Other) {
         report.limited = true;
