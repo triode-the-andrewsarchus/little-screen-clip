@@ -56,7 +56,7 @@ pub(crate) fn properties(data: &[u8]) -> Vec<(usize, &[u8])> {
     if !data.starts_with(&[0xfe, 0xff]) {
         return fields;
     }
-    let Some(section) = u32_at(&data, 44).and_then(|start| data.get(start..)) else {
+    let Some(section) = u32_at(data, 44).and_then(|start| data.get(start..)) else {
         return fields;
     };
     let Some(section) = u32_at(section, 0).and_then(|n| section.get(..n)) else {
