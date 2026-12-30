@@ -50,7 +50,13 @@ impl TemporaryWorkspace {
     ) -> io::Result<crate::CommandRequest> {
         let request = request.die_with_parent().own_process_group();
         match &self.0._owner_lock {
-            Some(lock) => Ok(request.inherit_handle(lock)?.0),
+            Some(owner) => {
+                // A duplicate would share the owner's flock. Give an admitted
+                // helper its own lock on this exact inode through child exit.
+                let lease = File::open(descriptor_path(owner))?;
+                lease.try_lock_shared().map_err(io::Error::other)?;
+                Ok(request.inherit_handle(&lease)?.0)
+            }
             None => Ok(request),
         }
     }
@@ -58,21 +64,14 @@ impl TemporaryWorkspace {
 
 impl Drop for WorkspaceOwner {
     fn drop(&mut self) {
-        if let Some(owner) = self._owner_lock.take() {
-            let probe = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(descriptor_path(&owner));
-            drop(owner);
-            match probe {
-                Ok(lock) if lock.try_lock().is_ok() => self._owner_lock = Some(lock),
-                // Another request or child still owns the workspace. A later
-                // creator reclaims it once that final inherited handle closes.
-                _ => {
-                    self._temporary.disable_cleanup(true);
-                    return;
-                }
-            }
+        // Unrelated forks can briefly hold a close-on-exec duplicate of
+        // the owner. Explicitly release that shared description. Independently
+        // locked requests still veto cleanup until their last child exits.
+        if let Some(owner) = &self._owner_lock
+            && (owner.unlock().is_err() || owner.try_lock().is_err())
+        {
+            self._temporary.disable_cleanup(true);
+            return;
         }
         // Remove the owner marker last, so a crash during cleanup leaves a
         // registered workspace that the next process can finish reclaiming.
@@ -400,6 +399,30 @@ mod tests {
         let active_path = active.path().to_owned();
         drop(active);
         assert!(!active_path.exists());
+    }
+
+    #[test]
+    fn unrelated_fork_duplicates_cannot_defer_workspace_cleanup() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ArtifactStore {
+            base_dir: root.path().to_owned(),
+        };
+        let workspace = store
+            .create_temporary_workspace("archive", "members")
+            .unwrap();
+        let path = workspace.path().to_owned();
+        // A descriptor duplicated by fork refers to the same open file
+        // description until exec closes it, just like this clone.
+        let inherited = workspace
+            .0
+            ._owner_lock
+            .as_ref()
+            .unwrap()
+            .try_clone()
+            .unwrap();
+        drop(workspace);
+        assert!(!path.exists());
+        drop(inherited);
     }
 
     #[test]
