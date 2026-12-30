@@ -2,24 +2,121 @@
 //! The child emits one JSON header per entry followed immediately by
 //! that entry's requested bytes. Only the host can install a browsing snapshot.
 use super::{ARCHIVE_ENTRIES, Inventory, Members, checkpoint};
-use little_clip_core::{CommandRequest, process::bundled_worker};
+use little_clip_core::{
+    CommandRequest, file_source::FileSource, preview_cache::Cache, process::bundled_worker,
+};
 use rustix::process::Resource;
-use std::{fs::File, io::Read, sync::atomic::AtomicBool, time::Duration};
+use std::{
+    fs::File,
+    io::Read,
+    sync::{Arc, atomic::AtomicBool},
+    time::Duration,
+};
+
+// Only group short, completely enumerated archives. No expansion or page
+// decoding is needed to show a listing. A visible child triggers the batch.
+const BATCH_BYTES: usize = 2 << 20;
+const BATCH_MEMBERS: usize = 8;
 
 pub(super) fn load(
     file: &File,
     kind: &str,
     cancel: &AtomicBool,
-    mut members: Members,
+    members: Members,
 ) -> Result<Inventory, String> {
-    let all = members.output.is_some();
-    let (selection, budget) = match (all, members.target) {
-        (true, _) => ("all".to_string(), 64 * 1024 * 1024),
-        (false, Some(ordinal)) => (ordinal.to_string(), members.payload_limit()),
-        (false, None) => ("none".to_string(), 0),
+    if members.output.is_some() {
+        // A browsing snapshot must always read and validate the pinned input.
+        let output = run_reader(file, kind, "all", 64 << 20, cancel)?;
+        return decode(&output, members, true, cancel);
+    }
+    if let Ok(source) = FileSource::capture_file(file)
+        && (members.target.is_none() || source.observed_size() <= BATCH_BYTES as u64)
+        && source.check().is_ok()
+        && let Some(output) = preview_packet(file, &source, kind, members.target, cancel)?
+    {
+        source.check_file(file)?;
+        let grouped = members.target.is_some();
+        return decode(&output, members, grouped, cancel);
+    }
+    // Pinned anonymous inputs and large or individually requested members.
+    let (selection, budget) = match members.target {
+        Some(ordinal) => (ordinal.to_string(), members.payload_limit()),
+        None => ("none".into(), 0),
     };
     let output = run_reader(file, kind, &selection, budget, cancel)?;
-    let mut bytes = output.as_slice();
+    decode(&output, members, false, cancel)
+}
+
+struct Listing {
+    headers: Arc<Vec<u8>>,
+    group: bool,
+}
+
+fn preview_packet(
+    file: &File,
+    source: &FileSource,
+    kind: &str,
+    target: Option<usize>,
+    cancel: &AtomicBool,
+) -> Result<Option<Arc<Vec<u8>>>, String> {
+    static LISTS: Cache<String, Listing> = Cache::new(4 << 20);
+    static GROUPS: Cache<String, Vec<u8>> = Cache::new(16 << 20);
+    let listing = LISTS.load(source, kind.to_owned(), cancel, || {
+        let headers = Arc::new(run_reader(file, kind, "none", 0, cancel)?);
+        let group = can_group(&headers)?;
+        let bytes = headers.capacity();
+        Ok((Listing { headers, group }, bytes))
+    })?;
+    if target.is_none() {
+        return Ok(Some(listing.headers.clone()));
+    }
+    if !listing.group {
+        return Ok(None);
+    }
+    let result = GROUPS.load(source, kind.to_owned(), cancel, || {
+        let output = run_reader(file, kind, "all", BATCH_BYTES, cancel)?;
+        let bytes = output.capacity();
+        Ok((output, bytes))
+    });
+    match result {
+        Ok(output) => Ok(Some(output)),
+        Err(_) => {
+            // An unrelated page can fail its CRC. Still let the same reader
+            // validate the requested ordinal on its own.
+            checkpoint(cancel)?;
+            source.check_file(file)?;
+            Ok(None)
+        }
+    }
+}
+
+fn can_group(mut bytes: &[u8]) -> Result<bool, String> {
+    let mut remaining = BATCH_BYTES as u64;
+    let mut members = Members::default();
+    while !bytes.is_empty() {
+        if members.observed >= BATCH_MEMBERS {
+            return Ok(false);
+        }
+        let (name, directory, size) = header(&mut bytes)?;
+        if size > remaining
+            || name
+                .split('/')
+                .any(|part| part.starts_with('.') && part != ".")
+        {
+            return Ok(false);
+        }
+        remaining -= size;
+        members.add(&name, directory, size)?;
+    }
+    Ok(members.observed > 1)
+}
+
+fn decode(
+    mut bytes: &[u8],
+    mut members: Members,
+    grouped: bool,
+    cancel: &AtomicBool,
+) -> Result<Inventory, String> {
     while !bytes.is_empty() {
         checkpoint(cancel)?;
         let (name, directory, size) = header(&mut bytes)?;
@@ -31,8 +128,11 @@ pub(super) fn load(
         if members.observed == ordinal {
             return Err("Missing archive member name".into());
         }
-        if !directory && (all || members.target == Some(ordinal)) {
+        if !directory && (members.output.is_some() || members.target == Some(ordinal)) {
             members.read_payload(&mut (&mut bytes).take(size), size, cancel)?;
+        } else if !directory && grouped {
+            let offset = usize::try_from(size).map_err(|_| "Invalid member size")?;
+            bytes = bytes.get(offset..).ok_or("Truncated archive member")?;
         }
     }
     Ok(members.finish(true))
@@ -99,8 +199,41 @@ fn header(input: &mut &[u8]) -> Result<(String, bool, u64), String> {
 mod tests {
     use super::super::{extract::Snapshot, read_archive};
     use super::*;
-    use little_clip_core::file_source::FileSource;
     use std::path::Path;
+
+    #[test]
+    fn only_small_complete_groups_with_ordinary_visible_names_can_be_prefetched() {
+        let listing = b"[\"a\",false,1]\n[\"b\",false,2097151]\n";
+        assert!(can_group(listing).unwrap());
+        assert!(!can_group(b"[\"a\",false,2]\n[\"b\",false,2097151]\n").unwrap());
+        assert!(!can_group(b"[\"a\",false,1]\n[\"b/.hidden\",false,1]\n").unwrap());
+        assert!(can_group(b"[\"a\",false,1]\n[\"./a\",false,1]\n").is_err());
+        let rows = (0..=BATCH_MEMBERS)
+            .map(|i| format!("[\"{i}\",false,1]\n"))
+            .collect::<String>();
+        assert!(!can_group(rows.as_bytes()).unwrap());
+        assert!(can_group(b"[\"a\",false,1]\n[\"broken").is_err());
+    }
+
+    #[test]
+    fn grouped_reads_skip_binary_bytes_exactly_and_still_validate_later_headers() {
+        let input = b"[\"z\",false,3]\n\n\0x[\"folder\",true,0]\n[\"a\",false,2]\nhi";
+        let select = |bytes: &[u8]| {
+            decode(
+                bytes,
+                Members {
+                    target: Some(2),
+                    ..Default::default()
+                },
+                true,
+                &AtomicBool::new(false),
+            )
+        };
+        assert_eq!(select(input).unwrap().payload.unwrap(), b"hi");
+        assert!(select(&input[..input.len() - 1]).is_err());
+        assert!(select(&[&input[..], b"[\"a\",false,2]\nhi"].concat()).is_err());
+        assert!(select(b"[\"a\",false,7]\nshort").is_err());
+    }
 
     #[test]
     fn rar_and_sevenzip_use_the_same_verified_ordinal_in_preview_and_snapshot() {
@@ -116,6 +249,14 @@ mod tests {
             let listing = read_archive(&source, None, &token).unwrap();
             assert_eq!(listing.observed, 3);
             assert!(listing.verified);
+            let input = File::open(&path).unwrap();
+            let kind = path.extension().unwrap().to_str().unwrap();
+            let page = |index| {
+                preview_packet(&input, &source, kind, Some(index), &token)
+                    .unwrap()
+                    .unwrap()
+            };
+            assert!(Arc::ptr_eq(&page(1), &page(2)));
             let selected = read_archive(&source, Some(1), &token).unwrap();
             let bytes = selected.payload.unwrap();
             assert!(bytes.starts_with(b"\x89PNG"));
