@@ -131,9 +131,31 @@ impl<K: Eq, T> Cache<K, T> {
         cancel: &AtomicBool,
         build: impl FnOnce() -> Result<(T, usize), String>,
     ) -> Result<Arc<T>, String> {
+        self.render_input(drawing, variant, cancel, |_| build())
+    }
+
+    /// Consume a self-contained input on a miss. An isolated converter can
+    /// move even a large buffer straight into its command without duplicating it.
+    pub(crate) fn render_input<B: AsRef<[u8]>>(
+        &self,
+        drawing: B,
+        variant: K,
+        cancel: &AtomicBool,
+        build: impl FnOnce(B) -> Result<(T, usize), String>,
+    ) -> Result<Arc<T>, String> {
         use sha2::{Digest, Sha256};
-        let input = Input::Drawing(Sha256::digest(drawing).into());
-        self.resolve(input, variant, cancel, || Ok(()), |_| true, build)
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Preview cancelled".into());
+        }
+        let input = Input::Drawing(Sha256::digest(drawing.as_ref()).into());
+        self.resolve(
+            input,
+            variant,
+            cancel,
+            || Ok(()),
+            |_| true,
+            || build(drawing),
+        )
     }
 
     fn resolve(
@@ -186,6 +208,35 @@ impl<K: Eq, T> Cache<K, T> {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn owned_drawings_share_only_successful_materialized_outputs() {
+        let cache = Cache::new(100);
+        let cancel = AtomicBool::new(false);
+        let bytes = b"shape".to_vec();
+        let original = bytes.as_ptr();
+        let value = cache
+            .render_input(bytes, "step", &cancel, |input| {
+                assert_eq!(input.as_ptr(), original);
+                Ok((input.len(), 8))
+            })
+            .unwrap();
+        let hit = cache
+            .render_input(b"shape", "step", &cancel, |_| unreachable!())
+            .unwrap();
+        assert!(Arc::ptr_eq(&hit, &value));
+        assert!(
+            cache
+                .render_input(b"new", "step", &cancel, |_| Err("invalid".into()))
+                .is_err()
+        );
+        assert_eq!(
+            *cache
+                .render_input(b"new", "step", &cancel, |input| Ok((input.len(), 8)))
+                .unwrap(),
+            3
+        );
+    }
 
     #[test]
     fn rendered_pixels_require_identical_drawing_and_scale() {

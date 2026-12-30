@@ -31,9 +31,33 @@ pub(super) fn load(
         ModelFormat::Parasolid => parasolid(bytes, &mut details, token)?,
         _ => bytes,
     };
-    let command = match format {
+    let command = draw_command(format, &bytes, &mut details)?;
+    // DRAW can only see /input and its runtime. Share the validated geometry
+    // across copies of a part, never a caller's name, metadata or file handle.
+    static PARTS: crate::preview_cache::Cache<(ModelFormat, usize), Model3d> =
+        crate::preview_cache::Cache::new(16 << 20);
+    let limit = super::preview_triangle_limit();
+    let part = PARTS.render_input(bytes, (format, limit), token, |bytes| {
+        let data = tessellate(bytes, command, token)?;
+        let mesh = Model3d::from_geometry(String::new(), format, binary_mesh(&data)?, limit)?;
+        let cost = super::model_retained_bytes(&mesh);
+        Ok((mesh, cost))
+    })?;
+    let mut mesh = std::sync::Arc::unwrap_or_clone(part);
+    mesh.name = name;
+    details.add("Tessellation", "Open CASCADE · 0.1 mm deflection");
+    mesh.details = details;
+    Ok(mesh)
+}
+
+fn draw_command(
+    format: ModelFormat,
+    bytes: &[u8],
+    details: &mut Details,
+) -> Result<&'static str, String> {
+    Ok(match format {
         ModelFormat::Step | ModelFormat::StepZip => {
-            step_header(&bytes, &mut details)?;
+            step_header(bytes, details)?;
             "ReadStep D /input; XGetOneShape part D"
         }
         ModelFormat::Parasolid => "ReadStep D /input; XGetOneShape part D",
@@ -56,12 +80,7 @@ pub(super) fn load(
             "restore /input part"
         }
         _ => return Err("Unsupported CAD format".into()),
-    };
-    let data = tessellate(bytes, command, token)?;
-    let mut mesh = binary_mesh(&data)?.mesh(name, format)?;
-    details.add("Tessellation", "Open CASCADE · 0.1 mm deflection");
-    mesh.details = details;
-    Ok(mesh)
+    })
 }
 
 pub(super) fn binary_mesh(data: &[u8]) -> Result<super::import::Geometry, String> {
@@ -243,8 +262,18 @@ fn tessellate(bytes: Vec<u8>, read: &str, token: &AtomicBool) -> Result<Vec<u8>,
         draw,
         "/draw",
     ]);
+    // Two ordinary scene rows may run together. Small parts finish before
+    // the extra threads pay off. Older DRAW versions can lack dparallel.
+    let threads = std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, 4));
+    let mesh = if bytes.len() >= 256 << 10 && threads > 1 {
+        format!(
+            "if {{[catch {{dparallel -occt 1 -nbThreads {threads} -nbDefThreads {threads}; incmesh part 0.1 -parallel 1}}]}} {{incmesh part 0.1}}"
+        )
+    } else {
+        "incmesh part 0.1".to_owned()
+    };
     let script = format!(
-        r#"/draw -b -c "pload MODELING XDE; {read}; incmesh part 0.1; writestl part /tmp/mesh.stl" >&2 && exec /print /tmp/mesh.stl"#
+        r#"/draw -b -c "pload MODELING XDE; {read}; {mesh}; writestl part /tmp/mesh.stl" >&2 && exec /print /tmp/mesh.stl"#
     );
     let result = request
         .args([

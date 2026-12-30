@@ -194,6 +194,17 @@ fn isolated_cad_import_recovers_dimensions_and_faces() {
         assert_eq!(mesh.triangles.len(), 12);
         assert_eq!(mesh.format, format);
         assert_eq!(mesh.size, Vec3::new(25., 15., 4.));
+        assert_eq!(mesh.name, "sample");
+        if ext == "stp" {
+            let copy = Model3d::load_bytes(&data, ext, "renamed".into()).unwrap();
+            assert_eq!(copy.name, "renamed");
+            assert_eq!(copy.size, mesh.size);
+            // A same-length change, including all corresponding pcurves,
+            // must never reuse the geometry of the previous part.
+            let wider = std::str::from_utf8(&data).unwrap().replace("25.", "35.");
+            let changed = Model3d::load_bytes(wider.as_bytes(), ext, "sample".into()).unwrap();
+            assert_eq!(changed.size, Vec3::new(35., 15., 4.));
+        }
     }
 }
 

@@ -145,6 +145,13 @@ pub(crate) fn release_models() {
     }
 }
 
+fn preview_triangle_limit() -> usize {
+    crate::config::AppConfig::load()
+        .model3d
+        .preview_triangle_limit
+        .max(100)
+}
+
 /// Counts the cache-owned allocation footprint; callers' allocations and Arc
 /// reference counts are deliberately outside this cache budget.
 fn model_retained_bytes(model: &Model3d) -> usize {
@@ -997,11 +1004,7 @@ impl Model3d {
         format: ModelFormat,
         triangles: Vec<Triangle>,
     ) -> Result<Self, String> {
-        let budget = crate::config::AppConfig::load()
-            .model3d
-            .preview_triangle_limit
-            .max(100);
-        Self::build_mesh_with_budget(name, format, triangles, budget)
+        Self::build_mesh_with_budget(name, format, triangles, preview_triangle_limit())
     }
 
     /// Computes bounding box and geometric center for a set of triangles with an explicit preview triangle budget.

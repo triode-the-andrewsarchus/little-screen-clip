@@ -84,11 +84,7 @@ pub(super) struct Geometry {
 
 impl Geometry {
     pub fn mesh(self, name: String, format: ModelFormat) -> Result<Model3d, String> {
-        let budget = crate::config::AppConfig::load()
-            .model3d
-            .preview_triangle_limit
-            .max(100);
-        Model3d::from_geometry(name, format, self, budget)
+        Model3d::from_geometry(name, format, self, super::preview_triangle_limit())
     }
     pub fn face(&mut self, [a, b, c]: [Vec3; 3], color: Option<[f32; 4]>) -> Result<(), String> {
         if self.triangles.len() >= MAX_FACETS {
