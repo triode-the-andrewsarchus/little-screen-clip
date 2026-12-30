@@ -120,6 +120,9 @@ fn analyze(
     cancelled: &AtomicBool,
 ) -> Result<(little_clip_core::ImageThumbnail, Analysis), String> {
     let source = FileSource::capture(path)?;
+    super::filesystem::check_revision(path, revision)?;
+    // The RAW detail query also populates the independent gallery header cache.
+    let metadata = photo_metadata(path, &source, 2 * 1024 * 1024, cancelled).unwrap_or_default();
     let (dimensions, thumbnail) = thumbnail(path, revision, cancelled)?;
     let rgba = straight_pixels(&thumbnail).ok_or("Invalid image thumbnail")?;
     let hilbert_strip = Arc::new(
@@ -132,7 +135,6 @@ fn analyze(
             histogram[channel][usize::from(pixel[channel])] += 1;
         }
     }
-    let metadata = photo_metadata(path, &source, 2 * 1024 * 1024, cancelled).unwrap_or_default();
     let perceptual = difference_hash(&rgba);
     if cancelled.load(Ordering::Relaxed) {
         return Err("Cancelled".into());

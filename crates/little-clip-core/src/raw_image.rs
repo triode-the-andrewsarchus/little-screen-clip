@@ -323,6 +323,18 @@ pub fn decode_embedded_preview(
     fallback_orientation: u8,
     cancelled: &AtomicBool,
 ) -> Option<DynamicImage> {
+    decode_with_preview_tags(file, edge, fallback_orientation, None, cancelled)
+}
+
+pub(crate) const PREVIEW_TAGS: [&str; 3] = ["ThumbnailImage", "PreviewImage", "JpgFromRaw"];
+
+pub(crate) fn decode_with_preview_tags(
+    file: &mut File,
+    edge: u32,
+    fallback_orientation: u8,
+    available: Option<[bool; 3]>,
+    cancelled: &AtomicBool,
+) -> Option<DynamicImage> {
     if cancelled.load(Ordering::Relaxed) {
         return None;
     }
@@ -331,7 +343,7 @@ pub fn decode_embedded_preview(
         .and_then(|(bytes, _)| select_embedded_preview(&bytes, edge, cancelled, oriented_preview));
     native
         .or_else(|| external::embedded(file, fallback_orientation, cancelled))
-        .or_else(|| exiftool_raster(file, edge, fallback_orientation, true, cancelled))
+        .or_else(|| exiftool_raster(file, edge, fallback_orientation, true, available, cancelled))
 }
 
 fn oriented_preview(preview: EmbeddedPreview) -> Option<DynamicImage> {
@@ -354,11 +366,15 @@ pub(crate) fn exiftool_raster(
     edge: u32,
     orientation: u8,
     allow_smaller: bool,
+    available: Option<[bool; 3]>,
     cancelled: &AtomicBool,
 ) -> Option<DynamicImage> {
     let mut largest = None;
-    for tag in ["-ThumbnailImage", "-PreviewImage", "-JpgFromRaw"] {
-        let Some(bytes) = exiftool_preview(file, tag, cancelled) else {
+    for (tag, present) in PREVIEW_TAGS.into_iter().zip(available.unwrap_or([true; 3])) {
+        if !present {
+            continue;
+        }
+        let Some(bytes) = exiftool_preview(file, &format!("-{tag}"), cancelled) else {
             continue;
         };
         let Some((width, height)) = preview_dimensions(&bytes) else {
@@ -472,7 +488,7 @@ fn exiftool_preview(file: &File, tag: &str, cancelled: &AtomicBool) -> Option<Ve
     }
     let output = CommandRequest::new("exiftool")
         .die_with_parent()
-        .args(["-b", tag])
+        .args(["-config", "", "-b", tag])
         .arg_owned_content_file(file.try_clone().ok()?)
         .ok()?
         .timeout(Duration::from_secs(5))

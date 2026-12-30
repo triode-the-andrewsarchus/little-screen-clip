@@ -2,6 +2,7 @@
 use super::{ImageMetadataSummary, MetadataGroup};
 use little_clip_core::{
     file_source::{FileSource, open_regular_file},
+    gallery_image::metadata::{RAW_HEADER_ARGUMENTS, RawHeaderQuery},
     kernel_interface::pin_content_directory,
     process::CommandRequest,
     raw_image::DEVELOP_MAX_BYTES,
@@ -164,14 +165,37 @@ fn read_records(inputs: &[Input], cancel: &AtomicBool) -> Option<Arc<[Value]>> {
             .arg_owned_content_file(file.try_clone().ok()?)
             .ok()?;
     }
+    // The grouped inspector tags do not have the gallery's primary-dimension
+    // semantics. Run its ungrouped query on the RAW alone in this process.
+    let (primary, file) = inputs.first()?;
+    let header = RawHeaderQuery::missing(primary);
+    if header.is_some() {
+        command = command
+            .arg("-execute")
+            .args(RAW_HEADER_ARGUMENTS)
+            .arg_owned_content_file(file.try_clone().ok()?)
+            .ok()?;
+    }
     let output = command.run_cancellable(cancel).ok()?;
     if output.stdout_truncated || cancel.load(Ordering::Relaxed) {
         return None;
     }
     // ExifTool can return one error object for a damaged sidecar alongside
     // good records. Reject partial arrays to avoid misattributing any result.
-    let records: Vec<Value> = serde_json::from_slice(&output.stdout).ok()?;
+    let mut replies =
+        serde_json::Deserializer::from_slice(&output.stdout).into_iter::<Vec<Value>>();
+    let records = replies.next()?.ok()?;
     if records.len() != inputs.len() {
+        return None;
+    }
+    if let Some(header) = header
+        && let Some(Ok(values)) = replies.next()
+        && let [value] = values.as_slice()
+        && primary.check_file(file).is_ok()
+    {
+        header.accept(value, cancel);
+    }
+    if replies.next().is_some() {
         return None;
     }
     let records: Arc<[Value]> = records.into();
@@ -414,6 +438,9 @@ mod tests {
         let mut summary = ImageMetadataSummary::default();
         enrich_raw_metadata(&path, &source, None, &mut summary).unwrap();
         assert_eq!(summary.model.as_deref(), Some("Synthetic DNG"));
+        assert!(RawHeaderQuery::missing(&source).is_none());
+        let header = little_clip_core::gallery_image::metadata::probe_current(&path).unwrap();
+        assert_eq!(header.orientation, 6);
         let ratings = |summary: &ImageMetadataSummary| {
             summary
                 .groups

@@ -85,14 +85,19 @@ fn decode_source(
         return crate::gallery_image::heif_thumbnail(file.try_clone().ok()?, edge, cancelled);
     }
     if crate::raw_image::is_raw_image_path(path) {
-        let decoded =
-            crate::raw_image::decode_embedded_preview(file, edge, orientation, cancelled)?;
+        let decoded = crate::raw_image::decode_with_preview_tags(
+            file,
+            edge,
+            orientation,
+            super::metadata::raw_preview_tags(path),
+            cancelled,
+        )?;
         return thumbnail_image(decoded, edge, cancelled);
     }
     let embedded = match mime.as_str() {
         "image/jpeg" | "image/jpg" => jpeg_preview(&mut *file, edge, orientation, cancelled),
         "image/tiff" => small_tiff(file, edge, orientation, cancelled).or_else(|| {
-            crate::raw_image::exiftool_raster(file, edge, orientation, false, cancelled)
+            crate::raw_image::exiftool_raster(file, edge, orientation, false, None, cancelled)
                 .and_then(|image| thumbnail_image(image, edge, cancelled))
         }),
         _ => None,

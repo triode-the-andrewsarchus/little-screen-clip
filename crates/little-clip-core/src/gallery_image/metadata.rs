@@ -41,6 +41,20 @@ impl Metadata {
 #[derive(Serialize, Deserialize)]
 struct CachedMetadata {
     metadata: Metadata,
+    #[serde(default)]
+    raw_previews: Option<[bool; 3]>,
+}
+
+fn read_cache(path: &Path) -> Option<CachedMetadata> {
+    let bytes = std::fs::read(path).ok()?;
+    let cached: CachedMetadata = serde_json::from_slice(&bytes).ok()?;
+    let value = cached.metadata;
+    (value.width > 0 && value.height > 0 && (1..=8).contains(&value.orientation)).then_some(cached)
+}
+
+pub(super) fn raw_preview_tags(path: &Path) -> Option<[bool; 3]> {
+    let revision = crate::file_inventory::current_revision(path).ok()?;
+    read_cache(&cache_path(path, revision)?)?.raw_previews
 }
 
 /// Probes a photo whose directory-enumeration revision is not available.
@@ -77,20 +91,18 @@ pub fn probe_cancellable(
     let source = FileSource::capture(path)?;
     crate::file_inventory::check_revision(path, revision)?;
     let cache = cache_path(path, revision);
-    if let Some(value) = cache
-        .as_ref()
-        .and_then(|p| std::fs::read(p).ok())
-        .and_then(|bytes| serde_json::from_slice::<CachedMetadata>(&bytes).ok())
-        .map(|cached| cached.metadata)
-        .filter(|value| value.width > 0 && value.height > 0 && (1..=8).contains(&value.orientation))
-    {
+    if let Some(cached) = cache.as_deref().and_then(read_cache) {
         source.check()?;
-        return Ok(value);
+        return Ok(cached.metadata);
     }
     let value = if crate::raw_image::is_raw_image_path(path) {
-        raw_metadata(path, cancel)?
+        let record = exiftool_metadata(path, cancel);
+        raw_metadata(path, cancel, record.as_ref().ok())?
     } else {
-        raster_metadata(path)?
+        CachedMetadata {
+            metadata: raster_metadata(path)?,
+            raw_previews: None,
+        }
     };
     if cancel.load(std::sync::atomic::Ordering::Relaxed) {
         return Err("Photo metadata cancelled".into());
@@ -100,9 +112,9 @@ pub fn probe_cancellable(
         return Err("Photo changed while probing".into());
     }
     if let Some(cache) = cache {
-        save_cache(&cache, value);
+        save_cache(&cache, &value);
     }
-    Ok(value)
+    Ok(value.metadata)
 }
 
 fn raster_metadata(path: &Path) -> Result<Metadata, String> {
@@ -202,8 +214,79 @@ fn read_exif(reader: &mut BufReader<std::fs::File>, mime: &str) -> (u8, Option<[
     (orientation, location)
 }
 
-fn raw_metadata(path: &Path, cancel: &std::sync::atomic::AtomicBool) -> Result<Metadata, String> {
-    let mut result = exiftool_metadata(path, cancel);
+/// Ungrouped arguments preserve ExifTool's primary-tag selection when multiple
+/// groups report different dimensions. Binary tags here return presence only.
+pub const RAW_HEADER_ARGUMENTS: &[&str] = &[
+    "-j",
+    "-n",
+    "-ImageWidth",
+    "-ImageHeight",
+    "-Orientation",
+    "-Composite:GPSLatitude",
+    "-Composite:GPSLongitude",
+    "-PreviewImageWidth",
+    "-PreviewImageHeight",
+    "-ThumbnailImage",
+    "-PreviewImage",
+    "-JpgFromRaw",
+];
+
+/// An optional header request to append to an existing RAW metadata process.
+/// Only the primary input can populate the gallery cache, never an XMP file.
+pub struct RawHeaderQuery<'a> {
+    source: &'a FileSource,
+    cache: PathBuf,
+}
+
+impl<'a> RawHeaderQuery<'a> {
+    /// Returns a request only for an uncached, current RAW input.
+    pub fn missing(source: &'a FileSource) -> Option<Self> {
+        let path = source.path();
+        if !crate::raw_image::is_raw_image_path(path) {
+            return None;
+        }
+        let cache = cache_path(path, crate::file_inventory::current_revision(path).ok()?)?;
+        source.check().ok()?;
+        read_cache(&cache)
+            .is_none()
+            .then_some(Self { source, cache })
+    }
+
+    /// Accepts one primary-file record from [RAW_HEADER_ARGUMENTS]. Unavailable
+    /// or stale records leave the independent header reader in charge.
+    pub fn accept(self, record: &serde_json::Value, cancel: &std::sync::atomic::AtomicBool) {
+        if let Ok(value) = raw_metadata(self.source.path(), cancel, Some(record))
+            && !cancel.load(std::sync::atomic::Ordering::Relaxed)
+            && self.source.check().is_ok()
+        {
+            save_cache(&self.cache, &value);
+        }
+    }
+}
+
+fn raw_metadata(
+    path: &Path,
+    cancel: &std::sync::atomic::AtomicBool,
+    record: Option<&serde_json::Value>,
+) -> Result<CachedMetadata, String> {
+    let raw_previews = record
+        .filter(|record| record.get("Error").is_none() && record.get("Warning").is_none())
+        .map(|record| crate::raw_image::PREVIEW_TAGS.map(|tag| record.get(tag).is_some()));
+    let result = record
+        .ok_or("RAW metadata unavailable".to_owned())
+        .and_then(raw_dimensions);
+    let metadata = sensor_dimensions(path, cancel, result)?;
+    Ok(CachedMetadata {
+        metadata,
+        raw_previews,
+    })
+}
+
+fn sensor_dimensions(
+    path: &Path,
+    cancel: &std::sync::atomic::AtomicBool,
+    mut result: Result<Metadata, String>,
+) -> Result<Metadata, String> {
     // A Mamiya file may have only a thumbnail in IFD0. Keep its orientation
     // and GPS tags but ask the RAW header reader for the sensor dimensions.
     if result.as_ref().is_ok_and(|m| m.width.max(m.height) > 512) {
@@ -229,19 +312,10 @@ fn raw_metadata(path: &Path, cancel: &std::sync::atomic::AtomicBool) -> Result<M
 fn exiftool_metadata(
     path: &Path,
     cancel: &std::sync::atomic::AtomicBool,
-) -> Result<Metadata, String> {
+) -> Result<serde_json::Value, String> {
     let output = crate::process::CommandRequest::new("exiftool")
-        .args([
-            "-j",
-            "-n",
-            "-ImageWidth",
-            "-ImageHeight",
-            "-Orientation",
-            "-Composite:GPSLatitude",
-            "-Composite:GPSLongitude",
-            "-PreviewImageWidth",
-            "-PreviewImageHeight",
-        ])
+        .args(["-config", ""])
+        .args(RAW_HEADER_ARGUMENTS)
         .arg_content_file(path)
         .map_err(|error| error.to_string())?
         .timeout(Duration::from_secs(5))
@@ -253,12 +327,19 @@ fn exiftool_metadata(
     }
     let values: Vec<serde_json::Value> =
         serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
-    let value = values.first().ok_or("RAW metadata unavailable")?;
+    values
+        .into_iter()
+        .next()
+        .ok_or("RAW metadata unavailable".into())
+}
+
+fn raw_dimensions(value: &serde_json::Value) -> Result<Metadata, String> {
     let dimension = |key, fallback| {
         value[key]
             .as_u64()
             .or_else(|| value[fallback].as_u64())
-            .unwrap_or(0) as u32
+            .and_then(|value| u32::try_from(value).ok())
+            .unwrap_or(0)
     };
     let (width, height) = (
         dimension("ImageWidth", "PreviewImageWidth"),
@@ -294,13 +375,13 @@ fn cache_path(path: &Path, revision: u64) -> Option<PathBuf> {
             .join(format!("{:016x}.json", hash.finish())),
     )
 }
-fn save_cache(path: &Path, metadata: Metadata) {
+fn save_cache(path: &Path, value: &CachedMetadata) {
     let Some(parent) = path.parent() else {
         return;
     };
     let _ = std::fs::create_dir_all(parent);
     if let Ok(mut file) = tempfile::NamedTempFile::new_in(parent)
-        && serde_json::to_writer(file.as_file_mut(), &CachedMetadata { metadata }).is_ok()
+        && serde_json::to_writer(file.as_file_mut(), value).is_ok()
     {
         let _ = file.persist(path);
     }
@@ -311,6 +392,45 @@ mod tests {
     use super::test_support::{cached_metadata, write_gps_jpeg};
     use super::*;
     use image::{ImageEncoder, codecs::jpeg::JpegEncoder};
+
+    #[test]
+    fn raw_batch_preserves_orientation_and_only_skips_known_missing_tags() {
+        use std::sync::atomic::AtomicBool;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("primary.nef");
+        std::fs::write(&path, b"test camera").unwrap();
+        let source = FileSource::capture(&path).unwrap();
+        let record = serde_json::json!({
+            "ImageWidth": 11664, "ImageHeight": 8748, "Orientation": 6,
+            "GPSLatitude": 18.5, "GPSLongitude": -65.3, "PreviewImage": "(Binary data)"
+        });
+        let active = AtomicBool::new(false);
+        RawHeaderQuery::missing(&source)
+            .unwrap()
+            .accept(&record, &AtomicBool::new(true));
+        assert!(raw_preview_tags(&path).is_none());
+        RawHeaderQuery::missing(&source)
+            .unwrap()
+            .accept(&record, &active);
+        assert!(RawHeaderQuery::missing(&source).is_none());
+        let header = probe_current(&path).unwrap();
+        assert_eq!(
+            (header.width, header.height, header.orientation),
+            (11664, 8748, 6)
+        );
+        assert_eq!(header.location, Some([18.5, -65.3]));
+        assert_eq!(raw_preview_tags(&path), Some([false, true, false]));
+        std::fs::write(&path, b"replaced").unwrap();
+        assert!(raw_preview_tags(&path).is_none());
+        assert!(RawHeaderQuery::missing(&source).is_none());
+        let fresh = FileSource::capture(&path).unwrap();
+        let mut warning = record;
+        warning["Warning"] = "Incomplete tags".into();
+        RawHeaderQuery::missing(&fresh)
+            .unwrap()
+            .accept(&warning, &active);
+        assert!(raw_preview_tags(&path).is_none());
+    }
 
     #[test]
     fn jpeg_orientation_is_validated_before_narrowing_to_one_byte() {

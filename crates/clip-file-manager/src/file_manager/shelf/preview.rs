@@ -1365,6 +1365,9 @@ fn gallery_preview(
     if super::super::filesystem::check_revision(path, revision).is_err() {
         return data;
     }
+    // The RAW details and the gallery header share one guarded helper.
+    data.photo_metadata =
+        super::super::image_strip::photo_metadata(path, &source, 256 * 1024, cancelled);
     if animate
         && super::super::media::is_gif_path(path)
         && let Ok(bytes) = crate::file_source::read_file_bytes(path, 64 * 1024 * 1024, true, true)
@@ -1394,9 +1397,6 @@ fn gallery_preview(
             data.detail = "Preview unavailable; open in Image Studio or externally".into();
         }
     }
-    // Header metadata stays independent of full image/Hilbert analysis.
-    data.photo_metadata =
-        super::super::image_strip::photo_metadata(path, &source, 256 * 1024, cancelled);
     if data.image.is_none() {
         super::super::image_strip::describe_missing_preview(&mut data, path, revision, cancelled);
     }
