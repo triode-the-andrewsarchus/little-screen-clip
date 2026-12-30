@@ -49,7 +49,9 @@ fn run() -> Result<(), String> {
         Some("render-audio") => render_command(&arguments),
         #[cfg(feature = "playback-export")]
         Some("playback" | "subtitle-track") => visual_command(&arguments),
-        Some("video-frame" | "video-preview" | "video-timeline") => visual_command(&arguments),
+        Some("video-frame" | "video-preview" | "video-timeline" | "video-timeline-stream") => {
+            visual_command(&arguments)
+        }
         Some("probe" | "decode-audio" | "preview-audio" | "video-poster")
             if arguments.len() == 3 =>
         {
@@ -101,6 +103,7 @@ fn visual_command(arguments: &[String]) -> Result<(), String> {
             input,
             &serde_json::from_str(settings).map_err(|error| error.to_string())?,
             &mut output,
+            arguments[0] == "video-timeline-stream",
         ),
     }
 }

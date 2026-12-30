@@ -1,8 +1,38 @@
 //! Bounded sequential timeline sampling.
 use super::*;
-use clip_media_protocol::VideoTimeline;
+use clip_media_protocol::{
+    VideoTimeline,
+    timeline::{MAX_IMAGE, MAX_PROGRESS, MAX_SNAPSHOTS},
+};
+use std::time::{Duration, Instant};
 
-pub(crate) fn render(file: File, job: &VideoTimeline, output: &mut impl Write) -> Result<()> {
+pub(crate) fn render(
+    file: File,
+    job: &VideoTimeline,
+    output: &mut impl Write,
+    stream: bool,
+) -> Result<()> {
+    if stream && (job.start_ms != Some(0) || job.frame.height != 64) {
+        return Err("Progressive timelines require a full strip from zero".into());
+    }
+    let progress = stream.then(|| Snapshots::new(output));
+    let image = render_image(file, job, progress)?;
+    let bytes = encode(image)?;
+    if stream {
+        if bytes.len() > MAX_IMAGE {
+            return Err("Timeline result exceeds the stream limit".into());
+        }
+        output.write_all(&0u32.to_le_bytes()).map_err(message)?;
+    }
+    output.write_all(&bytes).map_err(message)?;
+    output.flush().map_err(message)
+}
+
+fn render_image(
+    file: File,
+    job: &VideoTimeline,
+    progress: Option<Snapshots<'_>>,
+) -> Result<frame::Video> {
     let (frame, discard) = sampling(job)?;
     let fps = sampling_rate(job.columns, job.duration_ms)?;
     let mut source = VideoSource::open(
@@ -23,7 +53,7 @@ pub(crate) fn render(file: File, job: &VideoTimeline, output: &mut impl Write) -
     );
     let mut graph = FrameFilter::new(&first.image, &source, &spec)?;
     let first = scaled_column(&mut graph, first)?;
-    let image = pack_columns(&mut source, &mut graph, first, job, fps)?;
+    let image = pack_columns(&mut source, &mut graph, first, job, fps, progress)?;
     // A seek can return a preceding keyframe even beyond EOF. Do not invent
     // content for a window that starts after the last source frame.
     // Rescale the decoded end instead of rounding a sub-frame request to
@@ -38,7 +68,56 @@ pub(crate) fn render(file: File, job: &VideoTimeline, output: &mut impl Write) -
     {
         return Err("No video frames in the requested window".into());
     }
-    write(image, output)
+    Ok(image)
+}
+
+struct Snapshots<'a> {
+    output: &'a mut dyn Write,
+    remaining: usize,
+    next_column: usize,
+    last: Option<Instant>,
+}
+
+impl<'a> Snapshots<'a> {
+    fn new(output: &'a mut dyn Write) -> Self {
+        Self {
+            output,
+            remaining: MAX_PROGRESS,
+            next_column: 0,
+            last: None,
+        }
+    }
+
+    fn publish(&mut self, image: &mut frame::Video, held: &frame::Video, end: usize) -> Result<()> {
+        let width = image.width() as usize;
+        if end < self.next_column
+            || self.remaining == 0
+            || self
+                .last
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(50))
+        {
+            return Ok(());
+        }
+        // Extend the most recent sample over the still unknown suffix.
+        // Never encode uninitialized columns. Every later run overwrites its
+        // own complete span, leaving the final JPEG identical to a direct run.
+        fill_columns(image, held, end..width)?;
+        let bytes = encode(image.clone())?;
+        let size = 4 + bytes.len();
+        if size > self.remaining {
+            self.remaining = 0;
+            return Ok(());
+        }
+        self.output
+            .write_all(&(bytes.len() as u32).to_le_bytes())
+            .map_err(message)?;
+        self.output.write_all(&bytes).map_err(message)?;
+        self.output.flush().map_err(message)?;
+        self.remaining -= size;
+        self.next_column = end + width.div_ceil(MAX_SNAPSHOTS);
+        self.last = Some(Instant::now());
+        Ok(())
+    }
 }
 
 fn pack_columns(
@@ -47,6 +126,7 @@ fn pack_columns(
     mut held: frame::Video,
     job: &VideoTimeline,
     fps: ffmpeg::Rational,
+    mut progress: Option<Snapshots<'_>>,
 ) -> Result<frame::Video> {
     let mut image = frame::Video::new(
         ffmpeg::format::Pixel::YUVJ444P,
@@ -56,6 +136,7 @@ fn pack_columns(
     if image.planes() != 3 {
         return Err("Cannot allocate video timeline planes".into());
     }
+    image.set_pts(Some(0));
     // Match FFmpeg's fps filter. Local windows have an explicit origin even
     // when a seek returns a preceding frame. Keyframe streams start at the
     // first rounded presentation timestamp. Equal timestamps keep the last.
@@ -80,18 +161,18 @@ fn pack_columns(
         if end > start {
             fill_columns(&mut image, &held, start..end)?;
             start = end;
-        }
-        if start == width {
-            break;
+            if start == width {
+                return Ok(image);
+            }
+            if let Some(snapshots) = &mut progress {
+                snapshots.publish(&mut image, &held, end)?;
+            }
         }
         held = next;
     }
     // Hold the last sample through the end of the window, even when the
     // window is shorter than a single frame and ends just past EOF.
-    if start < width {
-        fill_columns(&mut image, &held, start..width)?;
-    }
-    image.set_pts(Some(0));
+    fill_columns(&mut image, &held, start..width)?;
     Ok(image)
 }
 
@@ -184,15 +265,13 @@ fn sampling(job: &VideoTimeline) -> Result<(VideoFrame, ffmpeg::Discard)> {
     Ok((frame, discard))
 }
 
-fn write(mut image: frame::Video, output: &mut impl Write) -> Result<()> {
+fn encode(mut image: frame::Video) -> Result<Vec<u8>> {
     image.remove_side_data(ffmpeg::util::frame::side_data::Type::DisplayMatrix);
-    let bytes = encode_image(
+    encode_image(
         &mut image,
         codec::Id::MJPEG,
         Some(2 * ffmpeg::ffi::FF_QP2LAMBDA),
-    )?;
-    output.write_all(&bytes).map_err(message)?;
-    output.flush().map_err(message)
+    )
 }
 
 #[cfg(test)]
@@ -211,9 +290,14 @@ mod tests {
             decoder_threads: Some(2),
         };
         let mut image = Vec::new();
-        render(File::open(path).unwrap(), &job, &mut image).unwrap();
+        render(File::open(&path).unwrap(), &job, &mut image, false).unwrap();
         assert!(image.starts_with(&[0xff, 0xd8]));
         assert!(image.ends_with(&[0xff, 0xd9]));
+        let mut streamed = Vec::new();
+        render(File::open(path).unwrap(), &job, &mut streamed, true).unwrap();
+        let reply = clip_media_protocol::timeline::parse(&streamed).unwrap();
+        assert!(reply.snapshot.is_some());
+        assert_eq!(reply.result, Some(image.as_slice()));
     }
 
     #[test]

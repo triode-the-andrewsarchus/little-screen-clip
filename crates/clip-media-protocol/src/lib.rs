@@ -2,6 +2,7 @@
 //!
 //! No codec, process or desktop dependencies belong in this crate.
 use serde::{Deserialize, Serialize};
+pub mod timeline;
 
 /// Audio containers admitted by browser metadata inspection.
 pub const AUDIO_FORMATS: &str = "wav,aiff,flac,mp3,ogg,mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,caf,aac,asf,xwma,ape,wv,tta,ac3,eac3,dts,amr,au,mpc,mpc8,dsf,libopenmpt";
