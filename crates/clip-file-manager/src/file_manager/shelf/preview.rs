@@ -3,6 +3,7 @@
 use super::super::content::Payload;
 use super::super::display_path;
 use super::super::image_strip::CameraDetails;
+use super::super::text_strip;
 use crate::icons::Icon;
 use little_clip_core::eda::CompanionScope;
 use little_clip_core::ipc::{IpcRequest, IpcResponse};
@@ -667,8 +668,14 @@ impl HoverRaster {
         self.cache.get(id)
     }
 }
+enum Prepared {
+    Complete(Box<Data>),
+    Camera(CameraDetails),
+    Highlight(PathBuf, text_strip::Highlight, Duration),
+}
+
 enum Delivery {
-    Camera(JobReceiver<CameraDetails>),
+    Initial(JobReceiver<Prepared>),
     Final(JobReceiver<Data>),
 }
 
@@ -681,21 +688,92 @@ struct Pending {
     cancelled: Arc<AtomicBool>,
 }
 impl Pending {
+    fn submit(
+        source: Source,
+        refresh: bool,
+        executor: &'static BackgroundJobs,
+        deadline: u64,
+    ) -> Self {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let token = cancelled.clone();
+        let response_deadline = source
+            .response_timeout(deadline)
+            .map(|timeout| std::time::Instant::now() + timeout);
+        // A search context must validate the complete read before exposing
+        // any content. Refreshes keep their previous complete result.
+        let mut progress = None;
+        let mut progress_sender = || {
+            let (tx, rx) = mpsc::sync_channel(1);
+            progress = Some(rx);
+            tx
+        };
+        let deadline = Duration::from_secs(deadline);
+        let (ticket, receiver) = match source {
+            Source::Music(path, false) if !refresh => {
+                let tx = progress_sender();
+                let (ticket, receiver) = executor.submit(deadline, move || {
+                    super::super::music::preview::load_waveform(&path, &token, tx)
+                });
+                (ticket, Delivery::Final(receiver))
+            }
+            Source::Photo { path, revision }
+                if !refresh && little_clip_core::raw_image::is_raw_image_path(&path) =>
+            {
+                let tx = progress_sender();
+                let (ticket, receiver) = executor.submit(deadline, move || {
+                    Prepared::Camera(CameraDetails::prepare(path, revision, &token, tx, deadline))
+                });
+                (ticket, Delivery::Initial(receiver))
+            }
+            Source::Text(path) if !refresh => {
+                let tx = progress_sender();
+                let (ticket, receiver) =
+                    executor.submit(deadline, move || prepare_text(path, &token, tx, deadline));
+                (ticket, Delivery::Initial(receiver))
+            }
+            source => {
+                let (ticket, receiver) = executor.submit(deadline, move || source.load(&token));
+                (ticket, Delivery::Final(receiver))
+            }
+        };
+        Self {
+            response_deadline,
+            executor,
+            ticket,
+            receiver,
+            progress,
+            cancelled,
+        }
+    }
+
     fn poll(&mut self) -> Option<Result<Data, JobError>> {
         use super::super::preview_job::poll;
-        let details = match &self.receiver {
+        let initial = match &self.receiver {
             Delivery::Final(receiver) => return poll(receiver, self.response_deadline),
-            Delivery::Camera(receiver) => match poll(receiver, self.response_deadline)? {
-                Ok(details) => details,
+            Delivery::Initial(receiver) => match poll(receiver, self.response_deadline)? {
+                Ok(prepared) => prepared,
                 Err(error) => return Some(Err(error)),
             },
         };
-        // Re-enter the same bounded FIFO behind the other visible thumbnails.
-        // This row keeps one pending slot, cancellation token and time budget.
+        // Keep the original visible admission, cancellation token and budget.
+        // Expensive grammar work must not starve the text raster queue.
         let token = self.cancelled.clone();
-        let (ticket, receiver) = self
-            .executor
-            .submit(details.remaining(), move || details.finish(&token));
+        let (ticket, receiver) = match initial {
+            Prepared::Complete(data) => return Some(Ok(*data)),
+            Prepared::Camera(details) => self
+                .executor
+                .submit(details.remaining(), move || details.finish(&token)),
+            Prepared::Highlight(path, work, remaining) => {
+                static COLORS: std::sync::LazyLock<BackgroundJobs> =
+                    std::sync::LazyLock::new(|| {
+                        let cores = std::thread::available_parallelism().map_or(4, usize::from);
+                        BackgroundJobs::new((cores / 2).clamp(1, VISIBLE_BURST / 2), VISIBLE_BURST)
+                    });
+                COLORS.submit(remaining, move || {
+                    text_data(&path, work.finish(&token), &token)
+                })
+            }
+        };
         self.ticket = ticket;
         self.receiver = Delivery::Final(receiver);
         None
@@ -881,53 +959,8 @@ impl Previews {
         } else {
             self.drop_cpu_images.remove(&id);
         }
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let token = cancelled.clone();
-        let response_deadline = source
-            .response_timeout(deadline)
-            .map(|timeout| std::time::Instant::now() + timeout);
-        // A search context must validate the complete read before exposing
-        // any content. Refreshes keep their previous complete result.
-        let mut progress = None;
-        let mut progress_sender = || {
-            let (tx, rx) = mpsc::sync_channel(1);
-            progress = Some(rx);
-            tx
-        };
-        let deadline = Duration::from_secs(deadline);
-        let (ticket, receiver) = match source {
-            Source::Music(path, false) if !refresh => {
-                let tx = progress_sender();
-                let (ticket, receiver) = executor.submit(deadline, move || {
-                    super::super::music::preview::load_waveform(&path, &token, tx)
-                });
-                (ticket, Delivery::Final(receiver))
-            }
-            Source::Photo { path, revision }
-                if !refresh && little_clip_core::raw_image::is_raw_image_path(&path) =>
-            {
-                let tx = progress_sender();
-                let (ticket, receiver) = executor.submit(deadline, move || {
-                    CameraDetails::prepare(path, revision, &token, tx, deadline)
-                });
-                (ticket, Delivery::Camera(receiver))
-            }
-            source => {
-                let (ticket, receiver) = executor.submit(deadline, move || source.load(&token));
-                (ticket, Delivery::Final(receiver))
-            }
-        };
-        self.pending.insert(
-            id,
-            Pending {
-                response_deadline,
-                executor,
-                ticket,
-                receiver,
-                progress,
-                cancelled,
-            },
-        );
+        self.pending
+            .insert(id, Pending::submit(source, refresh, executor, deadline));
         true
     }
 
@@ -2001,30 +2034,65 @@ fn trajectory_preview(path: &Path, token: &AtomicBool) -> Option<Data> {
 }
 
 fn document_preview(path: &Path, token: &AtomicBool) -> Data {
+    other_document(path, token)
+        .unwrap_or_else(|| text_data(path, text_strip::load(path, token), token))
+}
+
+fn prepare_text(
+    path: PathBuf,
+    token: &AtomicBool,
+    progress: mpsc::SyncSender<Data>,
+    budget: Duration,
+) -> Prepared {
+    let started = std::time::Instant::now();
+    let mut data = if let Some(data) = other_document(&path, token) {
+        data
+    } else {
+        match text_strip::read(&path, token, true) {
+            Ok((document, Some(work))) => {
+                let _ = progress.try_send(text_data(&path, Ok(document), token));
+                return Prepared::Highlight(path, work, budget.saturating_sub(started.elapsed()));
+            }
+            result => text_data(&path, result.map(|(document, _)| document), token),
+        }
+    };
+    super::super::reference::discard_sheet_images(&mut data);
+    Prepared::Complete(Box::new(data))
+}
+
+fn other_document(path: &Path, token: &AtomicBool) -> Option<Data> {
     if let Some(result) = super::super::reference::identified(path, token, false) {
-        return result.unwrap_or_else(|e| Data::new(display_path(path), e, Icon::Alert));
+        return Some(result.unwrap_or_else(|e| Data::new(display_path(path), e, Icon::Alert)));
     }
     if let Some(document) = super::super::multisample::read_if_identified(path, token) {
-        return super::super::multisample::preview(document);
+        return Some(super::super::multisample::preview(document));
     }
     if let Some(data) = trajectory_preview(path, token) {
-        return data;
+        return Some(data);
     }
     if little_clip_core::document::is_office_document(path) {
         let mut data = Data::new(display_path(path), "Document".into(), Icon::Pdf);
         preview_regular_file(path, CompanionScope::Local, &mut data, token);
-        return data;
+        return Some(data);
     }
     if let Ok(prefix) = crate::file_source::read_file_bytes(path, 8192, false, true) {
         let non_text = prefix
             .iter()
             .any(|&byte| byte == 0 || (byte < 32 && !matches!(byte, b'\n' | b'\r' | b'\t' | 12)));
         if non_text {
-            return super::super::binary_strip::load(path, token);
+            return Some(super::super::binary_strip::load(path, token));
         }
     }
+    None
+}
+
+fn text_data(
+    path: &Path,
+    result: Result<Arc<text_strip::Document>, String>,
+    token: &AtomicBool,
+) -> Data {
     let mut data = Data::new(display_path(path), "Text".into(), Icon::Text);
-    match super::super::text_strip::load(path, token) {
+    match result {
         Ok(document) => {
             if let Some(diagram) = &document.diagram {
                 diagram.render(&mut data, token);

@@ -16,10 +16,49 @@ use unicode_width::UnicodeWidthChar;
 
 pub(in crate::file_manager) use little_clip_core::text_format::{is_typescript_source, known_text};
 
+type Syntax = &'static SyntaxReference;
+type Maps = little_clip_core::preview_cache::Cache<Option<usize>, Minimap>;
+static MAPS: Maps = Maps::new(16 << 20);
+
+/// Owned by a single visible request. Retain the checked handle and the
+/// bounded snapshot across passes, never in the process-wide map cache.
+pub(in crate::file_manager) struct Highlight {
+    document: Arc<Document>,
+    syntax: Syntax,
+    scan: stream::Scan,
+    file: std::fs::File,
+}
+
+impl Highlight {
+    pub(in crate::file_manager) fn finish(
+        mut self,
+        cancel: &AtomicBool,
+    ) -> Result<Arc<Document>, String> {
+        let map = minimap(
+            &mut self.file,
+            &self.document.source,
+            &self.scan,
+            Some(self.syntax),
+            cancel,
+        )?;
+        self.document.source.check_file(&self.file)?;
+        Arc::make_mut(&mut self.document).minimap = map;
+        Ok(self.document)
+    }
+}
+
 pub(in crate::file_manager) fn load(
     path: &Path,
     cancelled: &AtomicBool,
 ) -> Result<Arc<Document>, String> {
+    read(path, cancelled, false).map(|(document, _)| document)
+}
+
+pub(in crate::file_manager) fn read(
+    path: &Path,
+    cancelled: &AtomicBool,
+    progressive: bool,
+) -> Result<(Arc<Document>, Option<Highlight>), String> {
     let (mut file, source) =
         crate::file_source::ReadCheck::default().open(path, None, cancelled)?;
     let bytes = source.observed_size();
@@ -30,24 +69,43 @@ pub(in crate::file_manager) fn load(
     if scan.shape.lossy && !known_text(path) {
         return Err("Unrecognized non-UTF-8 file".into());
     }
-    let mut document = prepare(path, source, &scan, &mut file, cancelled)?;
-    document.workflow =
-        clip_file_formats::workflow::Graph::read_json(path, &mut file, bytes, cancelled)
-            .map(Arc::new);
-    document.diagram = super::super::diagram_strip::Document::read(
+    let mut note = String::new();
+    let diagram = super::super::diagram_strip::Document::read(
         path,
         &mut file,
         bytes,
         cancelled,
-        &document.source,
+        &source,
         scan.shape.lossy,
-        &mut document.note,
+        &mut note,
     )?;
-    if document.diagram.is_some() {
+    let (mut document, deferred) = prepare(
+        path,
+        source,
+        &scan,
+        &mut file,
+        cancelled,
+        progressive && diagram.is_none(),
+    )?;
+    document.workflow =
+        clip_file_formats::workflow::Graph::read_json(path, &mut file, bytes, cancelled)
+            .map(Arc::new);
+    if !note.is_empty() {
+        document.note = note;
+    }
+    if diagram.is_some() {
+        document.diagram = diagram;
         document.markdown = None;
     }
     document.source.check_file(&file)?;
-    Ok(Arc::new(document))
+    let document = Arc::new(document);
+    let highlight = deferred.map(|syntax| Highlight {
+        document: document.clone(),
+        syntax,
+        scan,
+        file,
+    });
+    Ok((document, highlight))
 }
 
 fn select_syntax(
@@ -110,7 +168,8 @@ fn prepare(
     scan: &stream::Scan,
     file: &mut std::fs::File,
     cancelled: &AtomicBool,
-) -> Result<Document, String> {
+    progressive: bool,
+) -> Result<(Document, Option<Syntax>), String> {
     let shape = &scan.shape;
     let filename = path
         .file_name()
@@ -140,28 +199,70 @@ fn prepare(
     let markdown = little_clip_core::syntax::map_extension_to_language(&extension) == Some("md")
         && little_clip_core::diagram::Format::from_source_extension(&extension, prefix).is_none();
     let (language, badge) = labels(syntax, &extension, detected, explicit_plain_ext);
-    Ok(Document {
-        lines: shape.lines,
-        language,
-        badge,
-        note: match (neutral, shape.lossy) {
-            (true, true) => "Monochrome overview · lossy UTF-8".into(),
-            (true, false) => "Monochrome overview (large file or long lines)".into(),
-            (false, true) => "Lossy UTF-8 preview".into(),
-            _ => String::new(),
+    let (map, deferred) = initial_map(
+        file,
+        &source,
+        scan,
+        (!neutral).then_some(syntax),
+        cancelled,
+        progressive,
+    )?;
+    Ok((
+        Document {
+            lines: shape.lines,
+            language,
+            badge,
+            note: match (neutral, shape.lossy) {
+                (true, true) => "Monochrome overview · lossy UTF-8".into(),
+                (true, false) => "Monochrome overview (large file or long lines)".into(),
+                (false, true) => "Lossy UTF-8 preview".into(),
+                _ => String::new(),
+            },
+            workflow: None,
+            diagram: None,
+            license: (!shape.lossy && shape.prefix.len() as u64 == source.observed_size())
+                .then(|| clip_file_formats::license::recognize(path, &shape.prefix))
+                .flatten(),
+            markdown: markdown.then(|| source.clone()),
+            minimap: map,
+            source,
+            metadata: markdown
+                .then(|| super::metadata::Summary::parse(&shape.prefix))
+                .flatten(),
         },
-        workflow: None,
-        diagram: None,
-        license: (!shape.lossy && shape.prefix.len() as u64 == source.observed_size())
-            .then(|| clip_file_formats::license::recognize(path, &shape.prefix))
-            .flatten(),
-        markdown: markdown.then(|| source.clone()),
-        minimap: minimap(file, &source, scan, (!neutral).then_some(syntax), cancelled)?,
-        source,
-        metadata: markdown
-            .then(|| super::metadata::Summary::parse(&shape.prefix))
-            .flatten(),
-    })
+        deferred,
+    ))
+}
+
+// Grammars come from a single immutable inventory. Equal names do not imply
+// equal rules, so key by the process-lifetime syntax reference.
+fn syntax_id(syntax: Syntax) -> usize {
+    std::ptr::from_ref(syntax).addr()
+}
+
+fn initial_map(
+    file: &mut std::fs::File,
+    source: &FileSource,
+    scan: &stream::Scan,
+    syntax: Option<Syntax>,
+    cancel: &AtomicBool,
+    progressive: bool,
+) -> Result<(Arc<Minimap>, Option<Syntax>), String> {
+    let defer = progressive
+        && syntax.is_some_and(|s| !std::ptr::eq(s, SYNTAX_SET.find_syntax_plain_text()));
+    if !defer {
+        return Ok((minimap(file, source, scan, syntax, cancel)?, None));
+    }
+    stream::check_cancel(cancel).map_err(|e| e.to_string())?;
+    let key = syntax.map(syntax_id);
+    let cached = match &scan.contents {
+        Some(text) => MAPS.rendered(text, key),
+        None => MAPS.loaded(source, key),
+    };
+    if let Some(map) = cached {
+        return Ok((map, None));
+    }
+    Ok((minimap(file, source, scan, None, cancel)?, syntax))
 }
 
 // The fixed geometry and default theme here are independent of file identity,
@@ -173,11 +274,7 @@ fn minimap(
     syntax: Option<&'static SyntaxReference>,
     cancelled: &AtomicBool,
 ) -> Result<Arc<Minimap>, String> {
-    static MAPS: little_clip_core::preview_cache::Cache<Option<usize>, Minimap> =
-        little_clip_core::preview_cache::Cache::new(16 << 20);
-    // Syntax references are from one immutable process-lifetime inventory.
-    // Even two grammars with the same name can have different rules.
-    let key = syntax.map(|s| std::ptr::from_ref(s).addr());
+    let key = syntax.map(syntax_id);
     if let Some(text) = scan.contents.as_deref() {
         return MAPS.render(text, key, cancelled, || {
             summarize(text, scan.shape.lines, syntax, cancelled)

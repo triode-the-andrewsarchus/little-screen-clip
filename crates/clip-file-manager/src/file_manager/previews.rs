@@ -85,6 +85,20 @@ impl EntryPreviews {
     }
 
     #[cfg(feature = "docs")]
+    pub(super) fn benchmark_raster_ready(&self, entry: &Entry) -> bool {
+        let Some((_, id, _)) = self.identities.get(&entry.path) else {
+            return true;
+        };
+        // Only some rows request a separate, size-dependent raster. Those
+        // need an uploaded texture before counting as displayed.
+        self.raster_sizes.get(id).is_none_or(|(_, raster)| {
+            self.rasters
+                .get(*raster)
+                .is_some_and(|ready| ready.texture.is_some())
+        })
+    }
+
+    #[cfg(feature = "docs")]
     pub(super) fn benchmark_busy(&self) -> bool {
         self.has_pending()
             || self.rasters.has_pending()
@@ -948,6 +962,16 @@ impl EntryPreviews {
             .or_insert_with(|| (key, uuid::Uuid::new_v4()));
         if self.rasters.needs(*raster) {
             self.rasters.request(*raster, source);
+        } else if let Source::TextRaster { document, .. } = &source
+            && let Some(previous) = self
+                .rasters
+                .get(*raster)
+                .and_then(|ready| ready.data.document.as_ref())
+            && !std::sync::Arc::ptr_eq(previous, document)
+        {
+            // The color pass changes the document, not its layout. Keep the
+            // plain strip in place until its highlighted replacement is ready.
+            self.rasters.refresh(*raster, source);
         }
         if let Some(texture) = self
             .rasters
@@ -2385,6 +2409,102 @@ mod tests {
         assert!(previews.cache.get(original_id).is_none());
     }
 
+    fn paint_text_row(
+        previews: &mut EntryPreviews,
+        ctx: &egui::Context,
+        entry: &Entry,
+        width: f32,
+    ) {
+        let palette =
+            crate::ui_appearance::palette(little_clip_core::config::WorkbenchAppearance::Dark);
+        let _ = clip_ui::test_support::run_frame(ctx, egui::RawInput::default(), |ctx| {
+            ctx.root_ui(|ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let rect =
+                        egui::Rect::from_min_size(egui::pos2(20.0, 20.0), egui::vec2(width, 66.0));
+                    let mut response = ui.interact(
+                        rect,
+                        egui::Id::unique("test_text_row"),
+                        egui::Sense::click(),
+                    );
+                    previews.text_strip(ui, rect, entry, &palette, &mut response);
+                })
+            });
+        });
+    }
+
+    #[test]
+    fn text_highlight_refresh_keeps_the_outline_texture_until_colors_arrive() {
+        use std::sync::Arc;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("staged.rs"),
+            "fn staged_strip_example() -> u8 { 37 }\n",
+        )
+        .unwrap();
+        let entry = single_entry(dir.path());
+        let ctx = egui::Context::default();
+        let mut previews = EntryPreviews::default();
+        let id = previews.identity(&entry);
+        wait_for_preview(|| {
+            previews.poll(&ctx);
+            previews.listing(&entry).is_some()
+        });
+        assert!(previews.cache.is_pending(id));
+        paint_text_row(&mut previews, &ctx, &entry, 400.);
+        let raster = previews.raster_sizes[&id].1;
+        wait_for_preview(|| {
+            previews.rasters.poll(&ctx);
+            previews.rasters.get(raster).is_some()
+        });
+        let plain = previews
+            .rasters
+            .get(raster)
+            .unwrap()
+            .texture
+            .as_ref()
+            .unwrap()
+            .id();
+        wait_for_preview(|| {
+            previews.poll(&ctx);
+            !previews.cache.is_pending(id)
+        });
+        let colored = previews
+            .cache
+            .get(id)
+            .unwrap()
+            .data
+            .document
+            .clone()
+            .unwrap();
+        paint_text_row(&mut previews, &ctx, &entry, 400.);
+        assert_eq!(previews.raster_sizes[&id].1, raster);
+        assert!(previews.rasters.is_pending(raster));
+        assert_eq!(
+            previews
+                .rasters
+                .get(raster)
+                .unwrap()
+                .texture
+                .as_ref()
+                .unwrap()
+                .id(),
+            plain
+        );
+        wait_for_preview(|| {
+            previews.poll(&ctx);
+            !previews.rasters.is_pending(raster)
+        });
+        let completed = previews.rasters.get(raster).unwrap();
+        assert!(Arc::ptr_eq(
+            completed.data.document.as_ref().unwrap(),
+            &colored
+        ));
+        assert_ne!(completed.texture.as_ref().unwrap().id(), plain);
+        paint_text_row(&mut previews, &ctx, &entry, 400.);
+        assert!(!previews.rasters.is_pending(raster));
+    }
+
     #[test]
     fn text_resize_reuses_analysis_and_retirement_preserves_row_classification() {
         let dir = tempfile::tempdir().unwrap();
@@ -2392,8 +2512,6 @@ mod tests {
         std::fs::write(&path, "A walk in the garden.\n".repeat(150)).unwrap();
         let entry = single_entry(dir.path());
         let ctx = egui::Context::default();
-        let palette =
-            crate::ui_appearance::palette(little_clip_core::config::WorkbenchAppearance::Dark);
         let mut previews = EntryPreviews::default();
         previews.listing(&entry);
         wait_for_preview(|| {
@@ -2411,22 +2529,7 @@ mod tests {
             .clone()
             .unwrap();
         for width in [512.0, 256.0] {
-            let _ = clip_ui::test_support::run_frame(&ctx, egui::RawInput::default(), |ctx| {
-                ctx.root_ui(|ui| {
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        let rect = egui::Rect::from_min_size(
-                            egui::pos2(20.0, 20.0),
-                            egui::vec2(width, 66.0),
-                        );
-                        let mut response = ui.interact(
-                            rect,
-                            egui::Id::unique("test_text_row"),
-                            egui::Sense::click(),
-                        );
-                        previews.text_strip(ui, rect, &entry, &palette, &mut response);
-                    })
-                });
-            });
+            paint_text_row(&mut previews, &ctx, &entry, width);
             let raster = previews.raster_sizes[&id].1;
             wait_for_preview(|| {
                 previews.poll(&ctx);

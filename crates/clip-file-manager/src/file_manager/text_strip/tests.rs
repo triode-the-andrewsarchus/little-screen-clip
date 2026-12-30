@@ -80,6 +80,81 @@ fn shared_minimaps_keep_file_identity_and_syntax_separate() {
 }
 
 #[test]
+fn progressive_map_keeps_line_ranges_and_reuses_finished_colors() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("outline.rs");
+    let text = "// Progressive geometry\r\nfn map() {\n\tlet label = \"雪\";\r}\n";
+    std::fs::write(&path, text).unwrap();
+    let cancel = AtomicBool::new(false);
+    let (outline, work) = read(&path, &cancel, true).unwrap();
+    let finished = work.unwrap().finish(&cancel).unwrap();
+    let geometry = |doc: &Document| {
+        doc.minimap
+            .bins
+            .iter()
+            .map(|bin| {
+                (
+                    bin.start,
+                    bin.end,
+                    bin.bytes.clone(),
+                    bin.last_line.clone(),
+                    bin.cells
+                        .iter()
+                        .map(|cell| cell.iter().sum::<u32>())
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(geometry(&outline), geometry(&finished));
+    assert_eq!(outline.minimap.columns, finished.minimap.columns);
+    let has_colors = |doc: &Document| {
+        doc.minimap.bins.iter().any(|bin| {
+            bin.cells
+                .iter()
+                .any(|cell| cell[1..].iter().any(|&count| count != 0))
+        })
+    };
+    assert!(!has_colors(&outline));
+    assert!(has_colors(&finished));
+    let (again, deferred) = read(&path, &cancel, true).unwrap();
+    assert!(deferred.is_none());
+    assert!(std::sync::Arc::ptr_eq(&finished.minimap, &again.minimap));
+}
+
+#[test]
+fn pending_colors_require_original_file_and_live_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pending.rs");
+    std::fs::write(&path, "fn pending_color_255() {}\n").unwrap();
+    let live = AtomicBool::new(false);
+    let job = || read(&path, &live, true).unwrap().1.unwrap();
+    assert!(job().finish(&AtomicBool::new(true)).is_err());
+    let replaced = job();
+    let replacement = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+    std::fs::write(replacement.path(), "fn pending_color_256() {}\n").unwrap();
+    replacement.persist(&path).unwrap();
+    assert!(replaced.finish(&live).is_err());
+    let (now, _) = read(&path, &live, true).unwrap();
+    assert_eq!(now.minimap.bins[0].last_line, "fn pending_color_256() {}");
+}
+
+#[test]
+fn progressive_reads_leave_plain_text_and_rendered_diagrams_single_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, content) in [
+        ("readme.txt", "a few words"),
+        ("drawing.dot", "digraph { a -> b }"),
+    ] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, content).unwrap();
+        let (doc, pending) = read(&path, &AtomicBool::new(false), true).unwrap();
+        assert_eq!(doc.diagram.is_some(), name == "drawing.dot");
+        assert!(pending.is_none());
+    }
+}
+
+#[test]
 fn same_length_edits_after_the_prefix_invalidate_streamed_minimaps() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("long.txt");

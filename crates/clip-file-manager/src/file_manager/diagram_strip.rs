@@ -16,6 +16,7 @@ pub(super) fn vector_scene(text: &str) -> Result<Arc<clip_ui::vectors::svg::Scen
     clip_ui::vectors::svg::Scene::new(svg.tree, svg.images)
 }
 
+#[derive(Clone)]
 pub(super) struct Document {
     pub format: Format,
     source: Arc<str>,

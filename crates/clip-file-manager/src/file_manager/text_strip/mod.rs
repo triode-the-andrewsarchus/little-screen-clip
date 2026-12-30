@@ -6,7 +6,7 @@ pub(super) mod selection;
 mod stream;
 #[cfg(test)]
 mod tests;
-pub(super) use analysis::{expand_tabs, is_typescript_source, known_text, load};
+pub(super) use analysis::{Highlight, expand_tabs, is_typescript_source, known_text, load, read};
 pub(super) use raster::{palette_colors, render};
 
 use syntect::highlighting::Color;
@@ -73,6 +73,7 @@ const COLORS: [Color; 9] = [
     },
 ];
 
+#[derive(Clone)]
 pub(in crate::file_manager) struct Document {
     pub lines: u64,
     pub language: String,

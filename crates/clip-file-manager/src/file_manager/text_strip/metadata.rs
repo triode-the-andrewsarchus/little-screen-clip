@@ -2,6 +2,7 @@
 use little_clip_core::{markdown_metadata, palette::AppPalette};
 use serde_json::Value;
 
+#[derive(Clone)]
 pub(in crate::file_manager) struct Summary {
     pub(super) fields: Vec<(String, String)>,
     format: &'static str,

@@ -62,6 +62,7 @@ impl Case {
         let mut samples = Vec::new();
         let mut ready = None;
         let mut first_content = vec![None; self.paths.len()];
+        let mut first_summary = vec![None; self.paths.len()];
         let mut peak = FramePeak::default();
         let mut frames = 0;
         let mut vertices = 0;
@@ -74,12 +75,16 @@ impl Case {
                 (self.paths.len() as f32 * 520.).max(720.),
             );
             let elapsed = start.elapsed().as_micros() as u64;
-            for (time, entry) in first_content
+            for ((time, summary), entry) in first_content
                 .iter_mut()
+                .zip(&mut first_summary)
                 .zip(&browser.directory.as_ref().unwrap().entries)
             {
-                if time.is_none() && has_content(&browser, entry) {
-                    *time = Some(elapsed);
+                if time.is_none() && has_summary(&browser, entry) {
+                    summary.get_or_insert(elapsed);
+                    if browser.previews.benchmark_raster_ready(entry) {
+                        *time = Some(elapsed);
+                    }
                 }
             }
             frames += 1;
@@ -123,7 +128,7 @@ impl Case {
             .map(|entry| outcome(&browser, entry))
             .collect::<Vec<_>>();
         Ok(
-            json!({"ready_us":ready,"first_content_us":first_content,"redraw_us":samples,
+            json!({"ready_us":ready,"first_content_us":first_content,"first_summary_us":first_summary,"redraw_us":samples,
             "peak_us":peak.wall_us,"peak_thread_us":peak.thread_us,"peak_frame":peak.frame,
             "max_thread_us":peak.max_thread_us,"frames":frames,
             "vertices":vertices,"rows":rows}),
@@ -159,7 +164,10 @@ impl Case {
             let loaded = frame
                 .onscreen
                 .iter()
-                .filter(|&&i| has_content(browser, &entries[i]))
+                .filter(|&&i| {
+                    has_summary(browser, &entries[i])
+                        && browser.previews.benchmark_raster_ready(&entries[i])
+                })
                 .count();
             coverage.push([loaded, frame.onscreen.len()]);
             std::thread::sleep(Duration::from_micros(16_667).saturating_sub(start.elapsed()));
@@ -241,7 +249,7 @@ fn draw(
 }
 
 // Count a useful result, never a pending indicator or just a page count.
-fn has_content(browser: &FileManager, entry: &super::super::filesystem::Entry) -> bool {
+fn has_summary(browser: &FileManager, entry: &super::super::filesystem::Entry) -> bool {
     let previews = &browser.previews;
     if previews.pdf_pages.summary(&entry.path).is_some() {
         return true;
