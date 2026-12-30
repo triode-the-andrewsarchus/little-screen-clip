@@ -11,6 +11,29 @@ const PARTIAL: &str =
 const BAD_CURSOR: &str = "Document cursor is outside extracted coverage";
 
 impl Prepared {
+    /// Charge queued parts and the current text against one reply budget.
+    pub(super) fn remaining_document_bytes(&self) -> Result<usize, String> {
+        let mut remaining = TEXT_LIMIT;
+        if !self.document_parts.is_empty() {
+            let count = self.document_parts.len();
+            if self.modality != "text"
+                || self.data.is_some()
+                || self
+                    .next
+                    .is_none_or(|next| next == 0 || next.saturating_add(count) > PART_LIMIT)
+            {
+                return Err("Invalid document cursor batch".into());
+            }
+            for (location, text) in &self.document_parts {
+                if location.len() > 2048 || text.len() > remaining {
+                    return Err("Document parts exceed the staging budget".into());
+                }
+                remaining -= text.len();
+            }
+        }
+        Ok(remaining)
+    }
+
     pub(crate) fn take_document_part(&mut self) -> Option<Self> {
         let cursor = self.next?;
         let (location, text) = self.document_parts.pop()?;

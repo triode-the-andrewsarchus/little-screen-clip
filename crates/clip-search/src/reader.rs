@@ -149,24 +149,7 @@ pub struct Prepared {
 }
 impl Prepared {
     fn validate_staging(&self) -> Result<(), String> {
-        let mut remaining = documents::TEXT_LIMIT;
-        if !self.document_parts.is_empty() {
-            let count = self.document_parts.len();
-            if self.modality != "text"
-                || self.data.is_some()
-                || self.next.is_none_or(|next| {
-                    next == 0 || next.saturating_add(count) > documents::PART_LIMIT
-                })
-            {
-                return Err("Invalid document cursor batch".into());
-            }
-            for (location, text) in &self.document_parts {
-                if location.len() > 2048 || text.len() > remaining {
-                    return Err("Document parts exceed the staging budget".into());
-                }
-                remaining -= text.len();
-            }
-        }
+        let remaining = self.remaining_document_bytes()?;
         if self.text.len() > remaining
             || self
                 .data
