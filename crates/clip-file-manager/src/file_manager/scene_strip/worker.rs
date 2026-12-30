@@ -106,18 +106,7 @@ impl Request<'_> {
                 Some(asset) => asset,
                 None => open()?,
             };
-            let views = self.render(&asset, &palette)?;
-            let bytes = views.iter().map(|v| v.image.len()).sum::<usize>();
-            let extra = match &*views[0].metadata {
-                backend::Metadata::Mesh {
-                    summary,
-                    preview_count,
-                    properties,
-                    ..
-                } => summary.capacity() + preview_count.capacity() + properties.capacity(),
-                _ => 0,
-            };
-            Ok((views, bytes + extra))
+            self.cache_entry(&asset, &palette)
         })?;
         if !generated {
             for frame in frames.iter() {
@@ -125,6 +114,29 @@ impl Request<'_> {
             }
         }
         Ok(())
+    }
+
+    fn cache_entry(
+        &self,
+        asset: &Asset,
+        palette: &AppPalette,
+    ) -> Result<(Vec<Progress>, usize), String> {
+        let views = self.render(asset, palette)?;
+        let bytes = views
+            .iter()
+            .map(|v| v.image.as_raw().capacity())
+            .sum::<usize>();
+        // All four views share metadata.
+        let extra = match views.first().map(|v| v.metadata.as_ref()) {
+            Some(backend::Metadata::Mesh {
+                summary,
+                preview_count,
+                properties,
+                ..
+            }) => summary.capacity() + preview_count.capacity() + properties.capacity(),
+            _ => 0,
+        };
+        Ok((views, bytes + extra))
     }
 
     fn render(&self, asset: &Asset, palette: &AppPalette) -> Result<Vec<Progress>, String> {

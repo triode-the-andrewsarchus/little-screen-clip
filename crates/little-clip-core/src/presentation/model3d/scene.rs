@@ -231,25 +231,27 @@ fn resources(bytes: &[u8], format: SceneFormat) -> Vec<String> {
     pattern
         .captures_iter(bytes)
         .take(128)
-        .filter_map(|captures| {
-            let raw = std::str::from_utf8(&captures[1]).ok()?.trim();
-            let path = inputs::resource_path(raw).ok()?;
-            let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-            let layer = format.is_usd() && matches!(ext.as_str(), "usd" | "usda" | "usdc" | "usdz");
-            let image = matches!(
-                ext.as_str(),
-                "png" | "jpg" | "jpeg" | "bmp" | "tga" | "webp"
-            );
-            let name = path
-                .components()
-                .filter(|c| !matches!(c, std::path::Component::CurDir))
-                .collect::<std::path::PathBuf>();
-            let name = name.to_str()?.to_owned();
-            ((image || layer) && !name.starts_with("__preview__.usd") && seen.insert(name.clone()))
-                .then_some(name)
-        })
+        .filter_map(|captures| resource_name(&captures[1], format))
+        .filter(|name| seen.insert(name.clone()))
         .take(16)
         .collect()
+}
+
+fn resource_name(value: &[u8], format: SceneFormat) -> Option<String> {
+    let raw = std::str::from_utf8(value).ok()?.trim();
+    let path = inputs::resource_path(raw).ok()?;
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    let layer = format.is_usd() && matches!(ext.as_str(), "usd" | "usda" | "usdc" | "usdz");
+    let image = matches!(
+        ext.as_str(),
+        "png" | "jpg" | "jpeg" | "bmp" | "tga" | "webp"
+    );
+    let name = path
+        .components()
+        .filter(|c| !matches!(c, std::path::Component::CurDir))
+        .collect::<std::path::PathBuf>();
+    let name = name.to_str()?.to_owned();
+    ((image || layer) && !name.starts_with("__preview__.usd")).then_some(name)
 }
 
 fn sandbox(format: SceneFormat) -> CommandRequest {
