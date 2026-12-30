@@ -1,8 +1,11 @@
 //! Separate media library host. The desktop applications do not link this binary.
 
 mod audio;
+#[cfg(feature = "playback-export")]
 mod audio_filter;
+#[cfg(feature = "playback-export")]
 mod audio_render;
+#[cfg(feature = "playback-export")]
 mod playback;
 mod probe;
 mod video;
@@ -42,10 +45,11 @@ fn run() -> Result<(), String> {
     rustix::thread::set_no_new_privs(true).map_err(|e| e.to_string())?;
     let arguments: Vec<_> = std::env::args().skip(1).collect();
     match arguments.first().map(String::as_str) {
+        #[cfg(feature = "playback-export")]
         Some("render-audio") => render_command(&arguments),
-        Some(
-            "playback" | "video-frame" | "video-preview" | "video-timeline" | "subtitle-track",
-        ) => visual_command(&arguments),
+        #[cfg(feature = "playback-export")]
+        Some("playback" | "subtitle-track") => visual_command(&arguments),
+        Some("video-frame" | "video-preview" | "video-timeline") => visual_command(&arguments),
         Some("probe" | "decode-audio" | "preview-audio" | "video-poster")
             if arguments.len() == 3 =>
         {
@@ -64,6 +68,7 @@ fn visual_command(arguments: &[String]) -> Result<(), String> {
     }
     let input = inherited_input(&arguments[2])?;
     let settings = &arguments[1];
+    #[cfg(feature = "playback-export")]
     if arguments[0] == "playback" {
         return playback::run(
             input,
@@ -72,6 +77,7 @@ fn visual_command(arguments: &[String]) -> Result<(), String> {
     }
     let mut output = std::io::BufWriter::new(std::io::stdout().lock());
     match arguments[0].as_str() {
+        #[cfg(feature = "playback-export")]
         "subtitle-track" => playback::subtitles::read(
             input,
             serde_json::from_str(settings).map_err(|error| error.to_string())?,
@@ -142,6 +148,7 @@ fn write_preview_probe(
         .map_err(|error| error.to_string())
 }
 
+#[cfg(feature = "playback-export")]
 fn render_command(arguments: &[String]) -> Result<(), String> {
     let settings = arguments.get(1).ok_or("Missing audio render settings")?;
     if settings.len() > clip_media_protocol::MAX_SETTINGS_BYTES || arguments.len() > 11 {

@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tomllib
 
+import build_media_preview
 from cargo_cache import cargo_layout, lock_cargo_cache
 from helper_package import dependency_tables, manifest_text, package_directory, retain_standalone_lockfile
 
@@ -17,6 +18,20 @@ def build(output=None, skip_build=False, profile='release', layout=None):
     lock = nullcontext(layout) if layout is not None else lock_cargo_cache(cargo_layout(cwd=repo))
     with lock as layout:
         package(output, skip_build, profile, layout)
+
+
+def vendor_sources(repo, source):
+    vendor = source / 'vendor'
+    arguments = ['--locked', '--versioned-dirs', '--manifest-path', source / 'Cargo.toml', vendor]
+    command = ['cargo', 'vendor']
+    try:
+        settings = subprocess.check_output([*command, '--offline', *arguments], cwd=repo, text=True)
+    except subprocess.CalledProcessError:
+        settings = subprocess.check_output([*command, *arguments], cwd=repo, text=True)
+    config = source / '.cargo/config.toml'
+    config.parent.mkdir()
+    # Cargo emits an absolute staging path. Keep the delivered bundle movable.
+    config.write_text(settings.replace(str(vendor), 'vendor'))
 
 
 def package(output, skip_build, profile, layout):
@@ -60,21 +75,7 @@ def package(output, skip_build, profile, layout):
         (source / 'Cargo.toml').write_text(manifest_text(manifest))
         shutil.copyfile(repo / 'Cargo.lock', source / 'Cargo.lock')
         retain_standalone_lockfile(repo, source / 'Cargo.toml')
-        vendor_cmd = [
-            'cargo', 'vendor', '--locked', '--versioned-dirs',
-            '--manifest-path', str(source / 'Cargo.toml'), str(source / 'vendor'),
-        ]
-        try:
-            vendor_config = subprocess.check_output([
-                'cargo', 'vendor', '--offline', '--locked', '--versioned-dirs',
-                '--manifest-path', str(source / 'Cargo.toml'), str(source / 'vendor')],
-                cwd=repo, text=True)
-        except subprocess.CalledProcessError:
-            vendor_config = subprocess.check_output(vendor_cmd, cwd=repo, text=True)
-        config = source / '.cargo/config.toml'
-        config.parent.mkdir()
-        # Vendor emits an absolute staging path; keep the delivered bundle movable.
-        config.write_text(vendor_config.replace(str(source / 'vendor'), 'vendor'))
+        vendor_sources(repo, source)
         for relative in ['scripts/timelens-GPL-2.0.txt', 'docs/audio/media_backend_migration-dev.md', 'docs/audio/embedded_video_playback-dev.md']:
             destination = source / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -84,11 +85,20 @@ def package(output, skip_build, profile, layout):
         readme = readme.replace('../../scripts/timelens-GPL-2.0.txt', 'COPYING')
         readme = readme.replace('../../docs/audio/media_backend_migration-dev.md', 'source/docs/audio/media_backend_migration-dev.md')
         (stage / 'README.md').write_text(readme)
-        (stage / 'build.json').write_text(json.dumps({
+        details = {
             'implementation': 'rust-ffmpeg-next-gstreamer', 'license': 'GPL-2.0-or-later',
             'profile': profile, 'native_libraries': 'FFmpeg 9 and GStreamer 1.24+ shared libraries/plugins required',
             'source_build': 'cd source && cargo build --release --locked --offline -p clip-media-worker',
-        }, indent=2) + '\n')
+        }
+        if profile == 'release' and build_media_preview.package(
+                stage, target / 'media-preview-source', layout.lock_fds):
+            details['preview'] = {
+                'executable': build_media_preview.BINARY,
+                'source': build_media_preview.ARCHIVE,
+                'sha256': build_media_preview.SHA256,
+                'source_build': 'python3 source/build_media_preview.py',
+            }
+        (stage / 'build.json').write_text(json.dumps(details, indent=2) + '\n')
 
 
 def main():

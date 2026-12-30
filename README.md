@@ -70,6 +70,12 @@ pinned GoPro decoder under `target/gpr-tools` using curl, CMake and a C++
 compiler. Alternatively set `LITTLE_CLIP_GPR_TOOLS` to a trusted absolute
 path to `gpr_tools`. Development uses `dcraw_emu` inside bubblewrap.
 
+For [faster audio and video strips](crates/clip-media-worker/README.md#fast-strip-previews),
+install `nasm dav1d libopenmpt opus libvorbis` on Arch or
+`nasm libdav1d-dev libopenmpt-dev libopus-dev libvorbis-dev` on Ubuntu before
+`./launch.sh build`. The optional decoder is packaged automatically with matching
+FFmpeg headers. Set `LITTLE_CLIP_MEDIA_PREVIEW=0` to use only system FFmpeg.
+
 Tracker playback needs FFmpeg with libopenmpt. STEP and IGES need Open CASCADE DRAW
 (`DRAWEXE` or `occt-draw`, including its resources) and bubblewrap.
 

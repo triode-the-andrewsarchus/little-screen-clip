@@ -11,6 +11,35 @@ The initial dependency line is `ffmpeg-next` 9.x. Runtime deployment must includ
 compatible FFmpeg/GStreamer shared libraries and GStreamer codec/playback plugins,
 or declare the appropriate system packages.
 
+### Fast strip previews
+
+Release packaging also builds `clip-media-preview` when the installed FFmpeg
+headers match [FFmpeg 9.1](https://ffmpeg.org/download.html) and the build
+tools are available. It uses the same Rust code and pinned input protocol.
+The worker links a private static build of FFmpeg with no URL protocols,
+network access through FFmpeg, output muxers or playback stack. It retains
+the PNG/JPEG encoders, orientation, scaling and timeline filters. The system
+worker still handles playback, exports and unsupported preview inputs.
+
+The initial build downloads a checksum-pinned archive into
+`target/media-preview-source`. Install NASM, make, a C compiler, binutils,
+pkg-config and development files for bzip2, zlib, liblzma, dav1d, libopenmpt,
+Opus and Vorbis. The codec dependencies outside FFmpeg are still shared.
+Use `LITTLE_CLIP_MEDIA_PREVIEW=0` to skip this build or disable the fast worker.
+Set it to `1` during packaging to require the pinned build even with a
+different system FFmpeg. A custom `LITTLE_CLIP_MEDIA_WORKER` takes precedence.
+
+The private decoder does not inherit distribution updates. Refresh the
+version and checksum together after verifying the new release signature,
+then rebuild the package. In automatic mode, a different release in the
+installed headers skips the private build. Keep `source/ffmpeg-9.1.tar.xz`
+and `source/build_media_preview.py` with the Rust sources when shipping it.
+From the packaged `media-helper` directory, rebuild offline with
+`python3 source/build_media_preview.py`. The resulting binary is
+`source/target/clip-media-preview`.
+
+### General media worker
+
 The default workspace build packages `media-helper` beside the release binaries.
 A standalone package can be made with `python3 scripts/build_media_helper.py`;
 `--profile debug` selects a development build, and `--skip-build` packages an

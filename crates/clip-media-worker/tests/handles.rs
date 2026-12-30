@@ -83,9 +83,26 @@ fn executable_denies_secondary_files_even_when_they_exist() {
         .output()
         .unwrap();
     assert!(!result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("whitelist"));
+    // The full build rejects the file protocol via the empty allowlist.
+    // The static preview build also omits the protocol at compile time.
+    let reason = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        reason.contains("whitelist") || reason.contains("Protocol not found"),
+        "{reason}"
+    );
 }
 
+#[cfg(not(feature = "playback-export"))]
+#[test]
+fn preview_worker_rejects_playback_and_output_commands_before_opening_inputs() {
+    for mode in ["playback", "subtitle-track", "render-audio"] {
+        let result = command(&[], mode, "{}").output().unwrap();
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("Expected a media command"));
+    }
+}
+
+#[cfg(feature = "playback-export")]
 fn render_settings(count: usize) -> clip_media_protocol::AudioRender {
     let mut job = clip_media_protocol::AudioRender::new(
         (0..count)
@@ -100,6 +117,7 @@ fn render_settings(count: usize) -> clip_media_protocol::AudioRender {
     job
 }
 
+#[cfg(feature = "playback-export")]
 fn constant_wav(frames: usize, values: [i16; 2]) -> File {
     let file = tempfile::tempfile().unwrap();
     let mut writer = hound::WavWriter::new(
@@ -121,6 +139,7 @@ fn constant_wav(frames: usize, values: [i16; 2]) -> File {
     file
 }
 
+#[cfg(feature = "playback-export")]
 fn render(inputs: &[&File], job: &clip_media_protocol::AudioRender) -> File {
     let output = tempfile::tempfile().unwrap();
     let result = command(inputs, "render-audio", &serde_json::to_string(job).unwrap())
@@ -135,6 +154,7 @@ fn render(inputs: &[&File], job: &clip_media_protocol::AudioRender) -> File {
     output
 }
 
+#[cfg(feature = "playback-export")]
 fn wav_samples(mut file: File) -> (hound::WavSpec, Vec<i16>) {
     use std::io::Seek;
     file.rewind().unwrap();
@@ -146,6 +166,7 @@ fn wav_samples(mut file: File) -> (hound::WavSpec, Vec<i16>) {
 }
 
 #[test]
+#[cfg(feature = "playback-export")]
 fn executable_filters_selected_frames_and_preserves_mono_channel_selection() {
     let input = constant_wav(16000, [1234, -2468]);
     let mut job = render_settings(1);
@@ -161,6 +182,7 @@ fn executable_filters_selected_frames_and_preserves_mono_channel_selection() {
 }
 
 #[test]
+#[cfg(feature = "playback-export")]
 fn executable_concatenates_inputs_and_flushes_the_graph_and_encoder() {
     let first = constant_wav(800, [1000, -1000]);
     let second = constant_wav(400, [2000, -2000]);
@@ -189,6 +211,7 @@ fn executable_concatenates_inputs_and_flushes_the_graph_and_encoder() {
 }
 
 #[test]
+#[cfg(feature = "playback-export")]
 fn executable_writes_seekable_lossless_and_lossy_containers() {
     let input = constant_wav(4000, [1234, -2468]);
     for (format, codec) in [
@@ -227,6 +250,7 @@ fn executable_writes_seekable_lossless_and_lossy_containers() {
 }
 
 #[test]
+#[cfg(feature = "playback-export")]
 fn executable_rejects_non_seekable_outputs_and_file_opening_audio_filters() {
     let input = constant_wav(800, [1234, -2468]);
     let mut job = render_settings(1);
@@ -257,6 +281,7 @@ fn executable_rejects_non_seekable_outputs_and_file_opening_audio_filters() {
 }
 
 #[test]
+#[cfg(feature = "playback-export")]
 fn executable_streams_only_bounded_raw_pcm_windows() {
     let input = constant_wav(16000, [1234, -2468]);
     let mut job = render_settings(1);
@@ -302,6 +327,7 @@ fn executable_streams_only_bounded_raw_pcm_windows() {
 
 #[test]
 #[ignore = "requires FFmpeg CLI only to generate and reference compressed fixtures"]
+#[cfg(feature = "playback-export")]
 fn library_ranges_match_cli_priming_and_container_timing() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source.wav");
@@ -530,82 +556,58 @@ fn library_frame_rotation_matches_reference_pixels() {
         let frame = parse_video_frame(&result.stdout, 160, 160)
             .unwrap()
             .unwrap();
-        let reference = Command::new("ffmpeg")
-            .args(["-v", "error", "-i"])
-            .arg(&path)
-            .args([
-                "-vf",
-                "scale=160:160:force_original_aspect_ratio=decrease",
-                "-frames:v",
-                "1",
-                "-pix_fmt",
-                "rgba",
-                "-f",
-                "rawvideo",
-                "pipe:1",
-            ])
-            .output()
-            .unwrap();
-        assert!(reference.status.success());
-        let decoded = reference_rgba(frame.png);
-        let expected = if rotation == 90 || rotation == 270 {
-            (80, 160)
-        } else {
-            (160, 80)
-        };
-        assert_eq!((frame.info.width, frame.info.height), expected);
-        assert_eq!(decoded.len(), reference.stdout.len());
-        // Rotating subsampled chroma before RGB conversion differs slightly
-        // from the CLI conversion path; the bound still rejects wrong rotation.
-        let error = decoded
-            .iter()
-            .zip(&reference.stdout)
-            .map(|(a, b)| u64::from(a.abs_diff(*b)))
-            .sum::<u64>() as f64
-            / decoded.len() as f64;
-        assert!(
-            error < 2.0,
-            "snapshot rotation {rotation}: mean RGBA error {error}"
-        );
-        assert_eq!(frame.info.seconds, 0.0);
-        let (playing, pixels) = playback::first_frame(&path);
-        let expected = if rotation == 90 || rotation == 270 {
+        let (w, h) = if matches!(rotation, 90 | 270) {
             (40, 80)
         } else {
             (80, 40)
         };
-        assert_eq!(
-            (playing.width, playing.height),
-            expected,
-            "playback rotation {rotation}"
-        );
-        let reference = Command::new("ffmpeg")
-            .args(["-v", "error", "-i"])
-            .arg(&path)
-            .args([
-                "-frames:v",
-                "1",
-                "-pix_fmt",
-                "rgba",
-                "-f",
-                "rawvideo",
-                "pipe:1",
-            ])
-            .output()
-            .unwrap();
-        assert!(reference.status.success());
-        assert_eq!(pixels.len(), reference.stdout.len());
-        let mean_error = pixels
-            .iter()
-            .zip(&reference.stdout)
-            .map(|(a, b)| u64::from(a.abs_diff(*b)))
-            .sum::<u64>() as f64
-            / pixels.len() as f64;
-        assert!(
-            mean_error < 2.0,
-            "playback rotation {rotation}: mean RGBA error {mean_error}"
-        );
+        assert_eq!((frame.info.width, frame.info.height), (2 * w, 2 * h));
+        assert_eq!(frame.info.seconds, 0.0);
+        assert_rotated_frame(&path, &reference_rgba(frame.png), true);
+        #[cfg(feature = "playback-export")]
+        {
+            let (playing, pixels) = playback::first_frame(&path);
+            assert_eq!(
+                (playing.width, playing.height),
+                (w, h),
+                "playback rotation {rotation}"
+            );
+            assert_rotated_frame(&path, &pixels, false);
+        }
     }
+}
+
+fn assert_rotated_frame(path: &std::path::Path, pixels: &[u8], scaled: bool) {
+    let mut command = Command::new("ffmpeg");
+    command.args(["-v", "error", "-i"]).arg(path);
+    if scaled {
+        command.args(["-vf", "scale=160:160:force_original_aspect_ratio=decrease"]);
+    }
+    let reference = command
+        .args([
+            "-frames:v",
+            "1",
+            "-pix_fmt",
+            "rgba",
+            "-f",
+            "rawvideo",
+            "pipe:1",
+        ])
+        .output()
+        .unwrap();
+    assert!(reference.status.success());
+    assert_eq!(pixels.len(), reference.stdout.len());
+    // Subsampled chroma rotation before RGB conversion may differ slightly.
+    let mean = pixels
+        .iter()
+        .zip(reference.stdout)
+        .map(|(a, b)| u64::from(a.abs_diff(b)))
+        .sum::<u64>() as f64
+        / pixels.len() as f64;
+    assert!(
+        mean < 2.0,
+        "{path:?} scaled={scaled}, mean RGBA error {mean}"
+    );
 }
 
 #[test]
@@ -824,6 +826,7 @@ fn library_av1_timeline_matches_the_existing_sequential_reference() {
     assert_eq!(maximum, 0, "AV1 timeline reference pixel difference");
 }
 
+#[cfg(feature = "playback-export")]
 mod playback {
     use super::*;
     use clip_media_protocol::playback::{Control, Settings, Update};
