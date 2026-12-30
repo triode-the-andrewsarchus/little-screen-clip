@@ -52,6 +52,10 @@ automatically. Without a USB display it runs in virtual mode.
 
 ## Optional file readers
 
+BPG uses FFmpeg with HEVC decoding. JPEG XR and HD Photo use `JxrDecApp`.
+Install `bubblewrap ffmpeg jxrlib` on Arch or `bubblewrap ffmpeg libjxr-tools`
+on Ubuntu. Rust reads the headers even when the decoders are unavailable.
+
 Type 1 and FontForge previews use Python fontTools inside bubblewrap.
 Install `python-fonttools bubblewrap` on Arch or `python3-fonttools bubblewrap`
 on Ubuntu. The reader leaves fonts uninstalled.

@@ -24,6 +24,7 @@ kamadak-exif = "0.6.2"
 crc32fast = "1"
 url.workspace = true
 image.workspace = true
+tiff = "0.11"
 ktx2 = "0.4"
 moxcms = "0.9"
 texture2ddecoder = "0.1.2"

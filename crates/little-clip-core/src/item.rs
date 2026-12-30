@@ -138,6 +138,10 @@ pub fn image_extension_for_mime(mime: &str) -> Option<&'static str> {
         "application/x-krita" => Some("kra"),
         "image/openraster" => Some("ora"),
         "image/x-pcx" | "image/pcx" => Some("pcx"),
+        "image/sgi" | "image/x-sgi" => Some("sgi"),
+        "image/x-xpixmap" => Some("xpm"),
+        "image/x-xbitmap" => Some("xbm"),
+        "image/x-portable-graymap" => Some("pgm"),
         "image/x-xcf" | "image/x-gimp" => Some("xcf"),
         "image/vnd.adobe.photoshop" | "image/x-photoshop" => Some("psd"),
         "image/jp2" => Some("jp2"),
@@ -183,6 +187,7 @@ pub fn image_reader<'a>(
         hayro_jpeg2000::integration::register_decoding_hook();
         crate::psd_image::register_decoding_hook();
         crate::pcx_image::register_decoding_hook();
+        crate::gallery_image::classic::register_decoding_hooks();
         crate::xcf_image::register_decoding_hook();
     });
     check_jpeg2000_composition(bytes)?;
@@ -194,7 +199,7 @@ pub fn image_reader<'a>(
             ))
         })?)
     } else {
-        std::borrow::Cow::Borrowed(bytes)
+        crate::gallery_image::classic::source(bytes, mime)
     };
     let mut reader = image::ImageReader::new(std::io::Cursor::new(source));
     let mime = match mime {
@@ -276,6 +281,12 @@ fn image_mime_matches_bytes(mime: &str, bytes: &[u8]) -> bool {
                 .is_ok();
     }
     let signature = match mime {
+        "image/sgi"
+        | "image/x-sgi"
+        | "image/x-xpixmap"
+        | "image/x-xbitmap"
+        | "image/x-portable-graymap" => image_extension_for_mime(mime)
+            .map(|ext| crate::gallery_image::classic::recognizes(ext, bytes)),
         "image/x-pcx" | "image/pcx" => Some(bytes.first() == Some(&0x0a)),
         "image/x-xcf" | "image/x-gimp" => Some(bytes.starts_with(b"gimp xcf ")),
         "application/x-krita" | "image/openraster" => Some(bytes.starts_with(b"PK\x03\x04")),
@@ -1467,6 +1478,10 @@ pub fn is_image_path(p: &Path) -> bool {
                 | "ora"
                 | "xcf"
                 | "pcx"
+                | "sgi"
+                | "rgb"
+                | "xpm"
+                | "xbm"
                 | "jpf"
                 | "j2k"
                 | "j2c"
@@ -1496,6 +1511,10 @@ pub fn guess_image_mime(p: &Path) -> String {
         "ora" => "image/openraster".to_string(),
         "xcf" => "image/x-xcf".to_string(),
         "pcx" => "image/x-pcx".to_string(),
+        "sgi" | "rgb" => "image/sgi".to_string(),
+        "xpm" => "image/x-xpixmap".to_string(),
+        "xbm" => "image/x-xbitmap".to_string(),
+        "pgm" => "image/x-portable-graymap".to_string(),
         "jp2" | "jpg2" => "image/jp2".to_string(),
         "jpf" => "image/jpx".to_string(),
         "j2k" | "j2c" | "jpc" => "image/x-jp2-codestream".to_string(),

@@ -15,7 +15,10 @@ fn matches_source(path: &Path, ext: &str, token: &AtomicBool, held: Option<&File
     {
         return matches!(
             ext,
-            "deb"
+            "bpg"
+                | "jxr"
+                | "wdp"
+                | "deb"
                 | "rpm"
                 | "pkg.tar.zst"
                 | "pkg.tar.xz"

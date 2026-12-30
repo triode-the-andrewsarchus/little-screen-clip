@@ -16,6 +16,7 @@ pub mod hardware;
 pub mod levels;
 pub mod profile;
 mod software;
+mod special_raster;
 pub mod storage;
 pub(crate) mod streaming;
 mod torrent;
@@ -366,6 +367,7 @@ fn decode(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection,
         tag if tag.starts_with("capture-") => profile::read(file, tag, cancel),
         tag if tag.starts_with("boot-") => boot::read(file, tag, cancel, true),
         "mpd" | "m4s" | "insv" | "m3u8" | "m3u" => streaming::read(file, ext, cancel),
+        "bpg" | "jxr" | "wdp" => special_raster::read(file, ext, cancel),
         "wpd" | "key" | "pages" => artwork::read(file, ext, cancel),
         "msi" | "dmg" | "img" | "msix" | "appx" | "cab" => software::read(file, ext, cancel),
         "ova" | "ovf" | "vbox" => appliance::read(file, ext, cancel),

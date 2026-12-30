@@ -1,4 +1,5 @@
 //! Select an embedded HEIF preview before decoding the primary image.
+pub mod classic;
 pub mod hash;
 pub mod metadata;
 pub mod thumbnail;
