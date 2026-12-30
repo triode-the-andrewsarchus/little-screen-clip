@@ -1,5 +1,6 @@
-//! KTX, KTX2 and Valve VTF share a bounded set of mip and face previews.
+//! DDS, KTX, KTX2 and Valve VTF share a bounded set of mip and face previews.
 //! Sample encoded blocks directly, avoiding full-size RGBA allocations.
+mod dds;
 mod format;
 mod headers;
 use super::{AtomicBool, ImageThumbnail, Report, Result, check, dword, word};
@@ -102,27 +103,40 @@ struct Layout {
     size: usize,
 }
 
-struct Level<'a> {
-    encoded: &'a [u8],
-    scheme: u32,
+enum Level<'a> {
+    // KTX and VTF store all surfaces of one mip together.
+    Linear {
+        encoded: &'a [u8],
+        scheme: u32,
+    },
+    // DDS stores a whole mip chain per surface. Stride over chains rather
+    // than copying them into mip order or expanding the entire texture.
+    Chains {
+        encoded: &'a [u8],
+        stride: usize,
+        alpha: dds::Alpha,
+    },
 }
 impl<'a> Level<'a> {
     fn unpack(&self, expected: usize) -> Result<Cow<'a, [u8]>> {
-        if self.scheme == 0 {
-            return self
-                .encoded
+        let (encoded, scheme) = match *self {
+            Self::Chains { encoded, .. } => return Ok(Cow::Borrowed(encoded)),
+            Self::Linear { encoded, scheme } => (encoded, scheme),
+        };
+        if scheme == 0 {
+            return encoded
                 .get(..expected)
                 .map(Cow::Borrowed)
                 .ok_or("Missing texture data".into());
         }
-        let mut stream: Box<dyn Read + '_> = match self.scheme {
+        let mut stream: Box<dyn Read + '_> = match scheme {
             2 => {
                 let mut decoder =
-                    zstd::stream::read::Decoder::new(self.encoded).map_err(|e| e.to_string())?;
+                    zstd::stream::read::Decoder::new(encoded).map_err(|e| e.to_string())?;
                 decoder.window_log_max(26).map_err(|e| e.to_string())?;
                 Box::new(decoder)
             }
-            3 => Box::new(flate2::read::ZlibDecoder::new(self.encoded)),
+            3 => Box::new(flate2::read::ZlibDecoder::new(encoded)),
             _ => return Err("Unsupported KTX2 supercompression".into()),
         };
         let mut bytes = vec![0; expected];
@@ -141,6 +155,7 @@ pub(super) fn read(
     token: &AtomicBool,
 ) -> Result<Texture> {
     let (h, levels) = match ext {
+        "dds" => dds::parse(data)?,
         "ktx2" => headers::ktx2(data)?,
         "ktx" => headers::ktx(data)?,
         _ => headers::valve(data)?,
@@ -178,7 +193,7 @@ pub(super) fn read(
             .ok_or("Expanded texture exceeds 128 MiB")?;
         let data = level.unpack(expected)?;
         let edge = ((768. / ((faces * layers) as f64).sqrt()) as usize >> i).max(16);
-        let surfaces = decode_mip(&h, &layout, &data, edge, token)?;
+        let surfaces = decode_mip(&h, &layout, level, &data, edge, token)?;
         report.row(
             format!("Mip {i}"),
             format!("{} × {}", layout.width, layout.height),
@@ -199,18 +214,30 @@ pub(super) fn read(
 fn decode_mip(
     h: &Header,
     layout: &Layout,
+    level: &Level<'_>,
     data: &[u8],
     edge: usize,
     token: &AtomicBool,
 ) -> Result<Vec<RgbaImage>> {
     let mut surfaces = Vec::new();
+    let (stride, alpha) = match *level {
+        Level::Linear { .. } => (layout.size, dds::Alpha::Straight),
+        Level::Chains { stride, alpha, .. } => (stride, alpha),
+    };
     for layer in 0..h.layers.min(MAX_LAYERS) {
         for face in 0..h.faces.min(6) {
-            let start = (layer * h.faces + face) * layout.size;
-            let plane = &data[start..start + layout.size];
+            let start = (layer * h.faces + face)
+                .checked_mul(stride)
+                .ok_or("Invalid texture stride")?;
+            let plane = data
+                .get(start..)
+                .and_then(|p| p.get(..layout.size))
+                .ok_or("Short texture surface")?;
             // The Rust block decoder rejects some malformed ASTC encodings by panicking.
-            let image = std::panic::catch_unwind(|| sample(plane, h.format, layout, edge, token))
-                .map_err(|_| "Invalid compressed texture block")??;
+            let mut image =
+                std::panic::catch_unwind(|| sample(plane, h.format, layout, edge, token))
+                    .map_err(|_| "Invalid compressed texture block")??;
+            alpha.apply(&mut image);
             surfaces.push(image);
         }
     }

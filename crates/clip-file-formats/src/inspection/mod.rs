@@ -414,7 +414,7 @@ fn decode(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection,
         "apk" | "jar" | "war" | "ear" | "crx" | "xpi" | "iso" | "squashfs" | "sqfs" | "deb"
         | "rpm" | "pkg.tar.zst" | "pkg.tar.xz" | "appimage" => software::read(file, ext, cancel),
         "wad" | "pk3" | "pk4" => levels::read(file, ext, cancel),
-        "ktx" | "ktx2" | "vtf" | "icc" | "icm" | "psf" | "psfu" | "psf.gz" | "psfu.gz"
+        "ktx" | "ktx2" | "vtf" | "dds" | "icc" | "icm" | "psf" | "psfu" | "psf.gz" | "psfu.gz"
         | "pcf.gz" | "bdf" | "pcf" | "fon" | "fnt" | "afm" | "pfm" | "sysx" | "wt"
         | "vstpreset" | "vcvs" | "vcvm" => visual::read(file, ext, cancel),
         "ctb" | "photon" | "pws" | "pwma" => resin::read(file, ext, cancel),

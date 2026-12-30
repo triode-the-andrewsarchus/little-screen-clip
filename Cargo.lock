@@ -1862,6 +1862,7 @@ dependencies = [
  "cesu8",
  "cfb",
  "chrono",
+ "clip-kernels",
  "cozy-chess",
  "crc32fast",
  "encoding_rs",

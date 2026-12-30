@@ -3,6 +3,7 @@ use texture2ddecoder::*;
 #[derive(Clone, Copy)]
 pub(super) enum Format {
     Bytes(&'static str),
+    Packed(super::dds::Masks),
     Block(&'static str, usize, fn(&[u8], &mut [u32])),
     Astc(usize, usize),
     Other,
@@ -43,6 +44,7 @@ impl Format {
     pub(super) fn name(self) -> String {
         match self {
             Bytes(name) => format!("{name}8"),
+            Packed(masks) => masks.name(),
             Block(name, ..) => name.to_owned(),
             Astc(w, h) => format!("ASTC {w}×{h}"),
             Other => "Unsupported pixel encoding".into(),
@@ -51,6 +53,7 @@ impl Format {
     pub(super) fn layout(self) -> (usize, usize, usize) {
         match self {
             Bytes(name) => (1, 1, name.len()),
+            Packed(masks) => (1, 1, masks.bytes()),
             Block(_, bytes, _) => (4, 4, bytes),
             Astc(w, h) => (w, h, 16),
             Other => (1, 1, 0),
@@ -62,6 +65,7 @@ impl Format {
             Block(_, _, decode) => decode(bytes, &mut out[..16]),
             Astc(w, h) => decode_astc_block(bytes, w, h, out),
             Bytes(name) => out[0] = u32::from_le_bytes(pixel(name, bytes)),
+            Packed(masks) => out[0] = masks.decode(bytes),
             Other => (),
         }
     }
@@ -82,6 +86,43 @@ impl Format {
                 let (w, h) = ASTC[((n - 157) / 2) as usize];
                 Astc(w, h)
             }
+            _ => Other,
+        }
+    }
+
+    pub(super) fn fourcc(code: &[u8; 4]) -> Self {
+        match code {
+            b"DXT1" => BC1A,
+            b"DXT2" | b"DXT3" => BC2,
+            b"DXT4" | b"DXT5" => BC3,
+            b"ATI1" | b"BC4U" => BC4,
+            b"ATI2" | b"BC5U" => BC5,
+            _ => Other,
+        }
+    }
+
+    pub(super) fn dxgi(n: usize) -> Self {
+        use super::dds::Masks;
+        // Leave typeless, signed-normalized and depth formats as metadata.
+        match n {
+            24 => Packed(Masks::RGB10A2),
+            28 | 29 => Bytes("RGBA"),
+            49 => Bytes("RG"),
+            61 => Bytes("R"),
+            65 => Bytes("A"),
+            71 | 72 => BC1A,
+            74 | 75 => BC2,
+            77 | 78 => BC3,
+            80 => BC4,
+            83 => BC5,
+            85 => Packed(Masks::RGB565),
+            86 => Packed(Masks::ARGB1555),
+            87 | 91 => Bytes("BGRA"),
+            88 | 93 => Bytes("BGRX"),
+            95 => BC6U,
+            96 => BC6S,
+            98 | 99 => BC7,
+            115 => Packed(Masks::ARGB4444),
             _ => Other,
         }
     }

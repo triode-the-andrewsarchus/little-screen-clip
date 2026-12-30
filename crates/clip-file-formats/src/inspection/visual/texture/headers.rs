@@ -36,7 +36,7 @@ pub(super) fn ktx2(data: &[u8]) -> Result<(Header, Vec<Level<'_>>)> {
             .get(offset..)
             .and_then(|bytes| bytes.get(..entry.byte_length as usize))
             .ok_or("Missing KTX2 level")?;
-        levels.push(Level { encoded, scheme });
+        levels.push(Level::Linear { encoded, scheme });
     }
     Ok((h, levels))
 }
@@ -91,7 +91,7 @@ pub(super) fn ktx(data: &[u8]) -> Result<(Header, Vec<Level<'_>>)> {
         if expected > 0 && total != expected {
             return Err("Invalid KTX image size".into());
         }
-        levels.push(Level {
+        levels.push(Level::Linear {
             encoded: data.get(offset..offset + total).ok_or("Short KTX level")?,
             scheme: 0,
         });
@@ -129,7 +129,7 @@ pub(super) fn valve(data: &[u8]) -> Result<(Header, Vec<Level<'_>>)> {
     for i in (0..h.levels).rev() {
         let size = h.layout(i).size * h.layers * h.faces;
         let bytes = data.get(offset..offset + size).ok_or("Short VTF level")?;
-        levels.push(Level {
+        levels.push(Level::Linear {
             encoded: bytes,
             scheme: 0,
         });

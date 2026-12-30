@@ -44,7 +44,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.avif`
       - [ ] ISOBMFF metadata items (`meta` box, EXIF, XMP) and HDR color profiles
     - [x] `.bmp`
-    - [x] `.dds`
+    - [x] `.dds` — Native GPU texture strips, viewer and Canvas cards for legacy and DX10 files. Supports packed RGB, selected 8-bit channels, DXT1–5, unsigned BC4/5, BC6H, BC7, mip chains, arrays and complete cubemaps. Unsupported encodings show metadata. Volume textures and partial cubes remain unsupported. See Microsoft's [DDS layout](https://learn.microsoft.com/en-us/windows/win32/direct3ddds/dx-graphics-dds-pguide) and [cube face order](https://learn.microsoft.com/en-us/windows/win32/direct3ddds/dds-file-layout-for-cubic-environment-maps).
     - [x] `.exr`
       - [ ] Multi-part / multi-channel layer names (cryptomatte, AOVs) and chromaticity / display window metadata
     - [x] `.ff` — Farbfeld

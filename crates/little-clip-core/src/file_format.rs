@@ -169,6 +169,7 @@ fn is_inspection(ext: &str) -> bool {
         "ktx"
             | "ktx2"
             | "vtf"
+            | "dds"
             | "icc"
             | "icm"
             | "psf"
@@ -745,6 +746,7 @@ mod tests {
             ("Adventure.z64", Format::Cartridge),
             ("a.DB3", Format::Database),
             ("disk.ISO", Format::Reference),
+            ("sky.DDS", Format::Reference),
             ("map.bsp", Format::Reference),
             ("art.clip", Format::Reference),
             ("archive.JAR", Format::Reference),
