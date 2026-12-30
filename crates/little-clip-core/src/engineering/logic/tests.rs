@@ -233,6 +233,45 @@ fn a_long_deflate_seek_can_progress_across_bounded_jobs() {
 }
 
 #[test]
+fn deferred_strip_seeks_match_progressive_bytes_and_charges_across_probes() {
+    let samples = b"0123456789abcdef".repeat(150_000);
+    let file = Arc::new(archived(&[("data", &samples, CompressionMethod::Deflated)]));
+    let len = file.metadata().unwrap().len();
+    let open = |strip_only| {
+        let mut archive = archive::Archive::open(file.clone(), len).unwrap();
+        archive.strip_only = strip_only;
+        archive.member("data").unwrap()
+    };
+    let progressive = open(false);
+    let strip = open(true);
+    let cancel = AtomicBool::new(false);
+    // Requests reach into the middle of a large member, return to its start
+    // for another channel, then accumulate enough credit to reach its end.
+    for (offset, allowance) in [
+        (500_000, 40_000),
+        (17, 0),
+        (40_000, 7),
+        (40_000, 2),
+        (800_001, 170_000),
+        (50_001, 0),
+        (800_001, 600_000),
+        (2_399_992, 1_000_000),
+        (2_399_992, 900_000),
+        (100, 0),
+    ] {
+        let read = |member: &archive::Member| {
+            let mut bytes = [0; 8];
+            let mut budget = allowance;
+            let ready = member
+                .read_exact_at(&mut bytes, offset, &mut budget, &cancel)
+                .unwrap();
+            (ready, budget, bytes)
+        };
+        assert_eq!(read(&progressive), read(&strip), "offset {offset}");
+    }
+}
+
+#[test]
 fn small_deflate_members_reject_bad_crc_on_completion_and_later_reads() {
     use std::os::unix::fs::FileExt;
     let file = archived(&[("sample", b"1234", CompressionMethod::Deflated)]);

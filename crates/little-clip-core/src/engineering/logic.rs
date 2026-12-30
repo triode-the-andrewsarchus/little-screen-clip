@@ -127,12 +127,22 @@ enum Stream {
     Vcd(vcd::Channel),
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum CaptureUse {
+    Interactive,
+    Strip,
+}
+
 impl Capture {
     /// Opens an already guarded ordinary file. The stream payload is left lazy.
     ///
     /// # Errors
     /// Returns an error for malformed archives or unsupported capture formats.
     pub fn open(file: File, path: &Path) -> Result<Self, String> {
+        Self::open_for(file, path, CaptureUse::Interactive)
+    }
+
+    pub(super) fn open_for(file: File, path: &Path, usage: CaptureUse) -> Result<Self, String> {
         let metadata = file.metadata().map_err(|error| error.to_string())?;
         if !metadata.is_file() {
             return Err("A logic capture must be a regular file.".into());
@@ -156,6 +166,9 @@ impl Capture {
             let channels = native::open(&mut archive)?;
             return Ok(Self::from_opened(Format::Saleae, channels, Stream::Native));
         }
+        // Only packed, one-shot strip sampling can discard unfinished seeks.
+        // Interactive windows rely on partial progress across requests.
+        archive.strip_only = matches!(usage, CaptureUse::Strip);
         let (format, session) = if has_extension(path, "sr") {
             (Format::Sigrok, session::sigrok(&mut archive)?)
         } else if has_extension(path, "dsl") {

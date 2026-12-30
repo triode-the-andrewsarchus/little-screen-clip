@@ -31,6 +31,7 @@ pub(super) struct Archive {
     data_end: u64,
     spool: SpoolFile,
     spool_length: u64,
+    pub(super) strip_only: bool,
 }
 
 impl Archive {
@@ -68,6 +69,7 @@ impl Archive {
             data_end,
             spool: Arc::new(OnceLock::new()),
             spool_length: 0,
+            strip_only: false,
         })
     }
 
@@ -116,6 +118,7 @@ impl Archive {
                 Storage::Deflated(Mutex::new(Inflated {
                     output,
                     decoder: Decoder::Empty,
+                    reserved_end: self.strip_only.then_some(0),
                 }))
             }
             _ => return Err("Unsupported logic archive compression.".into()),
@@ -146,6 +149,7 @@ enum Storage {
 struct Inflated {
     output: Spool,
     decoder: Decoder,
+    reserved_end: Option<u64>,
 }
 
 enum Spool {
@@ -204,13 +208,38 @@ impl Member {
                 let mut state = state
                     .lock()
                     .map_err(|_| "Logic inflation cache is unavailable.")?;
-                let ready = self.inflate(&mut state, end, remaining_inflate_bytes, cancel)?;
+                let ready =
+                    self.prepare_window(&mut state, end, remaining_inflate_bytes, cancel)?;
                 if ready {
                     state.output.read(target, offset)?;
                 }
                 Ok(ready)
             }
         }
+    }
+
+    fn prepare_window(
+        &self,
+        state: &mut Inflated,
+        end: u64,
+        budget: &mut u64,
+        cancel: &AtomicBool,
+    ) -> Result<bool, String> {
+        let Some(reserved) = &mut state.reserved_end else {
+            return self.inflate(state, end, budget, cancel);
+        };
+        // Many sparse bins are megabytes into an independent ZIP member.
+        // Charge their exact prefix cost just as a progressive read would,
+        // but only inflate it if a window in this strip can use the bytes.
+        // Probes sharing a member share both reservations and decoded data.
+        let spent = end.saturating_sub(*reserved).min(*budget);
+        *budget -= spent;
+        *reserved += spent;
+        if end > *reserved {
+            return Ok(false);
+        }
+        let mut paid = *reserved;
+        self.inflate(state, end, &mut paid, cancel)
     }
 
     fn inflate(

@@ -1,6 +1,6 @@
 //! Retained sources and bounded summaries for saved logic captures.
 
-use super::logic::{Capture, Envelope, Lane, Trace};
+use super::logic::{Capture, CaptureUse, Envelope, Lane, Trace};
 use crate::{
     file_source::{FileSource, ReadCheck},
     preview_cache::Cache,
@@ -89,11 +89,20 @@ pub struct Recording {
 impl Recording {
     pub fn open(path: &Path, cancel: &AtomicBool) -> Result<Self, String> {
         let (file, source) = ReadCheck::default().open(path, None, cancel)?;
-        Self::from_file(path, file, source)
+        Self::from_file(path, file, source, CaptureUse::Interactive)
     }
 
-    fn from_file(path: &Path, file: File, source: FileSource) -> Result<Self, String> {
-        let capture = Capture::open(file.try_clone().map_err(|error| error.to_string())?, path)?;
+    fn from_file(
+        path: &Path,
+        file: File,
+        source: FileSource,
+        usage: CaptureUse,
+    ) -> Result<Self, String> {
+        let capture = Capture::open_for(
+            file.try_clone().map_err(|error| error.to_string())?,
+            path,
+            usage,
+        )?;
         source.check_file(&file)?;
         Ok(Self {
             file,
@@ -114,7 +123,7 @@ impl Recording {
         let (file, source) = ReadCheck::default().open(path, None, cancel)?;
         let name = path.file_name().unwrap_or_default().to_owned();
         STRIPS.load(&source, name, cancel, || {
-            let capture = Self::from_file(path, file, source.clone())?;
+            let capture = Self::from_file(path, file, source.clone(), CaptureUse::Strip)?;
             let preview = capture.preview(cancel)?;
             let bytes = preview.retained_bytes();
             Ok((preview, bytes))
