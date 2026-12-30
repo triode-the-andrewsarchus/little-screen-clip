@@ -227,6 +227,12 @@ impl Source {
             Self::Payload(Payload::Files { paths, .. }) if matches!(paths.as_slice(), [path] if little_clip_core::pdf::is_pdf_path(path)) => {
                 (text_preview_jobs(), VISIBLE_BURST, 15)
             }
+            Self::Payload(Payload::Files { paths, .. }) if matches!(paths.as_slice(), [path] if little_clip_core::is_video_path(path)) =>
+            {
+                // The small poster shares the timeline's probe. Keep visible
+                // rows moving even when all full timeline workers are busy.
+                (gallery_preview_jobs(), VISIBLE_BURST, 15)
+            }
             Self::Payload(Payload::Files { paths, .. }) if matches!(paths.as_slice(), [path] if little_clip_core::document::is_office_document(path)) =>
             {
                 // Keep isolated converters off both the summary and global pools.
@@ -1683,6 +1689,13 @@ mod tests {
                 music_preview_workers(),
             ),
             (Source::Text(text), VISIBLE_BURST),
+            (
+                Source::Payload(Payload::Files {
+                    paths: vec![dir.path().join("missing.mp4")],
+                    cut: false,
+                }),
+                VISIBLE_BURST,
+            ),
             (
                 Source::TextRaster {
                     document,

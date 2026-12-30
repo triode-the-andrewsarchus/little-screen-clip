@@ -42,36 +42,21 @@ pub(super) fn preview_row(
     columns: Option<super::ListColumns>,
     previews: &mut super::super::previews::EntryPreviews,
     video_previews: &mut super::super::video_timeline::Previews,
-    decimation: u8,
-    can_request: bool,
+    layout: StripLayout,
     colors: WorkbenchColors,
     row_response: &mut egui::Response,
     actions: &mut ListActions,
 ) -> (Option<u64>, bool) {
-    let thumbnail = if entry.is_video() {
-        let layout = StripLayout {
-            width: (rect.width() - 20.0).max(1.0),
-            height: (rect.height() - 42.0).max(1.0),
-            pixels_per_point: ui.ctx().pixels_per_point(),
-            decimation,
-        };
-        if ui.is_enabled() && can_request {
-            video_previews.request(entry, layout);
-        }
-        let aspect = video_previews
-            .get(entry)
-            .and_then(|result| result.as_ref().ok())
-            .map_or(16.0 / 9.0, |ready| ready.metadata.display_aspect);
-        let thumbnail = Rect::from_min_size(
-            rect.min + vec2(6.0, 32.0),
-            vec2(layout.poster_width(aspect), layout.height),
-        );
-        previews.show(ui, thumbnail, entry);
-        Some(thumbnail)
-    } else {
-        None
-    };
     let ready = video_previews.get(entry);
+    let aspect = ready
+        .and_then(|result| result.as_ref().ok())
+        .map_or(16.0 / 9.0, |ready| ready.metadata.display_aspect);
+    let poster = Rect::from_min_size(
+        rect.min + vec2(6.0, 32.0),
+        vec2(layout.poster_width(aspect), layout.height),
+    );
+    previews.show(ui, poster, entry);
+    let thumbnail = Some(poster);
     let timeline = video_card(ui, rect, thumbnail, entry, columns, ready, colors);
     let metadata = ready
         .and_then(|ready| ready.as_ref().ok())

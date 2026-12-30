@@ -23,7 +23,7 @@ struct ListPreviews<'a> {
     can_request: bool,
     paths: std::collections::BTreeSet<PathBuf>,
     music_paths: std::collections::BTreeSet<PathBuf>,
-    visible_videos: Vec<&'a Entry>,
+    visible_videos: Vec<(&'a Entry, Option<video_timeline::StripLayout>)>,
     hovered_video: bool,
     play: Option<(PathBuf, f32)>,
 }
@@ -143,7 +143,16 @@ impl<'a> ListPreviews<'a> {
                 self.play = Some((entry.path.clone(), time));
             }
         } else if entry.is_video() {
-            self.visible_videos.push(entry);
+            let layout = video_timeline::StripLayout {
+                width: (rect.width() - 20.0).max(1.0),
+                height: (rect.height() - 42.0).max(1.0),
+                pixels_per_point: ui.ctx().pixels_per_point(),
+                decimation: self.decimation,
+            };
+            self.visible_videos.push((
+                entry,
+                (ui.is_enabled() && self.can_request).then_some(layout),
+            ));
             self.paths.insert(entry.path.clone());
             let (time, active) = video::preview_row(
                 ui,
@@ -152,8 +161,7 @@ impl<'a> ListPreviews<'a> {
                 Some(self.columns),
                 self.files,
                 self.videos,
-                self.decimation,
-                self.can_request,
+                layout,
                 colors,
                 &mut response,
                 actions,
@@ -1039,7 +1047,7 @@ impl FileManager {
         previews.music.finish_music(&previews.music_paths);
         previews
             .videos
-            .retain(&previews.visible_videos, previews.hovered_video, ui.ctx());
+            .finish_frame(&previews.visible_videos, previews.hovered_video, ui.ctx());
         previews
             .containers
             .finish_frame(&mut previews.container_paths);

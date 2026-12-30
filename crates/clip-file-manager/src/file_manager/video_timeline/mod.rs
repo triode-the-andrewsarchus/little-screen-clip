@@ -85,7 +85,6 @@ pub(super) struct Previews {
     pending: BTreeMap<PathBuf, Pending>,
     hover: Option<Hover>,
     frame: Option<super::video_playback::Session>,
-    visible_jobs: usize,
     pub(super) selection: Option<selection::Selection>,
     pub(super) copy_frame: Option<selection::FrameCopy>,
     pub(super) copy_clip: Option<selection::CopyKind>,
@@ -132,11 +131,15 @@ impl Previews {
         self.selection = None;
         self.clear_hover();
     }
-    pub fn retain(&mut self, entries: &[&Entry], hovered: bool, ctx: &Context) {
-        self.visible_jobs = entries.len().clamp(1, *dispatch::FILE_LIMIT);
+    pub fn finish_frame(
+        &mut self,
+        entries: &[(&Entry, Option<StripLayout>)],
+        hovered: bool,
+        ctx: &Context,
+    ) {
         let keys: BTreeMap<_, _> = entries
             .iter()
-            .map(|entry| (entry.path.clone(), entry.revision))
+            .map(|(entry, _)| (&entry.path, entry.revision))
             .collect();
         self.ready
             .retain(|path, value| keys.get(path) == Some(&value.revision));
@@ -157,8 +160,16 @@ impl Previews {
         {
             self.clear_hover();
         }
+        // Posters have already been queued. Only now is the visible decoder
+        // budget known, including on the first frame after navigation.
+        let peers = keys.len().clamp(1, *dispatch::FILE_LIMIT);
+        for &(entry, layout) in entries {
+            if let Some(layout) = layout {
+                self.request(entry, layout, peers);
+            }
+        }
     }
-    pub fn request(&mut self, entry: &Entry, layout: StripLayout) {
+    fn request(&mut self, entry: &Entry, layout: StripLayout, peers: usize) {
         if self
             .pending
             .get(&entry.path)
@@ -181,7 +192,6 @@ impl Previews {
         }
         let path = entry.path.clone();
         let revision = entry.revision;
-        let peers = self.visible_jobs;
         let context = self.context.clone();
         let (inspected, metadata) = mpsc::sync_channel(1);
         let (progress, images) = mpsc::sync_channel(1);
@@ -505,7 +515,7 @@ mod tests {
             .unwrap();
         assert_eq!(texture.id(), first);
         assert_eq!(texture.resolution(), [2, 64]);
-        previews.retain(&[], false, &ctx);
+        previews.finish_frame(&[], false, &ctx);
         assert!(previews.ready.is_empty());
         assert!(previews.pending.is_empty());
         assert!(cancelled.load(Ordering::Relaxed));
