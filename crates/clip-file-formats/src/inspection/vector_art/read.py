@@ -3,7 +3,7 @@ import re
 import subprocess
 from pathlib import Path
 
-EDGE = 1440
+EDGE = int(sys.argv[2])
 SOURCE = Path("/input")
 OUTPUT = Path("/tmp/drawing.png")
 

@@ -27,7 +27,9 @@ pub(super) fn identified(
     let result = if full && (ext.starts_with("boot-") || ext.starts_with("capture-")) {
         clip_file_formats::inspection::read(&mut file, ext, token).map(preview_data)
     } else if !full && cacheable(ext) {
-        cached_report(&source, ext, token, || inspect(&mut file, ext, token, None))
+        cached_report(&source, ext, token, || {
+            clip_file_formats::inspection::read_strip(&mut file, ext, token).map(preview_data)
+        })
     } else {
         inspect(&mut file, ext, token, None)
     };
@@ -270,7 +272,9 @@ pub(super) fn cached_strip(path: &Path, token: &AtomicBool) -> Option<PreviewDat
     let result = cached_report(&source, &key, token, || {
         let data = match optical {
             Some(kind) => document_data(super::optical_view::read_strip(&mut file, kind, token)?),
-            None => inspect(&mut file, &key, token, None)?,
+            None => preview_data(clip_file_formats::inspection::read_strip(
+                &mut file, &key, token,
+            )?),
         };
         source.check_file(&file)?;
         Ok(data)

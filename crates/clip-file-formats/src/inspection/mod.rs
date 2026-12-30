@@ -359,6 +359,22 @@ pub fn read_with_resources(
     cancel: &AtomicBool,
     root: Option<&little_clip_core::kernel_interface::DocumentResources>,
 ) -> Result<Inspection, String> {
+    read_scoped(file, ext, cancel, root, false)
+}
+
+/// Self-contained list and Shelf previews have a smaller drawing surface
+/// than the full viewer or a zoomable Canvas tile.
+pub fn read_strip(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
+    read_scoped(file, ext, cancel, None, true)
+}
+
+fn read_scoped(
+    file: &mut File,
+    ext: &str,
+    cancel: &AtomicBool,
+    root: Option<&little_clip_core::kernel_interface::DocumentResources>,
+    strip: bool,
+) -> Result<Inspection, String> {
     let source = FileSource::capture_file(file)?;
     if cancel.load(Ordering::Relaxed) {
         return Err("Preview cancelled".into());
@@ -370,7 +386,7 @@ pub fn read_with_resources(
             design::read_directory(file, dir, cancel)?
         }
         ("vmt", dir) => levels::material(file, dir, cancel)?,
-        _ => decode(file, ext, cancel)?,
+        _ => decode(file, ext, cancel, strip)?,
     };
     if cancel.load(Ordering::Relaxed) {
         return Err("Preview cancelled".into());
@@ -379,7 +395,12 @@ pub fn read_with_resources(
     Ok(result)
 }
 
-fn decode(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
+fn decode(
+    file: &mut File,
+    ext: &str,
+    cancel: &AtomicBool,
+    strip: bool,
+) -> Result<Inspection, String> {
     match ext {
         tag if tag.starts_with("capture-") => profile::read(file, tag, cancel),
         tag if tag.starts_with("boot-") => boot::read(file, tag, cancel, true),
@@ -396,7 +417,7 @@ fn decode(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection,
         "dts" | "dtsi" | "dtb" | "svd" => hardware::read(file, ext, cancel),
         "map" | "svf" | "bit" | "sof" => engineering::read(file, ext, cancel),
         "torrent" => torrent::read(file, cancel),
-        "ai" | "cdr" | "eps" | "emf" | "wmf" | "cgm" => vector_art::read(file, ext, cancel),
+        "ai" | "cdr" | "eps" | "emf" | "wmf" | "cgm" => vector_art::read(file, ext, cancel, strip),
         "prt" | "drw" | "sat" | "sab" | "rvt" | "rfa" | "ipt" | "iam" | "idw" | "slddrw"
         | "par" | "asm" | "psm" | "dft" | "skp" | "f3d" | "f3z" | "dwf" | "dwfx" | "3dxml"
         | "catpart" | "catdrawing" | "catproduct" | "pln" | "pla" => {

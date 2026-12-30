@@ -8,11 +8,19 @@ const READER: &str = concat!(
     include_str!("vector_art/read.py"),
 );
 
-pub(super) fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
+pub(super) fn read(
+    file: &mut File,
+    ext: &str,
+    cancel: &AtomicBool,
+    strip: bool,
+) -> Result<Inspection, String> {
     if file.metadata().map_err(|e| e.to_string())?.len() > 64 << 20 {
         return Err("Drawing exceeds the 64 MiB preview limit".into());
     }
-    let result = sandbox::run(file, READER, &[ext.to_owned()], true, cancel)?;
+    // Ten square RGBA rows fit in 40 MiB, with room left for their reports.
+    // Render at the target size before encoding or transferring pixels.
+    let edge = if strip { "1024" } else { "1440" };
+    let result = sandbox::run(file, READER, &[ext.to_owned(), edge.into()], true, cancel)?;
     artwork::decode(&result, cancel)
 }
 

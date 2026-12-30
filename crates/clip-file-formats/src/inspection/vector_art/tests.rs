@@ -13,7 +13,7 @@ fn inspect(ext: &str, data: &[u8]) -> Result<Inspection, String> {
 fn oversized_drawing_is_rejected_before_import() {
     let mut source = NamedTempFile::new().unwrap();
     source.as_file().set_len((64 << 20) + 1).unwrap();
-    let error = read(source.as_file_mut(), "eps", &AtomicBool::new(false))
+    let error = read(source.as_file_mut(), "eps", &AtomicBool::new(false), true)
         .err()
         .unwrap();
     assert!(error.contains("64 MiB"));
@@ -87,21 +87,26 @@ fn harbor_drawings_keep_a_landscape_preview_and_visible_ink() {
         let path = root.join(format!("harbor.{ext}"));
         let mut file = little_clip_core::kernel_interface::open_content(&path, true).unwrap();
         let doc = super::super::read(&mut file, ext, &AtomicBool::new(false)).unwrap();
-        let image = doc
-            .image
-            .unwrap_or_else(|| panic!("{ext} · {}", doc.report.summary));
-        assert!(image.width <= 1440 && image.width > 480, "{ext}");
-        let aspect = image.width as f32 / image.height as f32;
-        assert!((aspect - 1.6).abs() < 0.02, "{ext}");
-        let pixel = |y: u32| {
-            let start = ((image.width * y + image.width / 4) * 4) as usize;
-            &image.premultiplied_rgba[start..start + 4]
-        };
-        assert_ne!(
-            pixel(image.height / 12),
-            pixel(image.height * 11 / 12),
-            "{ext}"
-        );
-        assert!(doc.report.rows.len() >= 2, "{ext}");
+        let strip = super::super::read_strip(&mut file, ext, &AtomicBool::new(false)).unwrap();
+        assert_eq!(strip.report.rows.len(), doc.report.rows.len());
+        assert_eq!(strip.report.summary, doc.report.summary);
+        for (view, edge) in [(doc, 1440), (strip, 1024)] {
+            let image = view
+                .image
+                .unwrap_or_else(|| panic!("{ext} · {}", view.report.summary));
+            assert!(image.width <= edge && image.width > 480, "{ext}");
+            let aspect = image.width as f32 / image.height as f32;
+            assert!((aspect - 1.6).abs() < 0.02, "{ext}");
+            let pixel = |y: u32| {
+                let start = ((image.width * y + image.width / 4) * 4) as usize;
+                &image.premultiplied_rgba[start..start + 4]
+            };
+            assert_ne!(
+                pixel(image.height / 12),
+                pixel(image.height * 11 / 12),
+                "{ext}"
+            );
+            assert!(view.report.rows.len() >= 2, "{ext}");
+        }
     }
 }
