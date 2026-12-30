@@ -196,7 +196,10 @@ fn model_cache_identity(
     let dependencies = match extension.as_str() {
         // GLB and robot dependencies are resolved at import.
         "glb" | "urdf" | "sdf" => return None,
-        "3ds" | "dae" | "x3d" | "wrl" | "usd" | "usda" => return None,
+        "3ds" | "dae" | "x3d" | "wrl" | "usd" | "usda" => {
+            scene::check_standalone(&extension, input, source.len)?;
+            Vec::new()
+        }
         "obj" => {
             let directory = crate::kernel_interface::DocumentResources::new(path).ok()?;
             materials::obj_libraries(input, limit)
@@ -1775,6 +1778,24 @@ endsolid test_cache
         .unwrap();
 
         assert!(cache_identity_for_path(&gltf_path).is_none());
+    }
+
+    #[test]
+    fn scene_cache_distinguishes_standalone_and_potential_companion_files() {
+        let dir = tempfile::tempdir().unwrap();
+        for (ext, reference) in [
+            ("usda", b"#usda 1.0\n@base.usda@".as_slice()),
+            ("wrl", b"url [\"swatch.png\"]"),
+            ("dae", b"<init_from>albedo.png</init_from>"),
+            ("x3d", b"<ImageTexture url='image.jpg'/>"),
+            ("3ds", b"\0\xa3....texture.bmp\0"),
+        ] {
+            let path = dir.path().join(format!("scene.{ext}"));
+            std::fs::write(&path, b"standalone").unwrap();
+            assert!(cache_identity_for_path(&path).is_some(), "{ext}");
+            std::fs::write(&path, reference).unwrap();
+            assert!(cache_identity_for_path(&path).is_none(), "{ext}");
+        }
     }
 
     #[test]

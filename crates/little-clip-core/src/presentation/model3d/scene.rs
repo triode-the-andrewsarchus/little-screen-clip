@@ -2,13 +2,17 @@
 //! and explicitly referenced, individually admitted local maps are exposed.
 use super::{import::Geometry, inputs, pinned_revision};
 use crate::CommandRequest;
+use regex::bytes::Regex;
 use rustix::process::Resource;
 use std::{
     collections::HashSet,
     fs::File,
     ops::Range,
     path::Path,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        LazyLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -191,21 +195,40 @@ pub(super) fn load(
     decode(&output.stdout, token)
 }
 
+// Only small sources are worth reading again on cache hits. The offline
+// importer sees just the resources selected by this same scan. Even a missing
+// reference disables reuse, since a companion could be added at any time.
+pub(super) fn check_standalone(ext: &str, input: &mut File, len: u64) -> Option<()> {
+    const LIMIT: usize = 2 << 20;
+    let super::ModelFormat::Scene(format) = super::ModelFormat::from_extension(ext)? else {
+        return None;
+    };
+    if len > LIMIT as u64 {
+        return None;
+    }
+    let bytes = inputs::bounded(input, LIMIT).ok()?;
+    resources(&bytes, format).is_empty().then_some(())
+}
+
 fn resources(bytes: &[u8], format: SceneFormat) -> Vec<String> {
+    static THREE_DS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i-u)\x00\xa3....([^\x00]{1,255})\x00").unwrap());
+    static URL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i-u)\burl\s*=?[\s\["']{0,16}([^\x00"'<>]{1,512})["']"#).unwrap()
+    });
+    static INIT_FROM: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i-u)<init_from>\s*([^<]{1,512})</init_from>").unwrap());
+    static LAYER: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?-u)@([^@\r\n]{1,512})@").unwrap());
     let pattern = match format {
-        SceneFormat::ThreeDs => r"(?i-u)\x00\xa3....([^\x00]{1,255})\x00",
-        SceneFormat::X3d | SceneFormat::Vrml => {
-            r#"(?i-u)\burl\s*=?[\s\["']{0,16}([^\x00"'<>]{1,512})["']"#
-        }
-        SceneFormat::Collada => r"(?i-u)<init_from>\s*([^<]{1,512})</init_from>",
-        SceneFormat::Usd | SceneFormat::Usda if bytes.starts_with(b"#usda") => {
-            r"(?-u)@([^@\r\n]{1,512})@"
-        }
+        SceneFormat::ThreeDs => &THREE_DS,
+        SceneFormat::X3d | SceneFormat::Vrml => &URL,
+        SceneFormat::Collada => &INIT_FROM,
+        SceneFormat::Usd | SceneFormat::Usda if bytes.starts_with(b"#usda") => &LAYER,
         _ => return vec![],
     };
     let mut seen = HashSet::new();
-    regex::bytes::Regex::new(pattern)
-        .expect("valid static reference pattern")
+    pattern
         .captures_iter(bytes)
         .take(128)
         .filter_map(|captures| {
