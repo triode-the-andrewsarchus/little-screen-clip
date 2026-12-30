@@ -1060,7 +1060,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.nds` — Nintendo DS title, game and maker codes, capacity and banner artwork when available.
     - [x] `.z64`, `.n64`, `.v64` — Nintendo 64 byte order, title, revision and stored CRC fields.
     - [x] `.gen`, `.sms`, `.gg` — Mega Drive / Genesis, Master System and Game Gear headers.
-    - [ ] Additional fields such as NES mirroring, SNES chipset, Game Boy licensee, GBA save-chip identification and DS ARM entry points.
+    - [x] Additional fields such as NES mirroring, SNES chipset, Game Boy licensee, GBA save-chip identification and DS ARM entry points.
 - [ ] Executables and compiled binaries
   - [x] `.apk` — Android application package
     - [x] Android manifest metadata (`AndroidManifest.xml`: package name, version, permissions, min/target SDK)

@@ -54,8 +54,115 @@ pub(super) fn game_boy(rom: &Rom<'_>) -> Result<Document, String> {
     {
         d.field("External RAM", size);
     }
+    d.field(
+        "Licensee",
+        if h[0x4b] == 0x33 {
+            gb_new_licensee(&h[0x44..0x46])
+        } else {
+            gb_old_licensee(h[0x4b])
+        },
+    );
     d.header_check(sum == h[0x4d], "Header checksum");
     Ok(d)
+}
+
+fn gb_new_licensee(bytes: &[u8]) -> String {
+    let code = text(bytes);
+    let publisher = match code.as_str() {
+        "00" => "None",
+        "01" => "Nintendo R&D1",
+        "08" => "Capcom",
+        "13" | "69" => "Electronic Arts",
+        "18" => "Hudson Soft",
+        "19" => "B-AI",
+        "20" => "KSS",
+        "24" => "PCM Complete",
+        "28" => "Kemco",
+        "31" => "Nintendo",
+        "33" => "Ocean / Acclaim",
+        "34" | "A4" => "Konami",
+        "35" => "Hector",
+        "37" => "Taito",
+        "38" => "Hudson",
+        "39" => "Banpresto",
+        "41" => "Ubi Soft",
+        "42" => "Atlus",
+        "49" => "Irem",
+        "51" => "Acclaim",
+        "52" => "Activision",
+        "54" => "Konami",
+        "56" => "LJN",
+        "60" => "Titus",
+        "61" => "Virgin",
+        "64" => "LucasArts",
+        "67" => "Ocean",
+        "70" => "Infogrames",
+        "71" => "Interplay",
+        "72" => "Broderbund",
+        "75" => "SCI",
+        "78" => "THQ",
+        "79" => "Accolade",
+        "80" => "Misawa",
+        "83" => "Lozc",
+        "86" => "Tokuma Shoten",
+        "87" => "Tsukuda Original",
+        "91" => "Chunsoft",
+        "92" => "Video System",
+        "95" => "Varie",
+        "99" => "Pack-In-Video",
+        "B2" => "Bandai",
+        "C0" => "Taito",
+        "C2" => "Kemco",
+        "C3" => "SquareSoft",
+        "C6" => "Tonkin House",
+        "CA" => "Konami / Ultra / Palcom",
+        "CE" => "Pony Canyon",
+        "D1" => "Sofel",
+        "D9" => "Banpresto",
+        "DA" => "Tomy",
+        "E0" => "Jaleco",
+        "E5" => "Epoch",
+        "EB" => "Atlus",
+        "EE" => "IGS",
+        "F0" => "A Wave",
+        "G1" => "Ubi Soft",
+        "H4" => "Hal Laboratory",
+        _ => "",
+    };
+    if publisher.is_empty() {
+        code
+    } else {
+        format!("{publisher} ({code})")
+    }
+}
+
+fn gb_old_licensee(code: u8) -> String {
+    let publisher = match code {
+        0x00 => "None",
+        0x01 => "Nintendo",
+        0x08 | 0xc8 => "Capcom",
+        0x13 | 0x69 => "Electronic Arts",
+        0x18 => "Hudson Soft",
+        0x28 => "Kemco",
+        0x34 | 0xa4 => "Konami",
+        0x39 => "Banpresto",
+        0x41 => "Ubisoft",
+        0x42 | 0xeb => "Atlus",
+        0x52 => "Activision",
+        0x70 => "Infogrames",
+        0x78 => "THQ",
+        0x8b | 0xb2 => "Bandai",
+        0x91 => "Chunsoft",
+        0xc0 => "Taito",
+        0xc3 => "Square",
+        0xe0 => "Jaleco",
+        _ => "",
+    };
+    if publisher.is_empty() {
+        format!("0x{code:02X}")
+    } else {
+        format!("{publisher} (0x{code:02X})")
+    }
 }
 
 pub(super) fn advance(rom: &Rom<'_>) -> Result<Document, String> {
@@ -71,7 +178,61 @@ pub(super) fn advance(rom: &Rom<'_>) -> Result<Document, String> {
     d.field("Maker code", text(&h[16..18]));
     let sum = h[..=0x1d].iter().fold(0x19u8, |s, b| s.wrapping_add(*b));
     d.header_check(sum == 0, "Header complement");
+    if let Some(chip) = scan_gba_save_chip(rom)? {
+        d.field("Save chip", chip);
+    }
     Ok(d)
+}
+
+fn scan_gba_save_chip(rom: &Rom<'_>) -> Result<Option<String>, String> {
+    use std::os::unix::fs::FileExt;
+    const LIMIT: u64 = 32 * 1024 * 1024;
+    const CHUNK: usize = 64 * 1024;
+    const OVERLAP: usize = 16;
+    const MARKERS: &[(&[u8], &str)] = &[
+        (b"EEPROM_V", "EEPROM"),
+        (b"SRAM_F_V", "FRAM / SRAM"),
+        (b"SRAM_V", "SRAM"),
+        (b"FLASH1M_V", "Flash 1M"),
+        (b"FLASH512_V", "Flash 512K"),
+        (b"FLASH_V", "Flash 512K"),
+    ];
+    let total = rom.size.min(LIMIT);
+    let mut offset = 0u64;
+    let mut buf = Vec::with_capacity(CHUNK + OVERLAP);
+    let mut carry = Vec::with_capacity(OVERLAP);
+    while offset < total {
+        rom.active()?;
+        let take = (total - offset).min(CHUNK as u64) as usize;
+        buf.clear();
+        buf.extend_from_slice(&carry);
+        let start = buf.len();
+        buf.resize(start + take, 0);
+        rom.file
+            .read_exact_at(&mut buf[start..], offset)
+            .map_err(|e| e.to_string())?;
+        for &(prefix, label) in MARKERS {
+            let need = prefix.len() + 3;
+            if buf.len() < need {
+                continue;
+            }
+            for pos in 0..=buf.len() - need {
+                if buf[pos..].starts_with(prefix)
+                    && buf[pos + prefix.len()..pos + need]
+                        .iter()
+                        .all(u8::is_ascii_digit)
+                {
+                    let marker = String::from_utf8_lossy(&buf[pos..pos + need]);
+                    return Ok(Some(format!("{label} ({marker})")));
+                }
+            }
+        }
+        carry.clear();
+        let keep = buf.len().min(OVERLAP);
+        carry.extend_from_slice(&buf[buf.len() - keep..]);
+        offset += take as u64;
+    }
+    Ok(None)
 }
 
 pub(super) fn ds(rom: &Rom<'_>) -> Result<Document, String> {
@@ -96,6 +257,10 @@ pub(super) fn ds(rom: &Rom<'_>) -> Result<Document, String> {
     if h[0x14] <= 13 {
         d.field("Declared capacity", format_size(131072u64 << h[0x14]));
     }
+    let arm9_entry = u32::from_le_bytes([h[0x24], h[0x25], h[0x26], h[0x27]]);
+    let arm7_entry = u32::from_le_bytes([h[0x34], h[0x35], h[0x36], h[0x37]]);
+    d.field("ARM9 entry", format!("0x{arm9_entry:08X}"));
+    d.field("ARM7 entry", format!("0x{arm7_entry:08X}"));
     let stored = u16::from_le_bytes([h[0x15e], h[0x15f]]);
     let crc = h[..0x15e].iter().fold(0xffffu16, |crc, b| {
         let init = crc ^ u16::from(*b);

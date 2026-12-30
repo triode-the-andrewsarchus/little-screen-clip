@@ -121,3 +121,89 @@ fn incomplete_headers_and_wrong_signatures_are_not_identified() {
         assert!(read(ext, &[0; 65536]).is_err());
     }
 }
+
+#[test]
+fn extra_cartridge_header_fields_decode_across_platforms() {
+    // NES mirroring
+    let mut nes = vec![0; 16 + 16384];
+    nes[..10].copy_from_slice(b"NES\x1a\x01\x00\x01\x00\x00\x00");
+    assert!(
+        read("nes", &nes)
+            .unwrap()
+            .facts
+            .contains(&("Mirroring", "Vertical".into()))
+    );
+    nes[6] = 0x08;
+    assert!(
+        read("nes", &nes)
+            .unwrap()
+            .facts
+            .contains(&("Mirroring", "Four-screen".into()))
+    );
+
+    // SNES chipset & SRAM
+    let mut snes = vec![0; 65536];
+    let at = 0xffc0;
+    snes[at..at + 6].copy_from_slice(b"FXGAME");
+    snes[at + 21] = 0x21;
+    snes[at + 22] = 0x15; // SuperFX
+    snes[at + 24] = 0x05; // 32 KiB
+    snes[at + 28..at + 32].copy_from_slice(&[0x55, 0x55, 0xaa, 0xaa]);
+    let snes_doc = read("sfc", &snes).unwrap();
+    assert!(
+        snes_doc
+            .facts
+            .contains(&("Chipset", "ROM + SuperFX / GSU".into()))
+    );
+    assert!(
+        snes_doc
+            .facts
+            .contains(&("Declared SRAM", "32.0 KiB".into()))
+    );
+
+    // Game Boy new & old licensee
+    let mut gb = vec![0; 32768];
+    gb[0x134..0x138].copy_from_slice(b"DEMO");
+    gb[0x144..0x146].copy_from_slice(b"01");
+    gb[0x14b] = 0x33;
+    gb[0x14d] = gb[0x134..=0x14c]
+        .iter()
+        .fold(0u8, |s, b| s.wrapping_sub(*b).wrapping_sub(1));
+    assert!(
+        read("gb", &gb)
+            .unwrap()
+            .facts
+            .contains(&("Licensee", "Nintendo R&D1 (01)".into()))
+    );
+    gb[0x14b] = 0x01;
+    gb[0x14d] = gb[0x134..=0x14c]
+        .iter()
+        .fold(0u8, |s, b| s.wrapping_sub(*b).wrapping_sub(1));
+    assert!(
+        read("gb", &gb)
+            .unwrap()
+            .facts
+            .contains(&("Licensee", "Nintendo (0x01)".into()))
+    );
+
+    // GBA save chip marker spanning a 64 KiB chunk boundary
+    let mut gba = vec![0; 0x10020];
+    gba[0xac..0xb0].copy_from_slice(b"TEST");
+    gba[0xb2] = 0x96;
+    gba[0xfffa..0x10006].copy_from_slice(b"FLASH1M_V103");
+    assert!(
+        read("gba", &gba)
+            .unwrap()
+            .facts
+            .contains(&("Save chip", "Flash 1M (FLASH1M_V103)".into()))
+    );
+
+    // DS ARM9 / ARM7 entry points
+    let mut ds = vec![0; 0x200];
+    ds[..4].copy_from_slice(b"TEST");
+    ds[0x24..0x28].copy_from_slice(&0x0200_0800u32.to_le_bytes());
+    ds[0x34..0x38].copy_from_slice(&0x0238_0000u32.to_le_bytes());
+    let ds_doc = read("nds", &ds).unwrap();
+    assert!(ds_doc.facts.contains(&("ARM9 entry", "0x02000800".into())));
+    assert!(ds_doc.facts.contains(&("ARM7 entry", "0x02380000".into())));
+}

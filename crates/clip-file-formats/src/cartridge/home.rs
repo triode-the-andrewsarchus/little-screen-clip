@@ -27,6 +27,16 @@ pub(super) fn nes(rom: &Rom<'_>) -> Result<Document, String> {
     let trainer = h[6] & 4 != 0;
     d.field("Trainer", if trainer { "512 bytes" } else { "None" });
     d.field("Battery flag", if h[6] & 2 != 0 { "Set" } else { "Clear" });
+    d.field(
+        "Mirroring",
+        if h[6] & 8 != 0 {
+            "Four-screen"
+        } else if h[6] & 1 != 0 {
+            "Vertical"
+        } else {
+            "Horizontal"
+        },
+    );
     let required = (16 + if trainer { 512 } else { 0 }) as u64;
     if required.saturating_add(prg).saturating_add(chr) > rom.size {
         d.notices
@@ -106,6 +116,7 @@ pub(super) fn snes(rom: &Rom<'_>) -> Result<Document, String> {
     }
     d.title = text(&h[..21]);
     d.field("Map mode", format!("{label} · 0x{:02X}", h[21]));
+    d.field("Chipset", snes_chipset(h[22]));
     d.field(
         "Destination",
         match h[25] {
@@ -120,12 +131,36 @@ pub(super) fn snes(rom: &Rom<'_>) -> Result<Document, String> {
     if h[23] <= 16 {
         d.field("Declared ROM", format_size(1024u64 << h[23]));
     }
+    if (1..=12).contains(&h[24]) {
+        d.field("Declared SRAM", format_size(1024u64 << h[24]));
+    }
     d.field(
         "Stored checksum",
         format!("{:04X}", u16::from_le_bytes([h[30], h[31]])),
     );
     d.header_check(complement, "Checksum complement");
     Ok(d)
+}
+
+fn snes_chipset(code: u8) -> String {
+    match code {
+        0x00 => "ROM only".into(),
+        0x01 => "ROM + RAM".into(),
+        0x02 => "ROM + RAM + Battery".into(),
+        0x03 => "ROM + DSP".into(),
+        0x04 => "ROM + DSP + RAM".into(),
+        0x05 => "ROM + DSP + RAM + Battery".into(),
+        0x06 => "ROM + DSP + Battery".into(),
+        0x13..=0x15 | 0x1a => "ROM + SuperFX / GSU".into(),
+        0x25 => "ROM + OBC1 + RAM + Battery".into(),
+        0x32..=0x35 => "ROM + SA-1".into(),
+        0x43..=0x45 => "ROM + S-DD1".into(),
+        0x55 => "ROM + S-RTC + RAM + Battery".into(),
+        0xe3 | 0xe5 => "ROM + Other coprocessor".into(),
+        0xf3 => "ROM + CX4".into(),
+        0xf5 | 0xf9 => "ROM + SPC7110".into(),
+        other => format!("Type 0x{other:02X}"),
+    }
 }
 
 pub(super) fn genesis(rom: &Rom<'_>) -> Result<Document, String> {
