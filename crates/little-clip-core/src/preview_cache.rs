@@ -100,7 +100,12 @@ impl<K: Eq, T> Cache<K, T> {
 
     /// For readers that discover local dependencies only during rendering.
     /// Recheck the exact observations before publication and on every reuse.
-    pub(crate) fn load_checked(
+    /// As with [`Self::load`], acquire access to the input before calling.
+    ///
+    /// # Errors
+    /// Returns errors from generation, cancellation and source checks. A
+    /// newly generated result with stale dependencies is never cached.
+    pub fn load_checked(
         &self,
         source: &FileSource,
         variant: K,

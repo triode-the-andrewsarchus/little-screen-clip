@@ -1,7 +1,9 @@
 use super::super::filesystem;
 use crate::file_source::{FileSource, ReadCheck};
 use image::RgbaImage;
-use little_clip_core::{palette::AppPalette, presentation::model3d::Model3d};
+use little_clip_core::{
+    kernel_interface::DocumentResources, palette::AppPalette, presentation::model3d::Model3d,
+};
 use little_clip_scene::{OrbitCamera, SplatRenderer, SplatScene};
 use std::{
     path::Path,
@@ -50,7 +52,47 @@ pub(super) struct Loaded {
 
 pub(super) enum Asset {
     Gaussian(Arc<SplatScene>),
-    Mesh(Arc<Model3d>),
+    Mesh(Arc<Model3d>, Companions),
+}
+
+/// COLMAP requests only the two fixed sibling names for the selected export.
+/// Remember absent files too, so adding camera poses to a point set invalidates it.
+#[derive(Default)]
+pub(super) struct Companions(Vec<(String, Option<Vec<u8>>)>);
+
+impl Companions {
+    fn component(root: Option<&DocumentResources>, name: &str) -> Option<(std::fs::File, Vec<u8>)> {
+        let file = root?.open_reference(name).ok()?;
+        let revision = FileSource::capture_file(&file).ok()?.revision_key();
+        Some((file, revision))
+    }
+
+    fn open(&mut self, root: Option<&DocumentResources>, name: &str) -> Option<std::fs::File> {
+        let (file, revision) = Self::component(root, name).unzip();
+        self.0.push((name.to_owned(), revision));
+        file
+    }
+
+    pub(super) fn current(&self, path: &Path) -> bool {
+        if self.0.is_empty() {
+            return true;
+        }
+        let root = path
+            .parent()
+            .and_then(|dir| DocumentResources::in_directory(dir).ok());
+        self.0.iter().all(|(name, old)| {
+            Self::component(root.as_ref(), name).map(|(_, revision)| revision) == *old
+        })
+    }
+
+    pub(super) fn cost(&self) -> usize {
+        self.0.capacity() * size_of::<(String, Option<Vec<u8>>)>()
+            + self
+                .0
+                .iter()
+                .map(|(name, stamp)| name.capacity() + stamp.as_ref().map_or(0, Vec::capacity))
+                .sum::<usize>()
+    }
 }
 
 impl Asset {
@@ -63,7 +105,9 @@ impl Asset {
         if let Some(scene) = splat(path)? {
             return Ok(Self::Gaussian(Arc::new(scene)));
         }
-        load_mesh(path, source, token).map(Self::Mesh)
+        let mut companions = Companions::default();
+        let mesh = load_mesh(path, source, token, &mut companions)?;
+        Ok(Self::Mesh(mesh, companions))
     }
 
     pub(super) fn renderer(&self, palette: &AppPalette) -> Result<(Renderer, Metadata), String> {
@@ -76,7 +120,7 @@ impl Asset {
                     gaussian_metadata(scene, false),
                 ))
             }
-            Self::Mesh(mesh) => Ok(mesh_renderer(mesh, palette)),
+            Self::Mesh(mesh, _) => Ok(mesh_renderer(mesh, palette)),
         }
     }
 }
@@ -125,7 +169,7 @@ pub(in crate::file_manager) fn thumbnail(
         Asset::Gaussian(scene) => scene
             .thumbnail(camera, edge, token)
             .map_err(|error| error.to_string())?,
-        Asset::Mesh(mesh) => {
+        Asset::Mesh(mesh, _) => {
             let (mut renderer, _) = mesh_renderer(&mesh, &AppPalette::default());
             render(&mut renderer, camera, [edge, edge], token)?.image
         }
@@ -148,21 +192,24 @@ fn splat(path: &Path) -> Result<Option<SplatScene>, String> {
     }
 }
 
-fn load_mesh(path: &Path, source: &FileSource, token: &AtomicBool) -> Result<Arc<Model3d>, String> {
+fn load_mesh(
+    path: &Path,
+    source: &FileSource,
+    token: &AtomicBool,
+    companions: &mut Companions,
+) -> Result<Arc<Model3d>, String> {
     let (mut input, _) = ReadCheck::default().open(path, Some(source), token)?;
     let mesh = if little_clip_core::model3d::is_survey(path) {
         let root = path
             .parent()
             .filter(|_| little_clip_core::model3d::is_colmap(path))
-            .and_then(|folder| {
-                little_clip_core::kernel_interface::DocumentResources::in_directory(folder).ok()
-            });
+            .and_then(|folder| DocumentResources::in_directory(folder).ok());
         Arc::new(Model3d::load_spatial_input(
             path,
             &mut input,
             true,
             token,
-            |name| root.as_ref()?.open_reference(name).ok(),
+            |name| companions.open(root.as_ref(), name),
         )?)
     } else {
         Model3d::load_cached_input_cancellable(path, input, 256 * 1024 * 1024, token)?

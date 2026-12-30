@@ -1,5 +1,5 @@
 //! Cache only finished orbit images. Renderer resources belong to the current
-//! job, and the model loader continues to own all dependency validation.
+//! job. Surveys record the exact companion revisions used to render the views.
 use super::{
     Progress, SIZE,
     backend::{self, Asset},
@@ -26,7 +26,12 @@ impl PartialEq for MeshId {
 }
 impl Eq for MeshId {}
 
-static VIEWS: Cache<(Option<MeshId>, AppPalette), Vec<Progress>> = Cache::new(16 << 20);
+struct Orbit {
+    views: Vec<Progress>,
+    companions: backend::Companions,
+}
+
+static VIEWS: Cache<(Option<MeshId>, AppPalette), Orbit> = Cache::new(16 << 20);
 
 struct Request<'a> {
     source: FileSource,
@@ -48,7 +53,7 @@ pub(super) fn run(
     // for large assets or when host/cgroup headroom is low or unknown.
     static HEAVY: Mutex<()> = Mutex::new(());
     backend::cancelled(cancel)?;
-    let source = check.read(cancel, || FileSource::capture(path))?;
+    let (file, source) = check.open(path, None, cancel)?;
     let heavy =
         source.observed_size() > 32 << 20 || memory::cache_headroom().unwrap_or(0) < 6 << 30;
     let _serial = heavy.then(|| HEAVY.lock().unwrap_or_else(|e| e.into_inner()));
@@ -60,7 +65,8 @@ pub(super) fn run(
         tx,
     };
     request.validate()?;
-    request.preview(palette)
+    request.preview(palette)?;
+    request.source.check_file(&file)
 }
 
 impl Request<'_> {
@@ -80,48 +86,52 @@ impl Request<'_> {
 
     fn preview(&self, palette: AppPalette) -> Result<(), String> {
         let path = self.source.path();
-        // Standalone splats need no second decode on a hit. A GLB can also
-        // contain a mesh, so keep the normal guarded importer in charge.
-        let standalone = little_clip_scene::is_splat_file(path)
-            && !path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("glb"));
+        // Survey inputs can be checked without sampling any points. A GLB
+        // can also contain a mesh, so keep the guarded importer in charge.
+        let deferred = little_clip_core::model3d::is_survey(path)
+            || little_clip_scene::is_splat_file(path)
+                && !path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("glb"));
         let open = || {
             self.check
                 .read(self.cancel, || Asset::open(path, &self.source, self.cancel))
         };
-        let prepared = (!standalone).then(open).transpose()?;
+        let prepared = (!deferred).then(open).transpose()?;
         let key = match &prepared {
-            Some(asset @ Asset::Mesh(mesh)) if Arc::strong_count(mesh) == 1 => {
-                // An uncached mesh (e.g. a survey) can never get a hit.
+            Some(asset @ Asset::Mesh(mesh, _)) if Arc::strong_count(mesh) == 1 => {
+                // An uncached mesh with unknown dependencies can never get a hit.
                 return self.render(asset, &palette).map(drop);
             }
-            Some(Asset::Mesh(mesh)) => Some(MeshId(Arc::downgrade(mesh))),
+            Some(Asset::Mesh(mesh, _)) => Some(MeshId(Arc::downgrade(mesh))),
             _ => None,
         };
         let mut generated = false;
-        let frames = VIEWS.load(&self.source, (key, palette.clone()), self.cancel, || {
-            generated = true;
-            let asset = match prepared {
-                Some(asset) => asset,
-                None => open()?,
-            };
-            self.cache_entry(&asset, &palette)
-        })?;
+        let orbit = VIEWS.load_checked(
+            &self.source,
+            (key, palette.clone()),
+            self.cancel,
+            |orbit| self.check.validate(self.cancel).is_ok() && orbit.companions.current(path),
+            || {
+                generated = true;
+                let asset = prepared.map_or_else(open, Ok)?;
+                self.cache_entry(asset, &palette)
+            },
+        )?;
         if !generated {
-            for frame in frames.iter() {
+            for frame in &orbit.views {
                 self.publish(frame)?;
             }
         }
         Ok(())
     }
 
-    fn cache_entry(
-        &self,
-        asset: &Asset,
-        palette: &AppPalette,
-    ) -> Result<(Vec<Progress>, usize), String> {
-        let views = self.render(asset, palette)?;
+    fn cache_entry(&self, asset: Asset, palette: &AppPalette) -> Result<(Orbit, usize), String> {
+        let views = self.render(&asset, palette)?;
+        let companions = match asset {
+            Asset::Mesh(_, companions) => companions,
+            Asset::Gaussian(_) => backend::Companions::default(),
+        };
         let bytes = views
             .iter()
             .map(|v| v.image.as_raw().capacity())
@@ -136,33 +146,41 @@ impl Request<'_> {
             }) => summary.capacity() + preview_count.capacity() + properties.capacity(),
             _ => 0,
         };
-        Ok((views, bytes + extra))
+        let cost = bytes + extra + companions.cost() + views.capacity() * size_of::<Progress>();
+        Ok((Orbit { views, companions }, cost))
     }
 
     fn render(&self, asset: &Asset, palette: &AppPalette) -> Result<Vec<Progress>, String> {
-        let mut frames = Vec::with_capacity(4);
-        if let Asset::Gaussian(scene) = asset {
+        let fallback = if let Asset::Gaussian(scene) = asset {
             let first = self.cpu_view(scene, 0)?;
             self.publish(&first)?;
-            frames.push(first);
-        }
+            Some((scene, first))
+        } else {
+            None
+        };
         self.validate()?;
-        let (mut renderer, metadata) = match asset.renderer(palette) {
-            Ok(loaded) => loaded,
-            Err(error) => {
+        match (asset.renderer(palette), fallback) {
+            (Ok((renderer, metadata)), _) => self.render_views(renderer, metadata),
+            (Err(error), None) => Err(error),
+            (Err(_), Some((scene, first))) => {
                 // Keep all four views usable on machines without a GPU backend.
-                let Asset::Gaussian(scene) = asset else {
-                    return Err(error);
-                };
+                let mut frames = vec![first];
                 for view in 1..4 {
                     let frame = self.cpu_view(scene, view)?;
                     self.publish(&frame)?;
                     frames.push(frame);
                 }
-                return Ok(frames);
+                Ok(frames)
             }
-        };
-        frames.clear();
+        }
+    }
+
+    fn render_views(
+        &self,
+        mut renderer: backend::Renderer,
+        metadata: backend::Metadata,
+    ) -> Result<Vec<Progress>, String> {
+        let mut frames = Vec::with_capacity(4);
         let metadata = Arc::new(metadata);
         for view in 0..4 {
             let frame = self.check.read(self.cancel, || {
@@ -195,6 +213,62 @@ impl Request<'_> {
 mod tests {
     use super::*;
     use std::{fs, sync::mpsc};
+
+    fn survey_views(path: &Path) -> Vec<Progress> {
+        let entry = fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(Result::unwrap)
+            .find(|item| item.path() == path)
+            .unwrap();
+        let revision = filesystem::read_entry(entry, false).revision;
+        let (tx, rx) = mpsc::sync_channel(5);
+        run(
+            path,
+            revision,
+            AppPalette::default(),
+            ReadCheck::default(),
+            &false.into(),
+            tx,
+        )
+        .unwrap();
+        let views = rx.try_iter().collect::<Vec<_>>();
+        assert_eq!(views.len(), 4);
+        views
+    }
+
+    #[test]
+    fn survey_orbits_replay_all_views_and_follow_the_exact_colmap_export() {
+        let fixtures =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../little-clip-core/tests/fixtures/models");
+        for name in ["survey.las", "survey.laz", "atrium.e57"] {
+            let path = fixtures.join(name);
+            let first = survey_views(&path);
+            let cached = survey_views(&path);
+            for (a, b) in first.iter().zip(cached) {
+                assert!(Arc::ptr_eq(&a.image, &b.image), "{name}");
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("images.txt");
+        for name in ["images.txt", "cameras.txt"] {
+            fs::copy(fixtures.join("colmap").join(name), dir.path().join(name)).unwrap();
+        }
+        let cameras = survey_views(&path);
+        let points = dir.path().join("points3D.txt");
+        fs::copy(fixtures.join("colmap/points3D.txt"), &points).unwrap();
+        let complete = survey_views(&path);
+        assert_ne!(cameras[0].image, complete[0].image);
+        let replay = survey_views(&path);
+        assert!(Arc::ptr_eq(&complete[0].image, &replay[0].image));
+        fs::write(&points, "1 1.2 0.0 0.0 255 184 65 0.5\n").unwrap();
+        let reduced = survey_views(&path);
+        assert_ne!(complete[0].image, reduced[0].image);
+        fs::remove_file(points).unwrap();
+        let removed = survey_views(&path);
+        assert_eq!(removed[0].image, cameras[0].image);
+        assert!(!Arc::ptr_eq(&removed[0].image, &reduced[0].image));
+    }
 
     #[test]
     fn orbit_cache_replays_all_views_and_revalidates_companions_and_access() {
