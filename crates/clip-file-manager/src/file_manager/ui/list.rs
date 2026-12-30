@@ -594,36 +594,23 @@ impl FileManager {
         }
     }
 
-    pub(in crate::file_manager) fn draw_list(
-        &mut self,
-        ui: &mut Ui,
-        colors: WorkbenchColors,
-        palette: &AppPalette,
-    ) -> Option<ListOutput> {
-        self.tick_metadata(ui.ctx());
-        let columns = self.list_header(ui, colors);
-        self.midi.render_feedback(ui, palette);
+    // Apply measurements and worker results before virtualization. Anchor
+    // correction must use the old row offsets even when both change together.
+    fn prepare_list_viewport(&mut self, ui: &Ui) {
         let viewport = ui.available_size();
-        let masonry_width = (ui.available_width() - ui.spacing().scroll.allocated_width()).max(1.0);
-        let mut layout_changed = if viewport.x > 0.0 && viewport.y > 0.0 {
+        let mut layout_changed = false;
+        if viewport.x > 0.0 && viewport.y > 0.0 {
             let next = super::super::strip_height::ListLayoutMetrics::from_viewport(
                 viewport,
                 self.grouped_by_type(),
             );
-            if next != self.list_layout {
-                self.list_layout = next;
-                true
-            } else {
-                false
-            }
-        } else {
-            false
-        };
+            layout_changed = next != self.list_layout;
+            self.list_layout = next;
+        }
+        let masonry_width = (ui.available_width() - ui.spacing().scroll.allocated_width()).max(1.0);
         if (masonry_width - self.inline_masonry_width).abs() > 0.5 {
             self.inline_masonry_width = masonry_width;
-            if self.inline_image_masonry_active() {
-                layout_changed = true;
-            }
+            layout_changed |= self.inline_image_masonry_active();
         }
         let anchor = self.list_anchor();
         if self.inline_image_masonry_active() {
@@ -653,6 +640,18 @@ impl FileManager {
             self.rebuild_list_offsets();
             self.restore_list_anchor_smooth(anchor);
         }
+    }
+
+    pub(in crate::file_manager) fn draw_list(
+        &mut self,
+        ui: &mut Ui,
+        colors: WorkbenchColors,
+        palette: &AppPalette,
+    ) -> Option<ListOutput> {
+        self.tick_metadata(ui.ctx());
+        let columns = self.list_header(ui, colors);
+        self.midi.render_feedback(ui, palette);
+        self.prepare_list_viewport(ui);
         self.music_previews.poll(ui.ctx());
         self.video_previews.poll(ui.ctx());
         for id in strip_focus_ids() {
