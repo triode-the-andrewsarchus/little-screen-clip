@@ -46,7 +46,7 @@ fn zip_metadata_never_extracts_or_follows_member_paths() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("example.zip");
     let mut writer = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
-    writer.set_comment("Archive release notes");
+    writer.set_comment("Archive release notes").unwrap();
     writer
         .start_file(
             "images/picture.txt",
