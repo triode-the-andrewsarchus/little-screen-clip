@@ -220,6 +220,7 @@ Each row fits its subject into the available space. Use the dimensions and units
 Check the units in the header and on each plot first. Moving right can mean a later instant in a recording, a higher frequency in a sweep or a different position on a board.
 
 - **Boards and schematics** Read the reported dimensions and layer or component counts alongside the drawing. A Gerber layer shows plotted artwork, a drill file shows holes and slots, and a schematic shows connections. A partial preview can leave out geometry.
+- **EasyEDA Pro projects** The numbered tiles fit each layout independently. Dots mark placements and vias. Choose a PCB by number and name in the desktop viewer for its imported footprints, layers and nets. **Overview** returns to the whole project. Detailed import requires KiCad 10 or newer and bubblewrap.
 - **Analog traces** Colors separate measurement channels. Hover over an oscilloscope or power recording for channel names and units. Drag to mark a time interval. In desktop Files, **Ctrl+C** copies the first channel’s samples in that interval as CSV.
 - **Digital signals** Each logic lane follows one channel through time. Flat stretches hold a state and steps mark transitions. Compare the regular clock with the data lane below. Pulse strips show bursts and gaps for individual signals.
 - **Frequency sweeps** Touchstone plots can show magnitude, phase and standing wave ratio (VSWR). Each panel covers the labeled frequency range. In the example, find the dip in the S11 reflection magnitude and compare that frequency on the phase plot.
@@ -234,6 +235,7 @@ An analysis session can show just the recording and equation counts. Open it in 
 | [Placement and plot data](strip:plot) | .pos .hpgl .plt | Pick-and-place coordinates or HPGL drawing. LTspice plot settings also use .plt. |
 | [PADS Layout](strip:pads) | .pcb | [Board outline, footprints, routing and saved copper](../Studios/engineering-user.md#pads-boards). |
 | [KiCad](strip:kicad) | .kicad_pcb .kicad_sch .kicad_pro .kicad_mod .kicad_sym | Board, schematic, project, footprint or symbol library. |
+| [EasyEDA Pro](strip:easyeda-pro) | .epro .zip | Compare the routing and outlines of two layouts in one project. |
 | [SPICE and LTspice](strip:spice) | .cir .sp .spice .asc .raw .plt | Netlist, schematic, waveform or plot settings. Files checks shared suffixes before choosing this preview. |
 | [Oscilloscope](strip:scope) | .wfm .csv .bin .trc | Signal traces. Shared names require matching measurement headers. |
 | [Analysis session](strip:analysis) | .clip-analysis | The header shows recording and equation counts. Focus the session to see the signal traces. |

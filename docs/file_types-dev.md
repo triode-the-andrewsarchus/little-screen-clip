@@ -637,8 +637,8 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [ ] Siemens Xpedition and PADS Professional native databases.
       - [x] CADSTAR `.cpa` board and `.csa` schematic archives. Schematic preview uses first-sheet paths and component origins.
       - [ ] Zuken CR-8000 native designs.
-      - [x] EasyEDA Standard JSON board or first sheet, Standard board backups and single-board Pro archives (`.epro`, `.zip`).
-        - [ ] Multi-board archives and Pro schematic sheets.
+      - [x] EasyEDA Standard JSON board or first sheet, Standard board backups and [EasyEDA Pro projects](https://dev-docs.kicad.org/en/import-formats/easyeda/) (`.epro`, recognized `.zip`). Files and Canvas read [PCB records](https://prodocs.easyeda.com/en/format/pcb/index/) for 1.x layout overviews. The drawings show routes, vias, placement centers and supported outlines. The viewer imports one chosen layout with its footprints through sandboxed KiCad. Multi-board tiles have independent scales. Compare requires single layouts.
+        - [ ] Multi-board Standard backups, Pro schematic sheets and selection of individual layouts for Compare.
       - [x] DipTrace `.dip`, `.dch` and compatible DesignSpark / Easy-PC `.pcb`, `.sch` — partial stored text indexes.
         - [ ] Recover geometry, connectivity and project manifests.
       - [x] Proteus `.pdsprj` and compatible standalone `.dsn` — project records, sheet labels and supported wire paths.

@@ -5,6 +5,7 @@ mod chip;
 pub mod drawing;
 mod fabrication;
 mod foreign;
+pub use foreign::EasyEdaLayout;
 mod imports;
 mod interchange;
 mod layout;
@@ -364,8 +365,7 @@ pub fn read_document_scoped(
     scope: CompanionScope,
     cancelled: &AtomicBool,
 ) -> Result<Document, String> {
-    read_with_artwork_precision(path, gerber::ARC_TOLERANCE_MM, scope, cancelled)
-        .map(|(document, _)| document)
+    read_for(path, Purpose::Preview, scope, cancelled).map(|(document, _)| document)
 }
 
 /// Returns the parsed document and the identity of the guarded snapshot it came from.
@@ -373,12 +373,7 @@ pub fn read_document_with_source(
     path: &Path,
     cancelled: &AtomicBool,
 ) -> Result<(Document, crate::file_source::FileSource), String> {
-    read_with_artwork_precision(
-        path,
-        gerber::ARC_TOLERANCE_MM,
-        CompanionScope::Local,
-        cancelled,
-    )
+    read_for(path, Purpose::Document, CompanionScope::Local, cancelled)
 }
 
 /// Loads a guarded document with artwork curves prepared for a zoomable viewer.
@@ -395,16 +390,31 @@ pub fn read_viewer_document_scoped(
     scope: CompanionScope,
     cancelled: &AtomicBool,
 ) -> Result<(Document, crate::file_source::FileSource), String> {
-    read_with_artwork_precision(path, comparison::CHORD_MM, scope, cancelled)
+    read_for(path, Purpose::Viewer, scope, cancelled)
 }
 
-fn read_with_artwork_precision(
+enum Purpose {
+    Preview,
+    Document,
+    Viewer,
+}
+
+fn read_for(
     path: &Path,
-    chord_mm: f64,
+    purpose: Purpose,
     scope: CompanionScope,
     cancelled: &AtomicBool,
 ) -> Result<(Document, crate::file_source::FileSource), String> {
     read_snapshot(path, cancelled, |bytes, source| {
+        if matches!(purpose, Purpose::Preview)
+            && let Some(project) = foreign::overview(path, bytes, false, cancelled)?
+        {
+            return Ok(project);
+        }
+        let chord_mm = match purpose {
+            Purpose::Viewer => comparison::CHORD_MM,
+            _ => gerber::ARC_TOLERANCE_MM,
+        };
         let directory = if scope == CompanionScope::Local {
             source.path().parent()
         } else {

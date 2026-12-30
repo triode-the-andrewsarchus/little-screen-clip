@@ -39,6 +39,8 @@ pub struct Drawing {
     pub bounds: [f64; 4],
     /// Initial framing when the board is much smaller than the full workspace.
     pub board_bounds: Option<[f64; 4]>,
+    /// Selectable layouts in an EasyEDA Pro overview, in tile order.
+    pub layouts: Vec<super::EasyEdaLayout>,
     shapes: Vec<(Arc<str>, PcbPrim)>,
     labels: Vec<(Arc<str>, Point, String)>,
     vertices: usize,
@@ -70,7 +72,7 @@ pub fn color(name: &str) -> [u8; 4] {
 impl Drawing {
     /// The list swatch and the physical drawing use the same colors.
     pub fn layer_color(&self, layer: &str) -> [u8; 4] {
-        if self.name != "PADS binary PCB" {
+        if !matches!(self.name, "PADS binary PCB" | "EasyEDA Pro PCB") {
             return color(layer);
         }
         match layer {
@@ -113,6 +115,7 @@ impl Drawing {
             layers: BTreeMap::new(),
             bounds: [0.; 4],
             board_bounds: None,
+            layouts: Vec::new(),
             shapes: vec![],
             labels: vec![],
             vertices: 0,
@@ -267,6 +270,15 @@ impl Drawing {
     }
 
     pub fn summary_line(&self) -> String {
+        if self.layouts.len() > 1 {
+            return format!(
+                "{} · {} layouts · {} layers{}",
+                self.name,
+                self.layouts.len(),
+                self.layers.len(),
+                if self.limited { " · limited" } else { "" }
+            );
+        }
         let [x, y, x2, y2] = self.board_bounds.unwrap_or(self.bounds);
         format!(
             "{} · {} layers · {} objects · {:.2} × {:.2} {}{}",
@@ -407,6 +419,9 @@ impl Drawing {
 
     pub(super) fn comparison(self, cancel: &AtomicBool) -> Result<source_compare::Drawing, String> {
         use eda_view::vector::Prim;
+        if !self.layouts.is_empty() {
+            return Err("Compare individual PCB layouts at their original scale.".into());
+        }
         let mut drawing = source_compare::Drawing::default();
         drawing.warnings.extend(self.notes);
         for (layer, shape) in self.shapes {

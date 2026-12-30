@@ -4,6 +4,7 @@ use little_clip_core::jobs::task::AsyncSlot;
 pub(super) mod detail;
 mod hpgl_canvas;
 mod kicad;
+mod layouts;
 mod retained;
 mod simulation;
 pub(super) mod spice;
@@ -396,6 +397,7 @@ fn companion_links(source: &FileSource, format: EdaFormat) -> Vec<CompanionLink>
 
 pub(super) struct Viewer {
     doc: Arc<Document>,
+    layouts: Option<layouts::Selector>,
     state: ViewerState,
     source: FileSource,
     related: Vec<CompanionLink>,
@@ -463,8 +465,10 @@ impl Viewer {
         } else {
             simulation::View::default()
         };
+        let doc = Arc::new(doc);
         Ok(Self {
-            doc: Arc::new(doc),
+            layouts: layouts::Selector::new(&doc),
+            doc,
             state,
             source,
             related,
@@ -562,6 +566,14 @@ impl Viewer {
             },
         );
         if self.simulation.render_result(ui, palette) {
+            return;
+        }
+        if let Some(layouts) = &mut self.layouts
+            && let Some((doc, state)) = layouts.ui(ui, &self.source)
+        {
+            self.doc = doc;
+            self.state = state;
+            ui.ctx().request_repaint();
             return;
         }
         self.simulation.status(ui, &mut self.state);
@@ -880,8 +892,9 @@ fn drawing_details(ui: &mut egui::Ui, sheet: &Drawing, state: &mut ViewerState) 
     drawing_layers(ui, sheet, state);
     if !sheet.details.is_empty() {
         ui.separator();
-        ui.strong("Details");
-        ui.text_edit_singleline(&mut state.filter_query);
+        let label = ui.strong("Details");
+        ui.text_edit_singleline(&mut state.filter_query)
+            .labelled_by(label.id);
         let query = state.filter_query.trim().to_lowercase();
         for (key, value) in sheet
             .details
@@ -2016,6 +2029,50 @@ mod tests {
                 move |ui, viewer: &mut Viewer| viewer.ui(ui, &mut false, &palette),
                 viewer,
             )
+    }
+
+    #[test]
+    fn easyeda_project_picker_survives_unavailable_and_replaced_source() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("project.epro");
+        let mut archive = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        archive
+            .start_file("project.json", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        archive
+            .write_all(br#"{"pcbs":{"one":"Main","two":"Shell"}}"#)
+            .unwrap();
+        archive
+            .start_file("PCB/one.epcb", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        archive
+            .write_all(
+                b"[\"DOCTYPE\",\"PCB\",\"1.6\"]\n[\"LINE\",\"a\",0,\"GND\",1,0,0,200,100,10,0]",
+            )
+            .unwrap();
+        drop(archive.finish().unwrap());
+        let viewer = Viewer::load(&path, &false.into()).unwrap();
+        let mut h = viewer_harness(viewer);
+        h.step();
+        let mut select = |name: &str, expected: &str| {
+            h.get_by_label("EasyEDA Pro layout").click();
+            h.run_steps(3);
+            h.get_by_label(name).click();
+            h.run_steps(3);
+            let until = std::time::Instant::now() + Duration::from_secs(2);
+            while h.query_by_label_contains(expected).is_none() && std::time::Instant::now() < until
+            {
+                std::thread::yield_now();
+                h.step();
+            }
+            h.get_by_label_contains(expected);
+            assert!(matches!(h.state().doc.as_ref(), Document::Drawing(_)));
+        };
+        select("2 · Shell", "Layout 2 · PCB/two.epcb");
+        std::fs::rename(&path, dir.path().join("old.epro")).unwrap();
+        std::fs::write(&path, b"now unrelated").unwrap();
+        select("1 · Main", "Layout 1 · File source changed");
     }
 
     #[test]

@@ -65,7 +65,7 @@ impl Placement {
 }
 
 /// A center-defined curve in a Cartesian drawing, tessellated to at most 72 chords.
-fn arc(
+pub(super) fn arc(
     drawing: &mut Drawing,
     layer: &str,
     [a, b, center]: [Point; 3],

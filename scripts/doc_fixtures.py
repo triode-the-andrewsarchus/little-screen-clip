@@ -310,6 +310,33 @@ def activity_recording():
     return data + checksum(data)
 
 
+def easyeda_example(sample):
+    """Two synthetic PCBs in one EasyEDA Pro archive, in mils."""
+    boards = {'1' * 32: 'Controller', '2' * 32: 'Sensor'}
+    with ZipFile(sample('easyeda-pro', 'Instruments.epro'), 'w') as archive:
+        archive.writestr('project.json', json.dumps({'pcbs': boards, 'boards': {},
+                                                    'devices': {}, 'footprints': {}}))
+        for ident, width in zip(boards, (1200, 750)):
+            rows = [
+                ['DOCTYPE', 'PCB', '1.6'],
+                ['CANVAS', 0, 0, 'mil', 1, 1, 1, 1, .1, .1, 1],
+                ['LAYER', 1, 'TOP', 'Top Layer', 3, '#ff0000', 1, '#ff0000', 1],
+                ['LAYER', 2, 'BOTTOM', 'Bottom Layer', 3, '#0000ff', 1, '#0000ff', 1],
+                ['LAYER', 11, 'OUTLINE', 'Board Outline', 3, '#ff00ff', 1, '#ff00ff', 1],
+                ['POLY', 'e1', 0, '', 11, 8, [0, 0, 'L', width, 0, width, 700, 0, 700, 0, 0], 0],
+            ]
+            for i in range(5 if width == 1200 else 3):
+                x, y, net = 280 + 100 * i, 120 + i * 105, f'L{i}'
+                rows.extend([
+                    ['NET', net],
+                    ['LINE', f'a{i}', 0, net, 1, 100, y, x, y, 16, 0],
+                    ['VIA', f'b{i}', 0, net, '', x, y, 18, 42, 0, -1000, -1000, 0],
+                    ['LINE', f'c{i}', 0, net, 2, x, y, x + 75, y + 75, 16, 0],
+                    ['LINE', f'd{i}', 0, net, 2, x + 75, y + 75, width - 80, y + 75, 16, 0],
+                ])
+            archive.writestr(f'PCB/{ident}.epcb', '\n'.join(map(json.dumps, rows)))
+
+
 def scientific_examples(sample):
     # A scalar vortex beam with a dark core and a full turn of phase.
     header = json.dumps({
@@ -559,6 +586,7 @@ def samples(root):
     windows_examples(sample)
     dwf_example(sample)
     pads_example(sample)
+    easyeda_example(sample)
     office_examples(sample)
     stream_examples(sample)
     reading_room(sample)

@@ -1,6 +1,9 @@
-//! Convert a single foreign board to a transient KiCad drawing. The importer
+//! Convert a selected foreign board to a transient KiCad drawing. The importer
 //! receives a snapshot in a private namespace, never its source path or project.
 mod easyeda;
+mod pro;
+pub use pro::EasyEdaLayout;
+pub(super) use pro::overview;
 #[cfg(test)]
 mod tests;
 
@@ -140,6 +143,15 @@ fn convert(path: &Path, bytes: &[u8], cancel: &AtomicBool) -> Result<Converted, 
         "pcb" if family == "PADS Layout" => ("asc", bytes.to_vec()),
         _ => (ext, bytes.to_vec()),
     };
+    import_snapshot(family, ext, snapshot, cancel)
+}
+
+fn import_snapshot(
+    family: &'static str,
+    ext: &str,
+    snapshot: Vec<u8>,
+    cancel: &AtomicBool,
+) -> Result<Converted, String> {
     check_cancelled(cancel, "Board import cancelled")?;
     let input = format!("/board.{ext}");
     let output = crate::model3d::conversion_sandbox("/tmp")?
@@ -189,7 +201,14 @@ exec /print /tmp/board.kicad_pcb"#,
 /// # Errors
 /// Reports missing tools, unsupported files, conversion limits or cancellation.
 pub fn read(path: &Path, bytes: &[u8], cancel: &AtomicBool) -> Result<Document, String> {
+    if let Some(project) = pro::overview(path, bytes, true, cancel)? {
+        return Ok(project);
+    }
     let converted = convert(path, bytes, cancel)?;
+    board(converted, cancel)
+}
+
+fn board(converted: Converted, cancel: &AtomicBool) -> Result<Document, String> {
     let mut board = pcb::KicadPcbDocument::parse(&converted.bytes, cancel)?;
     board.imported_from = Some(converted.family);
     board.source_excerpt.insert_str(
