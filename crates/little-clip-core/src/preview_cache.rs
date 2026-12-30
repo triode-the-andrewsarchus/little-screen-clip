@@ -25,13 +25,14 @@ struct Entry<K, T> {
 
 /// Different renderers own separate byte budgets. Only workers requesting the
 /// same revision and variant can wait for one another during expensive work.
-pub(super) struct Cache<K, T> {
+pub struct Cache<K, T> {
     budget: usize,
     entries: Mutex<VecDeque<Entry<K, T>>>,
 }
 
 impl<K: Eq, T> Cache<K, T> {
-    pub(super) const fn new(budget: usize) -> Self {
+    /// Creates an empty cache with a byte budget and an independent entry cap.
+    pub const fn new(budget: usize) -> Self {
         Self {
             budget,
             entries: Mutex::new(VecDeque::new()),
@@ -68,22 +69,32 @@ impl<K: Eq, T> Cache<K, T> {
         };
         entry.bytes = bytes;
         let mut total: usize = entries.iter().map(|e| e.bytes).sum();
-        while total > self.budget {
-            if let Some(old) = entries.pop_front() {
-                total -= old.bytes;
-            }
+        while total > self.budget
+            && let Some(old) = entries.pop_front()
+        {
+            total -= old.bytes;
         }
     }
 
-    /// The caller has opened this ordinary source for reading. Charge nested
-    /// allocations as well as raster storage. Never memoize errors or cancellation.
-    pub(super) fn load(
+    /// Returns a shared result for this revision, generating it on a miss.
+    ///
+    /// Call from a worker with permission to read the pinned input. Include all
+    /// rendering parameters in `variant` and the cost of nested allocations in
+    /// the byte count returned by `build`. Do not recursively request the same
+    /// key. Changing companions require a separate revision or a cache bypass.
+    ///
+    /// # Errors
+    /// Returns source changes, cancellation or generation errors without caching them.
+    pub fn load(
         &self,
         source: &FileSource,
         variant: K,
         cancel: &AtomicBool,
         build: impl FnOnce() -> Result<(T, usize), String>,
     ) -> Result<Arc<T>, String> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Preview cancelled".into());
+        }
         let slot = self.touch(source, variant);
         let mut value = loop {
             if cancel.load(Ordering::Relaxed) {

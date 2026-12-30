@@ -19,6 +19,58 @@ pub fn probe_request(formats: &str) -> CommandRequest {
         .max_output_bytes(64 * 1024)
 }
 
+/// Probes an already guarded media descriptor with the selected demuxers.
+///
+/// Worker callers retain the authority to read the current file. Only the
+/// bounded, successfully parsed worker reply is shared. Demuxer allowlists
+/// are part of the key, so a broad probe cannot bypass a stricter one.
+///
+/// # Errors
+/// Returns a probe, cancellation, output-limit or source-validation error.
+pub fn probe_streams(
+    file: &std::fs::File,
+    formats: &'static str,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<serde_json::Value, String> {
+    use crate::{file_source::FileSource, preview_cache::Cache};
+    static REPLIES: Cache<&'static str, Vec<u8>> = Cache::new(4 << 20);
+    let probe = || {
+        let output = probe_request(formats)
+            .arg_owned_content_file(file.try_clone().map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?
+            .timeout(std::time::Duration::from_secs(3))
+            .run_cancellable(cancel)
+            .map_err(|e| e.to_string())?;
+        if !output.status.success() || output.stdout_truncated {
+            return Err("Cannot inspect media. Check the file or open externally.".to_owned());
+        }
+        let parsed: serde_json::Value =
+            serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
+        if !parsed["streams"].is_array() {
+            return Err("Missing media streams".to_owned());
+        }
+        Ok((parsed, output.stdout))
+    };
+    let source = FileSource::capture_file(file)?;
+    if source.check().is_err() {
+        // A pinned, unlinked audio input can still be read by its owner.
+        // Never remember it or reopen its old name.
+        return probe().map(|(value, _)| value);
+    }
+    let mut fresh = None;
+    let bytes = REPLIES.load(&source, formats, cancel, || {
+        let (value, bytes) = probe()?;
+        fresh = Some(value);
+        let charge = bytes.capacity();
+        Ok((bytes, charge))
+    })?;
+    source.check_file(file)?;
+    match fresh {
+        Some(value) => Ok(value),
+        None => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+    }
+}
+
 /// Builds a bounded packed-float audio decoding request for native format bridges.
 ///
 /// The caller supplies a pinned input. Output is little-endian interleaved
@@ -155,4 +207,23 @@ fn worker_path() -> PathBuf {
         }
     }
     "clip-media-worker".into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn a_cached_probe_cannot_widen_a_demuxer_allowlist_or_ignore_cancellation() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/video/synthetic.m2v");
+        let file = std::fs::File::open(path).unwrap();
+        let active = AtomicBool::new(false);
+        let first = probe_streams(&file, "mpegvideo", &active).unwrap();
+        assert_eq!(first["streams"][0]["codec_name"], "mpeg2video");
+        assert!(probe_streams(&file, "wav", &active).is_err());
+        assert!(probe_streams(&file, "mpegvideo", &AtomicBool::new(true)).is_err());
+        assert_eq!(probe_streams(&file, "mpegvideo", &active).unwrap(), first);
+    }
 }

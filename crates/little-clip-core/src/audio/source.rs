@@ -294,27 +294,36 @@ struct Probe {
     duration: Option<f64>,
     demuxer: &'static str,
 }
-fn probe(file: &File, container: &'static str, cancelled: &AtomicBool) -> Result<Probe, String> {
-    let demuxer = if tracker::extension(container) {
-        if file.metadata().map_err(|e| e.to_string())?.len() > 32 * 1024 * 1024 {
-            return Err("Tracker module exceeds the 32 MiB input budget".into());
-        }
-        "libopenmpt"
-    } else {
-        container
-    };
-    let output = crate::media_backend::probe_request(demuxer)
-        .arg_owned_content_file(file.try_clone().map_err(|error| error.to_string())?)
-        .map_err(|e| e.to_string())?
-        .timeout(Duration::from_secs(3))
-        .max_output_bytes(64 * 1024)
-        .run_cancellable(cancelled)
-        .map_err(|e| e.to_string())?;
-    if !output.status.success() || output.stdout_truncated {
-        return Err("Could not probe the audio stream".into());
+fn audio_demuxer(file: &File, container: &'static str) -> Result<&'static str, String> {
+    if !tracker::extension(container) {
+        return Ok(container);
     }
-    let value: serde_json::Value =
-        serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
+    if file.metadata().map_err(|e| e.to_string())?.len() > 32 * 1024 * 1024 {
+        return Err("Tracker module exceeds the 32 MiB input budget".into());
+    }
+    Ok("libopenmpt")
+}
+
+/// Inspects streams with the same restricted demuxer used for PCM preparation.
+///
+/// # Errors
+/// Returns errors for unavailable, unsupported, over-budget or cancelled inputs.
+pub fn inspect_audio_streams(
+    path: &Path,
+    cancelled: &AtomicBool,
+) -> Result<serde_json::Value, String> {
+    let file = crate::kernel_interface::open_content(path, true).map_err(|e| e.to_string())?;
+    let demuxer = match read_container(&file)? {
+        Some("ncw") => return Err("NCW uses the native audio reader".into()),
+        Some(format) => audio_demuxer(&file, format)?,
+        None => crate::media_backend::AUDIO_FORMATS,
+    };
+    crate::media_backend::probe_streams(&file, demuxer, cancelled)
+}
+
+fn probe(file: &File, container: &'static str, cancelled: &AtomicBool) -> Result<Probe, String> {
+    let demuxer = audio_demuxer(file, container)?;
+    let value = crate::media_backend::probe_streams(file, demuxer, cancelled)?;
     let stream = value["streams"]
         .as_array()
         .and_then(|streams| {

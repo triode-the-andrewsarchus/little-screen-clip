@@ -60,6 +60,7 @@ pub mod path_address;
 pub mod path_serde;
 pub mod pcx_image;
 pub mod pdf;
+pub mod preview_cache;
 pub mod process;
 pub mod psd_image;
 pub mod raw_image;

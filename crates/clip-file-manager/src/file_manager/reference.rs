@@ -219,8 +219,8 @@ struct Strip {
 /// Cache only self-contained sources. Directory packages, external resources,
 /// full viewers and search-scoped reads retain their own resource lifetimes.
 pub(super) fn cached_strip(path: &Path, token: &AtomicBool) -> Option<PreviewData> {
-    static CACHE: super::preview_cache::Cache<String, Strip> =
-        super::preview_cache::Cache::new(48 << 20);
+    static CACHE: little_clip_core::preview_cache::Cache<String, Strip> =
+        little_clip_core::preview_cache::Cache::new(48 << 20);
     let ext = little_clip_core::file_format::inspection_extension(path)?;
     match ext.as_ref() {
         "ai" | "cdr" | "eps" | "emf" | "wmf" | "cgm" | "afphoto" | "afdesign" | "afpub" | "pxd"

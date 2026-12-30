@@ -400,6 +400,7 @@ pub(super) fn media_frame(
     path: &std::path::Path,
     stream: usize,
     time_ms: u64,
+    cancel: &std::sync::atomic::AtomicBool,
 ) -> Option<little_clip_core::ImageThumbnail> {
     use little_clip_core::media_backend::{VideoFrame, VideoStream};
     let mut settings = VideoFrame::new(
@@ -419,7 +420,7 @@ pub(super) fn media_frame(
         .ok()?
         .timeout(std::time::Duration::from_secs(3))
         .max_output_bytes(256 * 1024)
-        .run()
+        .run_cancellable(cancel)
         .ok()?;
     let frame = little_clip_core::media_backend::decode_video_frame(&result, &settings).ok()??;
     let mut limits = image::Limits::default();
@@ -485,20 +486,11 @@ pub(super) fn inspect_video_header(
     let trailer = camera
         .then(|| timing::CameraTrailer::read(&input, size_bytes))
         .flatten();
-    let probe = little_clip_core::media_backend::probe_request(
+    let value = little_clip_core::media_backend::probe_streams(
+        &input,
         little_clip_core::media_backend::VIDEO_FORMATS,
-    )
-    .arg_owned_content_file(input)
-    .map_err(|e| e.to_string())?
-    .timeout(Duration::from_secs(3))
-    .max_output_bytes(64 * 1024)
-    .run_cancellable(cancel)
-    .map_err(|e| format!("Cannot inspect video: {e}"))?;
-    if !probe.status.success() || probe.stdout_truncated {
-        return Err("Cannot inspect video. Check the file or open externally.".into());
-    }
-    let value: serde_json::Value =
-        serde_json::from_slice(&probe.stdout).map_err(|e| e.to_string())?;
+        cancel,
+    )?;
     let (stream, width, height, duration_ms) = stream_metadata(&value)?;
     if FileSource::capture(path)? != source {
         return Err("Video changed while opening; open it again.".into());
@@ -532,22 +524,33 @@ pub(super) fn inspect_video_header(
 
 pub(in crate::file_manager) fn video_preview(
     path: &std::path::Path,
-) -> Option<little_clip_core::ImageThumbnail> {
-    let prepared = inspect_video(path).ok()?;
-    let mut image = media_frame(path, prepared.stream, 0)?;
-    let black = image
-        .premultiplied_rgba
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .all(|pixel| pixel[..3].iter().all(|component| *component <= 8));
-    if black
-        && prepared.duration_ms > 0
-        && let Some(middle) = media_frame(path, prepared.stream, prepared.duration_ms / 2)
-    {
-        image = middle;
-    }
-    (FileSource::capture(path).ok()? == prepared.source).then_some(image)
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Option<ImageThumbnail> {
+    static POSTERS: little_clip_core::preview_cache::Cache<usize, ImageThumbnail> =
+        little_clip_core::preview_cache::Cache::new(12 << 20);
+    let prepared = inspect_video_cancellable(path, cancel).ok()?;
+    let image = POSTERS
+        .load(&prepared.source, prepared.stream, cancel, || {
+            let mut image =
+                media_frame(path, prepared.stream, 0, cancel).ok_or("Missing video poster")?;
+            let black = image
+                .premultiplied_rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| pixel[..3].iter().all(|component| *component <= 8));
+            if black
+                && prepared.duration_ms > 0
+                && let Some(middle) =
+                    media_frame(path, prepared.stream, prepared.duration_ms / 2, cancel)
+            {
+                image = middle;
+            }
+            let bytes = image.premultiplied_rgba.capacity();
+            Ok((image, bytes))
+        })
+        .ok()?;
+    (FileSource::capture(path).ok()? == prepared.source).then(|| (*image).clone())
 }
 
 // Core's preview metadata reader does not distinguish an attached cover from the
@@ -603,8 +606,8 @@ mod tests {
     fn thumbnail_worker_distinguishes_real_video_from_attached_artwork() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../little-clip-core/tests/fixtures/video/with-cover.mp4");
-        let video = media_frame(&path, 0, 0).unwrap();
-        let cover = media_frame(&path, 1, 0).unwrap();
+        let video = media_frame(&path, 0, 0, &std::sync::atomic::AtomicBool::new(false)).unwrap();
+        let cover = media_frame(&path, 1, 0, &std::sync::atomic::AtomicBool::new(false)).unwrap();
         assert_eq!((video.width, video.height), (160, 90));
         assert_eq!((cover.width, cover.height), (160, 160));
         assert!(

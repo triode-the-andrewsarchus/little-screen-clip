@@ -602,7 +602,7 @@ mod format_tests {
             let size = player.texture.as_ref().unwrap().resolution();
             assert!(size[0] <= 96 && size[1] <= 54);
             drop(player);
-            assert!(media::video_preview(&path).is_some());
+            assert!(media::video_preview(&path, &AtomicBool::new(false)).is_some());
             let (inspected, _) = mpsc::sync_channel(1);
             let (progress, _) = mpsc::sync_channel(1);
             let rendered = load(

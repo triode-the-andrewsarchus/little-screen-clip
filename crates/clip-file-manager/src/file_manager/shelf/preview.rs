@@ -326,7 +326,7 @@ impl Source {
                 };
                 data
             }
-            Source::Payload(payload) => payload_preview(&payload, scope),
+            Source::Payload(payload) => payload_preview(&payload, scope, token),
             Source::ArchiveMember(request) => {
                 super::super::container_preview::archive::preview(&request, token)
             }
@@ -1171,9 +1171,9 @@ fn valid_thumbnail(image: &ImageThumbnail) -> bool {
         && image.premultiplied_rgba.len() == image.width as usize * image.height as usize * 4
 }
 
-fn payload_preview(payload: &Payload, scope: CompanionScope) -> Data {
+fn payload_preview(payload: &Payload, scope: CompanionScope, token: &AtomicBool) -> Data {
     match payload {
-        Payload::Files { paths, .. } => file_preview_scoped(paths, scope),
+        Payload::Files { paths, .. } => file_preview_scoped(paths, scope, token),
         Payload::Content(content) if content.mime.starts_with("image/") => {
             let mut data = Data::new(content.default_name(), content.mime.clone(), Icon::Image);
             data.image = thumbnail(&content.bytes, Some(&content.mime));
@@ -1209,10 +1209,10 @@ fn text_preview(bytes: &[u8], kind: &str) -> Data {
 }
 
 fn file_preview(paths: &[PathBuf]) -> Data {
-    file_preview_scoped(paths, CompanionScope::Local)
+    file_preview_scoped(paths, CompanionScope::Local, &AtomicBool::new(false))
 }
 
-fn file_preview_scoped(paths: &[PathBuf], scope: CompanionScope) -> Data {
+fn file_preview_scoped(paths: &[PathBuf], scope: CompanionScope, token: &AtomicBool) -> Data {
     let Some(path) = paths.first() else {
         return Data::new("Empty group".into(), String::new(), Icon::Folder);
     };
@@ -1255,24 +1255,24 @@ fn file_preview_scoped(paths: &[PathBuf], scope: CompanionScope) -> Data {
                 .join("\n");
         }
     } else if metadata.is_file() {
-        preview_regular_file(path, scope, &mut data);
+        preview_regular_file(path, scope, &mut data, token);
     }
     data
 }
 
-fn preview_regular_file(path: &Path, scope: CompanionScope, data: &mut Data) {
+fn preview_regular_file(path: &Path, scope: CompanionScope, data: &mut Data, token: &AtomicBool) {
     if little_clip_core::kernel_interface::require_content(path).is_err() {
         data.detail = "Kernel interface reference; contents not captured".into();
         return;
     }
     data.icon = Icon::Text;
     if little_clip_core::brushes::is_brush_file(path) {
-        let loaded = super::super::brush_strip::load(path, &AtomicBool::new(false));
+        let loaded = super::super::brush_strip::load(path, token);
         data.icon = loaded.icon;
         data.detail = loaded.detail;
         data.image = loaded.image;
-    } else if super::super::eda::identified(path, &AtomicBool::new(false)) {
-        let loaded = super::super::eda::load_scoped(path, scope, &AtomicBool::new(false));
+    } else if super::super::eda::identified(path, token) {
+        let loaded = super::super::eda::load_scoped(path, scope, token);
         data.icon = loaded.icon;
         data.detail = loaded.detail;
         data.image = loaded.image;
@@ -1299,14 +1299,14 @@ fn preview_regular_file(path: &Path, scope: CompanionScope, data: &mut Data) {
                 (metadata.duration_ms as f64 / 1000.0).min(15.0),
                 300,
                 60,
-                &AtomicBool::new(false),
+                token,
             )
             .ok();
         }
     } else if little_clip_core::is_video_path(path) {
         data.icon = Icon::Film;
         data.detail = "Video".into();
-        data.image = super::super::media::video_preview(path);
+        data.image = super::super::media::video_preview(path, token);
     } else if path
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
@@ -1831,7 +1831,7 @@ fn document_preview(path: &Path, token: &AtomicBool) -> Data {
     }
     if little_clip_core::document::is_office_document(path) {
         let mut data = Data::new(display_path(path), "Document".into(), Icon::Pdf);
-        preview_regular_file(path, CompanionScope::Local, &mut data);
+        preview_regular_file(path, CompanionScope::Local, &mut data, token);
         return data;
     }
     if let Ok(prefix) = crate::file_source::read_file_bytes(path, 8192, false, true) {

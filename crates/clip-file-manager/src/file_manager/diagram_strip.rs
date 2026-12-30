@@ -113,8 +113,8 @@ impl Document {
     }
 
     fn drawing(&self, cancel: &AtomicBool) -> Result<Arc<Drawing>, String> {
-        static CACHE: super::preview_cache::Cache<Format, Drawing> =
-            super::preview_cache::Cache::new(48 << 20);
+        static CACHE: little_clip_core::preview_cache::Cache<Format, Drawing> =
+            little_clip_core::preview_cache::Cache::new(48 << 20);
         CACHE.load(&self.guard, self.format, cancel, || {
             let rendered =
                 little_clip_render::diagram::render(self.format, &self.preview_source()?, cancel)?;

@@ -2,8 +2,8 @@
 use super::super::media::PreviewData as Data;
 use crate::icons::Icon;
 use little_clip_core::audio::{AudioHeader, AudioMetadata};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::{path::Path, time::Duration};
 
 pub(in crate::file_manager) use super::super::media::MusicMetadata as Metadata;
 
@@ -29,7 +29,8 @@ fn load_visualization(
         Icon::Audio,
     );
     let result: Result<(), String> = (|| {
-        let source = crate::file_source::FileSource::capture(path)?;
+        let (input, source) =
+            crate::file_source::ReadCheck::default().open(path, None, cancelled)?;
         if cancelled.load(Ordering::Relaxed) {
             return Err("Music preview cancelled".into());
         }
@@ -40,43 +41,21 @@ fn load_visualization(
         let duration = metadata.duration;
         let ((mut metadata, image), result) = std::thread::scope(|scope| {
             let details = scope.spawn(move || {
-                let cover = header.into_cover(cancelled).unwrap_or_else(|_| {
-                    if cancelled.load(Ordering::Acquire) {
-                        None
-                    } else {
-                        super::super::media::media_frame(path, 0, 0)
-                    }
-                });
-                (probe_metadata(path, metadata, cancelled), cover)
+                let (metadata, attached) = probe_metadata(path, metadata, cancelled);
+                let cover =
+                    header.into_cover(cancelled).ok().flatten().or_else(|| {
+                        super::super::media::media_frame(path, attached?, 0, cancelled)
+                    });
+                (metadata, cover)
             });
-            let result = if let Some(width) = dadaspec {
-                super::audio_file(path)
-                    .and_then(|file| {
-                        little_clip_core::audio::dadaspec::render_file(
-                            file,
-                            path,
-                            0.0,
-                            duration as f64,
-                            width,
-                            60,
-                            cancelled,
-                        )
-                    })
-                    .map(|image| (Vec::new(), Vec::new(), Some(image)))
-            } else if spectrum {
-                super::spectrum::render(path, duration, cancelled)
-                    .map(|image| (Vec::new(), Vec::new(), Some(image)))
-            } else {
-                waveform(path, duration, 512, None, cancelled)
-                    .map(|(peaks, colors)| (peaks, colors, None))
-            };
+            let result = visualization(path, &source, duration, spectrum, dadaspec, cancelled);
             details
                 .join()
                 .map(|details| (details, result))
                 .map_err(|_| "Music details worker failed".to_owned())
         })?;
         let detail = technical_details(path, &metadata, cancelled);
-        source.check()?;
+        source.check_file(&input)?;
         if crate::file_source::FileSource::capture(path)? != source {
             return Err("Music path changed while preparing its preview".into());
         }
@@ -85,10 +64,10 @@ fn load_visualization(
         data.detail = detail;
         data.image = image;
         data.music = Some(metadata);
-        let (waveform, colors, spectrum) = result?;
-        data.spectrum = spectrum;
-        data.waveform = waveform;
-        data.waveform_colors = colors;
+        let visual = result?;
+        data.spectrum = visual.image.clone();
+        data.waveform = visual.peaks.clone();
+        data.waveform_colors = visual.colors.clone();
         Ok(())
     })();
     if let Err(error) = result {
@@ -97,9 +76,58 @@ fn load_visualization(
     data
 }
 
+#[derive(Default)]
+struct Visual {
+    peaks: Vec<f32>,
+    colors: Vec<[u8; 3]>,
+    image: Option<little_clip_core::ImageThumbnail>,
+}
+
+fn visualization(
+    path: &Path,
+    source: &crate::file_source::FileSource,
+    duration: f32,
+    spectrum: bool,
+    dadaspec: Option<u32>,
+    cancel: &AtomicBool,
+) -> Result<std::sync::Arc<Visual>, String> {
+    use little_clip_core::preview_cache::Cache;
+    static VISUALS: Cache<(u32, bool, Option<u32>), Visual> = Cache::new(12 << 20);
+    VISUALS.load(
+        source,
+        (duration.to_bits(), spectrum, dadaspec),
+        cancel,
+        || {
+            let mut visual = Visual::default();
+            if let Some(width) = dadaspec {
+                visual.image = Some(little_clip_core::audio::dadaspec::render_file(
+                    super::audio_file(path)?,
+                    path,
+                    0.0,
+                    duration as f64,
+                    width,
+                    60,
+                    cancel,
+                )?);
+            } else if spectrum {
+                visual.image = Some(super::spectrum::render(path, duration, cancel)?);
+            } else {
+                (visual.peaks, visual.colors) = waveform(path, duration, 512, None, cancel)?;
+            }
+            let bytes = visual.peaks.capacity() * size_of::<f32>()
+                + visual.colors.capacity() * size_of::<[u8; 3]>()
+                + visual
+                    .image
+                    .as_ref()
+                    .map_or(0, |img| img.premultiplied_rgba.capacity());
+            Ok((visual, bytes))
+        },
+    )
+}
+
 pub(in crate::file_manager) fn metadata(path: &Path, cancelled: &AtomicBool) -> Metadata {
     let audio = little_clip_core::audio::read_audio_metadata_cancellable(path, cancelled);
-    probe_metadata(path, basic_metadata(path, audio.as_ref()), cancelled)
+    probe_metadata(path, basic_metadata(path, audio.as_ref()), cancelled).0
 }
 
 fn basic_metadata(path: &Path, audio: Option<&AudioMetadata>) -> Metadata {
@@ -117,11 +145,22 @@ fn basic_metadata(path: &Path, audio: Option<&AudioMetadata>) -> Metadata {
     metadata
 }
 
-fn probe_metadata(path: &Path, mut metadata: Metadata, cancelled: &AtomicBool) -> Metadata {
+fn probe_metadata(
+    path: &Path,
+    mut metadata: Metadata,
+    cancelled: &AtomicBool,
+) -> (Metadata, Option<usize>) {
+    let mut cover = None;
     if cancelled.load(Ordering::Acquire) || plain_pcm_wave(path, &mut metadata).is_some() {
-        return metadata;
+        return (metadata, None);
     }
-    if let Some(value) = probe_audio_streams(path, cancelled) {
+    if let Ok(value) = little_clip_core::audio::inspect_audio_streams(path, cancelled) {
+        cover = value["streams"].as_array().and_then(|streams| {
+            streams
+                .iter()
+                .filter(|stream| stream["codec_type"] == "video")
+                .position(|stream| stream["disposition"]["attached_pic"] == 1)
+        });
         let format = &value["format"];
         metadata.bit_rate = json_u64(&format["bit_rate"]);
         if (metadata.duration == 0.0 || !little_clip_core::audio::needs_audio_preparation(path))
@@ -174,7 +213,7 @@ fn probe_metadata(path: &Path, mut metadata: Metadata, cancelled: &AtomicBool) -
                 .find_map(|key| json_text(&format["tags"], key));
         }
     }
-    metadata
+    (metadata, cover)
 }
 
 // Only the canonical PCM layout proves there is no space for tags, cover
@@ -234,22 +273,6 @@ fn set_pcm_format(metadata: &mut Metadata, header: &[u8; 44], len: u32) -> Optio
     metadata.codec = Some(codec.into());
     metadata.sample_format = Some(format.into());
     Some(())
-}
-
-fn probe_audio_streams(path: &Path, cancelled: &AtomicBool) -> Option<serde_json::Value> {
-    let probe = little_clip_core::media_backend::probe_request(
-        little_clip_core::media_backend::AUDIO_FORMATS,
-    )
-    .arg_content_file(path)
-    .ok()?
-    .timeout(Duration::from_secs(3))
-    .max_output_bytes(64 * 1024)
-    .run_cancellable(cancelled)
-    .ok()?;
-    if !probe.status.success() || probe.stdout_truncated {
-        return None;
-    }
-    serde_json::from_slice(&probe.stdout).ok()
 }
 
 fn json_u64(value: &serde_json::Value) -> Option<u64> {
@@ -434,7 +457,7 @@ mod tests {
     use super::*;
     use little_clip_core::process::CommandRequest;
     use rodio::Source;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
     /// Manual release benchmark; the fixture folder is supplied outside the repository.
     #[test]
     #[ignore]
@@ -488,7 +511,8 @@ mod tests {
                 let info = metadata(path, &AtomicBool::new(false));
                 let metadata_ms = started.elapsed().as_secs_f64() * 1000.0;
                 let started = Instant::now();
-                let _cover = super::super::super::media::media_frame(path, 0, 0);
+                let _cover =
+                    super::super::super::media::media_frame(path, 0, 0, &AtomicBool::new(false));
                 let cover_ms = started.elapsed().as_secs_f64() * 1000.0;
                 let started = Instant::now();
                 let result = waveform(path, info.duration, 512, None, &AtomicBool::new(false));
@@ -567,6 +591,18 @@ mod tests {
         assert!(details.contains("Instrument 01 · Sine wave"));
     }
 
+    #[test]
+    fn visualizations_reuse_waveforms_only_for_the_same_duration_and_source() {
+        let (_dir, path) = crate::audio_preview::test_support::generate_fixture_wav("reuse", 1.0);
+        let source = crate::file_source::FileSource::capture(&path).unwrap();
+        let active = AtomicBool::new(false);
+        let load = |duration| super::visualization(&path, &source, duration, false, None, &active);
+        let first = load(1.0).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&first, &load(1.0).unwrap()));
+        assert!(!std::sync::Arc::ptr_eq(&first, &load(0.5).unwrap()));
+        std::fs::write(&path, b"changed").unwrap();
+        assert!(load(1.0).is_err());
+    }
     #[test]
     fn music_waveforms_are_full_length_fixed_size_and_cancellable() {
         let (_dir, path) = crate::audio_preview::test_support::generate_fixture_wav("preview", 2.0);
