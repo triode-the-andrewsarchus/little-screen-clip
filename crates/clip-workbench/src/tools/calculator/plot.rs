@@ -5,8 +5,11 @@ use little_clip_core::{
     jobs::{JobError, task::Task},
 };
 mod measure;
+mod parametric;
+mod polar;
 mod scale;
 mod snap;
+mod surface3d;
 use std::{
     sync::{
         Arc,
@@ -75,20 +78,24 @@ struct Samples {
     segments: Vec<Vec<[f64; 2]>>,
     targets: Vec<snap::Target>,
 }
+pub(super) fn curve_color(index: usize) -> egui::Color32 {
+    match index {
+        0 => egui::Color32::from_rgb(44, 170, 217),
+        1 => egui::Color32::from_rgb(236, 142, 51),
+        2 => egui::Color32::from_rgb(164, 108, 226),
+        _ => egui::ecolor::Hsva::new(
+            (0.36 + (index - 3) as f32 * 0.618034).fract(),
+            0.7,
+            0.84,
+            1.,
+        )
+        .into(),
+    }
+}
+
 impl Curve {
     fn new(e: &Expr, index: usize) -> Self {
-        let color = match index {
-            0 => egui::Color32::from_rgb(44, 170, 217),
-            1 => egui::Color32::from_rgb(236, 142, 51),
-            2 => egui::Color32::from_rgb(164, 108, 226),
-            _ => egui::ecolor::Hsva::new(
-                (0.36 + (index - 3) as f32 * 0.618034).fract(),
-                0.7,
-                0.84,
-                1.,
-            )
-            .into(),
-        };
+        let color = curve_color(index);
         let mut params = Default::default();
         let bound = measure::bind(&e.1[0], e.variable(), &mut params);
         Self {
@@ -113,12 +120,24 @@ enum Refresh {
     Failed(JobError),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PlotKind {
+    Cartesian,
+    Parametric,
+    Polar,
+    Surface3D,
+}
+
 pub struct Graph {
+    kind: PlotKind,
     measure: bool,
     cursors: Vec<f64>,
     domain: [f64; 2],
     range: [f64; 2],
     curves: Vec<Curve>,
+    parametric: Vec<parametric::ParametricCurve>,
+    polar: Vec<polar::PolarCurve>,
+    surface3d: Option<surface3d::Surface3D>,
     intersections: Vec<snap::Target>,
     axes: scale::Axes,
     refresh: Refresh,
@@ -126,11 +145,15 @@ pub struct Graph {
 impl Clone for Graph {
     fn clone(&self) -> Self {
         Self {
+            kind: self.kind,
             measure: self.measure,
             cursors: self.cursors.clone(),
             domain: self.domain,
             range: self.range,
             curves: self.curves.clone(),
+            parametric: self.parametric.clone(),
+            polar: self.polar.clone(),
+            surface3d: self.surface3d.clone(),
             intersections: self.intersections.clone(),
             axes: self.axes,
             refresh: match self.refresh {
@@ -142,6 +165,61 @@ impl Clone for Graph {
 }
 impl Graph {
     pub fn new(e: &Expr) -> Result<Self> {
+        match e.0.as_str() {
+            "plot_parametric" => {
+                let c = parametric::ParametricCurve::new(e, 0)?;
+                return Ok(Self {
+                    kind: PlotKind::Parametric,
+                    measure: false,
+                    cursors: Vec::new(),
+                    domain: c.domain,
+                    range: c.domain,
+                    curves: vec![],
+                    parametric: vec![c],
+                    polar: vec![],
+                    surface3d: None,
+                    intersections: vec![],
+                    axes: Default::default(),
+                    refresh: Refresh::Ready,
+                });
+            }
+            "plot_polar" => {
+                let c = polar::PolarCurve::new(e, 0)?;
+                return Ok(Self {
+                    kind: PlotKind::Polar,
+                    measure: false,
+                    cursors: Vec::new(),
+                    domain: c.domain,
+                    range: c.domain,
+                    curves: vec![],
+                    parametric: vec![],
+                    polar: vec![c],
+                    surface3d: None,
+                    intersections: vec![],
+                    axes: Default::default(),
+                    refresh: Refresh::Ready,
+                });
+            }
+            "plot3d" => {
+                let s = surface3d::Surface3D::new(e)?;
+                let domain = s.x_domain;
+                return Ok(Self {
+                    kind: PlotKind::Surface3D,
+                    measure: false,
+                    cursors: Vec::new(),
+                    domain,
+                    range: domain,
+                    curves: vec![],
+                    parametric: vec![],
+                    polar: vec![],
+                    surface3d: Some(s),
+                    intersections: vec![],
+                    axes: Default::default(),
+                    refresh: Refresh::Ready,
+                });
+            }
+            _ => {}
+        }
         let domain = match e.1.as_slice() {
             [_, bounds] if bounds.0 == "list" => match bounds.1.as_slice() {
                 [_, a, b] => [
@@ -157,11 +235,15 @@ impl Graph {
             return Err("Enter an increasing, finite plot interval.".into());
         }
         let mut g = Self {
+            kind: PlotKind::Cartesian,
             domain,
             measure: false,
             cursors: Vec::new(),
             range: domain,
             curves: vec![],
+            parametric: vec![],
+            polar: vec![],
+            surface3d: None,
             intersections: vec![],
             axes: Default::default(),
             refresh: Refresh::Ready,
@@ -169,7 +251,35 @@ impl Graph {
         g.add(e)?;
         Ok(g)
     }
+    pub(super) fn overlay_prefix(&self) -> Option<&'static str> {
+        match self.kind {
+            PlotKind::Cartesian => Some(""),
+            PlotKind::Polar => Some("polar "),
+            PlotKind::Parametric => Some("("),
+            PlotKind::Surface3D => None,
+        }
+    }
+
     pub fn add(&mut self, e: &Expr) -> Result<()> {
+        match (self.kind, e.0.as_str()) {
+            (PlotKind::Parametric, "plot_parametric") => {
+                let c = parametric::ParametricCurve::new(e, self.parametric.len())?;
+                self.parametric.push(c);
+                return Ok(());
+            }
+            (PlotKind::Polar, "plot_polar") => {
+                let c = polar::PolarCurve::new(e, self.polar.len())?;
+                self.polar.push(c);
+                return Ok(());
+            }
+            (PlotKind::Cartesian, "plot") => {}
+            _ => {
+                return Err(
+                    "Overlay type must match the target plot (Cartesian, parametric, or polar)."
+                        .into(),
+                );
+            }
+        }
         let mut curve = Curve::new(e, self.curves.len());
         let was_heavy = self.has_loops();
         let heavy = was_heavy || has_loop_op(&curve.bound);
@@ -322,6 +432,23 @@ impl Curve {
 }
 impl Graph {
     pub fn show(&mut self, ui: &mut egui::Ui, id: usize, generation: u64) {
+        match self.kind {
+            PlotKind::Parametric => {
+                parametric::show(ui, &mut self.parametric, id, generation);
+                return;
+            }
+            PlotKind::Polar => {
+                polar::show(ui, &mut self.polar, id, generation);
+                return;
+            }
+            PlotKind::Surface3D => {
+                if let Some(s) = &mut self.surface3d {
+                    s.show(ui);
+                }
+                return;
+            }
+            PlotKind::Cartesian => {}
+        }
         self.poll_refresh(BackgroundJobs::global());
         // Resolve once per curve in the current appearance. Markers, probe,
         // controls and labels must agree even when the user changes theme.
@@ -420,6 +547,143 @@ impl Graph {
         }
         let hovered = snap::overlay(ui, &plot, self, &inks);
         self.measurements(ui, &plot, hovered, &inks);
+    }
+}
+
+#[cfg(test)]
+mod special_plot_tests {
+    use super::*;
+    use crate::tools::calculator::expression::Scope;
+
+    #[test]
+    fn named_surface_bounds_and_polar_variables_are_bound_before_the_formula() {
+        let mut scope = Scope::default();
+        scope.vars.insert("x".into(), "3".into());
+        let polar = scope.compile("plot polar cos(x), x=0..pi").unwrap();
+        assert_eq!(polar.expr.source(), "plot_polar(cos(x),[x,0,pi])");
+        let surface = scope.compile("plot3d x+y, y=5..10").unwrap();
+        assert_eq!(surface.expr.source(), "plot3d((x+y),[x,(-pi),pi],[y,5,10])");
+        let reversed = scope.compile("plot3d x+y, y=5..10, x=-1..1").unwrap();
+        assert_eq!(reversed.expr.source(), "plot3d((x+y),[x,(-1),1],[y,5,10])");
+        assert!(
+            Graph::new(&surface.expr)
+                .unwrap()
+                .overlay_prefix()
+                .is_none()
+        );
+        for text in [
+            "plot3d x+y, z=1..3",
+            "plot3d x+y, x=1..3, x=4..5",
+            "plot3d x+y, x=1..2, y=1..2, y=1..2",
+            "plot polar 1, t=0..1, x=0..1",
+        ] {
+            assert!(scope.compile(text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn graph_angles_use_radians_and_ranges_resolve_saved_bounds() {
+        let mut scope = Scope::default();
+        scope.vars.insert("end".into(), "180".into());
+        scope.vars.insert("s".into(), "5".into());
+        let polar = scope.compile("plot polar cos(θ°), θ=0..end").unwrap();
+        let graph = Graph::new(&polar.expr).unwrap();
+        let curve = &graph.polar[0];
+        assert!(curve.params.is_empty());
+        assert_eq!(curve.domain, [0., 180.]);
+        assert_eq!(value(&curve.r_expr, "theta", 180.), Some(-1.));
+        let arc = scope.compile("plot polar 1, theta=0°..180°").unwrap();
+        assert_eq!(
+            Graph::new(&arc.expr).unwrap().polar[0].domain,
+            [0., std::f64::consts::PI]
+        );
+        let pair = scope.compile("plot (2 s,s^2), s=0..2").unwrap();
+        assert_eq!(value(&pair.expr.1[0], "s", 2.), Some(4.));
+        for formula in [
+            scope.compile("plot3d sin(x°)*cos(y)").unwrap(),
+            super::super::latex::compile(r"plot3d \sin(x^{\circ})\cos(y)", &scope).unwrap(),
+        ] {
+            assert!(!formula.expr.source().contains("unit__"));
+            assert!(Graph::new(&formula.expr).is_ok());
+        }
+    }
+
+    #[test]
+    fn overlays_reuse_the_selected_range_and_binding_in_both_modes() {
+        let mut calc = super::super::Calculator::default();
+        calc.scope.vars.insert("u".into(), "3".into());
+        for text in [
+            "plot (u,u^2), u=0..1",
+            "plot polar 1, u=0..pi",
+            "onplot #1, (u,u)",
+            r"$onplot #1, (\cos(u),\sin(u))$",
+            "onplot #2, polar 2",
+            r"$onplot #2, polar 1+\cos(u)$",
+        ] {
+            calc.prompt = text.into();
+            if text == "onplot #1, (u,u)" {
+                let preview = calc.current_plain_interpretation();
+                assert_eq!(preview.expanded.as_deref(), Some("Plot #1 + (u,u)"));
+            }
+            calc.submit().unwrap_or_else(|err| panic!("{text}: {err}"));
+        }
+        for row in &calc.tape[2..4] {
+            let graph = row.graph.as_ref().unwrap();
+            let added = &graph.parametric[1];
+            assert_eq!(added.domain, [0., 1.]);
+            assert_eq!(added.variable, "u");
+            assert!(added.x_expr.has_free("u") && added.y_expr.has_free("u"));
+            assert!(added.params.is_empty());
+        }
+        for row in &calc.tape[4..6] {
+            let graph = row.graph.as_ref().unwrap();
+            let added = &graph.polar[1];
+            assert_eq!(added.domain, [0., std::f64::consts::PI]);
+            assert_eq!(added.variable, "u");
+            assert!(added.params.is_empty());
+        }
+        assert!(
+            calc.tape[5].graph.as_ref().unwrap().polar[1]
+                .r_expr
+                .has_free("u")
+        );
+        calc.prompt = "onplot #1, (u,u), u=0..2".into();
+        assert!(calc.submit().is_err());
+    }
+
+    #[test]
+    fn parametric_polar_and_3d_plots_parse_and_build() {
+        let scope = Scope::default();
+
+        let param = scope
+            .compile("plot (a*cos(t), b*sin(t)), t=0..2*pi")
+            .unwrap();
+        assert_eq!(param.expr.0, "plot_parametric");
+        let pg = Graph::new(&param.expr).unwrap();
+        assert_eq!(pg.kind, PlotKind::Parametric);
+        assert_eq!(pg.parametric[0].params.len(), 2);
+
+        let polar1 = scope.compile("plot polar 1 + a*cos(theta)").unwrap();
+        assert_eq!(polar1.expr.0, "plot_polar");
+        let rg = Graph::new(&polar1.expr).unwrap();
+        assert_eq!(rg.kind, PlotKind::Polar);
+        assert!(rg.polar[0].params.contains_key("a"));
+
+        let polar2 = scope.compile("plot r = 2*sin(theta)").unwrap();
+        assert_eq!(polar2.expr.0, "plot_polar");
+        assert!(Graph::new(&polar2.expr).is_ok());
+
+        let surf1 = scope.compile("plot3d sin(x)*cos(y)").unwrap();
+        assert_eq!(surf1.expr.0, "plot3d");
+        let sg = Graph::new(&surf1.expr).unwrap();
+        assert_eq!(sg.kind, PlotKind::Surface3D);
+
+        let surf2 = scope
+            .compile("plot z = x^2 - y^2, x=-2..2, y=-2..2")
+            .unwrap();
+        assert_eq!(surf2.expr.0, "plot3d");
+        let sg2 = Graph::new(&surf2.expr).unwrap();
+        assert_eq!(sg2.surface3d.unwrap().x_domain, [-2.0, 2.0]);
     }
 }
 fn crosses_pole(f: impl Fn(f64) -> Option<f64>, [px, py]: [f64; 2], x: f64, y: f64) -> bool {

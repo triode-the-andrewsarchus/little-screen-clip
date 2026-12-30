@@ -17,7 +17,7 @@ fn symbol(s: &str) -> Result<String> {
         "true" => Ok("True".into()),
         "false" => Ok("False".into()),
         _ if clip_calc_engines::is_variable(s) => Ok(s.into()),
-        _ if s.parse::<f64>().is_ok_and(f64::is_finite) => Ok(s.replace(['E', 'e'], "*^")),
+        _ if clip_calc_engines::is_numeric_literal(s) => Ok(s.replace(['E', 'e'], "*^")),
         _ => Err(format!("Unknown symbol {s}")),
     }
 }
@@ -45,12 +45,16 @@ fn function(op: &str) -> Result<&'static str> {
         "binomial" => "Binomial",
         "gcd" => "GCD",
         "lcm" => "LCM",
+        "isprime" => "PrimeQ",
+        "nextprime" => "NextPrime",
+        "totient" => "EulerPhi",
         "min" => "Min",
         "max" => "Max",
         "len" => "Length",
         "mean" => "Mean",
         "variance" => "Variance",
         "factor" => "Factor",
+        "factorint" => "FactorInteger",
         "simplify" | "simplify_full" => "FullSimplify",
         "expand" => "Expand",
         "solve" => "Solve",
@@ -68,6 +72,12 @@ fn function(op: &str) -> Result<&'static str> {
         "erf" => "Erf",
         "gamma" => "Gamma",
         "mod" => "Mod",
+        "bitand" => "BitAnd",
+        "bitor" => "BitOr",
+        "bitxor" => "BitXor",
+        "bitnot" => "BitNot",
+        "shl" => "BitShiftLeft",
+        "shr" => "BitShiftRight",
         "union" => "Union",
         "intersect" => "Intersection",
         "set_diff" => "Complement",
@@ -157,22 +167,64 @@ impl Wolfram for Expr {
             }
             ("sum", [x]) => format!("Total[{x}]"),
             ("derivative" | "diff", [f, x, n]) => format!("D[{f},{{{x},{n}}}]"),
+            ("subst", [f, x, v]) if children[1].1.is_empty() => {
+                if !clip_calc_engines::is_variable(&children[1].0) {
+                    return Err("Expected a symbolic variable".into());
+                }
+                format!("(({f}) /. ({x} -> ({v})))")
+            }
             ("integrate" | "integral" | "nintegrate", [f, x, a, b]) => {
                 format!("{}[{f},{{{x},{a},{b}}}]", function(op)?)
             }
             ("taylor", [f, x, a, n]) => format!("Normal[Series[{f},{{{x},{a},{n}}}]]"),
             ("log", [x, base]) => format!("Log[{base},{x}]"),
+            ("perm", [n, k]) => format!("(Factorial[{n}]/Factorial[({n})-({k})])"),
+            ("modpow", [a, e, m]) => format!("PowerMod[{a},{e},{m}]"),
+            ("modinv", [a, m]) => format!("PowerMod[{a},-1,{m}]"),
+            ("N" | "n", [x, _]) => {
+                let digits = eval_int_bound(&children[1])?.clamp(1, 500);
+                format!("N[{x},{digits}]")
+            }
+            ("shl" | "shr", [x, _]) => {
+                let shift = eval_int_bound(&children[1])?;
+                if !(0..=4096).contains(&shift) {
+                    return Err("Bit shift count must be between 0 and 4096".into());
+                }
+                // Woxi's BitShiftRight truncates negative quotients toward
+                // zero. An arithmetic right shift rounds toward -infinity.
+                if op == "shr" {
+                    format!("Floor[({x})/(2^{shift})]")
+                } else {
+                    format!("BitShiftLeft[{x},{shift}]")
+                }
+            }
             _ => format!("{}[{body}]", function(op)?),
         })
     }
 }
-fn numeric(code: &str) -> Option<f64> {
-    woxi::interpret(&format!("N[{code}]"))
-        .ok()?
-        .replace("*^", "e")
-        .parse::<f64>()
-        .ok()
-        .filter(|v| v.is_finite())
+// Wolfram writes precision *between* the mantissa and exponent, e.g.
+// 1.`30.*^20. Only normalize scalar literals, never truncate a list or formula.
+fn scalar_literal(raw: &str) -> Option<String> {
+    let (mantissa, exponent) = raw
+        .split_once("*^")
+        .map_or((raw, None), |(m, e)| (m, Some(e)));
+    let number = if let Some((number, precision)) = mantissa.split_once('`') {
+        if !precision.is_empty() && precision.parse::<f64>().is_err() {
+            return None;
+        }
+        number
+    } else {
+        mantissa
+    };
+    number.parse::<f64>().ok()?;
+    let number = match number.split_once('.') {
+        Some((whole, frac)) if !whole.is_empty() && frac.bytes().all(|c| c == b'0') => whole,
+        _ => number,
+    };
+    match exponent {
+        None => Some(number.to_owned()),
+        Some(e) => Some(format!("{number}e{}", e.parse::<i32>().ok()?)),
+    }
 }
 fn has_wolfram_head(result: &str, head: &str) -> bool {
     let needle = format!("{head}[");
@@ -183,14 +235,37 @@ fn has_wolfram_head(result: &str, head: &str) -> bool {
 }
 fn evaluate(req: Request) -> Result<Value> {
     woxi::clear_state();
-    let code = req.expr.wolfram()?;
-    let result =
-        woxi::interpret_with_stdout(&format!("calcValue=({code})")).map_err(|e| e.to_string())?;
+    let run = |code: &str| {
+        woxi::interpret_with_stdout(&format!("calcValue=({code})")).map_err(|e| e.to_string())
+    };
+    let Some((arg, precision)) = req.explicit_precision() else {
+        let result = run(&req.expr.wolfram()?)?;
+        return format_answer(req, result);
+    };
+    let digits = eval_int_bound(precision)?.clamp(1, 500) as usize;
+    let value = arg.wolfram()?;
+    let working = clip_calc_engines::working_digits(&value, digits);
+    let result = run(&format!("N[{value},{working}]"))?;
+    if result.warnings.is_empty()
+        && matches!(result.expr, Some(woxi::syntax::Expr::BigFloat(..)))
+        && let Some(text) = scalar_literal(&result.result)
+        && let Some(answer) = clip_calc_engines::precision_output(&text, digits, working)
+    {
+        return Ok(answer);
+    }
+    // Let Woxi format lists, symbolic answers and complex numbers at the
+    // requested precision without evaluating the original operation twice.
+    let mut display = run(&format!("N[calcValue,{digits}]"))?;
+    display.warnings.extend(result.warnings);
+    format_answer(req, display)
+}
+
+fn format_answer(req: Request, result: woxi::InterpretResult) -> Result<Value> {
     if result.result.len() > 16384 {
         return Err("Result is too large".into());
     }
     let mut warnings = result.warnings;
-    if ["Integrate", "Limit", "Solve", "NIntegrate", "D"]
+    if ["Integrate", "Limit", "Solve", "DSolve", "NIntegrate", "D"]
         .iter()
         .any(|h| has_wolfram_head(&result.result, h))
         || (result.result.contains("Indeterminate") && !result.result.starts_with("Piecewise["))
@@ -201,28 +276,44 @@ fn evaluate(req: Request) -> Result<Value> {
         warnings.push("No conclusive result".into());
         return Ok(json!({"plain":result.result, "warning":warnings.join(" ")}));
     }
-    let latex = result
-        .expr
-        .as_ref()
-        .map(woxi::functions::string_ast::expr_to_tex);
-    let decimal = woxi::interpret("N[calcValue]")
-        .ok()
-        .unwrap_or_default()
-        .replace("*^", "e");
-    let number = decimal.parse::<f64>().ok().filter(|v| v.is_finite());
-    let approximation = clip_calc_engines::decimal_output(&decimal, &req.variable);
-    let mut samples = vec![];
-    if number.is_none() && clip_calc_engines::is_variable(&req.variable) {
-        for x in req.points.into_iter().take(20) {
-            samples.push(numeric(&format!(
-                "calcValue /. {} -> ({x:.14})",
-                req.variable
-            )));
+    // BigFloat's raw mantissa includes internal guard digits. Format the
+    // typed value before removing Wolfram notation, keeping the requested
+    // rounding in the visible answer, numeric comparison and clipboard.
+    let display = result.expr.as_ref().and_then(|expr| match expr {
+        woxi::syntax::Expr::BigFloat(_, precision) if (1.0..=500.0).contains(precision) => {
+            Some(woxi::functions::string_ast::to_string_default_form(expr))
         }
-    }
-    Ok(
-        json!({"plain":result.result,"latex":latex,"value":number,"approximation":approximation,"samples":samples,"warning":warnings.join(" ")}),
-    )
+        _ => None,
+    });
+    let scalar = scalar_literal(display.as_deref().unwrap_or(&result.result));
+    let latex = scalar
+        .as_deref()
+        .and_then(|s| match s.split_once('e') {
+            Some((m, e)) => Some(format!(r"{m}\times 10^{{{e}}}")),
+            None if req.explicit_precision().is_some() => Some(s.to_owned()),
+            _ => None,
+        })
+        .or_else(|| {
+            result
+                .expr
+                .as_ref()
+                .map(woxi::functions::string_ast::expr_to_tex)
+        });
+    let plain = scalar.unwrap_or(result.result);
+    Ok(req.finish(
+        plain,
+        latex,
+        &warnings.join(" "),
+        || {
+            let value = woxi::interpret("N[calcValue]").unwrap_or_default();
+            scalar_literal(&value).unwrap_or_else(|| value.replace("*^", "e"))
+        },
+        |x| {
+            let result =
+                woxi::interpret(&format!("N[calcValue /. {} -> ({x:.14})]", req.variable)).ok()?;
+            scalar_literal(&result)
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -236,6 +327,43 @@ mod tests {
             points: vec![],
         })
         .unwrap()
+    }
+
+    #[test]
+    fn arithmetic_right_shift_preserves_the_sign_bit() {
+        let atom = |n: &str| Expr(n.into(), vec![]);
+        for (magnitude, shift, expected) in [("5", "1", "-3"), ("1", "2", "-1"), ("8", "2", "-2")] {
+            let negative = Expr("neg".into(), vec![atom(magnitude)]);
+            let out = req(Expr("shr".into(), vec![negative, atom(shift)]), "x");
+            assert_eq!(out["plain"], expected, "{out}");
+        }
+    }
+
+    #[test]
+    fn precision_markers_do_not_consume_exponents_or_other_values() {
+        assert!(scalar_literal("{1.`30., 2.`30.}").is_none());
+        let atom = |s: &str| Expr(s.into(), vec![]);
+        for (arg, expected) in [
+            (atom("pi"), "3.142"),
+            (Expr("neg".into(), vec![atom("pi")]), "-3.142"),
+            (Expr("/".into(), vec![atom("2"), atom("3")]), "0.6667"),
+            (Expr("^".into(), vec![atom("10"), atom("-40")]), "1e-40"),
+        ] {
+            let out = req(Expr("N".into(), vec![arg, atom("4")]), "x");
+            assert_eq!(out["plain"], expected, "{out}");
+            assert_eq!(out["approximation"], expected, "{out}");
+            if !expected.contains('e') {
+                assert_eq!(out["latex"], expected, "{out}");
+            }
+        }
+        for (power, expected) in [("20", 1e20), ("-40", 1e-40)] {
+            let exp = Expr("^".into(), vec![atom("10"), atom(power)]);
+            let out = req(Expr("N".into(), vec![exp, atom("30")]), "x");
+            assert_eq!(out["plain"], format!("1e{power}"), "{out}");
+            assert_eq!(out["approximation"], out["plain"]);
+            assert_eq!(out["value"], expected);
+            assert_eq!(out["latex"], format!(r"1\times 10^{{{power}}}"));
+        }
     }
 
     #[test]

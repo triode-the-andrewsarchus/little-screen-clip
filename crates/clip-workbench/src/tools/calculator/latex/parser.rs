@@ -1,6 +1,6 @@
 //! Recursive-descent parser lowering spanned LaTeX tokens into `expression::Expr`
 //! while collecting ambiguity, completeness, and unsupported-syntax diagnostics.
-use super::super::expression::{Expr, is_variable};
+use super::super::expression::{Expr, FunctionDef, Scope, is_variable};
 use super::lexer::Token;
 use super::lexer::TokenKind;
 use super::symbols::{
@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 const MAX_DEPTH: usize = 64;
-pub(super) const MAX_NODES: usize = 512;
+pub(super) use super::super::expression::MAX_EXPANSION_NODES as MAX_NODES;
 
 type ScriptSlice<'a> = Option<(&'a [Token], Range<usize>)>;
 
@@ -21,6 +21,7 @@ pub(super) struct Parser<'a, 'b> {
     pub(super) tokens: &'a [Token],
     pub(super) pos: usize,
     known_vars: &'a HashMap<String, String>,
+    known_funcs: &'a HashMap<String, FunctionDef>,
     pub diagnostics: Vec<Diagnostic>,
     depth: usize,
     in_pipe_abs: bool,
@@ -33,6 +34,7 @@ impl<'a, 'b> Parser<'a, 'b> {
         source: &'a str,
         tokens: &'a [Token],
         known_vars: &'a HashMap<String, String>,
+        known_funcs: &'a HashMap<String, FunctionDef>,
         depth: usize,
         nodes: &'b mut usize,
     ) -> Self {
@@ -41,6 +43,7 @@ impl<'a, 'b> Parser<'a, 'b> {
             tokens,
             pos: 0,
             known_vars,
+            known_funcs,
             diagnostics: Vec::new(),
             depth,
             in_pipe_abs: false,
@@ -67,6 +70,7 @@ impl<'a, 'b> Parser<'a, 'b> {
             self.source,
             tokens,
             self.known_vars,
+            self.known_funcs,
             self.depth + 1,
             self.nodes,
         );
@@ -454,15 +458,24 @@ impl<'a, 'b> Parser<'a, 'b> {
         let res = (|| {
             let mut base = self.parse_postfix()?;
             if let Some(tok) = self.peek()
+                && tok.kind == TokenKind::DoubleStar
+            {
+                self.next();
+                let is_matrix = self.is_matrix_like(&base);
+                let exp = self.parse_unary()?;
+                if is_matrix && is_minus_one(&exp) {
+                    return Some(self.node("inverse", vec![base]));
+                }
+                return Some(self.node("^", vec![base, exp]));
+            }
+            if let Some(tok) = self.peek()
                 && tok.kind == TokenKind::Caret
             {
                 self.next();
                 if self.is_degree_script() {
                     self.consume_degree_script();
-                    let pi = self.atom("pi");
-                    let num = self.node("*", vec![base, pi]);
-                    let deg = self.atom("180");
-                    return Some(self.node("/", vec![num, deg]));
+                    let deg = self.atom("unit__deg");
+                    return Some(self.node("*", vec![base, deg]));
                 }
                 if self.is_top_transpose_script()
                     || (self.is_t_transpose_script()
@@ -488,23 +501,184 @@ impl<'a, 'b> Parser<'a, 'b> {
 
     fn parse_postfix(&mut self) -> Option<Expr> {
         let mut expr = self.parse_primary()?;
-        while let Some(tok) = self.peek()
-            && matches!(tok.kind, TokenKind::Bang | TokenKind::Degree)
-        {
-            let kind = tok.kind.clone();
-            self.next();
-            expr = match kind {
-                TokenKind::Bang => self.node("factorial", vec![expr]),
-                TokenKind::Degree => {
-                    let pi = self.atom("pi");
-                    let num = self.node("*", vec![expr, pi]);
-                    let deg = self.atom("180");
-                    self.node("/", vec![num, deg])
-                }
-                _ => unreachable!(),
-            };
+        loop {
+            if let Some(tok) = self.peek()
+                && matches!(
+                    tok.kind,
+                    TokenKind::Bang | TokenKind::Degree | TokenKind::Percent
+                )
+            {
+                let kind = tok.kind.clone();
+                self.next();
+                expr = match kind {
+                    TokenKind::Percent => self.node("%", vec![expr]),
+                    TokenKind::Bang => self.node("factorial", vec![expr]),
+                    TokenKind::Degree => {
+                        let deg = self.atom("unit__deg");
+                        self.node("*", vec![expr, deg])
+                    }
+                    _ => unreachable!(),
+                };
+                continue;
+            }
+            let allow_paren_order = !(expr.1.is_empty() && expr.0.parse::<f64>().is_ok());
+            if let Some((order, span)) = self.consume_prime_order(allow_paren_order) {
+                expr = self.apply_prime_to_expr(expr, order, span);
+                continue;
+            }
+            break;
         }
         Some(expr)
+    }
+
+    fn consume_prime_order(&mut self, allow_paren_order: bool) -> Option<(usize, Range<usize>)> {
+        if let Some(tok) = self.peek()
+            && matches!(tok.kind, TokenKind::Prime(_))
+        {
+            let start = tok.span.start;
+            let mut end = tok.span.end;
+            let mut order = 0usize;
+            while let Some(t) = self.peek()
+                && let TokenKind::Prime(k) = t.kind
+            {
+                order = order.saturating_add(k);
+                end = t.span.end;
+                self.next();
+            }
+            if order > 8 {
+                self.diag(
+                    DiagnosticKind::Unsupported,
+                    start..end,
+                    "Derivative order is limited to 8",
+                    None,
+                );
+                order = 8;
+            }
+            return Some((order, start..end));
+        }
+
+        if !self.peek().is_some_and(|t| t.kind == TokenKind::Caret) {
+            return None;
+        }
+        let start = self.peek()?.span.start;
+        match self.peek_at(1).map(|t| &t.kind) {
+            Some(TokenKind::Command(c)) if c == "prime" => {
+                let end = self.peek_at(1)?.span.end;
+                self.next();
+                self.next();
+                Some((1, start..end))
+            }
+            Some(TokenKind::LBrace) => {
+                // `^{\prime\prime}` or `^{(n)}`
+                let mut idx = self.pos + 2;
+                let mut prime_count = 0usize;
+                let mut only_primes = true;
+                while let Some(t) = self.tokens.get(idx) {
+                    if t.kind == TokenKind::RBrace {
+                        break;
+                    }
+                    match &t.kind {
+                        TokenKind::Prime(k) => prime_count = prime_count.saturating_add(*k),
+                        TokenKind::Command(c) if c == "prime" => {
+                            prime_count = prime_count.saturating_add(1);
+                        }
+                        _ => {
+                            only_primes = false;
+                            break;
+                        }
+                    }
+                    idx += 1;
+                }
+                if only_primes
+                    && prime_count > 0
+                    && self
+                        .tokens
+                        .get(idx)
+                        .is_some_and(|t| t.kind == TokenKind::RBrace)
+                {
+                    let end = self.tokens[idx].span.end;
+                    self.pos = idx + 1;
+                    if prime_count > 8 {
+                        self.diag(
+                            DiagnosticKind::Unsupported,
+                            start..end,
+                            "Derivative order is limited to 8",
+                            None,
+                        );
+                        prime_count = 8;
+                    }
+                    return Some((prime_count, start..end));
+                }
+
+                if allow_paren_order
+                    && matches!(self.peek_at(2).map(|t| &t.kind), Some(TokenKind::LParen))
+                    && let Some(TokenKind::Number(num)) = self.peek_at(3).map(|t| &t.kind)
+                    && num.bytes().all(|b| b.is_ascii_digit())
+                    && matches!(self.peek_at(4).map(|t| &t.kind), Some(TokenKind::RParen))
+                    && matches!(self.peek_at(5).map(|t| &t.kind), Some(TokenKind::RBrace))
+                {
+                    let order = num.parse::<usize>().ok()?;
+                    let end = self.peek_at(5)?.span.end;
+                    self.pos += 6;
+                    if !(1..=8).contains(&order) {
+                        self.diag(
+                            DiagnosticKind::Unsupported,
+                            start..end,
+                            "Derivative order in '^{(n)}' must be between 1 and 8",
+                            None,
+                        );
+                    }
+                    return Some((order.clamp(1, 8), start..end));
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn collect_resolved_free_vars(&self, expr: &Expr) -> Vec<String> {
+        let scope = Scope {
+            vars: self.known_vars.clone(),
+            funcs: self.known_funcs.clone(),
+            ..Scope::default()
+        };
+        let resolved = scope
+            .resolve(expr.clone(), &mut 256, 0)
+            .unwrap_or_else(|_| expr.clone());
+        let mut out = Vec::new();
+        super::super::expression::collect_distinct_free_variables(&resolved, &mut out);
+        out
+    }
+
+    fn apply_prime_to_expr(&mut self, expr: Expr, order: usize, span: Range<usize>) -> Expr {
+        if expr.1.is_empty() && is_variable(&expr.0) && !self.known_funcs.contains_key(&expr.0) {
+            let ord = self.atom(order.to_string());
+            return self.node("prime", vec![expr, ord]);
+        }
+        let vars = self.collect_resolved_free_vars(&expr);
+        let diff_var = match vars.len() {
+            0 => "x".to_owned(),
+            1 => vars[0].clone(),
+            _ => {
+                self.diag(
+                    DiagnosticKind::Ambiguous,
+                    span,
+                    format!(
+                        "Ambiguous prime derivative: multiple variables ({})",
+                        vars.join(", ")
+                    ),
+                    Some("Specify differentiation variable with \\frac{d}{dx}".into()),
+                );
+                vars[0].clone()
+            }
+        };
+        let var_expr = self.atom(diff_var);
+        if order <= 1 {
+            self.node("diff", vec![expr, var_expr])
+        } else {
+            let ord = self.atom(order.to_string());
+            self.node("diff", vec![expr, var_expr, ord])
+        }
     }
 
     fn is_degree_script(&self) -> bool {
@@ -787,8 +961,42 @@ impl<'a, 'b> Parser<'a, 'b> {
                 if text.eq_ignore_ascii_case("ans") {
                     return Some(self.atom("ans"));
                 }
+                if !self.known_vars.contains_key(text) {
+                    let norm = super::super::units::normalize_unit_text(text);
+                    if super::super::units::lookup_unit(&norm, true).is_some() {
+                        return Some(self.atom(format!(
+                            "unit__{}",
+                            super::super::units::encode_unit_marker(&norm)
+                        )));
+                    }
+                    if (norm.contains('/') || norm.contains('*') || norm.contains('^'))
+                        && super::super::units::parse_unit_formula(&norm, &Default::default())
+                            .is_ok()
+                        && let Ok(parsed) = super::super::expression::parse(&norm)
+                    {
+                        fn tag_units(e: Expr) -> Expr {
+                            if e.1.is_empty() {
+                                if super::super::units::lookup_unit(&e.0, true).is_some() {
+                                    return Expr(
+                                        format!(
+                                            "unit__{}",
+                                            super::super::units::encode_unit_marker(&e.0)
+                                        ),
+                                        Vec::new(),
+                                    );
+                                }
+                                return e;
+                            }
+                            Expr(e.0, e.1.into_iter().map(tag_units).collect())
+                        }
+                        return Some(tag_units(parsed));
+                    }
+                }
                 if self.known_vars.contains_key(text) || is_variable(text) {
                     return self.maybe_subscripted_var(text.to_owned(), span);
+                }
+                if super::super::units::lookup_unit(text, true).is_some() {
+                    return Some(self.atom(text));
                 }
                 self.diag(
                     DiagnosticKind::Unsupported,
@@ -808,15 +1016,59 @@ impl<'a, 'b> Parser<'a, 'b> {
                     }
                     return Some(self.atom(ident));
                 }
+                if ident == "oo" {
+                    return Some(self.atom("oo"));
+                }
                 if ident.eq_ignore_ascii_case("ans") {
                     return Some(self.atom("ans"));
                 }
-                if self.known_vars.contains_key(&ident) {
-                    return self.maybe_subscripted_var(ident, span);
-                }
-                if ident.len() == 1 {
-                    let var = self.maybe_subscripted_var(ident.clone(), span.clone())?;
-                    if self.peek().is_some_and(|t| t.kind == TokenKind::LParen)
+                let starts_subscript_known_func =
+                    self.peek().is_some_and(|t| t.kind == TokenKind::Underscore)
+                        && self
+                            .known_funcs
+                            .keys()
+                            .any(|k| k.starts_with(&ident) && k.len() > ident.len());
+                if ident.len() == 1
+                    || self.known_vars.contains_key(&ident)
+                    || self.known_funcs.contains_key(&ident)
+                    || starts_subscript_known_func
+                {
+                    let var = self.maybe_subscripted_var(ident, span.clone())?;
+                    if let Some((order, _)) = self.consume_prime_order(true) {
+                        let target = if self.starts_arguments(false) {
+                            let args = self.parse_parenthesized_args()?;
+                            self.node(var.0, args)
+                        } else {
+                            var
+                        };
+                        let ord = self.atom(order.to_string());
+                        return Some(self.node("prime", vec![target, ord]));
+                    }
+                    if self.starts_arguments(false)
+                        && let Some(def) = self.known_funcs.get(&var.0).cloned()
+                    {
+                        let args = self.parse_parenthesized_args()?;
+                        let call_end = self
+                            .tokens
+                            .get(self.pos.saturating_sub(1))
+                            .map_or(span.end, |t| t.span.end);
+                        if args.len() != def.params.len() {
+                            self.diag(
+                                DiagnosticKind::Incomplete,
+                                span.start..call_end,
+                                format!(
+                                    "Function '{}' expects {} argument(s), got {}",
+                                    var.0,
+                                    def.params.len(),
+                                    args.len()
+                                ),
+                                None,
+                            );
+                        }
+                        return Some(self.node(var.0, args));
+                    }
+                    if var.0.len() == 1
+                        && self.peek().is_some_and(|t| t.kind == TokenKind::LParen)
                         && matches!(var.0.as_str(), "f" | "g" | "h" | "u" | "v")
                         && !self.known_vars.contains_key(&var.0)
                         && let Some(call_end) = self.looks_like_undefined_call()
@@ -836,11 +1088,17 @@ impl<'a, 'b> Parser<'a, 'b> {
                 // Known math function written without backslash and followed by grouped args
                 if math_function(&ident).is_some()
                     && self.peek().is_some_and(|t| {
-                        matches!(t.kind, TokenKind::LParen | TokenKind::LBracket)
+                        matches!(t.kind, TokenKind::LParen | TokenKind::LBracket | TokenKind::Prime(_) | TokenKind::Caret)
                             || matches!(&t.kind, TokenKind::Command(c) if matches!(c.as_str(), "left" | "bigl" | "Bigl" | "biggl" | "Biggl"))
                     })
                 {
                     return self.parse_named_function_call(&ident, span);
+                }
+                if !self.known_vars.contains_key(&ident)
+                    && !self.known_funcs.contains_key(&ident)
+                    && super::super::units::lookup_unit(&ident, false).is_some()
+                {
+                    return Some(self.atom(ident));
                 }
                 // Multi-letter bare Latin identifier: ambiguous (e.g. xy, sinx)
                 let pair_hint = if ident.len() == 2 {
@@ -1021,7 +1279,10 @@ impl<'a, 'b> Parser<'a, 'b> {
             }
         };
         let combined = format!("{base}{digits}");
-        if !is_variable(&combined) && !self.known_vars.contains_key(&combined) {
+        if !is_variable(&combined)
+            && !self.known_vars.contains_key(&combined)
+            && !self.known_funcs.contains_key(&combined)
+        {
             self.diag(
                 DiagnosticKind::Unsupported,
                 base_span.start..end_span.end,
@@ -1115,7 +1376,12 @@ impl<'a, 'b> Parser<'a, 'b> {
             return Some(self.node("set", Vec::new()));
         }
         if let Some(g) = greek_variable(&cmd) {
-            return self.maybe_subscripted_var(g.to_owned(), span);
+            let var = self.maybe_subscripted_var(g.to_owned(), span)?;
+            if let Some((order, _)) = self.consume_prime_order(true) {
+                let ord = self.atom(order.to_string());
+                return Some(self.node("prime", vec![var, ord]));
+            }
+            return Some(var);
         }
         if cmd == "Gamma" {
             let has_call_arg = self.peek().is_some_and(|t| {
@@ -1497,6 +1763,64 @@ impl<'a, 'b> Parser<'a, 'b> {
             return None;
         };
 
+        let prime = self.consume_prime_order(true);
+        let (log_base, post_power) = self.function_scripts(name, &fn_span);
+        let mut args = if self.starts_arguments(true) {
+            let parsed = self.parse_parenthesized_args()?;
+            if parsed.is_empty() {
+                self.diag(
+                    DiagnosticKind::Incomplete,
+                    fn_span,
+                    format!("Expected at least one argument for '\\{name}'"),
+                    None,
+                );
+                return None;
+            }
+            parsed
+        } else {
+            let arg = self.parse_bare_function_arg(name, fn_span.start)?;
+            vec![arg]
+        };
+
+        if let Some(base) = log_base
+            && args.len() == 1
+        {
+            args.push(base);
+        }
+        let mut call = match mf {
+            MathFn::Direct(op) => self.node(op, args),
+            MathFn::Reciprocal(op) => {
+                let inner = self.node(op, args);
+                let one = self.atom("1");
+                self.node("/", vec![one, inner])
+            }
+        };
+        if let Some(exp) = post_power {
+            call = self.node("^", vec![call, exp]);
+        }
+        if let Some((order, _)) = prime {
+            let ord = self.atom(order.to_string());
+            call = self.node("prime", vec![call, ord]);
+        }
+        Some(call)
+    }
+
+    fn starts_arguments(&self, allow_group: bool) -> bool {
+        self.peek().is_some_and(|token| match &token.kind {
+            TokenKind::LParen => true,
+            TokenKind::LBracket | TokenKind::LBrace => allow_group,
+            TokenKind::Command(cmd) => {
+                matches!(cmd.as_str(), "left" | "bigl" | "Bigl" | "biggl" | "Biggl")
+            }
+            _ => false,
+        })
+    }
+
+    fn function_scripts(
+        &mut self,
+        name: &str,
+        fn_span: &Range<usize>,
+    ) -> (Option<Expr>, Option<Expr>) {
         // Optional _base for \log_b and ^power in either order (\log_2^2 or \log^2_2)
         let mut log_base = None;
         let mut post_power: Option<Expr> = None;
@@ -1551,44 +1875,7 @@ impl<'a, 'b> Parser<'a, 'b> {
             break;
         }
 
-        let mut args = if self.peek().is_some_and(|t| {
-            matches!(t.kind, TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace)
-                || matches!(&t.kind, TokenKind::Command(c) if matches!(c.as_str(), "left" | "bigl" | "Bigl" | "biggl" | "Biggl"))
-        }) {
-            let parsed = self.parse_parenthesized_args()?;
-            if parsed.is_empty() {
-                self.diag(
-                    DiagnosticKind::Incomplete,
-                    fn_span,
-                    format!("Expected at least one argument for '\\{name}'"),
-                    None,
-                );
-                return None;
-            }
-            parsed
-        } else {
-            let arg = self.parse_bare_function_arg(name, fn_span.start)?;
-            vec![arg]
-        };
-
-        if let Some(base) = log_base
-            && args.len() == 1
-        {
-            args.push(base);
-        }
-        let mut call = match mf {
-            MathFn::Direct(op) => self.node(op, args),
-            MathFn::Reciprocal(op) => {
-                let inner = self.node(op, args);
-                let one = self.atom("1");
-                self.node("/", vec![one, inner])
-            }
-        };
-        if let Some(exp) = post_power {
-            call = self.node("^", vec![call, exp]);
-        }
-        let _ = inverse_ambig;
-        Some(call)
+        (log_base, post_power)
     }
 
     fn parse_parenthesized_args(&mut self) -> Option<Vec<Expr>> {
@@ -2142,64 +2429,5 @@ fn is_plain_scalar_ast(e: &Expr) -> bool {
 }
 
 pub(super) fn subst_ast(expr: &Expr, var: &str, val: &Expr, budget: &mut usize) -> Option<Expr> {
-    if *budget == 0 {
-        return None;
-    }
-    *budget -= 1;
-    if expr.1.is_empty() {
-        return if expr.0 == var {
-            clone_within_budget(val, budget)
-        } else {
-            Some(expr.clone())
-        };
-    }
-    let Some(binder) = expr.binder() else {
-        let args = expr
-            .1
-            .iter()
-            .map(|child| subst_ast(child, var, val, budget))
-            .collect::<Option<_>>()?;
-        return Some(Expr(expr.0.clone(), args));
-    };
-    let args = &expr.1;
-    *budget = budget.checked_sub(1 + usize::from(!args[1].1.is_empty()))?;
-    let mut name = binder.0.clone();
-    let body = if name == var {
-        clone_within_budget(&args[0], budget)?
-    } else if val.has_free(&name) && args[0].has_free(var) {
-        // Rename only the inner binder. Its bounds still see the outer variable.
-        let fresh = (0..=MAX_NODES)
-            .map(|n| format!("t{n}"))
-            .find(|v| v != var && !expr.contains_atom(v) && !val.contains_atom(v))?;
-        let renamed = subst_ast(&args[0], &name, &Expr(fresh.clone(), vec![]), budget)?;
-        name = fresh;
-        subst_ast(&renamed, var, val, budget)?
-    } else {
-        subst_ast(&args[0], var, val, budget)?
-    };
-    let mut declaration = Expr(name, vec![]);
-    if !args[1].1.is_empty() {
-        let mut parts = vec![declaration];
-        for bound in &args[1].1[1..] {
-            parts.push(subst_ast(bound, var, val, budget)?);
-        }
-        declaration = Expr(args[1].0.clone(), parts);
-    }
-    let mut children = vec![body, declaration];
-    for child in &args[2..] {
-        children.push(subst_ast(child, var, val, budget)?);
-    }
-    Some(Expr(expr.0.clone(), children))
-}
-
-fn clone_within_budget(expr: &Expr, budget: &mut usize) -> Option<Expr> {
-    if *budget == 0 {
-        return None;
-    }
-    *budget -= 1;
-    let mut children = Vec::with_capacity(expr.1.len());
-    for c in &expr.1 {
-        children.push(clone_within_budget(c, budget)?);
-    }
-    Some(Expr(expr.0.clone(), children))
+    super::super::expression::subst_params(expr, &HashMap::from([(var, val)]), budget, 0).ok()
 }

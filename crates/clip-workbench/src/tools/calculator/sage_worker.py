@@ -1,10 +1,12 @@
 """Persistent Sage sidecar. Accept only structured calculator operations."""
+import decimal
 import json
 import math
 import operator
 import sys
 
 import sage.all as sa
+from sage.rings.real_mpfr import RealNumber
 
 OPS = {
     "+": operator.add, "-": operator.sub, "*": operator.mul, "/": operator.truediv,
@@ -111,8 +113,8 @@ def subst_ast(tree, var_name, value_tree):
         return [op, [children[0], ["==", [eq[0], subst_ast(eq[1], var_name, value_tree)]], *[subst_ast(c, var_name, value_tree) for c in children[2:]]]]
     if op == "solve" and len(children) == 2 and children[1] == [var_name, []]:
         return tree
-    if op == "taylor" and len(children) == 4 and children[1] == [var_name, []]:
-        return [op, [children[0], children[1], subst_ast(children[2], var_name, value_tree), subst_ast(children[3], var_name, value_tree)]]
+    if op in ("taylor", "subst") and len(children) >= 3 and children[1] == [var_name, []]:
+        return [op, [children[0], children[1], *(subst_ast(c, var_name, value_tree) for c in children[2:])]]
     return [op, [subst_ast(child, var_name, value_tree) for child in children]]
 
 
@@ -280,12 +282,13 @@ def as_exact_int(val):
     if isinstance(val, bool):
         raise ValueError(f"Expected integer bound, got {val}")
     try:
-        f = float(val)
-    except (TypeError, ValueError):
-        raise ValueError(f"Expected integer bound, got {val}") from None
-    if not math.isfinite(f) or f != math.trunc(f):
-        raise ValueError(f"Expected integer bound, got {val}")
-    return int(f)
+        # A float round trip changes the low bits of integers above 2^53.
+        integer = int(val)
+        if val == integer:
+            return integer
+    except (TypeError, ValueError, OverflowError):
+        pass
+    raise ValueError(f"Expected an integer, got {val}")
 
 
 def eval_indexed(op, children):
@@ -360,6 +363,100 @@ def atom(name, quantity):
         raise ValueError(f"Unknown symbol {name}") from None
 
 
+def eval_ode_node(tree, func_name, ivar_name, y_func, t_sym):
+    op, children = tree
+    if not children:
+        if op == func_name:
+            return y_func
+        if op == ivar_name:
+            return t_sym
+        return atom(op, False)
+    if op == func_name and len(children) == 1:
+        arg = eval_ode_node(children[0], func_name, ivar_name, y_func, t_sym)
+        if arg == t_sym:
+            return y_func
+        return y_func.subs({t_sym: arg})
+    if op in ("diff", "derivative") and len(children) in (2, 3):
+        target = children[0]
+        if target == [func_name, [[ivar_name, []]]] or target == [func_name, []]:
+            order = as_exact_int(evaluate(children[2])) if len(children) == 3 else 1
+            if order < 1 or order > 8:
+                raise ValueError("ODE derivative order must be between 1 and 8")
+            return sa.diff(y_func, t_sym, order)
+    if op == "prime" and len(children) == 2:
+        target = children[0]
+        if target == [func_name, [[ivar_name, []]]] or target == [func_name, []]:
+            order = as_exact_int(evaluate(children[1]))
+            if order < 1 or order > 8:
+                raise ValueError("ODE derivative order must be between 1 and 8")
+            return sa.diff(y_func, t_sym, order)
+    if op == "==" and len(children) == 2:
+        lhs = eval_ode_node(children[0], func_name, ivar_name, y_func, t_sym)
+        rhs = eval_ode_node(children[1], func_name, ivar_name, y_func, t_sym)
+        return lhs == rhs
+    args = [eval_ode_node(c, func_name, ivar_name, y_func, t_sym) for c in children]
+    if op not in OPS:
+        raise ValueError(f"Unsupported operation {op} in ODE")
+    return OPS[op](*args)
+
+
+def parse_ic_entry(ic_tree, func_name):
+    if ic_tree[0] != "==" or len(ic_tree[1]) != 2:
+        raise ValueError("Initial condition must be an equation like y(0) = 1")
+    lhs, rhs = ic_tree[1]
+    val = evaluate(rhs)
+    if lhs[0] == func_name and len(lhs[1]) == 1:
+        return (0, evaluate(lhs[1][0]), val)
+    if lhs[0] == "prime" and len(lhs[1]) == 2 and lhs[1][0][0] == func_name and len(lhs[1][0][1]) == 1:
+        order = as_exact_int(evaluate(lhs[1][1]))
+        return (order, evaluate(lhs[1][0][1][0]), val)
+    raise ValueError("Initial condition must be of the form y(t0) = v or y'(t0) = v")
+
+
+def sage_initial_conditions(entries):
+    """Translate a checked IVP or two endpoint values into Sage's flat list."""
+    if not entries:
+        return None
+    points = {point for _, point, _ in entries}
+    if len(points) == 1:
+        by_order = {order: val for order, _, val in entries}
+        if len(by_order) != len(entries):
+            raise ValueError("Duplicate initial condition at the same point")
+        if set(by_order) != set(range(len(entries))):
+            raise ValueError("Sage needs y(t0) followed by consecutive derivatives at t0")
+        return [entries[0][1]] + [by_order[k] for k in range(len(entries))]
+    if len(entries) == 2 and all(order == 0 for order, _, _ in entries):
+        entries.sort(key=lambda e: e[1])
+        return [entries[0][1], entries[0][2], entries[1][1], entries[1][2]]
+    raise ValueError("Initial conditions must share a point or give two boundary values")
+
+
+def eval_dsolve(children):
+    if len(children) not in (3, 4):
+        raise ValueError("dsolve expects (ode, func, ivar[, ics])")
+    ode_tree, func_tree, ivar_tree = children[:3]
+    if func_tree[1] or not is_variable(func_tree[0]):
+        raise ValueError("ODE dependent function must be a valid variable")
+    if ivar_tree[1] or not is_variable(ivar_tree[0]):
+        raise ValueError("ODE independent variable must be a valid variable")
+    func_name, ivar_name = func_tree[0], ivar_tree[0]
+    t_sym = sa.SR.var(ivar_name)
+    y_func = sa.function(func_name)(t_sym)
+    ode_expr = eval_ode_node(ode_tree, func_name, ivar_name, y_func, t_sym)
+    ics = None
+    if len(children) == 4:
+        ic_list = children[3]
+        if ic_list[0] != "list":
+            raise ValueError("ODE initial conditions must be a list")
+        ics = sage_initial_conditions([parse_ic_entry(c, func_name) for c in ic_list[1]])
+    return sa.desolve(ode_expr, y_func, ivar=t_sym, ics=ics)
+
+
+def precision_digits(value):
+    """Use the same integer precision range as the Rust workers."""
+    return max(1, min(500, as_exact_int(value)))
+
+
 def evaluate(tree, quantity=False):
     op, children = tree
     if not children and op not in ("list", "set"):
@@ -382,6 +479,61 @@ def evaluate(tree, quantity=False):
         if safe_var != var_tree[0]:
             body_tree = subst_ast(body_tree, var_tree[0], [safe_var, []])
         children = [body_tree, [safe_var, []], lo_tree, hi_tree]
+    if op == "subst" and len(children) == 3:
+        target_tree, var_tree, val_tree = children
+        if var_tree[1] or not is_variable(var_tree[0]):
+            raise ValueError("Expected a symbolic variable")
+        target_val = evaluate(target_tree, quantity)
+        val_eval = evaluate(val_tree, quantity)
+        var_sym = sa.SR.var(var_tree[0])
+        return target_val.subs({var_sym: val_eval}) if hasattr(target_val, "subs") else target_val
+    if op == "dsolve":
+        return eval_dsolve(children)
+    if op == "factorint" and len(children) == 1:
+        n = as_exact_int(evaluate(children[0], quantity))
+        return sa.factor(sa.Integer(n))
+    if op == "perm" and len(children) == 2:
+        n = as_exact_int(evaluate(children[0], quantity))
+        k = as_exact_int(evaluate(children[1], quantity))
+        if k < 0 or k > n:
+            raise ValueError("perm requires 0 <= k <= n")
+        return sa.falling_factorial(sa.Integer(n), sa.Integer(k))
+    if op == "isprime" and len(children) == 1:
+        return bool(sa.is_prime(sa.Integer(as_exact_int(evaluate(children[0], quantity)))))
+    if op == "nextprime" and len(children) == 1:
+        return sa.next_prime(sa.Integer(as_exact_int(evaluate(children[0], quantity))))
+    if op == "totient" and len(children) == 1:
+        n = as_exact_int(evaluate(children[0], quantity))
+        if n <= 0:
+            raise ValueError("totient requires n > 0")
+        return sa.euler_phi(sa.Integer(n))
+    if op == "modpow" and len(children) == 3:
+        a = as_exact_int(evaluate(children[0], quantity))
+        e = as_exact_int(evaluate(children[1], quantity))
+        m = as_exact_int(evaluate(children[2], quantity))
+        return sa.power_mod(sa.Integer(a), sa.Integer(e), sa.Integer(m))
+    if op == "modinv" and len(children) == 2:
+        a = as_exact_int(evaluate(children[0], quantity))
+        m = as_exact_int(evaluate(children[1], quantity))
+        return sa.inverse_mod(sa.Integer(a), sa.Integer(m))
+    if op in ("N", "n") and len(children) in (1, 2):
+        val = evaluate(children[0], quantity)
+        if len(children) == 2:
+            return sa.N(val, digits=precision_digits(evaluate(children[1], quantity)))
+        return sa.N(val)
+    if op in ("bitand", "bitor", "bitxor") and len(children) == 2:
+        a = as_exact_int(evaluate(children[0], quantity))
+        b = as_exact_int(evaluate(children[1], quantity))
+        return sa.Integer(a & b if op == "bitand" else a | b if op == "bitor" else a ^ b)
+    if op == "bitnot" and len(children) == 1:
+        a = as_exact_int(evaluate(children[0], quantity))
+        return sa.Integer(~a)
+    if op in ("shl", "shr") and len(children) == 2:
+        a = as_exact_int(evaluate(children[0], quantity))
+        n = as_exact_int(evaluate(children[1], quantity))
+        if n < 0 or n > 4096:
+            raise ValueError("Bit shift count must be between 0 and 4096")
+        return sa.Integer(a << n if op == "shl" else a >> n)
     if op == "limit":
         if len(children) not in (2, 3):
             raise ValueError("limit expects 2 or 3 arguments")
@@ -514,8 +666,57 @@ def approximate(result, expr):
         return None
 
 
+def precision_answer(value, digits):
+    # Keep exact decimal ties on the right side of a rounding boundary.
+    # Converting 107/40 to a binary float first can turn 2.675 into 2.67.
+    ctx = decimal.Context(prec=digits, rounding=decimal.ROUND_HALF_UP,
+                          Emin=decimal.MIN_EMIN, Emax=decimal.MAX_EMAX)
+    if isinstance(value, (sa.Integer, sa.Rational)):
+        num, den = value.numerator(), value.denominator()
+        # Avoid materializing decimal copies of unbounded computed integers.
+        if max(num.nbits(), den.nbits()) <= 16384:
+            return precision_output(ctx.divide(int(num), int(den)))
+    try:
+        result = sa.N(value, digits=digits + 32)
+    except (ArithmeticError, TypeError, ValueError):
+        # Inexact inputs may not have enough extra digits.
+        return None
+    if not isinstance(result, RealNumber) or result.is_NaN() or result.is_infinity():
+        return None
+    return precision_output(ctx.create_decimal(result.str(digits=digits + 24)))
+
+
+def precision_output(rounded):
+    plain = str(rounded).lower().replace("e+", "e")
+    mantissa, _, exponent = plain.partition("e")
+    latex = mantissa + (r"\times 10^{" + exponent + "}" if exponent else "")
+    numeric = number(plain)
+    if numeric == 0 and rounded:
+        numeric = None
+    return dict(plain=plain, latex=latex, value=numeric, approximation=plain)
+
+
 def answer(request):
-    result = evaluate(request["expr"])
+    tree = request["expr"]
+    is_high_prec = tree[0] in ("N", "n") and len(tree[1]) == 2
+    if is_high_prec:
+        val = evaluate(tree[1][0])
+        digits = precision_digits(evaluate(tree[1][1]))
+        formatted = precision_answer(val, digits)
+        if formatted is not None:
+            return formatted
+        result = sa.N(val, digits=digits)
+    else:
+        result = evaluate(tree)
+    if tree[0] == "==" and len(tree[1]) == 2:
+        free_vars = set()
+        collect_vars(tree, free_vars)
+        if not free_vars:
+            result = bool(result)
+    return format_answer(request, result, is_high_prec)
+
+
+def format_answer(request, result, is_high_prec):
     plain = str(result)
     if len(plain) > 16384:
         raise ValueError("Result is too large")
@@ -525,12 +726,17 @@ def answer(request):
         variable = sa.SR.var(request["variable"])
         samples = [number(result, variable, p) for p in request["points"]]
     warning = ""
-    if plain in ("ind", "und", "NaN", "Infinity", "+Infinity", "-Infinity", "unsigned_infinity") or "integrate(" in plain or "limit(" in plain:
+    if plain in ("ind", "und", "NaN", "Infinity", "+Infinity", "-Infinity", "unsigned_infinity") or any(
+        head in plain for head in ("integrate(", "limit(", "desolve(")
+    ):
         warning = "No conclusive result"
-    decimal = approximate(result, request["expr"]) if value is None and not warning else None
+    decimal = plain if is_high_prec and not warning else (approximate(result, request["expr"]) if value is None and not warning else None)
     return dict(plain=plain, latex=str(sa.latex(result)), value=value, samples=samples,
                 warning=warning, approximation=decimal)
 
+
+if "--ready" in sys.argv:
+    print("ready", flush=True)
 
 for line in sys.stdin:
     try:

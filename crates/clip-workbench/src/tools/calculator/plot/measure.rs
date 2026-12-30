@@ -7,7 +7,7 @@ pub fn bind(e: &Expr, var: &str, params: &mut BTreeMap<String, f64>) -> Expr {
     bind_with(e, &[var], params)
 }
 
-fn bind_with(e: &Expr, bound: &[&str], params: &mut BTreeMap<String, f64>) -> Expr {
+pub(super) fn bind_with(e: &Expr, bound: &[&str], params: &mut BTreeMap<String, f64>) -> Expr {
     if e.1.is_empty() {
         if !bound.contains(&e.0.as_str())
             && !matches!(

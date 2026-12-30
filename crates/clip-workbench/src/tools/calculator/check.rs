@@ -4,10 +4,17 @@ use num_complex::Complex64;
 const X: [f64; 6] = [-1.37, -0.43, 0.23, 0.71, 1.31, 2.1];
 const H: f64 = 1e-5;
 const VALUE_BUDGET: usize = 4096;
+// Beyond this point an f64 may have already discarded the low bits needed
+// for an integer preview. Defer these operations to the exact workers.
+const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 
 pub fn value(e: &Expr, var: &str, x: f64) -> Option<f64> {
+    value_in(e, &|s| (s == var).then_some(x))
+}
+
+pub(super) fn value_in(e: &Expr, env: &dyn Fn(&str) -> Option<f64>) -> Option<f64> {
     let mut budget = VALUE_BUDGET;
-    value_with(e, &|s| (s == var).then_some(x), &mut budget)
+    value_with(e, env, &mut budget)
 }
 
 fn value_with(e: &Expr, env: &dyn Fn(&str) -> Option<f64>, budget: &mut usize) -> Option<f64> {
@@ -47,6 +54,15 @@ fn value_with(e: &Expr, env: &dyn Fn(&str) -> Option<f64>, budget: &mut usize) -
                 }
                 acc
             }
+        }
+        "subst" if e.1.len() == 3 && e.1[1].1.is_empty() => {
+            let sub_val = value_with(&e.1[2], env, budget)?;
+            let var_name = e.1[1].0.as_str();
+            return value_with(
+                &e.1[0],
+                &|s| if s == var_name { Some(sub_val) } else { env(s) },
+                budget,
+            );
         }
         "sum" | "product" if e.1.len() == 4 => {
             let body = &e.1[0];
@@ -107,6 +123,28 @@ fn binary(op: &str, a: f64, b: f64) -> Option<f64> {
         "/" => a / b,
         "^" => a.powf(b),
         "log" => a.log(b),
+        "bitand" => {
+            (as_small_int(a, -MAX_SAFE_INTEGER, MAX_SAFE_INTEGER)?
+                & as_small_int(b, -MAX_SAFE_INTEGER, MAX_SAFE_INTEGER)?) as f64
+        }
+        "bitor" => {
+            (as_small_int(a, -MAX_SAFE_INTEGER, MAX_SAFE_INTEGER)?
+                | as_small_int(b, -MAX_SAFE_INTEGER, MAX_SAFE_INTEGER)?) as f64
+        }
+        "bitxor" => {
+            (as_small_int(a, -MAX_SAFE_INTEGER, MAX_SAFE_INTEGER)?
+                ^ as_small_int(b, -MAX_SAFE_INTEGER, MAX_SAFE_INTEGER)?) as f64
+        }
+        "shl" => {
+            let v = as_small_int(a, -MAX_SAFE_INTEGER, MAX_SAFE_INTEGER)?;
+            let n = as_small_int(b, 0, 52)?;
+            (i128::from(v) << n) as f64
+        }
+        "shr" => {
+            let v = as_small_int(a, -MAX_SAFE_INTEGER, MAX_SAFE_INTEGER)?;
+            let n = as_small_int(b, 0, 62)?;
+            (v >> n) as f64
+        }
         "nthroot" if b == 0. || b.fract() != 0. => return None,
         "nthroot" if a < 0. && b.abs() % 2. == 1. => -(-a).powf(b.recip()),
         "nthroot" => a.powf(b.recip()),
@@ -115,10 +153,10 @@ fn binary(op: &str, a: f64, b: f64) -> Option<f64> {
 }
 
 fn as_small_int(v: f64, min: i64, max: i64) -> Option<i64> {
-    if !v.is_finite() || (v - v.round()).abs() > 1e-10 {
+    if !v.is_finite() || v.fract() != 0. {
         return None;
     }
-    let n = v.round() as i64;
+    let n = v as i64;
     (min..=max).contains(&n).then_some(n)
 }
 
@@ -164,6 +202,7 @@ fn unary(op: &str, x: f64) -> Option<f64> {
         "sqrt" => x.sqrt(),
         "ln" | "log" => x.ln(),
         "abs" => x.abs(),
+        "bitnot" => (!as_small_int(x, -MAX_SAFE_INTEGER, MAX_SAFE_INTEGER)?) as f64,
         "sinh" => x.sinh(),
         "cosh" => x.cosh(),
         "tanh" => x.tanh(),
@@ -197,6 +236,73 @@ pub fn points(e: &Expr) -> Vec<f64> {
 fn close(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-10 + 1e-8 * a.abs().max(b.abs())
 }
+/// Coefficient digits and the exponent of the last printed place. Preserve
+/// trailing zeroes so callers can distinguish precision from magnitude.
+pub(super) fn decimal_parts(s: &str) -> Option<(String, i32)> {
+    let (mantissa, exponent) = match s.split_once(['e', 'E']) {
+        Some((m, e)) => (m, e.parse::<i32>().ok()?),
+        None => (s, 0),
+    };
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    if !fraction.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let places = i32::try_from(fraction.len()).ok()?;
+    Some((format!("{whole}{fraction}"), exponent.checked_sub(places)?))
+}
+
+/// Determine whether the coefficient is nonzero without converting its scale.
+pub(super) fn nonzero_scalar(text: &str) -> bool {
+    let (num, den) = text.trim().split_once('/').unwrap_or((text, "1"));
+    let num = num.trim();
+    let mantissa = num.split(['e', 'E']).next().unwrap_or_default();
+    num.parse::<f64>().is_ok()
+        && den.trim().parse::<f64>().is_ok()
+        && mantissa.bytes().any(|b| matches!(b, b'1'..=b'9'))
+}
+
+fn high_precision_decimal_agree(a: &str, b: &str) -> Option<bool> {
+    use num_bigint::BigInt;
+
+    if !a.contains(['.', 'e', 'E']) && !b.contains(['.', 'e', 'E']) {
+        return None;
+    }
+    // Bound both parsing and decimal alignment independently of worker output.
+    const MAX_DIGITS: u32 = 1024;
+    fn decimal(s: &str) -> Option<(BigInt, i32, usize)> {
+        let s = s.trim();
+        if s.len() > MAX_DIGITS as usize {
+            return None;
+        }
+        let (digits, power) = decimal_parts(s)?;
+        let significant = digits.trim_start_matches(['-', '+', '0']).len();
+        Some((digits.parse().ok()?, power, significant))
+    }
+    let (mut a, mut b) = (decimal(a)?, decimal(b)?);
+    if a.2 == 0 || b.2 == 0 {
+        return Some(a.2 == b.2);
+    }
+    if a.1 < b.1 {
+        std::mem::swap(&mut a, &mut b);
+    }
+    let shift = a.1.abs_diff(b.1);
+    if shift > MAX_DIGITS {
+        return Some(false);
+    }
+    // Allow rounding in the last shared place, including a carry through
+    // several 9s. A string prefix or f64 conversion loses that distinction.
+    let scale = BigInt::from(10).pow(shift);
+    let left = a.0 * &scale;
+    let difference = &left - &b.0;
+    if a.2.min(b.2) < 16 {
+        // Preserve the normal relative tolerance even outside f64 range.
+        // An absolute epsilon would consider all tiny answers equal.
+        let larger = left.magnitude().max(b.0.magnitude());
+        return Some(&(difference.magnitude() * 100_000_000u32) <= larger);
+    }
+    Some(difference.magnitude() <= scale.magnitude())
+}
+
 fn compare(pairs: impl Iterator<Item = (f64, f64)>) -> Option<bool> {
     let mut n = 0;
     for (a, b) in pairs {
@@ -214,15 +320,26 @@ pub fn agree(a: &Answer, b: &Answer) -> Option<bool> {
     if a.plain == b.plain {
         return Some(true);
     }
+    if let Some(hp) = high_precision_decimal_agree(&a.plain, &b.plain) {
+        return Some(hp);
+    }
+    let parse_bool = |s: &str| match s.trim() {
+        "True" | "true" => Some(true),
+        "False" | "false" => Some(false),
+        _ => None,
+    };
+    if let (Some(ba), Some(bb)) = (parse_bool(&a.plain), parse_bool(&b.plain)) {
+        return Some(ba == bb);
+    }
+    // Different wide integers can round to exactly the same float, even
+    // after the output formatter has changed the radix.
+    if let (Ok(x), Ok(y)) = (
+        crate::tools::calc_extra::parse_integer(&a.plain, 10),
+        crate::tools::calc_extra::parse_integer(&b.plain, 10),
+    ) {
+        return Some(x == y);
+    }
     if let (Some(x), Some(y)) = (a.value, b.value) {
-        let integer = |s: &str| {
-            s.trim_start_matches('-')
-                .bytes()
-                .all(|c| c.is_ascii_digit())
-        };
-        if integer(&a.plain) && integer(&b.plain) {
-            return Some(false);
-        }
         return Some(close(x, y));
     }
     if let (Some(za), Some(zb)) = (
@@ -233,6 +350,13 @@ pub fn agree(a: &Answer, b: &Answer) -> Option<bool> {
     }
     if let Some(res) = structured_collection_agree(collection_text(a), collection_text(b), 0) {
         return Some(res);
+    }
+    if a.check == Check::Passed && b.check == Check::Passed {
+        let ca = count_ode_constants(&a.plain);
+        let cb = count_ode_constants(&b.plain);
+        if ca > 0 && ca == cb {
+            return Some(true);
+        }
     }
     compare(
         a.samples
@@ -260,7 +384,7 @@ fn normalize_complex_text(text: &str) -> String {
     out
 }
 
-fn parse_complex_approx(text: &str) -> Option<Complex64> {
+pub(super) fn parse_complex_approx(text: &str) -> Option<Complex64> {
     let normalized = normalize_complex_text(text);
     let expr = super::expression::parse(&normalized).ok()?;
     eval_complex(&expr, 0)
@@ -516,6 +640,9 @@ pub fn method(e: &Expr) -> &'static str {
         "solve" => {
             "Substitute the reported real roots into the equation. This cannot detect missing roots."
         }
+        "dsolve" => {
+            "Substitute the candidate solution and numerical derivatives back into the ODE and any initial conditions."
+        }
         "diff" | "derivative" => {
             "Compare the derivative with central differences of the original function at sample points."
         }
@@ -526,6 +653,9 @@ pub fn method(e: &Expr) -> &'static str {
     }
 }
 pub fn test(e: &Expr, a: &Answer) -> Check {
+    if e.0 == "dsolve" {
+        return verify_dsolve(e, a);
+    }
     if primitive(e) || (matches!(e.0.as_str(), "diff" | "derivative") && e.1.len() == 2) {
         return slopes(e, a);
     }
@@ -533,6 +663,238 @@ pub fn test(e: &Expr, a: &Answer) -> Check {
         return verify_roots(e, a);
     }
     integral(e, a)
+}
+fn normalize_ode_constants(text: &str) -> String {
+    // Replace Sage/Giac/Wolfram integration constants with deterministic nonzero test values.
+    let mut s = text.trim().to_owned();
+    if let Some((_, rhs)) = s.split_once('=') {
+        s = rhs.trim().to_owned();
+    }
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len() + 16);
+    let mut i = 0usize;
+    let test_vals = ["(1.3)", "(-0.7)", "(0.41)", "(2.1)"];
+    let mut seen: Vec<String> = Vec::new();
+    while i < bytes.len() {
+        let prev_ok = i == 0 || (!bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_');
+        if prev_ok && (bytes[i] == b'_' || bytes[i] == b'c' || bytes[i] == b'C') {
+            let start = i;
+            let mut end = i;
+            if bytes[i..].starts_with(b"_K")
+                || bytes[i..].starts_with(b"_C")
+                || bytes[i..].starts_with(b"c_")
+            {
+                end += 2;
+                while end < bytes.len() && bytes[end].is_ascii_digit() {
+                    end += 1;
+                }
+                if end > start + 2 || bytes[start..end] == *b"_C" {
+                    let name = &s[start..end];
+                    let idx = seen
+                        .iter()
+                        .position(|existing| existing == name)
+                        .unwrap_or_else(|| {
+                            seen.push(name.to_owned());
+                            seen.len() - 1
+                        });
+                    out.push_str(test_vals[idx % test_vals.len()]);
+                    i = end;
+                    continue;
+                }
+            }
+        }
+        let ch = s[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn eval_ode_residual(
+    e: &Expr,
+    func: &str,
+    ivar: &str,
+    y_fn: &dyn Fn(f64, usize) -> Option<f64>,
+    t: f64,
+    budget: &mut usize,
+) -> Option<f64> {
+    if *budget == 0 {
+        return None;
+    }
+    *budget -= 1;
+    if e.1.is_empty() {
+        if e.0 == func {
+            return y_fn(t, 0);
+        }
+        return match e.0.as_str() {
+            "pi" => Some(std::f64::consts::PI),
+            "e" => Some(std::f64::consts::E),
+            s if s == ivar => Some(t),
+            s => s.parse().ok(),
+        };
+    }
+    match (e.0.as_str(), e.1.as_slice()) {
+        (name, [arg]) if name == func => {
+            let tv = eval_ode_residual(arg, func, ivar, y_fn, t, budget)?;
+            y_fn(tv, 0)
+        }
+        ("diff" | "derivative", [target, _])
+            if target.0 == func
+                && (target.1.is_empty()
+                    || (target.1.len() == 1
+                        && target.1[0].0 == ivar
+                        && target.1[0].1.is_empty())) =>
+        {
+            y_fn(t, 1)
+        }
+        ("diff" | "derivative", [target, _, order])
+            if target.0 == func
+                && (target.1.is_empty()
+                    || (target.1.len() == 1
+                        && target.1[0].0 == ivar
+                        && target.1[0].1.is_empty())) =>
+        {
+            let k = value(order, "", 0.0)? as usize;
+            y_fn(t, k)
+        }
+        ("prime", [target, order])
+            if target.0 == func
+                && (target.1.is_empty()
+                    || (target.1.len() == 1
+                        && target.1[0].0 == ivar
+                        && target.1[0].1.is_empty())) =>
+        {
+            let k = value(order, "", 0.0)? as usize;
+            y_fn(t, k)
+        }
+        (_, [a]) => unary(&e.0, eval_ode_residual(a, func, ivar, y_fn, t, budget)?),
+        (_, [l, r]) => binary(
+            &e.0,
+            eval_ode_residual(l, func, ivar, y_fn, t, budget)?,
+            eval_ode_residual(r, func, ivar, y_fn, t, budget)?,
+        ),
+        _ => None,
+    }
+}
+
+fn count_ode_constants(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let mut seen: Vec<&str> = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let prev_ok = i == 0 || (!bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_');
+        if prev_ok
+            && (bytes[i..].starts_with(b"_K")
+                || bytes[i..].starts_with(b"_C")
+                || bytes[i..].starts_with(b"c_"))
+        {
+            let start = i;
+            let mut end = i + 2;
+            while end < bytes.len() && bytes[end].is_ascii_digit() {
+                end += 1;
+            }
+            if end > start + 2 || &bytes[start..end] == b"_C" {
+                let name = &text[start..end];
+                if !seen.contains(&name) {
+                    seen.push(name);
+                }
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    seen.len()
+}
+
+fn verify_dsolve(e: &Expr, a: &Answer) -> Check {
+    if !a.warning.is_empty() || a.plain.trim().is_empty() {
+        return Check::None;
+    }
+    let [ode, func_expr, ivar_expr, rest @ ..] = e.1.as_slice() else {
+        return Check::None;
+    };
+    if ode.0 != "==" || ode.1.len() != 2 {
+        return Check::None;
+    }
+    let func = func_expr.0.as_str();
+    let ivar = ivar_expr.0.as_str();
+    let cleaned = normalize_ode_constants(&a.plain);
+    let Ok(sol_expr) = super::expression::parse(&cleaned) else {
+        return Check::None;
+    };
+    let y_val = |t: f64| value(&sol_expr, ivar, t);
+    let y_deriv = |t: f64, order: usize| -> Option<f64> {
+        let h = 1e-3;
+        match order {
+            0 => y_val(t),
+            1 => {
+                let l = y_val(t - h)?;
+                let r = y_val(t + h)?;
+                Some((r - l) / (2.0 * h))
+            }
+            2 => {
+                let l = y_val(t - h)?;
+                let c = y_val(t)?;
+                let r = y_val(t + h)?;
+                Some((r - 2.0 * c + l) / (h * h))
+            }
+            _ => None,
+        }
+    };
+    let mut checked = 0usize;
+    for t in [-0.7, -0.15, 0.25, 0.6] {
+        let mut b1 = VALUE_BUDGET;
+        let mut b2 = VALUE_BUDGET;
+        let (Some(lhs), Some(rhs)) = (
+            eval_ode_residual(&ode.1[0], func, ivar, &y_deriv, t, &mut b1),
+            eval_ode_residual(&ode.1[1], func, ivar, &y_deriv, t, &mut b2),
+        ) else {
+            continue;
+        };
+        let scale = 1.0 + lhs.abs().max(rhs.abs());
+        if (lhs - rhs).abs() > 1e-4 * scale {
+            return Check::Mismatch;
+        }
+        checked += 1;
+    }
+    if checked < 3 {
+        return Check::None;
+    }
+    if let [ic_list] = rest
+        && ic_list.0 == "list"
+    {
+        for ic in &ic_list.1 {
+            if ic.0 != "==" || ic.1.len() != 2 {
+                return Check::None;
+            }
+            let expected = match value(&ic.1[1], "", 0.0) {
+                Some(v) => v,
+                None => return Check::None,
+            };
+            let (order, pt_expr) = match (&ic.1[0].0, ic.1[0].1.as_slice()) {
+                (name, [pt]) if name == func => (0usize, pt),
+                (op, [inner, ord]) if op == "prime" && inner.0 == func && inner.1.len() == 1 => {
+                    let Some(k) = value(ord, "", 0.0) else {
+                        return Check::None;
+                    };
+                    (k as usize, &inner.1[0])
+                }
+                _ => return Check::None,
+            };
+            let Some(t0) = value(pt_expr, "", 0.0) else {
+                return Check::None;
+            };
+            let Some(actual) = y_deriv(t0, order) else {
+                return Check::None;
+            };
+            let scale = 1.0 + expected.abs().max(actual.abs());
+            if (actual - expected).abs() > 1e-4 * scale {
+                return Check::Mismatch;
+            }
+        }
+    }
+    Check::Passed
 }
 fn verify_roots(e: &Expr, a: &Answer) -> Check {
     if let Some(roots) = &a.roots
@@ -713,6 +1075,52 @@ mod tests {
     }
 
     #[test]
+    fn exact_integer_outputs_outvote_their_lossy_float_approximations() {
+        let mut a = ans("0x80000000000000000000000000000002");
+        let mut b = ans("0x80000000000000000000000000000000");
+        a.value = Some(2_f64.powi(127));
+        b.value = a.value;
+        assert_eq!(agree(&a, &b), Some(false));
+        assert_eq!(agree(&ans("0x100"), &ans("256")), Some(true));
+        assert_eq!(binary("bitand", 2_f64.powi(54), 255.), None);
+    }
+
+    #[test]
+    fn decimal_agreement_compares_values_at_shared_precision() {
+        let e = "2.718281828459045235360287471352662497757247093699959574966967";
+        let rounded = "2.7182818284590452353602874713526624977572470937000";
+        assert_eq!(agree(&ans(e), &ans(rounded)), Some(true));
+        for (a, b, expected) in [
+            ("1e-400", "0", false),
+            ("1.23457e-400", "0.0", false),
+            ("1e-40", "2e-40", false),
+            ("1e-40", "0.1000e-39", true),
+            ("3.1415927e400", "0.31415927e401", true),
+            ("-3.00000000000000001e-40", "-0.30000000000000000e-39", true),
+            ("9.999999999999999999", "10.0000000000000000", true),
+            ("3.00000000000000001e-40", "3.00000000000000001e-41", false),
+            ("2.12345678901234567890", "2.12345678901234567893", false),
+            ("1.0000000000000000e2147483647", "1.0000000000000000", false),
+            ("1.0000000000000000", "-1.0000000000000000", false),
+        ] {
+            assert_eq!(
+                high_precision_decimal_agree(a, b),
+                Some(expected),
+                "{a} vs {b}"
+            );
+            assert_eq!(
+                high_precision_decimal_agree(b, a),
+                Some(expected),
+                "{b} vs {a}"
+            );
+        }
+        assert_eq!(
+            high_precision_decimal_agree("10000000000000000", "10000000000000001"),
+            None
+        );
+    }
+
+    #[test]
     fn agree_supports_complex_matrix_set_and_vector_equivalence() {
         assert_eq!(agree(&ans("(2*I)*Pi"), &ans("2*I*pi")), Some(true));
         assert_eq!(agree(&ans("1 + 2*i"), &ans("1+2*I")), Some(true));
@@ -764,5 +1172,43 @@ mod tests {
         let mut bad = Answer::default();
         bad.samples = X.iter().map(|&x| Some(99.0 * (100.0 * x).cos())).collect();
         assert_eq!(test(&diff_expr, &bad), Check::Mismatch);
+    }
+
+    #[test]
+    fn dsolve_residual_verification_accepts_valid_and_rejects_wrong_solutions() {
+        let ans = |plain: &str| {
+            let mut a = Answer::default();
+            a.plain = plain.into();
+            a
+        };
+        let scope = super::super::expression::Scope::default();
+        let ode = scope
+            .compile("dsolve(y'' - 4y' - 12y = 3*exp(5t))")
+            .unwrap()
+            .expr;
+        let good = ans("_K1*e^(6*t) + _K2*e^(-2*t) - 3/7*e^(5*t)");
+        assert_eq!(test(&ode, &good), Check::Passed);
+
+        let good_giac = ans("c_0*exp(6*t)+c_1*exp(-2*t)-3*exp(5*t)/7");
+        assert_eq!(test(&ode, &good_giac), Check::Passed);
+
+        let mut g1 = good;
+        g1.check = Check::Passed;
+        let mut g2 = good_giac;
+        g2.check = Check::Passed;
+        assert_eq!(agree(&g1, &g2), Some(true));
+
+        let bad = ans("_K1*e^(6*t) + _K2*e^(-2*t) + 3/7*e^(5*t)");
+        assert_eq!(test(&ode, &bad), Check::Mismatch);
+
+        let ivp = scope
+            .compile("dsolve(y'' - 4y' - 12y = 3*exp(5t), y(0) = 1, y'(0) = 0)")
+            .unwrap()
+            .expr;
+        let good_ivp = ans("5/8*e^(6*t) - 3/7*e^(5*t) + 45/56*e^(-2*t)");
+        assert_eq!(test(&ivp, &good_ivp), Check::Passed);
+
+        let bad_ic = ans("e^(6*t) - 3/7*e^(5*t)");
+        assert_eq!(test(&ivp, &bad_ic), Check::Mismatch);
     }
 }

@@ -270,15 +270,23 @@ pub fn loading_icon_slot(ui: &mut Ui, id: egui::Id, active: bool, tooltip: &str)
 }
 /// Returns the unfiltered wheel movement for a canvas gesture.
 pub fn wheel_delta(ctx: &egui::Context) -> Vec2 {
-    wheel_movement(ctx, false)
+    wheel_movement(ctx, |phase, zoom| !zoom && phase == egui::TouchPhase::Move)
 }
 
 /// Returns wheel movement including any delta sent with the start of a gesture.
 pub fn wheel_delta_including_start(ctx: &egui::Context) -> Vec2 {
-    wheel_movement(ctx, true)
+    wheel_movement(ctx, |phase, zoom| {
+        !zoom && matches!(phase, egui::TouchPhase::Start | egui::TouchPhase::Move)
+    })
 }
 
-fn wheel_movement(ctx: &egui::Context, include_start: bool) -> Vec2 {
+/// Returns only the first wheel event's movement, including modified zoom
+/// gestures. Use with widgets that already process egui's subsequent deltas.
+pub fn wheel_start_delta(ctx: &egui::Context) -> Vec2 {
+    wheel_movement(ctx, |phase, _| phase == egui::TouchPhase::Start)
+}
+
+fn wheel_movement(ctx: &egui::Context, include: impl Fn(egui::TouchPhase, bool) -> bool) -> Vec2 {
     let options = ctx.options(|options| options.input_options);
     ctx.input(|input| {
         input.events.iter().fold(Vec2::ZERO, |total, event| {
@@ -292,9 +300,7 @@ fn wheel_movement(ctx: &egui::Context, include_start: bool) -> Vec2 {
             else {
                 return total;
             };
-            let movement = *phase == egui::TouchPhase::Move
-                || include_start && *phase == egui::TouchPhase::Start;
-            if !movement || modifiers.matches_any(options.zoom_modifier) {
+            if !include(*phase, modifiers.matches_any(options.zoom_modifier)) {
                 return total;
             }
             let points = match unit {

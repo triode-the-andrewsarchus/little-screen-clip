@@ -4,7 +4,7 @@ Press **F4** in the workbench. Choose a calculator on the second row. **Electron
 
 ## Standard
 
-Enter `12 * 7` and choose **Calculate**. The tape keeps earlier results above the entry field. Try `#1 / 2` to reuse the first expression. **Syntax** lists commands and **Tools** controls precision and saved values. See [plots and calculations](../calculator-user.md).
+Enter `2 m to cm` and choose **Calculate**. Try `ans + 1 m` or use `#1 + 10 cm` to refer to the first row. **Syntax** lists examples. **Tools** controls custom units, date formats, precision and saved history. The [Standard calculator guide](../calculator-user.md) also covers functions, equations and interactive plots.
 
 ![Standard in the Calculators section](screen:tool-standard)
 

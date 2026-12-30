@@ -22,6 +22,7 @@ enum Tab {
     Numbers,
     History,
     Constants,
+    Units,
     Plane,
 }
 #[derive(Default, PartialEq, Clone, Copy)]
@@ -37,12 +38,14 @@ pub enum Style {
 pub struct Format {
     style: Style,
     digits: usize,
+    pub precision_digits: usize,
 }
 impl Default for Format {
     fn default() -> Self {
         Self {
             style: Style::Auto,
             digits: 6,
+            precision_digits: 15,
         }
     }
 }
@@ -105,9 +108,12 @@ impl Format {
 struct Saved {
     #[serde(default)]
     enabled: bool,
+    #[serde(default)]
+    date_format: super::datetime::DateFormat,
     rows: Vec<(String, String)>,
 }
 type HistorySnapshot = (Option<FileSource>, Saved);
+type UnitSnapshot = (Option<FileSource>, super::units::CustomUnitStore);
 
 #[derive(Default)]
 pub struct Panel {
@@ -116,6 +122,21 @@ pub struct Panel {
     pub format: Format,
     search: String,
     constants: String,
+    units_query: String,
+    unit_sym_draft: String,
+    unit_name_draft: String,
+    unit_def_draft: String,
+    unit_si_prefix: bool,
+    unit_iec_prefix: bool,
+    custom_units: super::units::CustomUnitStore,
+    units_path: Option<PathBuf>,
+    units_source: Option<FileSource>,
+    units_load_job: Option<Task<Result<UnitSnapshot>>>,
+    units_warnings: Vec<String>,
+    units_writer: Option<AcceptedWrite<Result<FileSource>>>,
+    units_dirty: bool,
+    units_ready: bool,
+    units_error: Option<String>,
     saved: Saved,
     path: Option<PathBuf>,
     source: Option<FileSource>,
@@ -160,8 +181,11 @@ impl Saved {
 }
 
 impl Panel {
+    pub fn date_format(&self) -> super::datetime::DateFormat {
+        self.saved.date_format
+    }
     pub fn inserting(&self) -> bool {
-        self.tab == Tab::Constants
+        matches!(self.tab, Tab::Constants | Tab::Units)
     }
     pub fn start_load(&mut self, ctx: &egui::Context) {
         if self.path.is_none() && self.error.is_none() {
@@ -169,6 +193,11 @@ impl Panel {
             if self.path.is_none() {
                 self.error = Some("No configuration directory".into());
             }
+        }
+        if self.units_path.is_none() && self.units_error.is_none() {
+            self.units_path = super::units::CustomUnitStore::file_path();
+        }
+        if self.path.is_some() || self.units_path.is_some() {
             self.poll_save(ctx);
         }
     }
@@ -222,11 +251,64 @@ impl Panel {
                 snapshot.write(&path, source)
             }));
         }
-        let pending = (!self.ready && self.error.is_none()) || self.writer.is_some();
+        let units_pending = self.poll_custom_units();
+        let pending =
+            (!self.ready && self.error.is_none()) || self.writer.is_some() || units_pending;
         if pending {
             ctx.request_repaint_after(Duration::from_millis(25));
         }
         pending
+    }
+
+    fn poll_custom_units(&mut self) -> bool {
+        let Some(path) = self.units_path.clone() else {
+            return false;
+        };
+        if !self.units_ready && self.units_error.is_none() {
+            let job = self.units_load_job.get_or_insert_with(|| {
+                let path = path.clone();
+                Task::start_unbounded(&STORAGE, move |_| {
+                    super::units::CustomUnitStore::load_from_path(&path)
+                })
+            });
+            if let Some(result) = job.poll() {
+                self.units_load_job = None;
+                match result {
+                    Ok(Ok((source, mut store))) => {
+                        self.units_source = source;
+                        if !self.custom_units.units.is_empty() {
+                            store.units.extend(self.custom_units.units.clone());
+                            self.units_dirty = true;
+                        }
+                        self.units_warnings = super::units::set_custom_units(&store.units);
+                        self.custom_units = store;
+                        self.units_ready = true;
+                    }
+                    Err(JobError::QueueFull) => {}
+                    Ok(Err(e)) => self.units_error = Some(e),
+                    Err(e) => self.units_error = Some(e.to_string()),
+                }
+            }
+        }
+        if let Some(result) = self.units_writer.as_ref().and_then(AcceptedWrite::poll) {
+            self.units_writer = None;
+            match result {
+                Ok(Ok(source)) => self.units_source = Some(source),
+                Err(JobError::QueueFull) => self.units_dirty = true,
+                Ok(Err(e)) => self.units_error = Some(e),
+                Err(e) => self.units_error = Some(e.to_string()),
+            }
+        }
+        if self.units_ready && self.units_dirty && self.units_writer.is_none() {
+            self.units_dirty = false;
+            self.units_error = None;
+            let snapshot = self.custom_units.clone();
+            let source = self.units_source.clone();
+            self.units_writer = Some(AcceptedWrite::start(&STORAGE, move || {
+                super::units::CustomUnitStore::save_to_path(&path, source, &snapshot)
+            }));
+        }
+        (!self.units_ready && self.units_error.is_none()) || self.units_writer.is_some()
     }
 
     fn erase(&mut self) {
@@ -308,6 +390,7 @@ impl Panel {
                 (Tab::Numbers, "Number format"),
                 (Tab::History, "History"),
                 (Tab::Constants, "Constants"),
+                (Tab::Units, "Units"),
                 (Tab::Plane, "Complex plane"),
             ] {
                 ui.selectable_value(&mut self.tab, tab, name);
@@ -336,11 +419,34 @@ impl Panel {
                                 .suffix(" digits"),
                         );
                     }
+                    ui.separator();
+                    ui.label("N() precision:");
+                    ui.add(
+                        egui::DragValue::new(&mut self.format.precision_digits)
+                            .min_size(number_size(ui, "500 digits"))
+                            .range(1..=500)
+                            .suffix(" digits"),
+                    );
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Date format:");
+                    let before = self.saved.date_format;
+                    for fmt in [
+                        super::datetime::DateFormat::Iso,
+                        super::datetime::DateFormat::Us,
+                        super::datetime::DateFormat::Eu,
+                    ] {
+                        ui.selectable_value(&mut self.saved.date_format, fmt, fmt.label());
+                    }
+                    if self.saved.date_format != before {
+                        self.dirty = self.ready;
+                    }
                 });
                 ui.weak("Formatting applies to approximate values. Changing digits preserves the exact result and engine precision.");
             }
             Tab::History => return self.history(ui, tape),
             Tab::Constants => return constants(ui, &mut self.constants),
+            Tab::Units => return self.units_tab(ui),
             Tab::Plane => self.plane(ui),
         }
         None
@@ -507,6 +613,120 @@ fn constants(ui: &mut Ui, query: &mut String) -> Option<String> {
     pick
 }
 
+impl Panel {
+    fn add_unit(&mut self) {
+        let symbol = self.unit_sym_draft.trim();
+        let name = self.unit_name_draft.trim();
+        let def = super::units::CustomUnitDef {
+            symbol: symbol.to_owned(),
+            name: if name.is_empty() { symbol } else { name }.to_owned(),
+            definition: self.unit_def_draft.trim().to_owned(),
+            allow_si_prefix: self.unit_si_prefix,
+            allow_iec_prefix: self.unit_iec_prefix,
+        };
+        if let Err(error) = self.custom_units.upsert(def) {
+            self.units_error = Some(error);
+            return;
+        }
+        self.units_warnings = super::units::set_custom_units(&self.custom_units.units);
+        self.units_dirty = true;
+        self.units_error = None;
+        self.unit_sym_draft.clear();
+        self.unit_name_draft.clear();
+        self.unit_def_draft.clear();
+    }
+
+    fn units_tab(&mut self, ui: &mut Ui) -> Option<String> {
+        let mut pick = None;
+        if let Some(err) = &self.units_error {
+            ui.colored_label(ui.visuals().error_fg_color, err);
+        }
+        let conflict = ui
+            .horizontal_wrapped(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.unit_sym_draft)
+                        .desired_width(80.)
+                        .hint_text("Symbol"),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.unit_name_draft)
+                        .desired_width(110.)
+                        .hint_text("Name"),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.unit_def_draft)
+                        .desired_width(130.)
+                        .hint_text("67 * in"),
+                );
+                ui.checkbox(&mut self.unit_si_prefix, "SI");
+                ui.checkbox(&mut self.unit_iec_prefix, "IEC");
+                let conflict = super::units::builtin_conflict(&self.unit_sym_draft);
+                if ui
+                    .add_enabled(conflict.is_none(), egui::Button::new("Add unit"))
+                    .clicked()
+                {
+                    self.add_unit();
+                }
+                conflict
+            })
+            .inner;
+        for warning in self.units_warnings.iter().chain(conflict.iter()) {
+            ui.colored_label(ui.visuals().warn_fg_color, warning);
+        }
+        if !self.custom_units.units.is_empty() {
+            let mut remove_sym = None;
+            ui.horizontal_wrapped(|ui| {
+                ui.weak("Custom:");
+                for u in &self.custom_units.units {
+                    if ui
+                        .small_button(format!("{} = {}  ×", u.symbol, u.definition))
+                        .on_hover_text("Click to remove custom unit")
+                        .clicked()
+                    {
+                        remove_sym = Some(u.symbol.clone());
+                    }
+                }
+            });
+            if let Some(sym) = remove_sym {
+                self.custom_units.units.retain(|u| u.symbol != sym);
+                self.units_warnings = super::units::set_custom_units(&self.custom_units.units);
+                self.units_dirty = true;
+            }
+        }
+        ui.add(
+            egui::TextEdit::singleline(&mut self.units_query)
+                .hint_text("Search unit symbol or family"),
+        );
+        let q = self.units_query.to_lowercase();
+        ScrollArea::vertical()
+            .id_salt("calculator_units_scroll")
+            .max_height(130.)
+            .show(ui, |ui| {
+                for (label, token) in [
+                    ("SI energy · J, kJ, MJ", "J"),
+                    ("SI power · W, kW, MW", "kW"),
+                    ("Typography · pt, pica, twip, px", "pt"),
+                    ("IEC data · bit, B, KiB, MiB, GiB", "KiB"),
+                    ("Temperature · K, degC, degF, degR", "degC"),
+                    ("Logarithmic · dB, dBm, dBW, dBV, Np", "dBm"),
+                    ("Fuel economy · mpg, L/100km, km/L", "L/100km"),
+                    ("Astronomy · au, ly, pc, M_sun, R_sun", "pc"),
+                    ("Cooking · tsp, tbsp, floz, cup, pint, gal", "floz"),
+                    ("Pressure · Pa, bar, atm, torr, psi", "psi"),
+                    ("CGS magnetism · G (gauss), Oe, Mx", "G"),
+                    ("Radiation · Bq, Gy, Sv, Ci, rem, R", "Sv"),
+                ] {
+                    if label.to_lowercase().contains(&q)
+                        && ui.selectable_label(false, label).clicked()
+                    {
+                        pick = Some(token.to_owned());
+                    }
+                }
+            });
+        pick
+    }
+}
+
 fn transform(points: &[Complex64], formula: &str) -> Result<Vec<Complex64>> {
     if points.is_empty() {
         return Err("Draw points or roots first.".into());
@@ -564,7 +784,8 @@ fn plane_transform_and_engineering() {
     assert_eq!(
         Format {
             style: Style::Engineering,
-            digits: 2
+            digits: 2,
+            precision_digits: 15,
         }
         .render(0.000123),
         "123.00e-6"
@@ -583,10 +804,12 @@ fn record_queues_history_write_without_ui_thread_disk_io() {
     };
     let row = Row {
         text: "1 + 1".into(),
+        input_latex: None,
         input: Scope::default().compile("1 + 1").unwrap(),
         graph: None,
         states: vec![],
         vote: Vote::Empty,
+        input_preview: Default::default(),
         preview: Default::default(),
     };
     panel.record(&row);
@@ -610,6 +833,7 @@ fn complex_transform_supports_elementary_funcs_and_format_decimal_respects_warni
     let fmt = Format {
         style: Style::Decimal,
         digits: 2,
+        precision_digits: 15,
     };
     let mut warn_ans: Answer = serde_json::from_value(serde_json::json!({
         "plain": "x",
@@ -633,10 +857,12 @@ fn load_merges_early_rows_only_when_saving_was_enabled() {
         let mut panel = Panel::default();
         let row = Row {
             text: "2".into(),
+            input_latex: None,
             input: Scope::default().compile("2").unwrap(),
             graph: None,
             states: vec![],
             vote: Vote::Empty,
+            input_preview: Default::default(),
             preview: Default::default(),
         };
         panel.record(&row);
@@ -646,7 +872,14 @@ fn load_merges_early_rows_only_when_saving_was_enabled() {
         } else {
             vec![]
         };
-        panel.finish_load(None, Saved { enabled, rows });
+        panel.finish_load(
+            None,
+            Saved {
+                enabled,
+                rows,
+                ..Default::default()
+            },
+        );
         assert_eq!(panel.dirty, enabled);
         if enabled {
             assert_eq!(panel.saved.rows.len(), 256);
@@ -670,6 +903,7 @@ fn erase_follows_an_accepted_first_write_using_its_revision() {
     panel.saved = Saved {
         enabled: true,
         rows: vec![("1".into(), "1".into())],
+        ..Default::default()
     };
     let first = panel.saved.clone();
     let dest = path.clone();

@@ -7,6 +7,7 @@ mod uncertainty;
 
 use super::cache::Cache;
 use egui::{RichText, TextEdit, Ui};
+pub(super) use programmer::parse as parse_integer;
 
 pub(super) const TABS: &[&str] = &[
     "Electronics",

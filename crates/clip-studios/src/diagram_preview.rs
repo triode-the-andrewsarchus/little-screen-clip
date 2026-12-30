@@ -488,37 +488,35 @@ impl Preview {
 
     /// Paint one bounded display equation once its current artwork is ready.
     /// Callers can display plain text while pending or on a typesetting error.
-    pub fn show_equation(&mut self, ui: &mut egui::Ui, source: &str) -> bool {
+    pub fn show_equation(&mut self, ui: &mut egui::Ui, source: &str) -> Option<egui::Response> {
         self.prepare_math(ui, source, true, ui.visuals().text_color());
         self.tick(ui.ctx());
-        let Some(layout) = self
+        let layout = self
             .math_layout()
-            .filter(|_| !self.stale && self.error.is_none())
-        else {
-            return false;
-        };
-        let max_h_scale = 120.0 / layout.height_em;
+            .filter(|_| !self.stale && self.error.is_none())?;
+        let max_h_scale = 180.0 / layout.height_em;
         let available_width = ui.available_width();
         let scale = 24.0_f32
             .min(available_width / layout.width_em)
             .min(max_h_scale)
             .max(14.0_f32.min(max_h_scale));
         if !scale.is_finite() || scale <= 0.0 {
-            return false;
+            return None;
         }
         let size = egui::vec2(layout.width_em, layout.height_em) * scale;
-        if size.x > available_width {
+        let response = if size.x > available_width {
             egui::ScrollArea::horizontal()
                 .id_salt(("tape_equation_scroll", source))
                 .show(ui, |ui| {
                     let (id, rect) = ui.allocate_space(size);
-                    self.paint_math(ui, rect, source, id);
-                });
+                    self.paint_math(ui, rect, source, id)
+                })
+                .inner
         } else {
             let (id, rect) = ui.allocate_space(size);
-            self.paint_math(ui, rect, source, id);
-        }
-        true
+            self.paint_math(ui, rect, source, id)
+        };
+        Some(response)
     }
 
     /// Paint a live-typed equation without collapsing height while re-rendering or recovering
@@ -527,32 +525,37 @@ impl Preview {
         self.prepare_math(ui, source, true, ui.visuals().text_color());
         self.tick(ui.ctx());
         if let Some(layout) = self.math_layout() {
-            let max_h_scale = 110.0 / layout.height_em;
+            let max_h_scale = 220.0 / layout.height_em;
+            let available_width = ui.available_width();
             let scale = 24.0_f32
-                .min(ui.available_width() / layout.width_em)
+                .min(available_width / layout.width_em)
                 .min(max_h_scale)
                 .max(14.0_f32.min(max_h_scale));
             if scale.is_finite() && scale > 0.0 {
                 let size = egui::vec2(layout.width_em, layout.height_em) * scale;
-                return egui::ScrollArea::horizontal()
-                    .id_salt("live_equation_scroll")
-                    .show(ui, |ui| {
-                        let (id, rect) = ui.allocate_space(size);
-                        if !self.stale && self.error.is_none() {
-                            self.paint_artwork(ui, rect, rect);
-                            let _ = ui.interact(rect, id, egui::Sense::hover());
-                            return LiveEquationState::Ready;
-                        }
-                        if let Some(texture) = &self.texture {
-                            egui::Image::new(texture)
-                                .tint(egui::Color32::from_white_alpha(145))
-                                .paint_at(ui, rect);
-                        }
-                        LiveEquationState::Stale {
-                            error: self.error.is_some(),
-                        }
-                    })
-                    .inner;
+                let paint_live = |ui: &mut egui::Ui| -> LiveEquationState {
+                    let (id, rect) = ui.allocate_space(size);
+                    if !self.stale && self.error.is_none() {
+                        self.paint_artwork(ui, rect, rect);
+                        let _ = ui.interact(rect, id, egui::Sense::hover());
+                        return LiveEquationState::Ready;
+                    }
+                    if let Some(texture) = &self.texture {
+                        egui::Image::new(texture)
+                            .tint(egui::Color32::from_white_alpha(145))
+                            .paint_at(ui, rect);
+                    }
+                    LiveEquationState::Stale {
+                        error: self.error.is_some(),
+                    }
+                };
+                if size.x > available_width {
+                    return egui::ScrollArea::horizontal()
+                        .id_salt("live_equation_scroll")
+                        .show(ui, paint_live)
+                        .inner;
+                }
+                return paint_live(ui);
             }
         }
         if self.error.is_some() {
@@ -1151,5 +1154,48 @@ mod tests {
             });
         });
         assert_eq!(state, Some(LiveEquationState::Ready));
+    }
+
+    #[test]
+    fn live_equation_tall_summation_allocates_full_height_without_shrinking() {
+        let ctx = egui::Context::default();
+        let text_color = ctx.global_style().visuals.text_color();
+
+        for layout in [
+            little_clip_render::diagram::MathLayout {
+                width_em: 1.6,
+                height_em: 2.6632,
+                baseline_em: 1.5824,
+            },
+            little_clip_render::diagram::MathLayout {
+                width_em: 6.0,
+                height_em: 6.0,
+                baseline_em: 3.0,
+            },
+        ] {
+            let (mut preview, _id) = Preview::equation_fixture(&ctx, layout);
+            preview.source = Some((
+                Format::Math,
+                "x".into(),
+                Some([text_color.r(), text_color.g(), text_color.b()]),
+            ));
+            let mut allocated = 0.0_f32;
+            let mut state = None;
+            let _ = clip_ui::test_support::run_frame(&ctx, Default::default(), |ctx| {
+                ctx.root_ui(|ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let before = ui.cursor().top();
+                        state = Some(preview.show_live_equation(ui, "x"));
+                        allocated = ui.cursor().top() - before;
+                    });
+                });
+            });
+            assert_eq!(state, Some(LiveEquationState::Ready));
+            let expected = layout.height_em * 24.0;
+            assert!(
+                allocated >= expected,
+                "expected allocated height >= {expected}, got {allocated}"
+            );
+        }
     }
 }

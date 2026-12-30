@@ -617,3 +617,176 @@ fn real_radicals_and_differentials_work_in_guide_examples() {
         compile_ok(example);
     }
 }
+
+#[test]
+fn latex_user_defined_functions_define_call_and_validate() {
+    let mut scope = Scope::default();
+    let def = compile(r"g(x, y) = \sqrt{x^2 + y^2}", &scope).unwrap();
+    let (name, func) = def.func_binding.unwrap();
+    assert_eq!(name, "g");
+    assert_eq!(func.params, vec!["x", "y"]);
+    scope.funcs.insert(name, func);
+
+    let call = compile(r"g(3, 4)", &scope).unwrap();
+    assert_eq!(check::value(&call.expr, "", 0.0), Some(5.0));
+
+    let def2 = compile(r"f(t) := g(t, 4)", &scope).unwrap();
+    let (name2, func2) = def2.func_binding.unwrap();
+    scope.funcs.insert(name2, func2);
+
+    let int_f = compile(r"\int_0^3 f(x)\,dx", &scope).unwrap();
+    assert_eq!(int_f.expr.0, "integrate");
+
+    let plot_f = compile(r"plot f(x)", &scope).unwrap();
+    assert_eq!(plot_f.expr.0, "plot");
+
+    // Validation & red diagnostics for arity mismatch, duplicates, recursion, builtins
+    for bad in [
+        r"g(1)",
+        r"bad(x, x) = x + 1",
+        r"rec(x) = rec(x) + 1",
+        r"sin(x) := x^2",
+    ] {
+        let analysis = analyze(bad, &scope);
+        assert!(
+            !analysis.diagnostics.is_empty() && analysis.compiled.is_none(),
+            "expected diagnostic failure for '{bad}'"
+        );
+    }
+}
+
+#[test]
+fn latex_shorthand_powers_primes_and_implicit_multiplication() {
+    let mut scope = Scope::default();
+
+    let pow = compile("2**3**2", &scope).unwrap();
+    assert_eq!(pow.expr.source(), "(2^(3^2))");
+    assert_eq!(check::value(&pow.expr, "", 0.0), Some(512.0));
+
+    assert_eq!(
+        compile("196x^2", &scope).unwrap().expr.source(),
+        "(196*(x^2))"
+    );
+    assert_eq!(
+        compile("3x+2=0", &scope).unwrap().expr.source(),
+        "solve((((3*x)+2)==0),x)"
+    );
+    assert_eq!(
+        compile(r"3e^{5t}", &scope).unwrap().expr.source(),
+        "(3*(e^(5*t)))"
+    );
+    assert_eq!(compile(r"2\cdot x", &scope).unwrap().expr.source(), "(2*x)");
+    assert_eq!(compile("oo", &scope).unwrap().expr.source(), "oo");
+    assert_eq!(compile("∞", &scope).unwrap().expr.source(), "oo");
+
+    let def_f = compile("f(x) = x^3 + 2x", &scope).unwrap();
+    let (fname, fdef) = def_f.func_binding.unwrap();
+    scope.funcs.insert(fname, fdef);
+
+    assert_eq!(
+        compile("f'(x)", &scope).unwrap().expr.source(),
+        "diff(((x^3)+(2*x)),x)"
+    );
+    assert_eq!(
+        compile("f''(x)", &scope).unwrap().expr.source(),
+        "diff(((x^3)+(2*x)),x,2)"
+    );
+    assert_eq!(
+        compile("f^{(3)}(x)", &scope).unwrap().expr.source(),
+        "diff(((x^3)+(2*x)),x,3)"
+    );
+    assert_eq!(
+        compile(r"f^{\prime\prime}(2)", &scope)
+            .unwrap()
+            .expr
+            .source(),
+        "subst(diff(((x^3)+(2*x)),x,2),x,2)"
+    );
+    assert_eq!(
+        compile("(x^3)'", &scope).unwrap().expr.source(),
+        "diff((x^3),x)"
+    );
+    assert_eq!(
+        compile("(x^3)^{(2)}", &scope).unwrap().expr.source(),
+        "diff((x^3),x,2)"
+    );
+    assert_eq!(
+        compile("y'' + 3y' = 0", &scope).unwrap().expr.source(),
+        "((prime(y,2)+(3*prime(y,1)))==0)"
+    );
+
+    let ambig = analyze(r"(x\cdot y)'", &scope);
+    assert!(
+        ambig
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Ambiguous),
+        "expected ambiguity diagnostic: {:?}",
+        ambig.diagnostics
+    );
+
+    // LaTeX \sin^{-1}(x) ambiguity diagnostic remains active.
+    let inv_ambig = analyze(r"\sin^{-1}(x)", &scope);
+    assert!(
+        inv_ambig
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Ambiguous)
+    );
+}
+
+#[test]
+fn latex_implicit_solve_handles_single_unknown_constants_plots_and_ambiguity() {
+    let mut scope = Scope::default();
+
+    let quad = compile(r"x^2 - 5x + 6 = 0", &scope).unwrap();
+    assert_eq!(quad.expr.source(), "solve(((((x^2)-(5*x))+6)==0),x)");
+
+    scope.vars.insert("x".into(), "99".into());
+    let self_eq = compile(r"x = 2x - 3", &scope).unwrap();
+    assert!(self_eq.binding.is_none());
+    assert_eq!(self_eq.expr.source(), "solve((x==((2*x)-3)),x)");
+
+    let const_eq = compile(r"\sin(\frac{\pi}{6}) = \frac{1}{2}", &scope).unwrap();
+    assert_eq!(const_eq.expr.0, "==");
+
+    let plot_y = compile(r"plot y = x^2", &scope).unwrap();
+    assert_eq!(plot_y.expr.source(), "plot((x^2),[x,(-pi),pi])");
+
+    let multi = analyze(r"a x + b = 0", &scope);
+    assert!(multi.compiled.is_none());
+    assert!(
+        multi
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Ambiguous && d.message.contains("Multiple unknowns")),
+        "{:?}",
+        multi.diagnostics
+    );
+}
+
+#[test]
+fn latex_global_where_and_to_modifiers() {
+    let scope = Scope::default();
+
+    let local = compile(r"x^2 + y \text{where} x = 3, y = 4", &scope).unwrap();
+    assert!(scope.vars.is_empty());
+    assert_eq!(local.expr.source(), "((3^2)+4)");
+
+    let hex = compile(r"255 \to hex", &scope).unwrap();
+    assert_eq!(
+        hex.post.modifier,
+        Some(super::super::modifiers::OutputModifier::Base(16))
+    );
+
+    let constrained = compile(r"x^2 = 4 \text{where} x > 0", &scope).unwrap();
+    assert_eq!(constrained.expr.0, "solve");
+    assert_eq!(constrained.post.constraints.len(), 1);
+    assert_eq!(constrained.post.constraints[0].var, "x");
+
+    let pct = compile(r"100 + 10\%", &scope).unwrap();
+    assert!((check::value(&pct.expr, "", 0.0).unwrap() - 110.0).abs() < 1e-12);
+
+    let param = compile(r"plot (\cos t, \sin t), t=0..2\pi", &scope).unwrap();
+    assert_eq!(param.expr.0, "plot_parametric");
+}

@@ -1,4 +1,5 @@
 use super::*;
+use crate::tools::calculator::expression::decimal;
 use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::ToPrimitive;
@@ -248,25 +249,6 @@ fn fixed_text(raw: i128, frac: u32) -> String {
         .trim_end_matches('.')
         .into()
 }
-fn decimal(text: &str) -> Option<BigRational> {
-    if text.len() > 1024 || !text.parse::<f64>().ok()?.is_finite() {
-        return None;
-    }
-    let (s, e) = if let Some((s, e)) = text.split_once(['e', 'E']) {
-        (s, e.parse::<i32>().ok()?)
-    } else {
-        (text, 0)
-    };
-    let frac = s.split_once('.').map_or(0, |(_, b)| b.len() as i32);
-    let exponent = e.checked_sub(frac)?;
-    if exponent.unsigned_abs() > 1500 {
-        return None;
-    }
-    let n = s.replace('.', "").parse::<BigInt>().ok()?;
-    let exact = BigRational::from_integer(n) * BigRational::from_integer(10.into()).pow(exponent);
-    Some(exact)
-}
-
 pub fn swatch(ui: &mut Ui, w: Word) {
     let [r, g, b, a] = if w.width == 24 {
         ((w.raw as u32) << 8 | 255).to_be_bytes()
