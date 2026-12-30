@@ -155,11 +155,14 @@ pub(super) fn dimensions(file: &std::fs::File, cancel: &AtomicBool) -> Option<(u
 
 /// LibRaw's -e mode extracts the embedded camera picture only. In particular
 /// Kodak and Phase One may store uncompressed thumbnails instead of JPEG.
-pub(super) fn embedded(
+pub(crate) fn embedded(
     file: &std::fs::File,
     orientation: u8,
     cancel: &AtomicBool,
 ) -> Option<DynamicImage> {
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
     let out = sandbox(file)
         .ok()?
         .args([

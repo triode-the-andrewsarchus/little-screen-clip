@@ -7,11 +7,13 @@ use super::media::PreviewData;
 use crate::{file_source::FileSource, icons::Icon};
 use clip_file_formats::character_card;
 pub(super) use hover::Hover;
+use little_clip_core::gallery_image::thumbnail::RawStrip;
 use std::{
     path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
+        mpsc::SyncSender,
     },
 };
 pub(super) use ui::show;
@@ -29,7 +31,65 @@ pub(super) struct Analysis {
     pub metadata: little_clip_ops::metadata::ImageMetadataSummary,
 }
 
+/// Carries the bounded first pass to the back of the visible queue. Sharing
+/// the existing four workers leaves room for the next row before metadata.
+pub(in crate::file_manager) struct CameraDetails {
+    path: std::path::PathBuf,
+    revision: u64,
+    prepared: Option<RawStrip>,
+    remaining: std::time::Duration,
+}
+
+impl CameraDetails {
+    pub(in crate::file_manager) fn prepare(
+        path: std::path::PathBuf,
+        revision: u64,
+        cancelled: &AtomicBool,
+        progress: SyncSender<PreviewData>,
+        budget: std::time::Duration,
+    ) -> Self {
+        let started = std::time::Instant::now();
+        let prepared = if super::eda::is_spice_raw_file(&path) {
+            None
+        } else {
+            RawStrip::prepare(&path, revision, cancelled).ok()
+        };
+        if let Some(image) = prepared.as_ref().and_then(RawStrip::image) {
+            let mut data = PreviewData::new(
+                super::display_path(&path),
+                "Loading camera details…".into(),
+                Icon::Image,
+            );
+            data.image = Some(image.clone());
+            let _ = progress.try_send(data);
+        }
+        Self {
+            path,
+            revision,
+            prepared,
+            remaining: budget.saturating_sub(started.elapsed()),
+        }
+    }
+
+    pub(in crate::file_manager) fn remaining(&self) -> std::time::Duration {
+        self.remaining
+    }
+
+    pub(in crate::file_manager) fn finish(self, cancelled: &AtomicBool) -> PreviewData {
+        load_prepared(&self.path, self.revision, cancelled, self.prepared)
+    }
+}
+
 pub(super) fn load(path: &Path, revision: u64, cancelled: &AtomicBool) -> PreviewData {
+    load_prepared(path, revision, cancelled, None)
+}
+
+fn load_prepared(
+    path: &Path,
+    revision: u64,
+    cancelled: &AtomicBool,
+    prepared: Option<RawStrip>,
+) -> PreviewData {
     if super::eda::is_spice_raw_file(path) {
         return super::eda::load_listing(path, revision, cancelled);
     }
@@ -38,7 +98,7 @@ pub(super) fn load(path: &Path, revision: u64, cancelled: &AtomicBool) -> Previe
         "Image preview unavailable".into(),
         Icon::Image,
     );
-    match analyze(path, revision, cancelled) {
+    match analyze(path, revision, cancelled, prepared) {
         Ok((image, analysis)) => {
             data.detail = match &analysis.card {
                 Some(card) => format!("{} · {} character card", card.name, card.spec),
@@ -113,27 +173,36 @@ pub(super) fn describe_missing_preview(
     data.detail = detail;
 }
 
-fn analyze(
-    path: &Path,
-    revision: u64,
-    cancelled: &AtomicBool,
-) -> Result<(little_clip_core::ImageThumbnail, Analysis), String> {
-    let source = FileSource::capture(path)?;
-    super::filesystem::check_revision(path, revision)?;
-    // The RAW detail query also populates the independent gallery header cache.
-    let metadata = photo_metadata(path, &source, 2 * 1024 * 1024, cancelled).unwrap_or_default();
-    let (dimensions, thumbnail) = thumbnail(path, revision, cancelled)?;
-    let rgba = straight_pixels(&thumbnail).ok_or("Invalid image thumbnail")?;
-    let hilbert_strip = Arc::new(
-        hilbert::HilbertStrip::read(&rgba, hilbert::STRIP_SEGMENTS, cancelled)
-            .ok_or("Image preview unavailable")?,
-    );
+fn color_histogram(rgba: &image::RgbaImage) -> [[u32; 256]; 3] {
     let mut histogram = [[0; 256]; 3];
     for pixel in rgba.pixels().filter(|pixel| pixel[3] >= 64) {
         for channel in 0..3 {
             histogram[channel][usize::from(pixel[channel])] += 1;
         }
     }
+    histogram
+}
+
+fn analyze(
+    path: &Path,
+    revision: u64,
+    cancelled: &AtomicBool,
+    prepared: Option<RawStrip>,
+) -> Result<(little_clip_core::ImageThumbnail, Analysis), String> {
+    let source = FileSource::capture(path)?;
+    super::filesystem::check_revision(path, revision)?;
+    // This query also populates the independent gallery header cache.
+    let metadata = photo_metadata(path, &source, 2 * 1024 * 1024, cancelled).unwrap_or_default();
+    let (dimensions, thumbnail) = match prepared {
+        Some(strip) => strip.finish(cancelled)?,
+        None => thumbnail(path, revision, cancelled)?,
+    };
+    let rgba = straight_pixels(&thumbnail).ok_or("Invalid image thumbnail")?;
+    let hilbert_strip = Arc::new(
+        hilbert::HilbertStrip::read(&rgba, hilbert::STRIP_SEGMENTS, cancelled)
+            .ok_or("Image preview unavailable")?,
+    );
+    let histogram = color_histogram(&rgba);
     let perceptual = difference_hash(&rgba);
     if cancelled.load(Ordering::Relaxed) {
         return Err("Cancelled".into());
@@ -244,6 +313,48 @@ mod tests {
                 .photo_metadata
                 .is_none()
         );
+    }
+
+    #[test]
+    fn camera_progress_publishes_only_verified_pixels_before_analysis() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("camera.dng");
+        std::fs::write(
+            &path,
+            include_bytes!("../../../../little-clip-core/tests/fixtures/raw/oriented-preview.dng"),
+        )
+        .unwrap();
+        let cancel = AtomicBool::new(false);
+        let revision = crate::file_manager::filesystem::read_directory(dir.path(), &cancel)
+            .unwrap()
+            .entries[0]
+            .revision;
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let details = CameraDetails::prepare(
+            path.clone(),
+            revision,
+            &cancel,
+            tx,
+            std::time::Duration::MAX,
+        );
+        let preview = rx.try_recv().unwrap();
+        assert!(preview.photo.is_none());
+        assert!(preview.photo_metadata.is_none());
+        let data = details.finish(&cancel);
+        assert!(data.photo.is_some());
+        assert_eq!(
+            preview.image.unwrap().premultiplied_rgba,
+            data.image.unwrap().premultiplied_rgba
+        );
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let _ = CameraDetails::prepare(
+            path,
+            revision.wrapping_add(1),
+            &cancel,
+            tx,
+            std::time::Duration::MAX,
+        );
+        assert!(rx.try_recv().is_err());
     }
 
     fn test_analysis() -> Analysis {

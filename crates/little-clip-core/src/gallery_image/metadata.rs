@@ -57,6 +57,10 @@ pub(super) fn raw_preview_tags(path: &Path) -> Option<[bool; 3]> {
     read_cache(&cache_path(path, revision)?)?.raw_previews
 }
 
+pub(super) fn cached_header(path: &Path, revision: u64) -> Option<Metadata> {
+    Some(read_cache(&cache_path(path, revision)?)?.metadata)
+}
+
 /// Probes a photo whose directory-enumeration revision is not available.
 ///
 /// # Errors

@@ -60,6 +60,8 @@ pub fn perceptual(path: &Path, revision: u64, cancelled: &AtomicBool) -> Result<
     Ok(hash)
 }
 
+pub(super) const THUMBNAIL_EDGE: u32 = 256;
+
 /// Loads the existing 256-pixel hash input with observed source orientation.
 ///
 /// # Errors
@@ -73,7 +75,7 @@ pub fn thumbnail(
     if cancelled.load(Ordering::Relaxed) {
         return Err("Cancelled".into());
     }
-    let thumbnail = super::thumbnail::load(path, 256, dimensions.orientation, cancelled)
+    let thumbnail = super::thumbnail::load(path, THUMBNAIL_EDGE, dimensions.orientation, cancelled)
         .ok_or("Image preview unavailable")?;
     Ok((dimensions, thumbnail))
 }

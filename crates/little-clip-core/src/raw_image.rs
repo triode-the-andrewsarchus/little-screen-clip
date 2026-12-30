@@ -2,6 +2,7 @@
 
 mod external;
 pub use external::develop_file;
+pub(crate) use external::embedded as libraw_preview;
 mod optical_metadata;
 pub use optical_metadata::focal_length_35mm;
 mod radiometry;
@@ -335,15 +336,23 @@ pub(crate) fn decode_with_preview_tags(
     available: Option<[bool; 3]>,
     cancelled: &AtomicBool,
 ) -> Option<DynamicImage> {
+    native_preview(file, edge, cancelled)
+        .or_else(|| libraw_preview(file, fallback_orientation, cancelled))
+        .or_else(|| exiftool_raster(file, edge, fallback_orientation, true, available, cancelled))
+}
+
+/// FlashRaw provides orientation together with its embedded picture.
+pub(crate) fn native_preview(
+    file: &mut File,
+    edge: u32,
+    cancelled: &AtomicBool,
+) -> Option<DynamicImage> {
     if cancelled.load(Ordering::Relaxed) {
         return None;
     }
-    let native = crate::file_source::read_held_snapshot(file, PREVIEW_SOURCE_MAX_BYTES)
+    crate::file_source::read_held_snapshot(file, PREVIEW_SOURCE_MAX_BYTES)
         .ok()
-        .and_then(|(bytes, _)| select_embedded_preview(&bytes, edge, cancelled, oriented_preview));
-    native
-        .or_else(|| external::embedded(file, fallback_orientation, cancelled))
-        .or_else(|| exiftool_raster(file, edge, fallback_orientation, true, available, cancelled))
+        .and_then(|(bytes, _)| select_embedded_preview(&bytes, edge, cancelled, oriented_preview))
 }
 
 fn oriented_preview(preview: EmbeddedPreview) -> Option<DynamicImage> {

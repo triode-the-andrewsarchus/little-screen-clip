@@ -1,4 +1,7 @@
 //! Resolution-aware thumbnails; full RAW development is never a gallery operation.
+mod raw;
+pub use raw::RawStrip;
+
 use crate::{
     ImageThumbnail,
     file_source::{FileSource, ReadCheck},

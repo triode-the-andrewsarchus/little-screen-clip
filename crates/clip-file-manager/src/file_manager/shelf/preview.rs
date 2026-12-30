@@ -2,9 +2,11 @@
 
 use super::super::content::Payload;
 use super::super::display_path;
+use super::super::image_strip::CameraDetails;
 use crate::icons::Icon;
 use little_clip_core::eda::CompanionScope;
 use little_clip_core::ipc::{IpcRequest, IpcResponse};
+use little_clip_core::jobs::JobReceiver;
 use little_clip_core::{
     BackgroundJobs, ClipItem, ClipPayload, ImageThumbnail, JobError, JobTicket, SlotId,
 };
@@ -665,13 +667,39 @@ impl HoverRaster {
         self.cache.get(id)
     }
 }
+enum Delivery {
+    Camera(JobReceiver<CameraDetails>),
+    Final(JobReceiver<Data>),
+}
+
 struct Pending {
     response_deadline: Option<std::time::Instant>,
     executor: &'static BackgroundJobs,
     ticket: JobTicket,
-    receiver: mpsc::Receiver<Result<Data, JobError>>,
-    waveform: Option<mpsc::Receiver<Data>>,
+    receiver: Delivery,
+    progress: Option<mpsc::Receiver<Data>>,
     cancelled: Arc<AtomicBool>,
+}
+impl Pending {
+    fn poll(&mut self) -> Option<Result<Data, JobError>> {
+        use super::super::preview_job::poll;
+        let details = match &self.receiver {
+            Delivery::Final(receiver) => return poll(receiver, self.response_deadline),
+            Delivery::Camera(receiver) => match poll(receiver, self.response_deadline)? {
+                Ok(details) => details,
+                Err(error) => return Some(Err(error)),
+            },
+        };
+        // Re-enter the same bounded FIFO behind the other visible thumbnails.
+        // This row keeps one pending slot, cancellation token and time budget.
+        let token = self.cancelled.clone();
+        let (ticket, receiver) = self
+            .executor
+            .submit(details.remaining(), move || details.finish(&token));
+        self.ticket = ticket;
+        self.receiver = Delivery::Final(receiver);
+        None
+    }
 }
 impl Drop for Pending {
     fn drop(&mut self) {
@@ -787,7 +815,7 @@ impl Previews {
     ) {
         self.ready.retain(|id, _| {
             visible.contains(id)
-                || keep_ready(*id) && !self.pending.get(id).is_some_and(|p| p.waveform.is_some())
+                || keep_ready(*id) && !self.pending.get(id).is_some_and(|p| p.progress.is_some())
         });
         self.last_used.retain(|id, _| self.ready.contains_key(id));
         self.pending.retain(|id, _| visible.contains(id));
@@ -860,17 +888,34 @@ impl Previews {
             .map(|timeout| std::time::Instant::now() + timeout);
         // A search context must validate the complete read before exposing
         // any content. Refreshes keep their previous complete result.
-        let mut waveform = None;
+        let mut progress = None;
+        let mut progress_sender = || {
+            let (tx, rx) = mpsc::sync_channel(1);
+            progress = Some(rx);
+            tx
+        };
         let deadline = Duration::from_secs(deadline);
         let (ticket, receiver) = match source {
             Source::Music(path, false) if !refresh => {
-                let (tx, rx) = mpsc::sync_channel(1);
-                waveform = Some(rx);
-                executor.submit(deadline, move || {
+                let tx = progress_sender();
+                let (ticket, receiver) = executor.submit(deadline, move || {
                     super::super::music::preview::load_waveform(&path, &token, tx)
-                })
+                });
+                (ticket, Delivery::Final(receiver))
             }
-            source => executor.submit(deadline, move || source.load(&token)),
+            Source::Photo { path, revision }
+                if !refresh && little_clip_core::raw_image::is_raw_image_path(&path) =>
+            {
+                let tx = progress_sender();
+                let (ticket, receiver) = executor.submit(deadline, move || {
+                    CameraDetails::prepare(path, revision, &token, tx, deadline)
+                });
+                (ticket, Delivery::Camera(receiver))
+            }
+            source => {
+                let (ticket, receiver) = executor.submit(deadline, move || source.load(&token));
+                (ticket, Delivery::Final(receiver))
+            }
         };
         self.pending.insert(
             id,
@@ -879,7 +924,7 @@ impl Previews {
                 executor,
                 ticket,
                 receiver,
-                waveform,
+                progress,
                 cancelled,
             },
         );
@@ -893,23 +938,25 @@ impl Previews {
     pub fn poll_evicting(&mut self, ctx: &egui::Context) -> (bool, Vec<uuid::Uuid>) {
         let mut completed = Vec::new();
         self.pending.retain(|id, pending| {
-            let result =
-                match super::super::preview_job::poll(&pending.receiver, pending.response_deadline)
-                {
-                    Some(Err(JobError::QueueFull)) => {
-                        ctx.request_repaint();
-                        return false;
+            let result = match pending.poll() {
+                Some(Err(JobError::QueueFull)) => {
+                    if pending.progress.is_some() {
+                        self.ready.remove(id);
+                        self.last_used.remove(id);
                     }
-                    Some(result) => result,
-                    None => {
-                        if let Some(rx) = &pending.waveform
-                            && let Ok(waveform) = rx.try_recv()
-                        {
-                            completed.push((*id, Ok(waveform)));
-                        }
-                        return true;
+                    ctx.request_repaint();
+                    return false;
+                }
+                Some(result) => result,
+                None => {
+                    if let Some(rx) = &pending.progress
+                        && let Ok(interim) = rx.try_recv()
+                    {
+                        completed.push((*id, Ok(interim)));
                     }
-                };
+                    return true;
+                }
+            };
             completed.push((*id, result));
             false
         });
@@ -1855,8 +1902,8 @@ mod gallery_completion_tests {
                 Pending {
                     response_deadline: None,
                     ticket,
-                    receiver,
-                    waveform: Some(rx),
+                    receiver: Delivery::Final(receiver),
+                    progress: Some(rx),
                     cancelled: Arc::new(AtomicBool::new(false)),
                     executor: BackgroundJobs::global(),
                 },
@@ -1905,8 +1952,8 @@ mod gallery_completion_tests {
                 Pending {
                     response_deadline: None,
                     ticket,
-                    receiver,
-                    waveform: None,
+                    receiver: Delivery::Final(receiver),
+                    progress: None,
                     cancelled: Arc::new(AtomicBool::new(false)),
                     executor: BackgroundJobs::global(),
                 },

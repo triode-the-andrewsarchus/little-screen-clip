@@ -1,0 +1,262 @@
+//! Stage a camera strip while the full metadata query is still outstanding.
+use super::{source_lock, thumbnail_image};
+use crate::{
+    ImageThumbnail,
+    file_inventory::check_revision,
+    file_source::{FileSource, ReadCheck},
+    gallery_image::{hash::THUMBNAIL_EDGE as EDGE, metadata, thumbnail_cache},
+    raw_image,
+};
+use std::{
+    fs::File,
+    os::unix::fs::FileExt,
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+/// A bounded, source-checked embedded preview. No source locks or sensor bytes
+/// are carried between worker jobs. The full camera header remains authoritative.
+pub struct RawStrip {
+    file: File,
+    source: FileSource,
+    path: std::path::PathBuf,
+    revision: u64,
+    preview: Prepared,
+}
+
+enum Prepared {
+    Known(metadata::Metadata, Option<ImageThumbnail>),
+    Pending(Early),
+}
+
+impl RawStrip {
+    /// Try the gallery cache or extract a camera picture without running the
+    /// full metadata query. Always call on a worker.
+    ///
+    /// # Errors
+    /// Reports stale, invalid or cancelled sources.
+    pub fn prepare(path: &Path, revision: u64, cancel: &AtomicBool) -> Result<Self, String> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled".into());
+        }
+        if !raw_image::is_raw_image_path(path) {
+            return Err("Expected a camera RAW file".into());
+        }
+        let check = ReadCheck::default();
+        let (mut file, source) = check.open(path, None, cancel)?;
+        check_revision(path, revision)?;
+        let preview = if let Some(header) = metadata::cached_header(path, revision) {
+            let image = super::load_checked(
+                path,
+                EDGE,
+                header.orientation,
+                Some(&source),
+                &check,
+                cancel,
+            );
+            Prepared::Known(header, image)
+        } else {
+            let lock = source_lock(path).ok_or("RAW preview unavailable")?;
+            let _guard = lock.lock().map_err(|_| "RAW preview interrupted")?;
+            source.check_file(&file)?;
+            Prepared::Pending(Early::read(&mut file, cancel))
+        };
+        let strip = Self {
+            file,
+            source,
+            path: path.to_owned(),
+            revision,
+            preview,
+        };
+        strip.validate(cancel)?;
+        Ok(strip)
+    }
+
+    fn validate(&self, cancel: &AtomicBool) -> Result<(), String> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled".into());
+        }
+        self.source.check_file(&self.file)?;
+        check_revision(&self.path, self.revision)
+    }
+
+    /// Already oriented pixels for transient display only.
+    pub fn image(&self) -> Option<&ImageThumbnail> {
+        match &self.preview {
+            Prepared::Known(_, image) => image.as_ref(),
+            Prepared::Pending(early) => early.image(),
+        }
+    }
+
+    /// Complete the gallery thumbnail after any [metadata::RawHeaderQuery].
+    /// Only pixels matching the confirmed orientation enter the shared cache.
+    ///
+    /// # Errors
+    /// Reports a changed source, cancellation or an unavailable header or image.
+    pub fn finish(
+        self,
+        cancel: &AtomicBool,
+    ) -> Result<(metadata::Metadata, ImageThumbnail), String> {
+        self.validate(cancel)?;
+        let early = match self.preview {
+            Prepared::Known(header, image) => {
+                return Ok((header, image.ok_or("Image preview unavailable")?));
+            }
+            Prepared::Pending(early) => early,
+        };
+        let header = metadata::probe_cancellable(&self.path, self.revision, cancel)?;
+        let lock = source_lock(&self.path).ok_or("RAW preview unavailable")?;
+        let _guard = lock.lock().map_err(|_| "RAW preview interrupted")?;
+        let cache = thumbnail_cache::path(&self.source, EDGE, header.orientation);
+        let image = early
+            .finish(&self.file, &self.path, header.orientation, cancel)
+            .ok_or("Image preview unavailable")?;
+        self.source.check_file(&self.file)?;
+        check_revision(&self.path, self.revision)?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled".into());
+        }
+        if let Some(cache) = cache {
+            thumbnail_cache::save(&cache, &image);
+        }
+        Ok((header, image))
+    }
+}
+enum Early {
+    Native(ImageThumbnail),
+    // A failed LibRaw attempt must not be repeated on the final pass.
+    LibRaw(u8, Option<ImageThumbnail>),
+    Wait,
+}
+
+impl Early {
+    fn read(file: &mut File, cancel: &AtomicBool) -> Self {
+        if let Some(image) = raw_image::native_preview(file, EDGE, cancel)
+            .and_then(|image| thumbnail_image(image, EDGE, cancel))
+        {
+            return Self::Native(image);
+        }
+        if let Some(orientation) = orientation_hint(file) {
+            let image = raw_image::libraw_preview(file, orientation, cancel)
+                .and_then(|image| thumbnail_image(image, EDGE, cancel));
+            return Self::LibRaw(orientation, image);
+        }
+        Self::Wait
+    }
+
+    fn image(&self) -> Option<&ImageThumbnail> {
+        match self {
+            Self::Native(image) => Some(image),
+            Self::LibRaw(_, image) => image.as_ref(),
+            Self::Wait => None,
+        }
+    }
+
+    fn finish(
+        self,
+        file: &File,
+        path: &Path,
+        orientation: u8,
+        cancel: &AtomicBool,
+    ) -> Option<ImageThumbnail> {
+        let libraw = match self {
+            Self::Native(image) => return Some(image),
+            Self::LibRaw(hint, Some(image)) if hint == orientation => return Some(image),
+            Self::LibRaw(_, None) => None,
+            Self::Wait | Self::LibRaw(_, Some(_)) => {
+                raw_image::libraw_preview(file, orientation, cancel)
+            }
+        };
+        let decoded = libraw.or_else(|| {
+            raw_image::exiftool_raster(
+                file,
+                EDGE,
+                orientation,
+                true,
+                metadata::raw_preview_tags(path),
+                cancel,
+            )
+        })?;
+        thumbnail_image(decoded, EDGE, cancel)
+    }
+}
+
+// Only consult an explicit, valid primary TIFF orientation in a short prefix.
+// Never let the EXIF container reader buffer the entire RAW or cache this hint.
+fn orientation_hint(file: &File) -> Option<u8> {
+    let mut prefix = vec![0; 64 * 1024];
+    let len = file.read_at(&mut prefix, 0).ok()?;
+    prefix.truncate(len);
+    let exif = exif::Reader::new()
+        .continue_on_error(true)
+        .read_raw(prefix)
+        .or_else(|error| error.distill_partial_result(|_| {}))
+        .ok()?;
+    let value = exif
+        .get_field(exif::Tag::Orientation, exif::In::PRIMARY)?
+        .value
+        .get_uint(0)?;
+    (1..=8).contains(&value).then_some(value as u8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::file_inventory::current_revision;
+    use std::fs;
+
+    const ORIENTED: &[u8] = include_bytes!("../../../tests/fixtures/raw/oriented-preview.dng");
+
+    #[test]
+    fn early_pixels_match_the_final_and_cached_oriented_thumbnail() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("image.dng");
+        fs::write(&path, ORIENTED).unwrap();
+        let rev = current_revision(&path).unwrap();
+        let source = FileSource::capture(&path).unwrap();
+        let cancel = AtomicBool::new(false);
+        for cold in [true, false] {
+            let strip = RawStrip::prepare(&path, rev, &cancel).unwrap();
+            let query = metadata::RawHeaderQuery::missing(&source);
+            assert_eq!(query.is_some(), cold);
+            let progress = strip.image().cloned();
+            if let Some(query) = query {
+                query.accept(
+                    &serde_json::json!({
+                        "ImageWidth": 2400, "ImageHeight": 1600, "Orientation": 6
+                    }),
+                    &cancel,
+                );
+            }
+            let (header, result) = strip.finish(&cancel).unwrap();
+            assert_eq!(header.orientation, 6);
+            assert!(result.width < result.height);
+            assert_eq!(
+                progress.unwrap().premultiplied_rgba,
+                result.premultiplied_rgba
+            );
+        }
+    }
+
+    #[test]
+    fn invalidation_between_stages_prevents_cache_publication() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("raw.dng");
+        fs::write(&path, ORIENTED).unwrap();
+        let source = FileSource::capture(&path).unwrap();
+        let cache = thumbnail_cache::path(&source, EDGE, 6).unwrap();
+        let rev = current_revision(&path).unwrap();
+        let cancel = AtomicBool::new(false);
+        let strip = RawStrip::prepare(&path, rev, &cancel).unwrap();
+        assert!(strip.image().is_some());
+        cancel.store(true, Ordering::Relaxed);
+        assert!(strip.finish(&cancel).is_err());
+        assert!(RawStrip::prepare(&path, rev, &cancel).is_err());
+        cancel.store(false, Ordering::Relaxed);
+        let strip = RawStrip::prepare(&path, rev, &cancel).unwrap();
+        fs::write(&path, b"replaced").unwrap();
+        assert!(strip.finish(&cancel).is_err());
+        assert!(RawStrip::prepare(&path, rev, &cancel).is_err());
+        assert!(!cache.exists());
+    }
+}
