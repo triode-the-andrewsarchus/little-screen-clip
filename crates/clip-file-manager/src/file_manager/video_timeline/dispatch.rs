@@ -11,6 +11,7 @@ pub(super) static FILE_LIMIT: LazyLock<usize> = LazyLock::new(|| {
 #[derive(Clone, Copy)]
 pub(super) struct Policy {
     pub prefer_gpu: bool,
+    pub sequential: bool,
     cpu_workers: usize,
     gpu_workers: usize,
 }
@@ -45,6 +46,9 @@ impl Policy {
         let gpu_workers = if peers == 1 { 4 } else { 2 }.min(cpu_workers);
         Self {
             prefer_gpu,
+            sequential: !heavy
+                && (1..=30_000).contains(&duration)
+                && (1..=1280 * 720).contains(&pixels),
             cpu_workers,
             gpu_workers,
         }
@@ -78,6 +82,15 @@ mod tests {
         let gpu = Policy::choose("h264", (1920, 1080), 2_000_000_000, 3_000_000, 3, 32);
         assert!(gpu.prefer_gpu);
         assert_eq!(gpu.workers(true), 2);
+    }
+    #[test]
+    fn sequential_sampling_is_limited_to_short_small_clips() {
+        let policy = |size, ms| Policy::choose("h264", size, 1_000_000, ms, 1, 16);
+        assert!(policy((720, 1280), 30_000).sequential);
+        assert!(!policy((720, 1280), 30_001).sequential);
+        assert!(!policy((720, 1280), 0).sequential);
+        assert!(!policy((1920, 1080), 1_000).sequential);
+        assert!(policy((1920, 1080), 1_000).prefer_gpu);
     }
     #[test]
     fn small_files_and_low_core_machines_have_bounded_dispatch() {

@@ -189,13 +189,16 @@ fn hilbert_strip_ui(
 
     ui.painter().rect_filled(rect, 2.0, colors.recessed);
 
-    let painter = ui.painter().with_clip_rect(clip);
+    let mut stripes = egui::Mesh::default();
+    stripes.reserve_vertices(4 * count);
+    stripes.reserve_triangles(2 * count);
     for (i, seg) in strip.visible_segments.iter().enumerate() {
         let x0 = rect.left() + (i as f32 / count as f32) * width;
         let x1 = rect.left() + ((i + 1) as f32 / count as f32) * width;
         let stripe = Rect::from_min_max(pos2(x0, rect.top()), pos2(x1, rect.bottom()));
-        painter.rect_filled(stripe, 0.0, seg.color);
+        stripes.add_colored_rect(stripe, seg.color);
     }
+    ui.painter().with_clip_rect(clip).add(stripes);
 
     ui.painter().rect_stroke(
         rect,
@@ -274,6 +277,9 @@ fn histogram_ui(ui: &Ui, rect: Rect, analysis: &Analysis, colors: WorkbenchColor
     .enumerate()
     {
         let mut mesh = egui::Mesh::default();
+        mesh.reserve_vertices(512);
+        mesh.reserve_triangles(510);
+        let fill = color.linear_multiply(0.16);
         let mut points = Vec::with_capacity(256);
         for (i, count) in analysis.histogram[channel].iter().enumerate() {
             let point = pos2(
@@ -281,8 +287,8 @@ fn histogram_ui(ui: &Ui, rect: Rect, analysis: &Analysis, colors: WorkbenchColor
                 rect.bottom() - *count as f32 / max * (rect.height() - 2.0),
             );
             points.push(point);
-            mesh.colored_vertex(pos2(point.x, rect.bottom()), color.linear_multiply(0.16));
-            mesh.colored_vertex(point, color.linear_multiply(0.16));
+            mesh.colored_vertex(pos2(point.x, rect.bottom()), fill);
+            mesh.colored_vertex(point, fill);
             if i > 0 {
                 let n = (i * 2) as u32;
                 mesh.add_triangle(n - 2, n - 1, n);

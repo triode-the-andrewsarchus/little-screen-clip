@@ -54,6 +54,13 @@ pub(super) struct Previews {
     hover: hover::Hover,
 }
 impl Previews {
+    #[cfg(feature = "docs")]
+    pub(super) fn benchmark(&self, path: &std::path::Path) -> Option<(bool, Option<&str>)> {
+        self.files
+            .get(path)
+            .map(|file| (file.complete, file.error.as_deref()))
+    }
+
     pub fn set_context(&mut self, context: &super::search::PreviewContext) {
         if self.context.replace(context) {
             self.clear();

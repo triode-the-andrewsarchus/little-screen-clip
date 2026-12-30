@@ -1,4 +1,5 @@
 //! Bounded previews and page selection for visible PDF rows.
+mod groups;
 mod selection;
 use super::{
     filesystem::Entry,
@@ -20,11 +21,34 @@ pub(super) struct Pages {
     cache: Previews,
     pub(super) selection: selection::Selection,
     hover: HoverRaster,
-    files: BTreeMap<PathBuf, (uuid::Uuid, u32, BTreeMap<usize, uuid::Uuid>)>,
+    files: BTreeMap<PathBuf, groups::File>,
 }
 impl Pages {
+    #[cfg(feature = "docs")]
+    pub(super) fn benchmark_busy(&self) -> bool {
+        self.cache.has_pending() || self.files.values().any(groups::File::pending)
+    }
+
+    #[cfg(feature = "docs")]
+    pub(super) fn benchmark_counts(&self, path: &Path) -> Option<[usize; 2]> {
+        let file = self.files.get(path)?;
+        let rendered = file
+            .pages
+            .values()
+            .filter(|id| {
+                self.cache
+                    .get(**id)
+                    .is_some_and(|ready| ready.texture.is_some())
+            })
+            .count();
+        Some([rendered, file.pages.len()])
+    }
+
     pub fn poll(&mut self, ctx: &egui::Context) {
         self.cache.poll(ctx);
+        for file in self.files.values_mut() {
+            file.poll(ctx, &mut self.cache);
+        }
         self.hover.poll(ctx);
     }
     pub fn clear(&mut self) {
@@ -36,12 +60,12 @@ impl Pages {
     pub fn retain(&mut self, paths: &BTreeSet<PathBuf>) {
         self.files.retain(|path, _| paths.contains(path));
         self.hover
-            .retain(|source| self.files.values().any(|(id, _, _)| *id == source));
+            .retain(|source| self.files.values().any(|file| file.identity == source));
         self.cache.retain(
             &self
                 .files
                 .values()
-                .flat_map(|(_, _, pages)| pages.values().copied())
+                .flat_map(|file| file.pages.values().copied())
                 .collect(),
         );
     }
@@ -140,27 +164,27 @@ impl Pages {
         let edge = (128.0 * ui.ctx().pixels_per_point())
             .ceil()
             .clamp(64.0, 256.0) as u32;
+        let available = self.files.values().filter(|file| file.pending()).count() < 4;
         let record = self
             .files
             .entry(entry.path.clone())
-            .or_insert_with(|| (identity, edge, BTreeMap::new()));
-        if record.0 != identity || record.1 != edge {
-            for id in record.2.values() {
+            .or_insert_with(|| groups::File::new(identity, edge));
+        if record.identity != identity || record.edge != edge {
+            for id in record.pages.values() {
                 self.cache.invalidate(*id);
             }
-            *record = (identity, edge, BTreeMap::new());
+            *record = groups::File::new(identity, edge);
         }
-        record.2.retain(|page, id| {
-            let keep = slots.contains(&Some(*page));
-            if !keep {
-                self.cache.invalidate(*id);
-            }
-            keep
-        });
+        record.sync(&slots, &mut self.cache);
+        let grouped = record.grouped(&entry.path, &self.context, &self.cache, available);
+        if grouped {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(16));
+        }
         let mut clicked = None;
         for (page, cell) in super::ui::strip_cells(ui, strip, slots, width, colors) {
-            let id = *record.2.entry(page).or_insert_with(uuid::Uuid::new_v4);
-            if self.cache.needs(id) {
+            let id = record.pages[&page];
+            if !grouped && self.cache.needs(id) {
                 self.cache.request(
                     id,
                     Source::PdfPage {
@@ -206,7 +230,7 @@ impl Pages {
         }
         if let Some(page) = clicked.filter(|_| !engaged) {
             let fallback = record
-                .2
+                .pages
                 .get(&page)
                 .and_then(|id| self.cache.get(*id))
                 .and_then(|ready| ready.texture.clone());

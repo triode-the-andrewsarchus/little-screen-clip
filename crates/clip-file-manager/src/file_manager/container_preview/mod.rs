@@ -107,6 +107,21 @@ pub(super) fn candidate(entry: &Entry) -> bool {
         && (entry.directory || (entry.regular_file && inventory::archive(&entry.path)))
 }
 impl Previews {
+    #[cfg(feature = "docs")]
+    pub(super) fn benchmark_outcome(&self, entry: &Entry) -> Option<Option<&str>> {
+        let node = self.nodes.get(&entry.path)?;
+        Some(
+            node.error
+                .as_deref()
+                .or_else(|| node.ready.is_none().then_some("No inventory")),
+        )
+    }
+
+    #[cfg(feature = "docs")]
+    pub(super) fn benchmark_busy(&self) -> bool {
+        self.nodes.values().any(|n| n.task.is_some()) || self.members.benchmark_busy()
+    }
+
     pub fn configure(&mut self, automatic: bool, small_items: usize) {
         let options = Options {
             automatic,

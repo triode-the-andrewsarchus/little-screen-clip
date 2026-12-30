@@ -118,6 +118,9 @@ fn basic_metadata(path: &Path, audio: Option<&AudioMetadata>) -> Metadata {
 }
 
 fn probe_metadata(path: &Path, mut metadata: Metadata, cancelled: &AtomicBool) -> Metadata {
+    if cancelled.load(Ordering::Acquire) || plain_pcm_wave(path, &mut metadata).is_some() {
+        return metadata;
+    }
     if let Some(value) = probe_audio_streams(path, cancelled) {
         let format = &value["format"];
         metadata.bit_rate = json_u64(&format["bit_rate"]);
@@ -172,6 +175,65 @@ fn probe_metadata(path: &Path, mut metadata: Metadata, cancelled: &AtomicBool) -
         }
     }
     metadata
+}
+
+// Only the canonical PCM layout proves there is no space for tags, cover
+// art, extra streams or a channel mask. Leave all other files to the probe.
+fn plain_pcm_wave(path: &Path, metadata: &mut Metadata) -> Option<()> {
+    use std::io::Read;
+    let extension = path.extension()?.to_str()?;
+    if !extension.eq_ignore_ascii_case("wav") && !extension.eq_ignore_ascii_case("wave") {
+        return None;
+    }
+    let mut file = crate::file_source::open_regular_file(path, true).ok()?;
+    let mut bytes = [0; 44];
+    file.read_exact(&mut bytes).ok()?;
+    let len = pcm_payload_length(&bytes, file.metadata().ok()?.len())?;
+    set_pcm_format(metadata, &bytes, len)
+}
+
+fn pcm_payload_length(header: &[u8; 44], file_size: u64) -> Option<u32> {
+    let size = u32::from_le_bytes(header[4..8].try_into().ok()?);
+    let len = u32::from_le_bytes(header[40..44].try_into().ok()?);
+    // The fmt chunk must be exactly 16 bytes long, with format tag 1.
+    (&header[..4] == b"RIFF"
+        && &header[8..22] == b"WAVEfmt \x10\0\0\0\x01\0"
+        && &header[36..40] == b"data"
+        && len > 0
+        && size == len.checked_add(36)?
+        && file_size == u64::from(len) + 44)
+        .then_some(len)
+}
+
+fn set_pcm_format(metadata: &mut Metadata, header: &[u8; 44], len: u32) -> Option<()> {
+    let word = |i: usize| u16::from_le_bytes([header[i], header[i + 1]]);
+    let dword = |i: usize| u32::from(word(i)) | u32::from(word(i + 2)) << 16;
+    let bits = word(34);
+    let (codec, format) = match bits {
+        8 => ("pcm_u8", "u8"),
+        16 => ("pcm_s16le", "s16"),
+        24 => ("pcm_s24le", "s32"),
+        32 => ("pcm_s32le", "s32"),
+        _ => return None,
+    };
+    let (Some(channels @ (1 | 2)), Some(sample_rate)) = (metadata.channels, metadata.sample_rate)
+    else {
+        return None;
+    };
+    let align = channels * (bits / 8);
+    let rate = sample_rate.checked_mul(u32::from(align))?;
+    if rate == 0
+        || (channels, sample_rate, rate, align) != (word(22), dword(24), dword(28), word(32))
+        || !len.is_multiple_of(u32::from(align))
+    {
+        return None;
+    }
+    metadata.bit_rate = Some(8 * u64::from(rate));
+    metadata.duration = len as f32 / rate as f32;
+    metadata.bit_depth = Some(bits);
+    metadata.codec = Some(codec.into());
+    metadata.sample_format = Some(format.into());
+    Some(())
 }
 
 fn probe_audio_streams(path: &Path, cancelled: &AtomicBool) -> Option<serde_json::Value> {
@@ -520,6 +582,34 @@ mod tests {
         assert!(peaks[..256].iter().any(|p| *p > 0.0));
         assert!(peaks[256..].iter().any(|p| *p > 0.0));
         assert!(super::waveform(&path, 2.0, 512, None, &AtomicBool::new(true)).is_err());
+    }
+    #[test]
+    fn plain_pcm_skips_the_probe_only_when_no_chunks_can_be_missing() {
+        use std::io::Write;
+        let (_dir, path) = crate::audio_preview::test_support::generate_fixture_wav("plain", 1.0);
+        let mut metadata = super::Metadata {
+            sample_rate: Some(44100),
+            channels: Some(2),
+            ..Default::default()
+        };
+        super::plain_pcm_wave(&path, &mut metadata).unwrap();
+        assert_eq!(metadata.bit_rate, Some(1411200));
+        assert_eq!(metadata.duration, 1.);
+        assert_eq!(metadata.sample_format.as_deref(), Some("s16"));
+        assert_eq!(metadata.codec.as_deref(), Some("pcm_s16le"));
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[32] = 0;
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(super::plain_pcm_wave(&path, &mut metadata).is_none());
+        bytes[32] = 4;
+        std::fs::write(&path, &bytes).unwrap();
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"LIST")
+            .unwrap();
+        assert!(super::plain_pcm_wave(&path, &mut metadata).is_none());
     }
     #[test]
     fn music_metadata_and_missing_cover_keep_playable_waveform_data() {

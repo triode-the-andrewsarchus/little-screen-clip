@@ -1,5 +1,6 @@
 //! One headless Files view per owned documentation fixture. The fixture
 //! is fixed at startup. Only UI input crosses the web boundary.
+mod benchmark;
 use super::{BrowserView, Navigation, gallery::PhotoMode, viewers::Viewers};
 use super::{FileManager, read_directory};
 use crate::{
@@ -14,6 +15,7 @@ pub fn run(
     mut args: impl Iterator<Item = std::ffi::OsString>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     match (flag, args.next(), args.next(), args.next()) {
+        ("--internal-strip-benchmark", None, None, None) => benchmark::run(),
         ("--internal-doc-strip", Some(path), None, None) => strip(path.into()),
         ("--internal-doc-screen", Some(id), Some(path), None) => {
             screen(&id.to_string_lossy(), path.into())

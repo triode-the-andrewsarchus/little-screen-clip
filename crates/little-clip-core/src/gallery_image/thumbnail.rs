@@ -91,10 +91,10 @@ fn decode_source(
     }
     let embedded = match mime.as_str() {
         "image/jpeg" | "image/jpg" => jpeg_preview(&mut *file, edge, orientation, cancelled),
-        "image/tiff" => {
+        "image/tiff" => small_tiff(file, edge, orientation, cancelled).or_else(|| {
             crate::raw_image::exiftool_raster(file, edge, orientation, false, cancelled)
                 .and_then(|image| thumbnail_image(image, edge, cancelled))
-        }
+        }),
         _ => None,
     };
     if embedded.is_some() {
@@ -103,6 +103,26 @@ fn decode_source(
     let (bytes, _) =
         crate::file_source::read_held_snapshot(file, crate::item::MAX_IMAGE_SOURCE_BYTES).ok()?;
     raster(&bytes, &mime, edge, 1, cancelled)
+}
+
+// An embedded JPEG cannot improve a primary image that already fits.
+// Bound the input independently of the output. Large or unsupported TIFFs
+// retain their embedded-preview path, and RAW never reaches this branch.
+fn small_tiff(
+    file: &mut File,
+    edge: u32,
+    orientation: u8,
+    cancelled: &AtomicBool,
+) -> Option<ImageThumbnail> {
+    let (bytes, _) = crate::file_source::read_held_snapshot(file, 1024 * 1024).ok()?;
+    let mut reader =
+        image::ImageReader::with_format(std::io::Cursor::new(&bytes), image::ImageFormat::Tiff);
+    reader.limits(crate::item::raster_preview_limits());
+    let (width, height) = reader.into_dimensions().ok()?;
+    if width.max(height) > edge.min(1024) || cancelled.load(Ordering::Relaxed) {
+        return None;
+    }
+    raster(&bytes, "image/tiff", edge, orientation, cancelled)
 }
 
 fn jpeg_preview(
@@ -252,6 +272,21 @@ mod tests {
         assert!(replacement.try_lock().is_err());
         drop(guard);
         assert!(replacement.try_lock().is_ok());
+    }
+    #[test]
+    fn small_tiff_checks_bounds_and_retains_orientation() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("small.tiff");
+        image::RgbImage::from_pixel(48, 32, image::Rgb([12, 34, 56]))
+            .save(&path)
+            .unwrap();
+        let mut file = File::open(&path).unwrap();
+        let cancel = AtomicBool::new(false);
+        assert!(small_tiff(&mut file, 47, 6, &cancel).is_none());
+        let preview = small_tiff(&mut file, 48, 6, &cancel).unwrap();
+        assert_eq!((preview.width, preview.height), (32, 48));
+        assert_eq!(&preview.premultiplied_rgba[..4], &[12, 34, 56, 255]);
+        assert!(small_tiff(&mut file, 48, 6, &AtomicBool::new(true)).is_none());
     }
     #[test]
     fn suitable_embedded_jpeg_is_used_without_decoding_the_primary_pixels() {

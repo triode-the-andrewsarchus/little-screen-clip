@@ -76,6 +76,20 @@ pub(super) struct EntryPreviews {
     strip_profiles: BTreeMap<std::path::PathBuf, (u64, super::strip_height::StripProfile)>,
 }
 impl EntryPreviews {
+    #[cfg(feature = "docs")]
+    pub(super) fn benchmark_scene(&self, path: &std::path::Path) -> Option<(bool, Option<&str>)> {
+        self.scenes.benchmark(path)
+    }
+
+    #[cfg(feature = "docs")]
+    pub(super) fn benchmark_busy(&self) -> bool {
+        self.has_pending()
+            || self.rasters.has_pending()
+            || self.pdf_pages.benchmark_busy()
+            || self.brushes.benchmark_busy()
+            || self.materials.benchmark_busy()
+    }
+
     pub fn set_context(&mut self, context: &super::search::PreviewContext) {
         if self.context.replace(context) {
             self.retire();

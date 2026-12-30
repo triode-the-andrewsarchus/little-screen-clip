@@ -264,6 +264,38 @@ fn read_layer(bytes: &[u8], position: usize, wide: bool) -> Result<Layer, String
         vector_mask: false,
     })
 }
+fn limit_plugin_scan(
+    mut sandbox: crate::process::CommandRequest,
+) -> crate::process::CommandRequest {
+    // GIMP reads XCF natively. Its private home has no plug-in registry,
+    // so every launch would execute discovery for every installed plug-in.
+    // Mask the standard tree only when both tools used by xcf-render.py
+    // are present. Other layouts keep GIMP's own discovery.
+    const PLUGINS: &str = "/usr/lib/gimp/3.0/plug-ins";
+    const PNG: &str = "/usr/lib/gimp/3.0/plug-ins/file-png";
+    const PYTHON: &str = "/usr/lib/gimp/3.0/plug-ins/python-eval";
+    if std::path::Path::new(PNG).join("file-png").is_file()
+        && std::path::Path::new("/usr/lib/gimp/3.0/extensions").is_dir()
+        && std::path::Path::new(PYTHON)
+            .join("python-eval.py")
+            .is_file()
+    {
+        sandbox = sandbox.args([
+            "--tmpfs",
+            PLUGINS,
+            "--ro-bind",
+            PNG,
+            PNG,
+            "--ro-bind",
+            PYTHON,
+            PYTHON,
+            "--tmpfs",
+            "/usr/lib/gimp/3.0/extensions",
+        ]);
+    }
+    sandbox
+}
+
 /// Renders a canvas or aspect-preserving thumbnail through an isolated native renderer.
 /// Requires installed GIMP 3, its Python batch plug-in and bubblewrap.
 ///
@@ -292,7 +324,7 @@ pub fn render_rgba(
     };
     let mut staging = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
     staging.write_all(bytes).map_err(|e| e.to_string())?;
-    let output = crate::process::CommandRequest::new("bwrap")
+    let sandbox = crate::process::CommandRequest::new("bwrap")
         .resource_limit(rustix::process::Resource::As, 3_221_225_472)
         .resource_limit(rustix::process::Resource::Cpu, 20)
         .resource_limit(rustix::process::Resource::Fsize, 269_484_032)
@@ -327,6 +359,9 @@ pub fn render_rgba(
             "--tmpfs",
             "/tmp",
             "--setenv",
+            "TMPDIR",
+            "/tmp",
+            "--setenv",
             "HOME",
             "/tmp",
             "--setenv",
@@ -350,8 +385,9 @@ pub fn render_rgba(
             "--setenv",
             "GEGL_SWAP",
             "RAM",
-            "--ro-bind",
-        ])
+        ]);
+    let output = limit_plugin_scan(sandbox)
+        .arg("--ro-bind")
         .arg_content_file(staging.path())
         .map_err(|e| e.to_string())?
         .args([

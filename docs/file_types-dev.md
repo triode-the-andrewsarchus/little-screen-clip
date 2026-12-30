@@ -4,6 +4,7 @@
 
 - `[x]` marks the specific behavior described. A strip or saved composite can be available without a dedicated editor. Edits to a flattened image do not rewrite its source layers.
 - `[ ]` marks an outstanding feature or an incomplete family. Generic text and byte views do not count as a format-specific reader. Ambiguous suffixes may need a matching header.
+- [Strip performance](strip-performance-dev.md) records first-load, cached redraw and ten-file timings, plus gaps in the sample coverage.
 - [Reader dependencies and measurements](format-readers-dev.md) track native and Python readers. Files uses local helpers for some formats. Canvas resolves attachments within the board or vault, loads previews on demand and keeps focused readers read-only. External sites require an explicit load action.
 
 Select two to eight ordinary files and choose **File → Compare selected files**. Waveforms share an elapsed time axis and a scale for channels in the same unit. **Decoded fields** compares available properties, while **Compare bytes** opens an aligned diff at the chosen offset. The comparison views label properties based on an initial preview when the entire capture has yet to be scanned.

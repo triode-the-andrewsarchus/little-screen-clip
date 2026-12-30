@@ -68,11 +68,9 @@ pub(super) fn load(
     progress: Progress<'_>,
 ) -> Result<Rendered, String> {
     filesystem::check_revision(path, revision)?;
-    let metadata = Arc::new(
-        progress
-            .context
-            .read(path, token, || media::inspect_video(path))?,
-    );
+    let metadata = Arc::new(progress.context.read(path, token, || {
+        media::inspect_video_cancellable(path, token)
+    })?);
     if metadata.duration_ms == 0 {
         return Err("Video duration is unavailable".into());
     }
@@ -186,6 +184,12 @@ fn generate(
     token: &AtomicBool,
     progress: &Progress<'_>,
 ) -> Result<(), String> {
+    // On short clips, sample ordinary frames in a single decoder pass. Keep
+    // timelens as a fallback for unsupported containers and matrix transforms.
+    if policy.sequential && generate_library_timeline(path, metadata, width, output, token).is_ok()
+    {
+        return Ok(());
+    }
     if generate_indexed(path, metadata, width, &output.path, policy, token, progress) {
         return Ok(());
     }
@@ -251,10 +255,14 @@ fn generate_library_timeline(
     output: &TimelineOutput,
     token: &AtomicBool,
 ) -> Result<(), String> {
-    let request = library_timeline_request(metadata, width, None)?
+    // An explicit window includes non-key frames. Keep the existing
+    // keyframe-only mode for long AV1 recordings.
+    let window = (metadata.duration_ms <= 30_000).then_some(0..metadata.duration_ms);
+    let timeout = if window.is_some() { 25 } else { 240 };
+    let request = library_timeline_request(metadata, width, window)?
         .arg_content_file(path)
         .map_err(|error| error.to_string())?
-        .timeout(Duration::from_secs(240));
+        .timeout(Duration::from_secs(timeout));
     let bytes = collect_timeline(request, token)?;
     metadata.source.check()?;
     output.install(&bytes)

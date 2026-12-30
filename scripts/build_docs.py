@@ -304,7 +304,7 @@ def screen_keys(site):
             for key in re.findall(r'data-strip="(screen-[a-z0-9-]+)"', page.read_text())}
 
 
-def build_frames(target, site, root, strips):
+def strip_samples(root, strips):
     paths = samples(root)
     for key, entry in strips.items():
         if entry.source is not None:
@@ -317,6 +317,11 @@ def build_frames(target, site, root, strips):
             paths[key] = path
     if paths.keys() != strips.keys():
         raise ValueError(f'Check strip fixtures: {paths.keys() ^ strips.keys()}')
+    return paths
+
+
+def build_frames(target, site, root, strips):
+    paths = strip_samples(root, strips)
     screens = screen_keys(site)
     tools = subprocess.check_output([target / 'debug/clip-workbench', '--list-tools'], text=True)
     expected = {'screen-tool-' + line.split()[0] for line in tools.splitlines()} - {'screen-tool-data'}

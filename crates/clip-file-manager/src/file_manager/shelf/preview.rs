@@ -150,6 +150,10 @@ pub(in crate::file_manager) fn load_engineering(
     load(path, cancel)
 }
 
+// One visible burst can keep the four decoder threads busy between UI frames.
+// This bounds in-flight results, not worker concurrency. Offscreen jobs still retire.
+const VISIBLE_BURST: usize = 10;
+
 impl Source {
     fn is_gallery(&self) -> bool {
         match self {
@@ -218,14 +222,17 @@ impl Source {
                     (text_preview_jobs(), 4, SPICE_LAYOUT_SECONDS)
                 }
             }
+            Self::Payload(Payload::Files { paths, .. }) if matches!(paths.as_slice(), [path] if little_clip_core::pdf::is_pdf_path(path)) => {
+                (text_preview_jobs(), VISIBLE_BURST, 15)
+            }
             Self::Gallery { .. }
             | Self::Handwritten(_)
             | Self::PdfPage { .. }
-            | Self::Photo { .. }
             | Self::StudioPhoto { .. }
             | Self::Blend(_)
             | Self::Brush { .. }
             | Self::BrushStroke(_) => (gallery_preview_jobs(), 4, 15),
+            Self::Photo { .. } => (gallery_preview_jobs(), VISIBLE_BURST, 15),
             Self::Text(_)
             | Self::Markdown { .. }
             | Self::Font(_)
@@ -253,7 +260,7 @@ impl Source {
             | Self::TextRaster { .. }
             | Self::Midi(_)
             | Self::MidiRaster { .. }
-            | Self::Material(_) => (text_preview_jobs(), 4, 30),
+            | Self::Material(_) => (text_preview_jobs(), VISIBLE_BURST, 30),
             _ => (BackgroundJobs::global(), 1, 15),
         }
     }
@@ -270,7 +277,11 @@ impl Source {
     }
 
     fn load(self, token: &AtomicBool) -> Data {
-        self.load_scoped(CompanionScope::Local, token)
+        let mut data = self.load_scoped(CompanionScope::Local, token);
+        // Shelf and list rows draw just the primary image. Full viewers and
+        // Canvas load their own reports and keep the per-sheet artwork.
+        super::super::reference::discard_sheet_images(&mut data);
+        data
     }
 
     pub(in crate::file_manager) fn load_scoped(
@@ -869,7 +880,12 @@ impl Previews {
         self.test_completed.push((id, result));
     }
 
-    fn complete(&mut self, ctx: &egui::Context, id: uuid::Uuid, result: Result<Data, JobError>) {
+    pub(in crate::file_manager) fn complete(
+        &mut self,
+        ctx: &egui::Context,
+        id: uuid::Uuid,
+        result: Result<Data, JobError>,
+    ) {
         let drop_cpu_image = self.drop_cpu_images.remove(&id);
         if let Err(error) = &result
             && self.keep_spice_summary(id, error)
@@ -924,7 +940,12 @@ impl Previews {
             .as_ref()
             .or(data.image.as_ref())
             .map(|image| upload_texture(ctx, format!("shelf_preview_{id}"), image, options));
-        if (drop_cpu_image || data.embroidery().is_some()) && texture.is_some() {
+        use super::super::media::PreviewPayload;
+        let texture_only = matches!(
+            data.payload,
+            PreviewPayload::Embroidery(_) | PreviewPayload::Reference(_)
+        );
+        if (drop_cpu_image || texture_only) && texture.is_some() {
             // Only the uploaded GPU texture is needed; release duplicate CPU RGBA bytes.
             data.image = None;
         }
@@ -1002,13 +1023,13 @@ pub(in crate::file_manager) fn upload_texture(
 
 fn text_preview_jobs() -> &'static BackgroundJobs {
     static JOBS: std::sync::LazyLock<BackgroundJobs> =
-        std::sync::LazyLock::new(|| BackgroundJobs::new(4, 8));
+        std::sync::LazyLock::new(|| BackgroundJobs::new(4, VISIBLE_BURST));
     &JOBS
 }
 
-fn gallery_preview_jobs() -> &'static BackgroundJobs {
+pub(in crate::file_manager) fn gallery_preview_jobs() -> &'static BackgroundJobs {
     static JOBS: std::sync::LazyLock<BackgroundJobs> =
-        std::sync::LazyLock::new(|| BackgroundJobs::new(4, 8));
+        std::sync::LazyLock::new(|| BackgroundJobs::new(4, VISIBLE_BURST));
     &JOBS
 }
 
@@ -1420,6 +1441,34 @@ mod tests {
     }
 
     #[test]
+    fn artwork_strip_releases_sheet_copies_and_keeps_the_uploaded_preview() {
+        use clip_file_formats::{inspection::Visual, reference::Content};
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../clip-file-formats/tests/fixtures/harbor.afdesign");
+        let token = AtomicBool::new(false);
+        let sheets = |data: &Data| {
+            let Content::Inspection(report) = data.reference().unwrap().as_ref() else {
+                panic!()
+            };
+            let Visual::Artwork(art) = &report.visual else {
+                panic!()
+            };
+            art.previews.len()
+        };
+        let viewer = Source::Reference(path.clone()).load_scoped(CompanionScope::Local, &token);
+        assert!(sheets(&viewer) > 0);
+        let data = Source::Reference(path).load(&token);
+        assert!(data.image.is_some());
+        assert_eq!(sheets(&data), 0);
+        let mut cache = Previews::default();
+        let id = uuid::Uuid::new_v4();
+        cache.complete(&egui::Context::default(), id, Ok(data));
+        let ready = cache.get(id).unwrap();
+        assert!(ready.texture.is_some());
+        assert!(ready.data.image.is_none());
+    }
+
+    #[test]
     fn retained_cpu_buffers_count_even_without_a_texture() {
         let ctx = egui::Context::default();
         let id = uuid::Uuid::new_v4();
@@ -1554,7 +1603,7 @@ mod tests {
                 Source::Music(dir.path().join("missing.wav"), false),
                 music_preview_workers(),
             ),
-            (Source::Text(text), 4),
+            (Source::Text(text), VISIBLE_BURST),
             (
                 Source::TextRaster {
                     document,
@@ -1562,7 +1611,7 @@ mod tests {
                     height: 20,
                     colors: [[200; 3]; 9],
                 },
-                4,
+                VISIBLE_BURST,
             ),
         ];
         for (source, limit) in cases {

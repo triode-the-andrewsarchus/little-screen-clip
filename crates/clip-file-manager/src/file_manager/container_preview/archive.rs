@@ -116,6 +116,11 @@ pub(super) struct Previews {
     keep: BTreeSet<uuid::Uuid>,
 }
 impl Previews {
+    #[cfg(feature = "docs")]
+    pub(super) fn benchmark_busy(&self) -> bool {
+        self.cache.has_pending()
+    }
+
     pub fn begin(&mut self, ctx: &egui::Context) {
         self.keep.clear();
         self.tick(ctx);

@@ -27,6 +27,11 @@ pub(super) struct Previews {
     hover: HoverRaster,
 }
 impl Previews {
+    #[cfg(feature = "docs")]
+    pub(super) fn benchmark_busy(&self) -> bool {
+        self.cache.has_pending()
+    }
+
     pub fn poll(&mut self, ctx: &egui::Context) {
         self.cache.poll(ctx);
         self.hover.poll(ctx);

@@ -201,6 +201,15 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
         .map(|(data, _)| data)
         .unwrap_or_else(|e| PreviewData::new(String::new(), e, Icon::Text))
 }
+pub(super) fn discard_sheet_images(data: &mut PreviewData) {
+    if let PreviewPayload::Reference(content) = &mut data.payload
+        && let Some(Content::Inspection(report)) = Arc::get_mut(content)
+        && let clip_file_formats::inspection::Visual::Artwork(art) = &mut report.visual
+    {
+        art.previews.clear();
+    }
+}
+
 pub(super) fn paint(ui: &Ui, mut rect: Rect, ready: &Ready, c: WorkbenchColors) {
     let Some(content) = ready.data.reference() else {
         return;

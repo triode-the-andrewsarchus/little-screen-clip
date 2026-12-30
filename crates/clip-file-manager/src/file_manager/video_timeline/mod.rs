@@ -79,6 +79,11 @@ fn texture(ctx: &Context, name: String, image: ImageThumbnail) -> TextureHandle 
     )
 }
 impl Previews {
+    #[cfg(feature = "docs")]
+    pub(super) fn benchmark_busy(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     pub fn set_context(&mut self, context: &super::search::PreviewContext) {
         if self.context.replace(context) {
             self.clear();

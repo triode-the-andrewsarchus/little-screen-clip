@@ -45,6 +45,14 @@ macro_rules! preview_payloads {
         }
 
         impl PreviewPayload {
+            #[cfg(feature="docs")]
+            pub(super) fn benchmark_label(&self) -> &'static str {
+                match self {
+                    Self::Empty => "Empty",
+                    $(Self::$variant(_) => stringify!($variant)),+
+                }
+            }
+
             fn retained_bytes(&self) -> usize {
                 match self {
                     Self::Empty => 0,
@@ -441,7 +449,14 @@ pub(super) struct VideoMetadata {
 }
 
 pub(super) fn inspect_video(path: &std::path::Path) -> Result<VideoMetadata, String> {
-    let metadata = inspect_video_header(path, &std::sync::atomic::AtomicBool::new(false))?;
+    inspect_video_cancellable(path, &std::sync::atomic::AtomicBool::new(false))
+}
+
+pub(super) fn inspect_video_cancellable(
+    path: &std::path::Path,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<VideoMetadata, String> {
+    let metadata = inspect_video_header(path, cancel)?;
     if let Err(error) = validate_video_dimensions(metadata.dimensions) {
         if path
             .extension()

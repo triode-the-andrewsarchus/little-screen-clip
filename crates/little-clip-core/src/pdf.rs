@@ -124,6 +124,73 @@ pub fn render_pdf_page_preview_cancellable(
     render_pdf_png(path, page, width, false, cancel)
 }
 
+/// Render a small consecutive range in one Poppler process. The caller splits
+/// around gaps so a strip never rasterizes the omitted middle of a document.
+///
+/// # Errors
+/// Rejects invalid ranges, unavailable inputs, and incomplete or oversized output.
+pub fn thumbnail_group(
+    path: &Path,
+    first: usize,
+    count: usize,
+    edge: u32,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Vec<crate::ImageThumbnail>, String> {
+    if !(1..=8).contains(&count)
+        || !(1..=256).contains(&edge)
+        || !(1..=i32::MAX as usize - count + 1).contains(&first)
+    {
+        return Err("Invalid PDF thumbnail range".into());
+    }
+    // Without a prefix, pdftoppm emits concatenated P6 images on stdout.
+    // Use the fixed Poppler encoding to avoid a PNG round trip for every page.
+    let output = CommandRequest::new("pdftoppm")
+        .die_with_parent()
+        .arg("-f")
+        .arg(first.to_string())
+        .arg("-l")
+        .arg((first + count - 1).to_string())
+        .arg("-scale-to")
+        .arg(edge.to_string())
+        .arg_content_file(path)
+        .map_err(|e| e.to_string())?
+        .max_output_bytes(count * (edge as usize * edge as usize * 3 + 64))
+        .run_cancellable(cancel)
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() || output.stdout_truncated {
+        return Err("PDF thumbnail group failed or exceeded its budget".into());
+    }
+    let mut bytes = output.stdout.as_slice();
+    let pages = (0..count)
+        .map(|_| read_thumbnail(&mut bytes, edge))
+        .collect::<Option<Vec<_>>>()
+        .filter(|_| bytes.is_empty());
+    pages.ok_or_else(|| "Unexpected PDF thumbnail output".into())
+}
+
+fn read_thumbnail(bytes: &mut &[u8], edge: u32) -> Option<crate::ImageThumbnail> {
+    let body = bytes.strip_prefix(b"P6\n")?;
+    let end = body.iter().take(16).position(|&b| b == b'\n')?;
+    let (w, h) = std::str::from_utf8(&body[..end]).ok()?.split_once(' ')?;
+    let width = w.parse::<u32>().ok()?;
+    let height = h.parse::<u32>().ok()?;
+    if width.min(height) == 0 || width.max(height) > edge {
+        return None;
+    }
+    let data = body[end..].strip_prefix(b"\n255\n")?;
+    let (pixels, remaining) = data.split_at_checked((width * height * 3) as usize)?;
+    *bytes = remaining;
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for rgb in pixels.as_chunks::<3>().0 {
+        rgba.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+    }
+    Some(crate::ImageThumbnail {
+        width,
+        height,
+        premultiplied_rgba: rgba,
+    })
+}
+
 /// Renders a page with both dimensions bounded for compact thumbnails.
 pub fn render_pdf_page_thumbnail(
     path: &Path,
@@ -750,6 +817,22 @@ mod tests {
         document.trailer.set("Root", catalog);
         document.save(&path).unwrap();
         (directory, path)
+    }
+
+    #[test]
+    fn grouped_thumbnails_preserve_page_order_bounds_and_cancellation() {
+        let (_directory, path) = navigation_fixture();
+        let cancel = AtomicBool::new(false);
+        let pages = thumbnail_group(&path, 1, 2, 96, &cancel).unwrap();
+        assert_eq!(pages.len(), 2);
+        assert!(pages.iter().all(|p| p.width <= 96 && p.height == 96));
+        assert_ne!(pages[0].premultiplied_rgba, pages[1].premultiplied_rgba);
+        let last = thumbnail_group(&path, 2, 1, 96, &cancel).unwrap();
+        assert_eq!(pages[1].premultiplied_rgba, last[0].premultiplied_rgba);
+        assert!(thumbnail_group(&path, 3, 2, 96, &cancel).is_err());
+        assert!(thumbnail_group(&path, usize::MAX, 2, 96, &cancel).is_err());
+        assert!(thumbnail_group(&path, 1, 9, 96, &cancel).is_err());
+        assert!(thumbnail_group(&path, 1, 2, 96, &AtomicBool::new(true)).is_err());
     }
 
     #[test]
