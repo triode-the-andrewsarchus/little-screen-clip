@@ -188,7 +188,7 @@ fn generate(
 ) -> Result<(), String> {
     // On short clips, sample ordinary frames in a single decoder pass. Keep
     // timelens as a fallback for unsupported containers and matrix transforms.
-    if policy.sequential
+    if policy.stream == super::dispatch::StreamDecoder::Library
         && generate_library_timeline(path, metadata, width, output, policy.decoder_threads, token)
             .is_ok()
     {
@@ -236,13 +236,7 @@ fn generate(
             "--decoder-threads",
             &policy.decoder_threads.to_string(),
         ]);
-    if metadata.codec == "hevc"
-        && policy.hevc_timeline_gpu(
-            metadata.dimensions,
-            metadata.duration_ms,
-            metadata.frame_interval_ms,
-        )
-    {
+    if policy.stream == super::dispatch::StreamDecoder::TimelensGpu {
         command = command.arg("--gpu");
     }
     let preview = output.path.with_extension("progress.ppm");
@@ -351,7 +345,7 @@ fn generate_indexed(
         return false;
     };
     let preview = output.with_extension("progress.ppm");
-    let prefer_gpu = policy.prefer_gpu;
+    let prefer_gpu = policy.indexed_gpu;
     let timeout =
         if u64::from(metadata.dimensions.0) * u64::from(metadata.dimensions.1) >= 4_000_000 {
             60
