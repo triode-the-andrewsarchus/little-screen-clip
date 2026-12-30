@@ -1081,7 +1081,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] Generic binary and unrecognized file previews
     - [x] Byte brightness and SHA-256 identification for binary strips, including `.bin`, `.a` and `.wasm`. Canvas can show byte and section previews.
     - [x] Streaming six-class distributions and a 50%-overlap Shannon entropy trace in binary strips. Raw `.bin` gets a selectable profile, 256-bin histogram, SHA-256, decoded comparisons and Canvas support. Keep recognized scope, logic and multisample formats on specialized paths. Entropy alone cannot classify compression or encryption.
-    - [ ] Additional BLAKE3 and MD5 identifiers
+    - [x] Additional BLAKE3 and MD5 identifiers
 - [x] System packages, disk images, and virtualization
   - [x] Shared strips, Files viewers, Canvas previews and decoded comparisons. Size treemaps count listed files once. Zoomable maps distinguish physical image sections, guest allocation and readable MBR/GPT partitions. Uninspected ranges stay unknown. No mounting, execution, external media access or tracker requests.
   - [x] `.deb` — Debian 2.0 packages, control metadata, dependencies, file tree, folder totals and embedded PNG icons. DEB and RPM use isolated libarchive. Package previews never run installation scripts.

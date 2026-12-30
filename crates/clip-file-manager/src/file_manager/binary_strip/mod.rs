@@ -77,7 +77,7 @@ pub(super) fn inspection(path: &Path, token: &AtomicBool) -> Result<PreviewData,
 impl Document {
     pub(super) fn into_report(self) -> Report {
         let sections = self.section_list();
-        self.profile.report(self.description, self.hash, sections)
+        self.profile.report(self.description, sections)
     }
 
     pub(super) fn heap_bytes(&self) -> usize {

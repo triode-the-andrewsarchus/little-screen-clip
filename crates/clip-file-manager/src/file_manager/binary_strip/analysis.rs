@@ -1,7 +1,6 @@
 use super::{Document, Section};
 use clip_file_formats::inspection::binary::{Builder, Profile};
 use object::{Object, ObjectSection, read::ReadCache};
-use sha2::{Digest, Sha256};
 use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
@@ -234,7 +233,6 @@ fn summarize(
     let bins = (size.min(BINS as u64) as usize).max(1);
     let mut sums = vec![0u64; bins];
     let mut counts = vec![0u64; bins];
-    let mut hash = Sha256::new();
     let mut buffer = [0; 64 * 1024];
     let mut offset = 0u64;
     let mut payloads = Vec::new();
@@ -262,7 +260,6 @@ fn summarize(
             }
         }
         profile.push(&buffer[..count]);
-        hash.update(&buffer[..count]);
         let mut consumed = 0;
         while consumed < count {
             let bin =
@@ -283,14 +280,16 @@ fn summarize(
     if offset != size {
         return Err("Binary changed while reading".into());
     }
+    let profile = Box::new(profile.finish());
+    let hash = profile.sha256.clone();
     Ok(Summary {
-        profile: Box::new(profile.finish()),
+        profile,
         values: sums
             .into_iter()
             .zip(counts)
             .map(|(sum, n)| sum.checked_div(n).unwrap_or(0) as u8)
             .collect(),
-        hash: format!("{:x}", hash.finalize()),
+        hash,
         payloads,
     })
 }

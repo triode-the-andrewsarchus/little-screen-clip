@@ -62,12 +62,19 @@ pub struct Profile {
     pub windows: Vec<Window>,
     pub total: Window,
     pub histogram: [u64; 256],
+    pub sha256: String,
+    pub blake3: String,
+    pub md5: String,
 }
 impl Profile {
     pub fn heap_bytes(&self) -> usize {
-        size_of::<Self>() + self.windows.capacity() * size_of::<Window>()
+        size_of::<Self>()
+            + self.windows.capacity() * size_of::<Window>()
+            + self.sha256.capacity()
+            + self.blake3.capacity()
+            + self.md5.capacity()
     }
-    pub fn report(self, description: String, hash: String, sections: String) -> Report {
+    pub fn report(self, description: String, sections: String) -> Report {
         let mut doc = Report::new("Binary · byte distribution");
         doc.summary = format!(
             "{description} · {:.3} bits/byte · {} distinct bytes",
@@ -79,7 +86,9 @@ impl Profile {
             format!("{} bytes", self.total.end),
             self.total.breakdown(),
         );
-        doc.row("SHA-256", hash, "");
+        doc.row("SHA-256", self.sha256.clone(), "");
+        doc.row("BLAKE3", self.blake3.clone(), "");
+        doc.row("MD5", self.md5.clone(), "");
         if !sections.is_empty() {
             doc.row("Sections", "File offsets", sections);
         }
@@ -105,10 +114,14 @@ pub struct Builder {
     boundary_entropy: Option<f32>,
     histogram: [u64; 256],
     windows: Vec<Window>,
+    sha256: sha2::Sha256,
+    blake3: blake3::Hasher,
+    md5: md5::Md5,
 }
 
 impl Builder {
     pub fn new(size: u64) -> Self {
+        use sha2::Digest;
         Self {
             stride: size.div_ceil(1024).max(128),
             pos: 0,
@@ -118,9 +131,16 @@ impl Builder {
             boundary_entropy: None,
             histogram: [0; 256],
             windows: Vec::new(),
+            sha256: sha2::Sha256::new(),
+            blake3: blake3::Hasher::new(),
+            md5: md5::Md5::new(),
         }
     }
     pub fn push(&mut self, mut data: &[u8]) {
+        use sha2::Digest;
+        self.sha256.update(data);
+        self.blake3.update(data);
+        self.md5.update(data);
         while !data.is_empty() {
             let n = (self.stride - (self.pos - self.start)).min(data.len() as u64) as usize;
             let (head, tail) = data.split_at(n);
@@ -154,6 +174,7 @@ impl Builder {
         self.previous = std::mem::replace(&mut self.current, [0; 256]);
     }
     pub fn finish(mut self) -> Profile {
+        use sha2::Digest;
         if self.pos > self.start {
             self.flush();
         }
@@ -167,6 +188,9 @@ impl Builder {
             total: Window::new(0, self.pos, &self.histogram),
             windows: self.windows,
             histogram: self.histogram,
+            sha256: format!("{:x}", self.sha256.finalize()),
+            blake3: self.blake3.finalize().to_hex().to_string(),
+            md5: format!("{:x}", self.md5.finalize()),
         }
     }
 }
@@ -212,5 +236,39 @@ mod tests {
         let p = b.finish();
         assert_eq!(p.windows.len(), 512);
         assert_eq!(p.total.classes[1], 1_000_000);
+    }
+
+    #[test]
+    fn streaming_digests_match_standard_vectors_and_appear_before_windows() {
+        let empty = Builder::new(0).finish();
+        assert_eq!(
+            empty.sha256,
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            empty.blake3,
+            "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+        );
+        assert_eq!(empty.md5, "d41d8cd98f00b204e9800998ecf8427e");
+
+        let mut b = Builder::new(3);
+        b.push(b"a");
+        b.push(b"bc");
+        let abc = b.finish();
+        assert_eq!(
+            abc.sha256,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            abc.blake3,
+            "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"
+        );
+        assert_eq!(abc.md5, "900150983cd24fb0d6963f7d28e17f72");
+
+        let window_count = abc.windows.len();
+        let report = abc.report("Test".into(), String::new());
+        let names: Vec<_> = report.rows.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(&names[..4], &["Whole file", "SHA-256", "BLAKE3", "MD5"]);
+        assert_eq!(report.rows.len(), 4 + window_count);
     }
 }
