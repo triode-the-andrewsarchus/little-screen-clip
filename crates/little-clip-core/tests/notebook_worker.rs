@@ -360,6 +360,24 @@ fn remarkable_sources() {
     std::io::Write::write_all(&mut zip, b"not a notebook").unwrap();
     drop(zip.finish().unwrap());
     assert!(!notebook::has_header(&ordinary, &cancel).unwrap());
+    let standalone_lines = directory.path().join("sketch.lines");
+    std::fs::copy(root.join("legacy-generated/simple.rm"), &standalone_lines).unwrap();
+    assert!(notebook::is_candidate_path(&standalone_lines));
+    assert!(notebook::has_header(&standalone_lines, &cancel).unwrap());
+    let info = notebook::inspect(&standalone_lines, &cancel).unwrap();
+    assert_eq!(info.format, "reMarkable");
+    let (png, width, height) = notebook::render_page(&standalone_lines, 1, 256, &cancel).unwrap();
+    assert!(width <= 256 && height <= 256);
+    assert!(png.starts_with(b"\x89PNG"));
+    let plain_lines = directory.path().join("notes.lines");
+    std::fs::write(&plain_lines, b"ordinary plain text lines\nsecond line\n").unwrap();
+    assert!(notebook::is_candidate_path(&plain_lines));
+    assert!(!notebook::has_header(&plain_lines, &cancel).unwrap());
+    assert!(
+        notebook::inspect_candidate(&plain_lines, &cancel)
+            .unwrap()
+            .is_none()
+    );
     println!(
         "reMarkable worker/clipboard acceptance passed: real v5/v6, RMDOC/RMN templates and PDF pages, notices, rehydration, unchanged sources and rejected extension collisions"
     );

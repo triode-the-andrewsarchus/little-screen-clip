@@ -36,7 +36,7 @@ const HEADER_BYTES: usize = 4096;
 /// Cheap scheduling hint only; the worker must qualify the source header.
 pub fn is_candidate_path(path: &std::path::Path) -> bool {
     path.extension().is_some_and(|ext| {
-        ["note", "xopp", "xoj", "rm", "rmdoc", "rmn"]
+        ["note", "xopp", "xoj", "rm", "rmdoc", "rmn", "lines"]
             .iter()
             .any(|candidate| ext.eq_ignore_ascii_case(candidate))
     })

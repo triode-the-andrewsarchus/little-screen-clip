@@ -808,7 +808,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `.mark`
     - [x] `.rm`, `.rmdoc`, `.rmn` — Read-only reMarkable pages and ZIP/plain-TAR notebooks: native v5/v6 ink, authored page order, embedded SVG/PNG paper and redirected PDF backgrounds; list strips, little-screen artwork and a paged viewer. Missing factory paper is disclosed. v3/v4 layouts have synthetic coverage only; unsupported scene operations report compatibility errors, and tablet text/pen rendering is approximate.
       - [x] The full viewer retains pen geometry, highlight rectangles and outlined v6 text. It uses the existing pressure/tilt pen model, including its approximation of pencil grain. Legacy constant-width brush erases can clear prior ink in their own layer. Unresolved erasers and ambiguous blend/erase combinations use the previous bounded raster preview, whose renderer skips those erase gestures. Paper and PDF backgrounds are prepared separately at a bounded resolution.
-    - [ ] `.lines`
+    - [x] `.lines` — reMarkable standalone v3–v6 `.lines` pages with header qualification; unrelated `.lines` text files retain text previews
   - [ ] RF network measurements
     - [x] `.s1p`, `.s2p`, `.sNp`, identified `.ts` — Touchstone v1/v2 S-parameters, including NanoVNA exports. Magnitude, phase, Smith and reflection VSWR views, linked markers, and CSV band copy.
   - [ ] Oscilloscopes and power recordings
