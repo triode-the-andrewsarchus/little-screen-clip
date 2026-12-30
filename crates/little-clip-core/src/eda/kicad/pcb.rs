@@ -246,6 +246,8 @@ pub struct PcbPadInfo {
 /// Decoded `.kicad_pcb` PCB layout document.
 #[derive(Clone, Debug)]
 pub struct KicadPcbDocument {
+    /// Original board family when the geometry came through an isolated KiCad import.
+    pub imported_from: Option<&'static str>,
     pub version: Option<i64>,
     pub generator: Option<String>,
     pub title: String,
@@ -309,6 +311,7 @@ impl KicadPcbDocument {
             .unwrap_or([0.0, 0.0, 50.0, 50.0]);
 
         Ok(Self {
+            imported_from: None,
             version: root.get("version").and_then(|v| v.int_at(0)),
             generator: root.child_str("generator").map(str::to_owned),
             title,
@@ -379,11 +382,12 @@ impl KicadPcbDocument {
         }
     }
 
-    fn preview_name(&self) -> &'static str {
+    fn preview_name(&self) -> std::borrow::Cow<'static, str> {
+        let name = self.imported_from.unwrap_or("KiCad PCB");
         if self.geometry_limited {
-            "Partial KiCad PCB"
+            format!("Partial {name}").into()
         } else {
-            "KiCad PCB"
+            name.into()
         }
     }
 

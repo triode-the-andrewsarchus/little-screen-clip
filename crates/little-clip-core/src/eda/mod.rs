@@ -1,5 +1,22 @@
 //! Bounded read-only EDA, PCB fabrication, centroid, and plotter parsers and rasterizers.
 
+mod altium;
+mod chip;
+pub mod drawing;
+mod fabrication;
+mod foreign;
+mod imports;
+mod interchange;
+mod layout;
+mod legacy;
+mod projects;
+mod sheets;
+mod simulation;
+mod sketch;
+pub use imports::{
+    candidate as import_candidate, identified as is_import_path, identify_file,
+    recognizes as recognizes_import,
+};
 pub mod comparison;
 pub mod gerber;
 pub mod hpgl;
@@ -28,6 +45,7 @@ const SOURCE_TRUNCATION: &str = "\n… [source truncated for preview]";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EdaFormat {
+    Drawing(&'static str, &'static str),
     Gerber,
     Excellon,
     PickAndPlace,
@@ -46,6 +64,7 @@ pub enum EdaFormat {
 
 const UNIFIED_EXT_MAP: &[(&str, EdaFormat)] = &[
     ("ger", EdaFormat::Gerber),
+    ("pho", EdaFormat::Gerber),
     ("drl", EdaFormat::Excellon),
     ("xln", EdaFormat::Excellon),
     ("pos", EdaFormat::PickAndPlace),
@@ -72,6 +91,7 @@ pub fn supports_extension(ext: &str) -> bool {
 impl EdaFormat {
     pub const fn label(self) -> &'static str {
         match self {
+            Self::Drawing(name, _) => name,
             Self::Gerber => "Gerber",
             Self::Excellon => "Excellon Drill",
             Self::PickAndPlace => "Pick & Place",
@@ -104,6 +124,7 @@ impl EdaFormat {
 /// Decoded EDA document across fabrication, KiCad, and simulation formats.
 #[derive(Debug, Clone)]
 pub enum Document {
+    Drawing(Box<drawing::Drawing>),
     Gerber(Box<gerber::GerberDocument>),
     PickAndPlace(pick_place::PickAndPlaceDocument),
     Hpgl(hpgl::HpglDocument),
@@ -122,6 +143,7 @@ pub enum Document {
 impl Document {
     pub fn format(&self) -> EdaFormat {
         match self {
+            Self::Drawing(doc) => doc.format(),
             Self::Gerber(doc) if doc.is_excellon => EdaFormat::Excellon,
             Self::Gerber(_) => EdaFormat::Gerber,
             Self::PickAndPlace(_) => EdaFormat::PickAndPlace,
@@ -142,6 +164,7 @@ impl Document {
     /// Compact single-line summary for list strips and metadata headers.
     pub fn summary_line(&self) -> String {
         match self {
+            Self::Drawing(doc) => doc.summary_line(),
             Self::Gerber(doc) => doc.summary_line(),
             Self::PickAndPlace(doc) => doc.summary_line(),
             Self::Hpgl(doc) => doc.summary_line(),
@@ -165,6 +188,12 @@ impl Document {
         cancelled: &AtomicBool,
     ) -> Result<ImageThumbnail, String> {
         match self {
+            Self::Drawing(doc) => doc.render_fit(
+                doc.board_bounds.unwrap_or(doc.bounds),
+                max_size,
+                &Default::default(),
+                cancelled,
+            ),
             Self::Gerber(doc) => doc.render_thumbnail(max_size, cancelled),
             Self::PickAndPlace(doc) => doc.render_thumbnail(max_size, cancelled),
             Self::Hpgl(doc) => doc.render_thumbnail(max_size, cancelled),
@@ -184,6 +213,7 @@ impl Document {
     /// Lightweight metadata summary stored in file-list preview caches.
     pub fn strip_summary(&self) -> StripSummary {
         match self {
+            Self::Drawing(doc) => doc.strip_summary(),
             Self::Gerber(doc) => gerber_strip_summary(doc, self.format(), self.summary_line()),
             Self::PickAndPlace(doc) => {
                 pick_place_strip_summary(doc, self.format(), self.summary_line())
@@ -416,15 +446,14 @@ fn parse_with_companions(
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
+    if import_candidate(path) && recognizes_import(path, bytes) {
+        return imports::parse(path, bytes, cancelled);
+    }
     match ext.as_str() {
-        "gbr" => {
-            if crate::brushes::is_gimp_gbr_header(bytes) {
-                return Err("File is a GIMP binary brush, not a Gerber layer".into());
-            }
-            gerber::GerberDocument::parse_gerber_with_tolerance(path, bytes, chord_mm, cancelled)
-                .map(|doc| Document::Gerber(Box::new(doc)))
+        "gbr" if crate::brushes::is_gimp_gbr_header(bytes) => {
+            Err("File is a GIMP binary brush, not a Gerber layer".into())
         }
-        "ger" => {
+        "gbr" | "ger" | "pho" => {
             gerber::GerberDocument::parse_gerber_with_tolerance(path, bytes, chord_mm, cancelled)
                 .map(|doc| Document::Gerber(Box::new(doc)))
         }

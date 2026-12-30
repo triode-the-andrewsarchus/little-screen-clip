@@ -6,6 +6,16 @@
 use image::{ImageFormat, RgbaImage};
 use std::io::Cursor;
 
+mod raw;
+pub use raw::{enrich_embedded_raw_metadata, enrich_raw_metadata};
+
+/// One embedded namespace or adjacent document, kept separate for attribution.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MetadataGroup {
+    pub title: String,
+    pub fields: Vec<(&'static str, String)>,
+}
+
 /// Extracted metadata summary from an image file.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ImageMetadataSummary {
@@ -22,12 +32,15 @@ pub struct ImageMetadataSummary {
     pub gps_longitude: Option<f64>,
     pub gps_altitude: Option<f64>,
     pub has_exif: bool,
+    /// Shared across cached previews and UI frames. Empty for ordinary rasters.
+    pub groups: std::sync::Arc<[MetadataGroup]>,
 }
 
 impl ImageMetadataSummary {
     /// Check if any meaningful metadata fields are populated.
     pub fn has_any_metadata(&self) -> bool {
         self.has_exif
+            || !self.groups.is_empty()
             || self.make.is_some()
             || self.model.is_some()
             || self.date_time.is_some()

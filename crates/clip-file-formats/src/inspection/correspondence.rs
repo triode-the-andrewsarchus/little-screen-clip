@@ -1,3 +1,4 @@
+mod layout;
 use super::*;
 use crate::{email::Document, html_preview::Block};
 use serde::Deserialize;
@@ -48,6 +49,15 @@ pub(super) fn read(input: &[u8], ext: &str, cancel: &AtomicBool) -> Result<Repor
         "{} messages · offline text and attachment metadata",
         report.rows.len()
     );
+    if ext != "mbox" {
+        report.offline = layout::reconstruct(input);
+        report.summary = if report.offline.is_some() {
+            "Saved HTML · offline text and embedded resources"
+        } else {
+            "Offline text · no HTML layout within the preview limit"
+        }
+        .into();
+    }
     Ok(report)
 }
 
@@ -127,7 +137,7 @@ fn waterfall(input: &[u8]) -> Result<Report, String> {
     report.summary =
         "URLs omit credentials, queries and fragments. Headers and bodies are excluded.".into();
     for (i, e) in entries.into_iter().enumerate() {
-        let start = (e.started_date_time - first).num_milliseconds() as f64;
+        let start = (e.started_date_time - first).as_seconds_f64() * 1000.;
         let target = url::Url::parse(&e.request.url)
             .ok()
             .filter(|u| matches!(u.scheme(), "http" | "https"))
@@ -173,6 +183,17 @@ mod tests {
         assert!(!r.rows[0].name.contains("private"));
         assert_eq!(r.rows[0].span.unwrap().end, 45.);
     }
+    #[test]
+    fn har_offsets_preserve_submillisecond_order() {
+        let mut entries = Vec::new();
+        for time in ["00.000000", "00.000750"] {
+            entries.push(serde_json::json!({"startedDateTime":format!("2025-01-01T12:34:{time}Z"), "time":1, "request":{"method":"GET","url":"https://example.org"}, "response":{"status":200},"timings":{}}));
+        }
+        let archive = serde_json::json!({"log":{"entries":entries}});
+        let report = waterfall(archive.to_string().as_bytes()).unwrap();
+        assert!((report.rows[1].span.unwrap().start - 0.75).abs() < 1e-6);
+    }
+
     #[test]
     fn mbox_envelopes_and_offline_mhtml() {
         let token = AtomicBool::new(false);

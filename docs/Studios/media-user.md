@@ -32,6 +32,22 @@ The counter gives the playhead position and total duration. Click along the time
 
 ![Video player in Files](screen:viewer-video)
 
+An Insta360 video opens on its first ordinary video track. If the camera recorded separate lens views, Files shows the recorded view without stitching or stabilization. When a track exceeds the playback limit, open the file to inspect its track headers. Insta360 photos open in the image viewer.
+
+## Streaming playlists and fragments
+
+A local audio playlist can play a selected track. An HLS playlist opens an offline timeline instead. Select a segment to read its sequence number, duration and byte range. In a master playlist the bars show peak bandwidth for each variant. Links and encryption key locations never trigger requests.
+
+![HLS segments and discontinuities](screen:viewer-hls)
+
+A DASH manifest groups the available encodings into adaptation sets. Select a bar for its codec, resolution and media template. The segment run records show repeated entries together, including open repeats in live streams.
+
+![MPEG-DASH representations](screen:viewer-dash)
+
+In an M4S file each bar spans a range of bytes. Choose a track fragment or sample run to inspect timing in track ticks. Initialization files can supply a timescale and codec. Files reads each item independently, so a fragment can lack those details.
+
+![Fragment headers and sample runs](screen:viewer-fragment)
+
 ## Subtitle cues
 
 Use **Prev** and **Next** to inspect each cue and compare its start and end with the coverage bar. The sample has four cues and a peak of two at once. Look for the overlap, then switch to the text to inspect the timing and placement instructions.

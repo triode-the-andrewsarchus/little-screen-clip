@@ -3,6 +3,36 @@ use super::*;
 use little_clip_core::geography::basemap::ProjectionMode;
 
 #[test]
+fn layered_maps_keep_feature_ids_when_filtering() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../little-clip-core/tests/fixtures/geography/harbor.osm");
+    let mut viewer = Viewer::load(&path, &AtomicBool::new(false)).unwrap();
+    viewer.select_layer(Some(0));
+    assert_eq!(viewer.layer_indices(), Some(&[1][..]));
+    assert_eq!(viewer.selected, 1);
+    let features: Vec<Arc<str>> = viewer
+        .document
+        .features
+        .iter()
+        .map(|f| f.name.as_str().into())
+        .collect();
+    let hit = finder::search(
+        "shore road",
+        None,
+        None,
+        None,
+        &features,
+        &AtomicBool::new(false),
+    )
+    .into_iter()
+    .find(|hit| matches!(hit.target, finder::Target::Feature(_)))
+    .unwrap();
+    viewer.apply_found(hit, &egui::Context::default());
+    assert!(viewer.layer_indices().is_none());
+    assert_eq!(viewer.document.features[viewer.selected].name, "Shore Road");
+}
+
+#[test]
 fn empty_documents_can_render_the_feature_details_panel() {
     let mut viewer = Viewer::explorer(AppConfig::default());
     let palette = AppPalette::default();

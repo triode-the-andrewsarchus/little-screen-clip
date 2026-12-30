@@ -54,8 +54,11 @@ pub(super) fn accepts(path: &Path) -> bool {
         file_format::is_splat_file,
         file_format::is_midi,
         |p| {
-            p.extension()
-                .is_some_and(|s| s.eq_ignore_ascii_case("exs") || s.eq_ignore_ascii_case("xml"))
+            p.extension().is_some_and(|s| {
+                s.eq_ignore_ascii_case("prt")
+                    || s.eq_ignore_ascii_case("exs")
+                    || s.eq_ignore_ascii_case("xml")
+            })
         },
         little_clip_core::minecraft::is_map_file,
         little_clip_core::geography::trajectory::Trajectory::is_candidate,
@@ -71,7 +74,9 @@ pub(super) fn accepts(path: &Path) -> bool {
         little_clip_core::notebook::is_candidate_path,
         text_format::known_text,
     ];
-    Format::for_path(path).is_some()
+    little_clip_core::eda::import_candidate(path)
+        || files::reference::probe::candidate(path)
+        || Format::for_path(path).is_some()
         || files::optical_view::media(path).is_some()
         || little_clip_core::diagram::Format::from_path(path).is_some()
         || path
@@ -85,6 +90,7 @@ fn photo(path: &Path) -> bool {
         || little_clip_core::raw_image::is_raw_image_path(path)
 }
 
+#[cfg(test)]
 pub(super) fn load(
     file: &mut File,
     name: &str,
@@ -92,19 +98,27 @@ pub(super) fn load(
     token: &AtomicBool,
     companion: Option<(std::path::PathBuf, File)>,
 ) -> Option<Output> {
+    load_scoped(file, name, edge, token, companion, None)
+}
+
+pub(super) fn load_scoped(
+    file: &mut File,
+    name: &str,
+    edge: u32,
+    token: &AtomicBool,
+    companion: Option<(std::path::PathBuf, File)>,
+    root: Option<&DocumentResources>,
+) -> Option<Output> {
     let source = FileSource::capture_file(file).ok()?;
     let path = Path::new(name);
     let held = std::path::PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
-    let result = if let Some(ext) = file_format::inspection_extension(path) {
-        records::inspect(file, &ext, edge, token)?
+    let result = if let Some(ext) = file_format::inspection_extension(path)
+        .or_else(|| files::reference::probe::recognize(file, path, token).map(Into::into))
+    {
+        let dir = resource_folder(root, path, &ext);
+        records::inspect(file, &ext, edge, token, dir.as_ref())?
     } else if little_clip_core::minecraft::is_map_file(path) {
-        let world = little_clip_core::minecraft::World::open_pinned(
-            source.path(),
-            file.try_clone().ok()?,
-            token,
-        )
-        .ok()?;
-        pixels(world.thumbnail(token).ok()?, edge)?
+        terrain(file, path, &source, edge, token)?
     } else if let Some(kind) = files::optical_view::media(path) {
         let viewer = files::optical_view::Viewer::load(&held, kind, token).ok()?;
         optical(viewer, edge)?
@@ -113,6 +127,51 @@ pub(super) fn load(
     };
     source.check_file(file).ok()?;
     Some(result)
+}
+
+fn resource_folder(
+    root: Option<&DocumentResources>,
+    path: &Path,
+    ext: &str,
+) -> Option<DocumentResources> {
+    if !matches!(
+        ext,
+        "vmt" | "zarr-directory" | "pxd-directory" | "pxm-directory"
+    ) {
+        return None;
+    }
+    let parent = path.parent()?;
+    let parent = if ext == "pxm-directory" {
+        parent.parent()?
+    } else {
+        parent
+    }
+    .to_str()?;
+    root?
+        .directory_reference(if parent.is_empty() { "." } else { parent })
+        .ok()
+        .map(DocumentResources::from)
+}
+fn terrain(
+    file: &mut File,
+    path: &Path,
+    source: &FileSource,
+    edge: u32,
+    token: &AtomicBool,
+) -> Option<Output> {
+    let terrain = little_clip_core::minecraft::World::open_pinned(
+        source.path(),
+        file.try_clone().ok()?,
+        token,
+    )
+    .and_then(|world| world.thumbnail(token));
+    match terrain {
+        Ok(image) => pixels(image, edge),
+        Err(_) if matches!(path.file_name()?.to_str()?, "level.dat" | "level.dat_old") => {
+            records::inspect(file, "nbt", edge, token, None)
+        }
+        Err(_) => None,
+    }
 }
 
 fn optical(viewer: files::optical_view::Viewer, edge: u32) -> Option<Output> {
@@ -267,6 +326,9 @@ fn project(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
     {
         return records::load(path, format, edge, token);
     }
+    if files::eda::identified(path, token) {
+        return electronics(path, edge, token);
+    }
     if files::container_preview::inventory::archive(path) {
         return Some(Output::Card(Card::Label(
             files::container_preview::inventory::excerpt(path, token)?,
@@ -297,7 +359,10 @@ fn first_page(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
 }
 
 fn artwork(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
-    if file_format::is_splat_file(path) || model3d::is_3d_model_file(path) {
+    if file_format::is_splat_file(path)
+        || model3d::is_3d_model_file(path)
+        || model3d::recognize_nx(path)
+    {
         return Some(Output::Pixels(
             files::scene_strip::thumbnail(path, edge, token).ok()?,
         ));
@@ -316,15 +381,46 @@ fn artwork(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
     if file_format::is_midi(path) {
         return midi(path, edge, token);
     }
-    if Format::for_path(path) == Some(Format::Eda) || files::eda::identified(path) {
-        return electronics(path, edge, token);
-    }
     if photo(path) {
-        use little_clip_core::gallery_image::{metadata, thumbnail};
-        let orientation = metadata::probe_current(path).map_or(1, |m| m.orientation);
-        return pixels(thumbnail::load(path, edge, orientation, token)?, edge);
+        return photograph(path, edge, token);
     }
     document(path, edge, token)
+}
+
+fn photograph(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
+    use little_clip_core::{
+        gallery_image::{metadata, thumbnail},
+        raw_image,
+    };
+    if path
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("cap"))
+        && !raw_image::phase_one_capture(path, token)
+    {
+        return None;
+    }
+    let dimensions = metadata::probe_current(path).ok();
+    let orientation = dimensions.as_ref().map_or(1, |m| m.orientation);
+    if let Some(thumbnail) = thumbnail::load(path, edge, orientation, token) {
+        return pixels(thumbnail, edge);
+    }
+    if !raw_image::is_raw_image_path(path) || token.load(Ordering::Relaxed) {
+        return None;
+    }
+    let source = FileSource::capture(path).ok()?;
+    let mut meta = little_clip_ops::metadata::ImageMetadataSummary::default();
+    little_clip_ops::metadata::enrich_embedded_raw_metadata(path, &source, Some(token), &mut meta)
+        .ok()?;
+    let size = dimensions
+        .map(|m| format!("{} × {}", m.width, m.height))
+        .unwrap_or_default();
+    let name = meta
+        .model
+        .or(meta.make)
+        .unwrap_or_else(|| "Camera RAW".to_string());
+    Some(Output::Card(Card::Label(format!(
+        "{name} {size}\nNo embedded preview · double-click to develop"
+    ))))
 }
 
 fn electronics(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
@@ -418,7 +514,7 @@ fn source_excerpt(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> 
     if let Some(g) = &text.workflow {
         return Some(Output::Card(Card::Workflow(g.clone(), None)));
     }
-    if let Some(matched) = text.license {
+    if let Some(matched) = text.license.clone() {
         return Some(Output::Card(Card::License(matched)));
     }
     if let Some(diagram) = &text.diagram {

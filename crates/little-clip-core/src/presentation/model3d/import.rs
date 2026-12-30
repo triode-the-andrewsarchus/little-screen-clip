@@ -22,9 +22,24 @@ pub struct Details {
     pub properties: Vec<(String, String)>,
     /// Points and stroke geometry, independent of any mesh facets.
     pub marks: Vec<Mark>,
+    /// Immutable script and admitted resources for local parameter changes.
+    #[serde(skip)]
+    pub scad: Option<std::sync::Arc<super::scad::Script>>,
+    /// An unavailable renderer or invalid script still has inspectable source.
+    #[serde(skip)]
+    pub scad_error: Option<String>,
+    /// Display layers and texture atlas of an imported static scene.
+    #[serde(skip)]
+    pub scene: Option<Box<super::Scene>>,
     /// Embedded slicer plate images, decoded within thumbnail limits.
     #[serde(skip)]
     pub plates: Vec<crate::ImageThumbnail>,
+    /// Additional sampled LiDAR attributes for the orbital viewer.
+    #[serde(skip)]
+    pub cloud: Option<Box<super::Cloud>>,
+    /// Source skeleton and local geometry used to generate a posed view.
+    #[serde(skip)]
+    pub rig: Option<Box<super::Rig>>,
 }
 
 impl Details {
@@ -40,6 +55,13 @@ impl Details {
 
     pub(super) fn retained_bytes(&self) -> usize {
         self.marks.capacity() * std::mem::size_of::<Mark>()
+            + self.scene.as_ref().map_or(0, |s| s.retained_bytes())
+            + self
+                .scad
+                .as_ref()
+                .map_or(0, |script| script.retained_bytes())
+            + self.cloud.as_ref().map_or(0, |c| c.retained_bytes())
+            + self.rig.as_ref().map_or(0, |r| r.retained_bytes())
             + self
                 .plates
                 .iter()
@@ -102,7 +124,7 @@ pub(super) fn number(x: &str) -> Result<f32, String> {
 }
 
 /// Three basis vectors followed by the translation, as stored by 3MF.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct Transform(pub [Vec3; 4]);
 
 impl Transform {
@@ -113,8 +135,20 @@ impl Transform {
         Vec3::ZERO,
     ]);
 
-    fn direction(self, p: Vec3) -> Vec3 {
+    pub fn direction(self, p: Vec3) -> Vec3 {
         self.0[0].scale(p.x) + self.0[1].scale(p.y) + self.0[2].scale(p.z)
+    }
+    /// Transpose the orthonormal part and transform the negative translation.
+    pub fn rigid_inverse(self) -> Self {
+        let [x, y, z, t] = self.0;
+        let mut result = Self([
+            Vec3::new(x.x, y.x, z.x),
+            Vec3::new(x.y, y.y, z.y),
+            Vec3::new(x.z, y.z, z.z),
+            Vec3::ZERO,
+        ]);
+        result.0[3] = result.direction(t.scale(-1.));
+        result
     }
     pub fn point(self, p: Vec3) -> Vec3 {
         self.direction(p) + self.0[3]

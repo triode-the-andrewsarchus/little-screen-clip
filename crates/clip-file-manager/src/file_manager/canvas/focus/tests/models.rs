@@ -3,6 +3,39 @@ use super::super::*;
 
 #[test]
 fn assembly_avatar_mesh_cloud_and_drawing_render_across_hosts() {
+    check_models([
+        "assembly.3mf",
+        "plate.amf",
+        "static.vrm",
+        "face.ply",
+        "cloud.ply",
+        "path.dxf",
+        "arm.urdf",
+        "lab.sdf",
+        "walk.bvh",
+        "survey.las",
+        "survey.laz",
+        "atrium.e57",
+    ]);
+}
+
+#[test]
+#[ignore = "Requires OpenSCAD, Assimp, USD and VTK with bubblewrap"]
+fn isolated_cad_and_scenes_render_across_hosts() {
+    check_models([
+        "flange.scad",
+        "tower.ifc",
+        "lantern.usda",
+        "lantern.usdc",
+        "lantern.usdz",
+        "beacon.dae",
+        "beacon.3ds",
+        "beacon.wrl",
+        "beacon.x3d",
+    ]);
+}
+
+fn check_models(names: impl IntoIterator<Item = &'static str>) {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../little-clip-core/tests/fixtures/models")
         .canonicalize()
@@ -10,14 +43,7 @@ fn assembly_avatar_mesh_cloud_and_drawing_render_across_hosts() {
     let token = AtomicBool::new(false);
     let directory = files::filesystem::read_directory(&folder, &token).unwrap();
     let root = Arc::new(DocumentResources::in_directory(&folder).unwrap());
-    for name in [
-        "assembly.3mf",
-        "plate.amf",
-        "static.vrm",
-        "face.ply",
-        "cloud.ply",
-        "path.dxf",
-    ] {
+    for name in names {
         let path = folder.join(name);
         let entry = directory
             .entries
@@ -49,5 +75,26 @@ fn assembly_avatar_mesh_cloud_and_drawing_render_across_hosts() {
         } else {
             assert!(matches!(*session, StudioSession::Model(_)));
         }
+    }
+}
+
+#[test]
+fn colmap_components_open_in_the_canvas_model_session() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../little-clip-core/tests/fixtures/models")
+        .canonicalize()
+        .unwrap();
+    let root = Arc::new(DocumentResources::in_directory(&dir).unwrap());
+    for name in [
+        "colmap/cameras.txt",
+        "colmap/images.txt",
+        "colmap/points3D.txt",
+    ] {
+        let View::Session(session, _) =
+            open(root.clone(), name, "", vec![], &AtomicBool::new(false)).unwrap()
+        else {
+            panic!("{name}")
+        };
+        assert!(matches!(*session, StudioSession::Model(_)));
     }
 }

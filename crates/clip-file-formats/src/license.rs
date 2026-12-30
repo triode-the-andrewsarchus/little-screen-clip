@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     path::Path,
-    sync::LazyLock,
+    sync::{Arc, LazyLock},
 };
 
 #[derive(Deserialize, Debug)]
@@ -34,8 +34,10 @@ pub enum Quality {
     Similar(u8),
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Match {
+    /// Original wording, including any terms appended to a changed copyright line.
+    pub saved_notice: Option<Arc<str>>,
     pub template: &'static License,
     pub quality: Quality,
 }
@@ -162,6 +164,7 @@ fn nearest(lower: &str) -> Option<Match> {
         return None;
     }
     Some(Match {
+        saved_notice: None,
         template,
         quality: Quality::Similar((score * 100.).round().min(99.) as u8),
     })
@@ -173,8 +176,13 @@ pub fn recognize(path: &Path, text: &str) -> Option<Match> {
     if !(300..=65536).contains(&text.len()) || !candidate(path) {
         return None;
     }
-    let lower = text.trim_start_matches('\u{feff}').trim().to_lowercase();
-    let lower = lower.trim_start_matches('#').trim_start();
+    let source = text
+        .trim_start_matches('\u{feff}')
+        .trim()
+        .trim_start_matches('#')
+        .trim_start();
+    let lower = source.to_lowercase();
+    let lower = lower.as_str();
     let hash = fingerprint(lower);
     if let Some(template) = CATALOG.iter().find(|entry| entry.digest == hash) {
         let quality = if template.text == text {
@@ -182,10 +190,23 @@ pub fn recognize(path: &Path, text: &str) -> Option<Match> {
         } else {
             Quality::Formatting
         };
-        return Some(Match { template, quality });
+        return Some(Match {
+            template,
+            quality,
+            saved_notice: None,
+        });
     }
     if let Some(template) = changed_notice(lower) {
+        let saved_notice = source
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .take(2)
+            .find(|line| notice(&line.to_lowercase()))
+            .filter(|line| line.len() <= 512)
+            .map(Arc::from);
         return Some(Match {
+            saved_notice,
             template,
             quality: Quality::Notice,
         });

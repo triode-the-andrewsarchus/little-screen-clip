@@ -120,12 +120,46 @@ fn focused_svg_and_map_load_against_held_resources() {
 }
 
 #[test]
+fn focused_attachments_use_cues_toolpaths_and_orbital_controls() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (source, name) in [
+        (
+            "../../docs/examples/solar-system/Example-orbit.csv",
+            "orbit.csv",
+        ),
+        (
+            "../little-clip-core/tests/fixtures/gcode/frame.gcode",
+            "frame.gcode",
+        ),
+    ] {
+        std::fs::copy(fixtures.join(source), dir.path().join(name)).unwrap();
+    }
+    std::fs::write(dir.path().join("gate.ttml"), r#"<tt xmlns="http://www.w3.org/ns/ttml"><body><div><p begin="0.2s" end="1.8s">Open</p></div></body></tt>"#).unwrap();
+    std::fs::write(dir.path().join("table.csv"), "a,b\n1,2").unwrap();
+    let root = Arc::new(DocumentResources::in_directory(dir.path()).unwrap());
+    let load = |name| open(root.clone(), name, "", vec![], &AtomicBool::new(false)).unwrap();
+    assert!(matches!(load("orbit.csv"), View::Map(_)));
+    assert!(
+        matches!(load("table.csv"), View::Session(session, _) if matches!(*session, StudioSession::Sheet(_)))
+    );
+    assert!(matches!(load("frame.gcode"), View::Toolpath(_)));
+    assert!(matches!(load("gate.ttml"), View::Subtitles(_)));
+}
+
+#[test]
 fn geographic_imports_render_as_strips_cards_and_focused_maps() {
     let dir =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../little-clip-core/tests/fixtures/geography");
     let root = Arc::new(DocumentResources::in_directory(&dir).unwrap());
     let token = AtomicBool::new(false);
-    for name in ["harbor.kml", "harbor.kmz", "harbor.tcx", "harbor.fit"] {
+    for name in [
+        "harbor.kml",
+        "harbor.kmz",
+        "harbor.tcx",
+        "harbor.fit",
+        "harbor.osm",
+    ] {
         let path = dir.join(name);
         assert!(
             files::geography::load(&path, &token).geography().is_some(),
@@ -254,6 +288,20 @@ fn confined_studios_identify_real_attachments_and_reject_an_escaped_base() {
     let root = Arc::new(DocumentResources::in_directory(dir.path()).unwrap());
     let load = |name| open(root.clone(), name, "", vec![], &AtomicBool::new(false));
     let put = |name: &str, bytes: &[u8]| std::fs::write(dir.path().join(name), bytes).unwrap();
+    for (name, source) in [
+        ("Wiring.sch", "v 20241001 2\nN 10 10 100 100 4\n"),
+        (
+            "Easy.json",
+            r#"{"head":{"docType":"1"},"shape":["W~10 15 35 20~green~1"]}"#,
+        ),
+        (
+            "Logic.sch",
+            "<Qucs Schematic 0.0.19>\n<Wires>\n<1 2 3 4>\n</Wires>",
+        ),
+    ] {
+        put(name, source.as_bytes());
+        assert!(matches!(load(name).unwrap(), View::Eda(..)), "{name}");
+    }
     put("score.ly", br#"{ c'4 r2. }"#);
     assert!(matches!(load("score.ly").unwrap(), View::Score(_)));
     put(
@@ -275,11 +323,13 @@ fn confined_studios_identify_real_attachments_and_reject_an_escaped_base() {
         include_bytes!("../../../../../little-clip-core/tests/fixtures/embroidery/Wildflower.pes"),
     );
     assert!(matches!(load("sew.pes").unwrap(), View::Embroidery(_)));
-    put(
-        "line.gbr",
-        b"%MOMM*%\n%FSLAX46Y46*%\n%ADD10C,0.4*%\nD10*\nX0Y0D02*\nX5000000Y5000000D01*\nM02*\n",
-    );
-    assert!(matches!(load("line.gbr").unwrap(), View::Eda(..)));
+    for layer in ["line.gbr", "line.PHO"] {
+        put(
+            layer,
+            b"%MOMM*%\n%FSLAX46Y46*%\n%ADD10C,0.4*%\nD10*\nX0Y0D02*\nX5000000Y5000000D01*\nM02*\n",
+        );
+        assert!(matches!(load(layer).unwrap(), View::Eda(..)));
+    }
     put(
         "brush.vbr",
         b"GIMP-VBR\n1.5\nStar Tip\ncircle\n15\n24\n5\n0.75\n1.0\n0.0\n",
@@ -333,11 +383,41 @@ fn focused_archive_and_book_readers_retain_their_private_snapshot() {
 
 #[test]
 fn structured_records_reach_strips_readers_and_inline_canvas_controls() {
-    use clip_file_formats::reference::Content;
     let dir = tempfile::tempdir().unwrap();
     let root = Arc::new(DocumentResources::in_directory(dir.path()).unwrap());
     let token = AtomicBool::new(false);
     for (name, text) in [
+        (
+            "advance.afm",
+            "StartFontMetrics 2.0\nStartCharMetrics 1\nC 65 ; N A ; WX 500 ;\nEndCharMetrics\nEndFontMetrics\n",
+        ),
+        ("harbor.pd", "#N canvas 0 0 100 100 12;\n#X obj 5 5 inlet;"),
+        (
+            "source.bib",
+            "@article{bay,title={Soundings},author={Bell, A.}}",
+        ),
+        ("source.ris", "TY  - BOOK\nTI  - Harbor\nER  - \n"),
+        (
+            "main.tscn",
+            "[gd_scene format=3]\n[node name=\"Root\" type=\"Node2D\"]",
+        ),
+        ("project.godot", "[application]\nconfig/name=\"Harbor\""),
+        (
+            "color.tres",
+            "[gd_resource type=\"Resource\" format=3]\n[resource]\nname=\"Color\"",
+        ),
+        (
+            "synth.vcvm",
+            r#"{"plugin":"Test","model":"Input","params":[{"id":1,"value":0.8}]}"#,
+        ),
+        (
+            "concert.m3u8",
+            "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXTINF:3,\ntrack.m4s\n#EXT-X-ENDLIST",
+        ),
+        (
+            "concert.mpd",
+            r#"<MPD><Period><AdaptationSet><Representation id="v1" bandwidth="512000"/></AdaptationSet></Period></MPD>"#,
+        ),
         ("match.pgn", "1. e4 e5 2. Nf3 *"),
         (
             "family.ged",
@@ -354,28 +434,172 @@ fn structured_records_reach_strips_readers_and_inline_canvas_controls() {
     ] {
         let path = dir.path().join(name);
         std::fs::write(&path, text).unwrap();
-        let data = files::reference::load(&path, &token);
-        let Some(Content::Inspection(strip)) = data.reference().map(AsRef::as_ref) else {
-            panic!("Missing {name} strip: {}", data.detail);
-        };
-        assert!(!strip.rows.is_empty(), "{name}");
-        files::reference::Viewer::load(&path, &token, CompanionScope::Local).unwrap();
-        assert!(cards::accepts(&path), "{name}");
-        let Some(cards::Output::Card(cards::Card::Record(card))) =
-            cards::load(&mut File::open(&path).unwrap(), name, 128, &token, None)
-        else {
-            panic!("Missing {name} card");
-        };
-        let Some(Content::Inspection(canvas)) = card.reference() else {
-            panic!("Missing {name} controls")
-        };
-        assert_eq!(canvas.rows.len(), strip.rows.len());
-        assert!(
-            matches!(
-                open(root.clone(), name, "", vec![], &token),
-                Ok(View::Preview)
-            ),
-            "{name}"
+        check_inspection_route(&path, name, root.clone(), &token);
+    }
+}
+
+#[test]
+fn visual_records_reach_the_file_and_canvas_readers() {
+    check_fixtures(&[
+        "survey.ktx",
+        "harbor.wad",
+        "reef.ctb",
+        "reef.photon",
+        "reef.pws",
+        "reef.pwma",
+        "tide.wt",
+        "harbor.maxpat",
+        "harbor.blocks",
+        "harbor.sb3",
+        "harbor-n8n.json",
+        "harbor-node-red.json",
+        "voxel/arch.schem",
+        "voxel/arch.schematic",
+        "voxel/arch.litematic",
+        "voxel/arch.nbt",
+        "voxel/r.0.0.mcr",
+        "voxel/arch.mcpack",
+        "voxel/arch.mcworld",
+        "voxel/arch.mctemplate",
+        "voxel/arch.mcaddon",
+        "valve/atrium.bsp",
+        "valve/courtyard.bsp",
+        "valve/atrium.vmf",
+        "harbor.vmt",
+        "harbor_dir.vpk",
+    ]);
+}
+#[test]
+#[ignore = "requires bubblewrap and optional page, package, animation and table readers"]
+fn isolated_formats_reach_the_file_and_canvas_readers() {
+    check_fixtures(&[
+        "harbor.deb",
+        "beacon.lottie",
+        "shore.djvu",
+        "harbor.xps",
+        "wide.parquet",
+        "harbor.apk",
+        "harbor.jar",
+        "harbor.war",
+        "harbor.ear",
+        "harbor.crx",
+        "harbor.xpi",
+        "harbor.iso",
+        "harbor.squashfs",
+        "harbor.clip",
+        "harbor.sketch",
+        "harbor.idml",
+        "harbor.ai",
+        "harbor.eps",
+        "harbor.cdr",
+        "harbor.emf",
+        "harbor.wmf",
+        "harbor.cgm",
+        "harbor.afdesign",
+        "harbor.pxd",
+        "harbor.pxm",
+        "bars.dpx",
+        "embedded-preview.drm",
+        "harbor.heics",
+        "harbor.heifs",
+        "tide.hdf",
+        "tide.h5",
+        "tide.nc",
+        "tide.nc4",
+        "tide.mat",
+        "tide73.mat",
+        "tide.zarr",
+        "breeze.grib",
+        "breeze.grib2",
+    ]);
+}
+fn check_fixtures(names: &[&str]) {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../clip-file-formats/tests/fixtures");
+    let root = Arc::new(DocumentResources::in_directory(&folder).unwrap());
+    for name in names {
+        check_inspection_route(
+            &folder.join(name),
+            name,
+            root.clone(),
+            &AtomicBool::new(false),
         );
     }
+}
+fn check_inspection_route(
+    path: &Path,
+    name: &str,
+    root: Arc<DocumentResources>,
+    token: &AtomicBool,
+) {
+    use clip_file_formats::reference::Content;
+    let data = if files::reference::probe::candidate(path) {
+        files::shelf::preview::Source::Text(path.to_owned())
+            .load_scoped(CompanionScope::Local, token)
+    } else {
+        files::reference::load(path, token)
+    };
+    let Some(Content::Inspection(strip)) = data.reference().map(AsRef::as_ref) else {
+        panic!("Missing {name} strip: {}", data.detail);
+    };
+    assert!(
+        !strip.rows.is_empty() || strip.navigation.is_some(),
+        "{name}"
+    );
+    files::reference::Viewer::load(path, token, CompanionScope::Local).unwrap();
+    assert!(cards::accepts(path), "{name}");
+    let Some(cards::Output::Card(cards::Card::Record(card))) =
+        cards::load(&mut File::open(path).unwrap(), name, 128, token, None)
+    else {
+        panic!("Missing {name} card");
+    };
+    let Some(Content::Inspection(canvas)) = card.reference() else {
+        panic!("Missing {name} controls")
+    };
+    assert_eq!(canvas.rows.len(), strip.rows.len());
+    assert!(
+        matches!(
+            open(root.clone(), name, "", vec![], token),
+            Ok(View::Preview)
+        ),
+        "{name}"
+    );
+}
+
+#[test]
+fn focused_camera_develops_the_sensor_while_the_node_uses_the_embedded_image() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("shot.DNG");
+    let original =
+        include_bytes!("../../../../../little-clip-core/tests/fixtures/raw/oriented-preview.dng");
+    std::fs::write(&path, original).unwrap();
+    let token = AtomicBool::new(false);
+    let mut file = File::open(&path).unwrap();
+    let Some(cards::Output::Pixels(picture)) =
+        cards::load(&mut file, "shot.DNG", 256, &token, None)
+    else {
+        panic!("missing embedded photo")
+    };
+    assert!(picture.width() > 0);
+    let View::Raster(Some(picture), None) =
+        documents::open_named(&path, directory, "", &token).unwrap()
+    else {
+        panic!("missing developed image")
+    };
+    assert_eq!((picture.width, picture.height), (20, 32));
+}
+
+#[test]
+fn a_web_font_card_has_visible_ink_and_opens_the_specimen_viewer() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fonts");
+    let root = Arc::new(DocumentResources::in_directory(&folder).unwrap());
+    let token = AtomicBool::new(false);
+    let name = "latin.woff2";
+    let mut file = File::open(folder.join(name)).unwrap();
+    let Some(cards::Output::Pixels(sample)) = cards::load(&mut file, name, 256, &token, None)
+    else {
+        panic!("No font specimen on the board");
+    };
+    assert!(sample.pixels().iter().any(|p| p.a() > 0));
+    let view = open(root, name, "", Vec::new(), &token).unwrap();
+    assert!(matches!(view, View::Font(_)));
 }

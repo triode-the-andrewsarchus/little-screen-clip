@@ -493,6 +493,12 @@ dependencies = [
 
 [[package]]
 name = "arraydeque"
+version = "0.4.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f0ffd3d69bd89910509a5d31d1f1353f38ccffdd116dd0099bbd6627f7bd8ad8"
+
+[[package]]
+name = "arraydeque"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d902e3d592a523def97af8f317b08ce16b7ab854c1985a0c671e6f15cebc236"
@@ -1852,17 +1858,24 @@ version = "0.1.0"
 dependencies = [
  "ah-asefile",
  "base64 0.23.1",
+ "cesu8",
  "chrono",
  "cozy-chess",
  "crc32fast",
+ "encoding_rs",
  "fastrand",
  "flate2",
+ "glam 0.33.12",
+ "hound",
  "ical",
  "image 0.25.10",
  "kamadak-exif",
+ "ktx2",
  "little-clip-core",
  "lz4_flex",
  "mail-parser",
+ "md-5 0.10.6",
+ "moxcms 0.9.2",
  "palette",
  "percent-encoding",
  "plist",
@@ -1879,6 +1892,7 @@ dependencies = [
  "similar",
  "tar",
  "tempfile",
+ "texture2ddecoder",
  "url",
  "zip 9.8.0",
  "zstd",
@@ -1889,6 +1903,7 @@ name = "clip-file-manager"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "brotli",
  "bytes",
  "bzip2 0.6.1",
  "chrono",
@@ -3808,6 +3823,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "e57"
+version = "0.11.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57c2a99f740b1debac0d82d9072062660665b1fc066f5971e454f2a4e7db5893"
+dependencies = [
+ "roxmltree 0.21.2",
+]
+
+[[package]]
 name = "ebur128"
 version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4431,6 +4455,15 @@ name = "excalidraw-render-fonts-xiaolai-extended"
 version = "0.1.0+excalidraw.0.18.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "96e8021be88c6260ed64b983ddb7f33097956f3932c5546818fbf345075a19d1"
+
+[[package]]
+name = "explode"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "46695dd0a1b7a2a6c3e0800604bd9738c2699682b9fc325d4886b6c1a78025ac"
+dependencies = [
+ "arraydeque 0.4.5",
+]
 
 [[package]]
 name = "exr"
@@ -5717,7 +5750,7 @@ version = "2.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9bd04d0d9c7079b416b458d2317aea4aa964c81938cb7c20f559758c4f422dc8"
 dependencies = [
- "arraydeque",
+ "arraydeque 0.5.1",
  "smallvec",
 ]
 
@@ -7247,6 +7280,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "laz"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0dccd63a9175618371557b3e92b61ab4e7cffb459d8d2d32ec4e39feaddc61b2"
+dependencies = [
+ "byteorder",
+ "num-traits",
+]
+
+[[package]]
 name = "lazy-regex"
 version = "3.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7601,6 +7644,7 @@ dependencies = [
  "brushkit",
  "calamine 0.36.1",
  "can-dbc",
+ "cfb",
  "chrono",
  "clip-font-assets",
  "clip-kernels",
@@ -7608,12 +7652,15 @@ dependencies = [
  "csv",
  "dune-netlist",
  "dune-raw",
+ "e57",
  "eda-view",
  "encoding_rs",
  "excalidraw-document",
+ "explode",
  "fitparser",
  "flashraw",
  "flate2",
+ "glam 0.33.12",
  "gltf",
  "graphlay",
  "hayro-jpeg2000",
@@ -7627,6 +7674,7 @@ dependencies = [
  "json-five",
  "jxl-oxide",
  "kamadak-exif",
+ "laz",
  "lib_gerber_edit",
  "libc",
  "libheif-rs",
@@ -13500,6 +13548,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0f8daae29995a24f65619e19d8d31dea5b389f3d853d8bf297bbf607cd0014cc"
 dependencies = [
  "unicode-width 0.2.3",
+]
+
+[[package]]
+name = "texture2ddecoder"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "427ae8ec7f2f0fdd3146b77cfa44bea880caf066f7e55398a8467afe2645c832"
+dependencies = [
+ "paste",
 ]
 
 [[package]]

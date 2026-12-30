@@ -23,7 +23,7 @@ use std::{
     task::Poll,
 };
 
-static GEOMETRY_JOBS: LazyLock<BackgroundJobs> =
+pub(super) static GEOMETRY_JOBS: LazyLock<BackgroundJobs> =
     LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Render, 1, 2));
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -143,10 +143,10 @@ impl View {
         format: EdaFormat,
     ) {
         let fabrication = matches!(format, EdaFormat::Gerber | EdaFormat::Excellon);
-        let unit = if format == EdaFormat::LtspiceSchematic {
-            "sheet units"
-        } else {
-            "mm"
+        let unit = match format {
+            EdaFormat::Drawing(_, units) => units,
+            EdaFormat::LtspiceSchematic => "sheet units",
+            _ => "mm",
         };
         self.controls(ui, fabrication);
         let show_b = ui

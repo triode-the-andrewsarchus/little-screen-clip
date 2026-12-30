@@ -1,4 +1,4 @@
-//! Read-only RAR and 7-Zip access with the system libarchive in a disposable
+//! Read-only RAR, Cabinet and 7-Zip access with the system libarchive in a disposable
 //! process. The child emits one JSON header per entry followed immediately by
 //! that entry's requested bytes. Only the host can install a browsing snapshot.
 use super::{ARCHIVE_ENTRIES, Inventory, Members, checkpoint};
@@ -45,6 +45,11 @@ fn run_reader(
     budget: usize,
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>, String> {
+    let script = format!(
+        "{}\n{}",
+        clip_file_formats::inspection::LIBARCHIVE_READER,
+        include_str!("packed.py")
+    );
     let result = CommandRequest::new("python3")
         .clear_environment()
         .env("LC_ALL", "C.UTF-8")
@@ -52,7 +57,7 @@ fn run_reader(
             "-I",
             "-S",
             "-c",
-            include_str!("packed.py"),
+            script.as_str(),
             kind,
             selection,
             &budget.to_string(),

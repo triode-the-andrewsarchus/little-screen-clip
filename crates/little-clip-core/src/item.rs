@@ -1455,6 +1455,7 @@ pub fn is_image_path(p: &Path) -> bool {
         matches!(
             ext.to_lowercase().as_str(),
             "svg"
+                | "insp"
                 | "svgz"
                 | "heif"
                 | "heic"
@@ -1486,6 +1487,7 @@ pub fn guess_image_mime(p: &Path) -> String {
         .to_ascii_lowercase();
     match ext.as_str() {
         "svg" | "svgz" => "image/svg+xml".to_string(),
+        "insp" => "image/jpeg".to_string(),
         "heif" => "image/heif".to_string(),
         "heic" => "image/heic".to_string(),
         "jxl" => "image/jxl".to_string(),

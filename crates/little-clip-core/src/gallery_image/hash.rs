@@ -47,7 +47,7 @@ pub fn thumbnail(
     revision: u64,
     cancelled: &AtomicBool,
 ) -> Result<(super::metadata::Metadata, crate::ImageThumbnail), String> {
-    let dimensions = super::metadata::probe(path, revision)?;
+    let dimensions = super::metadata::probe_cancellable(path, revision, cancelled)?;
     if cancelled.load(Ordering::Relaxed) {
         return Err("Cancelled".into());
     }

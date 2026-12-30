@@ -20,7 +20,7 @@ type Xml<'a, 'input> = Node<'a, 'input>;
 
 pub(super) fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Report, String> {
     check(cancel)?;
-    match ext {
+    let mut report = match ext {
         "rpp" => reaper::read(&bytes(file, PROJECT_BYTES)?, cancel),
         "dawproject" => exchange::read(file, cancel),
         "als" => {
@@ -38,6 +38,47 @@ pub(super) fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Re
         }
         "bwproject" => bitwig::read(file, cancel),
         _ => Err("Unknown project format".into()),
+    }?;
+    separate_overlaps(&mut report);
+    Ok(report)
+}
+
+// Sweep each source track in time order. Reuse an available lane, or
+// allocate a parallel one for overlapping clips and automation.
+fn separate_overlaps(report: &mut Report) {
+    use std::{cmp::Reverse, collections::BinaryHeap};
+    let mut spans: Vec<_> = report
+        .rows
+        .iter_mut()
+        .filter_map(|row| row.span.as_mut())
+        .collect();
+    spans.sort_by(|a, b| {
+        a.lane
+            .cmp(&b.lane)
+            .then_with(|| a.start.total_cmp(&b.start))
+    });
+    let mut next = spans.last().map_or(0, |s| s.lane + 1);
+    let mut lanes = BinaryHeap::new();
+    let mut track = None;
+    for span in spans {
+        let source = span.lane;
+        // Validated times are non-negative and finite, so bit order is time order.
+        if track != Some(source) {
+            track = Some(source);
+            lanes.clear();
+        } else if let Some(&Reverse((end, lane))) = lanes.peek()
+            && end <= span.start.to_bits()
+        {
+            lanes.pop();
+            span.lane = lane;
+        } else {
+            if let Some(&color) = report.lane_colors.get(&source) {
+                report.lane_colors.insert(next, color);
+            }
+            span.lane = next;
+            next += 1;
+        }
+        lanes.push(Reverse((span.end.to_bits(), span.lane)));
     }
 }
 

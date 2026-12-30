@@ -1,4 +1,5 @@
 use super::{Document, Section};
+use clip_file_formats::inspection::binary::{Builder, Profile};
 use object::{Object, ObjectSection, read::ReadCache};
 use sha2::{Digest, Sha256};
 use std::{
@@ -37,8 +38,18 @@ impl<'a> object::read::ReadRef<'a> for Headers<'a> {
 }
 
 pub(super) fn inspect(path: &Path, cancelled: &AtomicBool) -> Result<Document, String> {
-    let source = crate::file_source::FileSource::capture(path)?;
-    let mut file = crate::file_source::open_regular_file(path, true).map_err(|e| e.to_string())?;
+    let (mut file, source) =
+        crate::file_source::ReadCheck::default().open(path, None, cancelled)?;
+    let doc = inspect_held(&mut file, cancelled)?;
+    source.check_file(&file)?;
+    source.check()?;
+    Ok(doc)
+}
+pub(in crate::file_manager) fn inspect_held(
+    file: &mut File,
+    cancelled: &AtomicBool,
+) -> Result<Document, String> {
+    file.rewind().map_err(|e| e.to_string())?;
     let size = file.metadata().map_err(|e| e.to_string())?.len();
     let mut prefix = [0; 512];
     let count = file.read(&mut prefix).map_err(|e| e.to_string())?;
@@ -47,11 +58,16 @@ pub(super) fn inspect(path: &Path, cancelled: &AtomicBool) -> Result<Document, S
         && word(&prefix, 4) == Some(0x9e5d5157)
         && word(&prefix, 508) == Some(0x0ab16f30)
         && size % 512 == 0;
-    let (sections, icon, description) = metadata(&file, size, &prefix, uf2)?;
+    let (sections, icon, description) = metadata(file, size, &prefix, uf2)?;
     file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
-    let (values, hash, payloads) = summarize(&mut file, size, uf2, cancelled)?;
-    source.check()?;
+    let Summary {
+        values,
+        hash,
+        payloads,
+        profile,
+    } = summarize(file, size, uf2, cancelled)?;
     Ok(Document {
+        profile,
         size,
         description,
         sections,
@@ -201,12 +217,20 @@ fn metadata(
     Ok((sections, icon, description))
 }
 
+struct Summary {
+    values: Vec<u8>,
+    hash: String,
+    payloads: Vec<u16>,
+    profile: Box<Profile>,
+}
+
 fn summarize(
     file: &mut File,
     size: u64,
     uf2: bool,
     cancelled: &AtomicBool,
-) -> Result<(Vec<u8>, String, Vec<u16>), String> {
+) -> Result<Summary, String> {
+    let mut profile = Builder::new(size);
     let bins = (size.min(BINS as u64) as usize).max(1);
     let mut sums = vec![0u64; bins];
     let mut counts = vec![0u64; bins];
@@ -237,6 +261,7 @@ fn summarize(
                 payloads.push(payload);
             }
         }
+        profile.push(&buffer[..count]);
         hash.update(&buffer[..count]);
         let mut consumed = 0;
         while consumed < count {
@@ -258,12 +283,14 @@ fn summarize(
     if offset != size {
         return Err("Binary changed while reading".into());
     }
-    Ok((
-        sums.into_iter()
+    Ok(Summary {
+        profile: Box::new(profile.finish()),
+        values: sums
+            .into_iter()
             .zip(counts)
             .map(|(sum, n)| sum.checked_div(n).unwrap_or(0) as u8)
             .collect(),
-        format!("{:x}", hash.finalize()),
+        hash: format!("{:x}", hash.finalize()),
         payloads,
-    ))
+    })
 }

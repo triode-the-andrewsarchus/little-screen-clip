@@ -1,6 +1,7 @@
 //! Bounded, read-only program-coordinate toolpaths. Never sends commands to a machine.
 mod arc;
 mod parser;
+mod slicer;
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_MOVES: usize = 200_000;
 /// A linear drawing interval, including bounded tessellation of circular moves.
@@ -19,6 +20,8 @@ pub struct Document {
     pub source: String,
     pub moves: Vec<Move>,
     pub notes: Vec<String>,
+    /// Saved slicer annotations, independent of simulated movement.
+    pub slicer: Vec<(&'static str, String)>,
     pub bounds: [[f64; 3]; 2],
     pub length_mm: f64,
 }
@@ -35,7 +38,14 @@ impl Document {
         let source = std::str::from_utf8(bytes)
             .map_err(|_| "G-code must be UTF-8 text")?
             .to_owned();
-        let mut document=Self {source,moves:Vec::new(),notes:vec!["Program coordinates only; initial XYZ/E origin is assumed zero. No machine commands are executed.".into()],bounds:[[0.0;3];2],length_mm:0.0};
+        let mut document = Self {
+            slicer: slicer::read(&source),
+            source,
+            moves: Vec::new(),
+            notes: vec!["Program coordinates only; initial XYZ/E origin is assumed zero. No machine commands are executed.".into()],
+            bounds: [[0.0;3];2],
+            length_mm: 0.0,
+        };
         let mut state = parser::State::default();
         for (line, source) in document.source.lines().enumerate() {
             if line >= 500_000 {

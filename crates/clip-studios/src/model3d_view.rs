@@ -4,6 +4,9 @@
 //! painter's algorithm depth sorting, directional shading with material tinting,
 //! wireframe mode, and background async asset parsing.
 
+mod scad;
+mod scene;
+mod spatial;
 use crate::icons::Icon;
 use crate::shell::{EscapeHatch, EscapeHatchLauncher, StudioShell};
 use crate::ui_ext::StatusToast;
@@ -52,6 +55,8 @@ pub struct Model3dViewerState {
     load_ticket: Option<JobTicket>,
     cancelled: Arc<std::sync::atomic::AtomicBool>,
     plates: Vec<egui::TextureHandle>,
+    spatial: spatial::Controls,
+    scad: Option<Box<scad::Controls>>,
     pub pitch: f32, // X rotation (radians)
     pub yaw: f32,   // Y rotation (radians)
     pub zoom: f32,
@@ -77,6 +82,33 @@ pub struct InlineModel3dPreview {
     pan_offset: Vec2,
     up_axis: UpAxis,
     wireframe: bool,
+}
+
+// Both hosts use the same primary orbit, secondary pan and wheel limits.
+fn orbit_input(
+    response: &egui::Response,
+    yaw: &mut f32,
+    pitch: &mut f32,
+    pan_offset: &mut Vec2,
+    zoom: &mut f32,
+) -> bool {
+    let rotating = response.dragged_by(egui::PointerButton::Primary);
+    if rotating {
+        let delta = response.drag_delta();
+        *yaw += delta.x * 0.01;
+        *pitch = (*pitch + delta.y * 0.01).clamp(-1.5, 1.5);
+    }
+    if response.dragged_by(egui::PointerButton::Secondary)
+        || response.dragged_by(egui::PointerButton::Middle)
+    {
+        *pan_offset += response.drag_delta();
+    }
+    let scroll = clip_ui::ui_ext::wheel_delta(&response.ctx).y;
+    if scroll.abs() > 0.1 && response.hovered() {
+        *zoom = (*zoom * if scroll > 0.0 { 1.15 } else { 0.85 }).clamp(0.1, 20.0);
+    }
+
+    rotating
 }
 
 impl InlineModel3dPreview {
@@ -110,6 +142,12 @@ impl InlineModel3dPreview {
         }
     }
 
+    /// Replace the displayed geometry without resetting the orbit camera.
+    pub fn set_view(&mut self, mesh: Arc<Model3d>, size: Vec2) {
+        self.mesh = mesh;
+        self.host_size = size.max(Vec2::splat(1.));
+    }
+
     /// Draws a bounded mesh preview; drag to orbit/pan and scroll to zoom.
     pub fn show(&mut self, ui: &mut egui::Ui, palette: &AppPalette) -> egui::Response {
         let (rect, response) = ui
@@ -120,21 +158,13 @@ impl InlineModel3dPreview {
         if !ui.is_rect_visible(rect) {
             return response;
         }
-        if response.dragged_by(egui::PointerButton::Primary) {
-            let delta = response.drag_delta();
-            self.yaw += delta.x * 0.01;
-            self.pitch = (self.pitch + delta.y * 0.01).clamp(-1.5, 1.5);
-        }
-        if response.dragged_by(egui::PointerButton::Secondary)
-            || response.dragged_by(egui::PointerButton::Middle)
-        {
-            self.pan_offset += response.drag_delta();
-        }
-        let scroll = clip_ui::ui_ext::wheel_delta(ui.ctx()).y;
-        if scroll.abs() > 0.1 && response.hovered() {
-            self.zoom = (self.zoom * if scroll > 0.0 { 1.15 } else { 0.85 }).clamp(0.1, 20.0);
-        }
-
+        orbit_input(
+            &response,
+            &mut self.yaw,
+            &mut self.pitch,
+            &mut self.pan_offset,
+            &mut self.zoom,
+        );
         let painter = ui.painter_at(rect);
         let background = crate::hex_to_c32(&palette.colors.surface_recessed);
         painter.rect_filled(
@@ -164,6 +194,7 @@ impl InlineModel3dPreview {
             self.up_axis,
             accent,
             INLINE_MODEL3D_TRIANGLE_BUDGET,
+            None,
         );
         response
     }
@@ -180,7 +211,13 @@ impl Model3dViewerState {
         let (ticket, rx) =
             little_clip_core::BackgroundJobs::global().submit(Duration::from_secs(30), move || {
                 check.read(&token, || {
-                    Model3d::load_file_cancellable(&path, &token).map(Arc::new)
+                    if ModelFormat::from_path(&path) == Some(ModelFormat::Scad) {
+                        let input = little_clip_core::kernel_interface::open_content(&path, true)
+                            .map_err(|e| e.to_string())?;
+                        Model3d::load_cached_input_cancellable(&path, input, usize::MAX, &token)
+                    } else {
+                        Model3d::load_file_cancellable(&path, &token).map(Arc::new)
+                    }
                 })
             });
 
@@ -214,12 +251,10 @@ impl Model3dViewerState {
             .unwrap_or("3D Model")
             .to_string();
 
-        let format = mesh.as_ref().map(|m| m.format).or_else(|| {
-            path.as_ref()?
-                .extension()?
-                .to_str()
-                .and_then(ModelFormat::from_extension)
-        });
+        let format = mesh
+            .as_ref()
+            .map(|m| m.format)
+            .or_else(|| ModelFormat::from_path(path.as_ref()?));
         let up_axis = if format.is_some_and(ModelFormat::z_up) {
             UpAxis::ZUp
         } else {
@@ -241,12 +276,14 @@ impl Model3dViewerState {
             yaw: 0.6,
             zoom: 1.0,
             pan_offset: Vec2::ZERO,
-            auto_rotate: true,
+            auto_rotate: !format.is_some_and(ModelFormat::is_spatial),
             wireframe: false,
             up_axis,
             status_toast: StatusToast::new(),
             config: None,
             plates: Vec::new(),
+            spatial: Default::default(),
+            scad: Default::default(),
         }
     }
 
@@ -307,6 +344,15 @@ impl Model3dViewerState {
                 self.render_error(ui, &err_msg, palette, close, now, bg);
             }
             ModelLoadingStatus::Ready => {
+                if self
+                    .mesh
+                    .as_ref()
+                    .is_some_and(|model| model.details.scad.is_some())
+                {
+                    self.scad
+                        .get_or_insert_with(Default::default)
+                        .update(ui.ctx(), &mut self.mesh);
+                }
                 self.render_ready(ui, palette, close, now, bg, b_low);
             }
         }
@@ -317,40 +363,17 @@ impl Model3dViewerState {
         palette: &AppPalette,
         enabled: bool,
         auto_rotate: bool,
-        wireframe: bool,
+        wireframe: Option<bool>,
         up_axis: UpAxis,
         reverse: bool,
     ) -> (bool, bool, bool, bool) {
-        let mut auto_rot_clicked = false;
-        let mut wire_clicked = false;
-        let mut axis_clicked = false;
-        let mut reset_clicked = false;
-
-        let auto_rot_w = crate::ui_ext::equal_button_width(ui, &["Auto-Rotate"], true);
-        let auto_rot_fg = if auto_rotate {
-            ui.visuals().selection.stroke.color
-        } else {
-            ui.visuals().text_color()
+        let toggle = |icon, label: &'static str, selected| {
+            let width = crate::ui_ext::equal_button_width(ui, &[label], true);
+            clip_ui::buttons::selection_button(Some(icon), label, selected, palette)
+                .min_size(Vec2::new(width, crate::ui_ext::CONTROL_HEIGHT))
         };
-        let auto_rot_btn = egui::Button::image_and_text(
-            Icon::Play.image_tinted(crate::ui_ext::CONTROL_ICON_SIZE, auto_rot_fg),
-            "Auto-Rotate",
-        )
-        .selected(auto_rotate)
-        .min_size(Vec2::new(auto_rot_w, crate::ui_ext::CONTROL_HEIGHT));
-
-        let wire_w = crate::ui_ext::equal_button_width(ui, &["Wireframe"], true);
-        let wire_fg = if wireframe {
-            ui.visuals().selection.stroke.color
-        } else {
-            ui.visuals().text_color()
-        };
-        let wire_btn = egui::Button::image_and_text(
-            Icon::Teapot.image_tinted(crate::ui_ext::CONTROL_ICON_SIZE, wire_fg),
-            "Wireframe",
-        )
-        .selected(wireframe)
-        .min_size(Vec2::new(wire_w, crate::ui_ext::CONTROL_HEIGHT));
+        let auto_rot_btn = toggle(Icon::Play, "Auto-Rotate", auto_rotate);
+        let wire_btn = wireframe.map(|selected| toggle(Icon::Teapot, "Wireframe", selected));
 
         let axis_label = match up_axis {
             UpAxis::ZUp => "Axis: Z-Up",
@@ -370,43 +393,24 @@ impl Model3dViewerState {
         let axis_tooltip =
             "Toggle between Z-Up (standard 3D printing / CAD) and Y-Up (3D graphics convention)";
 
+        let rotate = |ui: &mut egui::Ui| ui.add_enabled(enabled, auto_rot_btn).clicked();
+        let wire = |ui: &mut egui::Ui| {
+            wire_btn.is_some_and(|button| ui.add_enabled(enabled, button).clicked())
+        };
+        let axis = |ui: &mut egui::Ui| {
+            ui.add_enabled(enabled, axis_btn)
+                .on_hover_text(axis_tooltip)
+                .clicked()
+        };
+        let reset = |ui: &mut egui::Ui| ui.add_enabled(enabled, reset_btn).clicked();
         if reverse {
-            if ui.add_enabled(enabled, reset_btn).clicked() {
-                reset_clicked = true;
-            }
-            if ui
-                .add_enabled(enabled, axis_btn)
-                .on_hover_text(axis_tooltip)
-                .clicked()
-            {
-                axis_clicked = true;
-            }
-            if ui.add_enabled(enabled, wire_btn).clicked() {
-                wire_clicked = true;
-            }
-            if ui.add_enabled(enabled, auto_rot_btn).clicked() {
-                auto_rot_clicked = true;
-            }
+            let reset_clicked = reset(ui);
+            let axis_clicked = axis(ui);
+            let wire_clicked = wire(ui);
+            (rotate(ui), wire_clicked, axis_clicked, reset_clicked)
         } else {
-            if ui.add_enabled(enabled, auto_rot_btn).clicked() {
-                auto_rot_clicked = true;
-            }
-            if ui.add_enabled(enabled, wire_btn).clicked() {
-                wire_clicked = true;
-            }
-            if ui
-                .add_enabled(enabled, axis_btn)
-                .on_hover_text(axis_tooltip)
-                .clicked()
-            {
-                axis_clicked = true;
-            }
-            if ui.add_enabled(enabled, reset_btn).clicked() {
-                reset_clicked = true;
-            }
+            (rotate(ui), wire(ui), axis(ui), reset(ui))
         }
-
-        (auto_rot_clicked, wire_clicked, axis_clicked, reset_clicked)
     }
 
     #[expect(
@@ -420,7 +424,7 @@ impl Model3dViewerState {
         b_med: Color32,
         enabled: bool,
         auto_rotate: bool,
-        wireframe: bool,
+        wireframe: Option<bool>,
         up_axis: UpAxis,
     ) -> (bool, bool, bool, bool) {
         let mut clicked = (false, false, false, false);
@@ -474,7 +478,7 @@ impl Model3dViewerState {
                         palette,
                         false,
                         self.auto_rotate,
-                        self.wireframe,
+                        None,
                         self.up_axis,
                         true,
                     );
@@ -490,7 +494,7 @@ impl Model3dViewerState {
                     b_med,
                     false,
                     self.auto_rotate,
-                    self.wireframe,
+                    None,
                     self.up_axis,
                 );
                 ui.add_space(crate::ui_ext::SPACE_XS);
@@ -529,6 +533,21 @@ impl Model3dViewerState {
         });
     }
 
+    fn external(&self) -> Option<EscapeHatch> {
+        let path = self.path.as_deref()?;
+        let (label, command, tooltip) = if self
+            .mesh
+            .as_ref()
+            .is_some_and(|m| m.format == ModelFormat::Scad)
+            || ModelFormat::from_path(path) == Some(ModelFormat::Scad)
+        {
+            ("OpenSCAD", "openscad", "Open original script in OpenSCAD")
+        } else {
+            ("Blender", "blender", "Open 3D model in Blender / FreeCAD")
+        };
+        Some(EscapeHatch::primary(label, command, tooltip).with_icon(Icon::Model3d))
+    }
+
     fn render_error(
         &mut self,
         ui: &mut egui::Ui,
@@ -539,30 +558,19 @@ impl Model3dViewerState {
         bg: Color32,
     ) {
         egui::Frame::NONE.fill(bg).show(ui, |ui| {
+            let external = self.external();
             let mut shell = StudioShell::new(&self.title, Icon::Alert, palette, close)
                 .with_badge("Failed to load".to_string(), None)
-                .with_escape_hatch(
-                    EscapeHatch::primary(
-                        "Blender",
-                        "blender",
-                        "Open 3D model in Blender / FreeCAD",
-                    )
-                    .with_icon(Icon::Model3d),
-                )
                 .with_footer_hints("Press Esc to close");
 
+            shell.escape_hatches.extend(external);
             let clicked_hatch = shell.render_header(ui, |_ui| {});
-            if let Some(0) = clicked_hatch
-                && let Some(ref p) = self.path
-            {
-                EscapeHatchLauncher::launch(
-                    "3D Model Viewer",
-                    "blender",
-                    p,
-                    &mut self.status_toast,
-                    now,
-                );
-            }
+            launch_original(
+                clicked_hatch.and_then(|index| shell.escape_hatches.get(index)),
+                self.path.as_ref(),
+                &mut self.status_toast,
+                now,
+            );
 
             shell.body_above_footer(ui, self.status_toast.active(now).cloned(), now, |ui| {
                 crate::ui_ext::empty_state(
@@ -601,15 +609,12 @@ impl Model3dViewerState {
         let size_y = mesh.size.y;
         let size_z = mesh.size.z;
         let format_badge = mesh.format.badge_label();
+        let external = self.external();
         let auto_rotate = self.auto_rotate;
-        let wireframe = self.wireframe;
+        let wireframe = (!mesh.triangles.is_empty()).then_some(self.wireframe);
         let up_axis = self.up_axis;
         let b_med = crate::hex_to_c32(&palette.colors.surface_panel);
         let accent = crate::hex_to_c32(&palette.harmonies.base);
-
-        let mut auto_rot_clicked = false;
-        let mut wire_clicked = false;
-        let mut reset_clicked = false;
 
         egui::Frame::NONE.fill(bg).show(ui, |ui| {
             let controls_in_header = ui.available_width() >= 900.0;
@@ -625,14 +630,6 @@ impl Model3dViewerState {
 
             let mut shell = StudioShell::new(&self.title, Icon::Model3d, palette, close)
                 .with_badge(info_badge, None)
-                .with_escape_hatch(
-                    EscapeHatch::primary(
-                        "Blender",
-                        "blender",
-                        "Open 3D model in Blender / FreeCAD",
-                    )
-                    .with_icon(Icon::Model3d),
-                )
                 .with_footer_hints("Drag: Orbit • Right/Mid: Pan • Scroll: Zoom • Esc: Close")
                 .with_footer_readout(format!(
                     "Pitch {:.1}° • Yaw {:.1}° • Zoom {:.1}×",
@@ -642,6 +639,7 @@ impl Model3dViewerState {
                 ));
 
             let mut header_clicked = (false, false, false, false);
+            shell.escape_hatches.extend(external);
             let clicked_hatch = shell.render_header(ui, |ui| {
                 if controls_in_header {
                     header_clicked = Self::render_control_buttons(
@@ -655,20 +653,12 @@ impl Model3dViewerState {
                     );
                 }
             });
-            if let Some(0) = clicked_hatch {
-                if let Some(ref p) = self.path {
-                    EscapeHatchLauncher::launch(
-                        "3D Model Viewer",
-                        "blender",
-                        p,
-                        &mut self.status_toast,
-                        now,
-                    );
-                } else {
-                    self.status_toast
-                        .set("No on-disk file path for this 3D model", now);
-                }
-            }
+            launch_original(
+                clicked_hatch.and_then(|index| shell.escape_hatches.get(index)),
+                self.path.as_ref(),
+                &mut self.status_toast,
+                now,
+            );
 
             let (rot, wire, axis_clicked, reset) = if controls_in_header {
                 header_clicked
@@ -685,9 +675,6 @@ impl Model3dViewerState {
                     up_axis,
                 )
             };
-            auto_rot_clicked = rot;
-            wire_clicked = wire;
-            reset_clicked = reset;
 
             if axis_clicked {
                 self.up_axis = match self.up_axis {
@@ -703,13 +690,9 @@ impl Model3dViewerState {
                 );
             }
 
-            if auto_rot_clicked {
-                self.auto_rotate = !self.auto_rotate;
-            }
-            if wire_clicked {
-                self.wireframe = !self.wireframe;
-            }
-            if reset_clicked {
+            self.auto_rotate ^= rot;
+            self.wireframe ^= wire;
+            if reset {
                 self.pitch = 0.4;
                 self.yaw = 0.6;
                 self.zoom = 1.0;
@@ -722,6 +705,10 @@ impl Model3dViewerState {
                 ui.add_space(crate::ui_ext::SPACE_XS);
             }
 
+            if let Some((controls, script)) = self.scad.as_mut().zip(mesh.details.scad.as_deref()) {
+                controls.show(ui, script);
+            }
+            self.spatial.show(ui, mesh);
             source_details(ui, mesh, &mut self.plates);
             let toast_tuple = self.status_toast.active(now).cloned();
             // Place the footer first in a bottom-up region. Its actual wrapped height is
@@ -743,26 +730,31 @@ impl Model3dViewerState {
                     b_low,
                 );
 
-                // Mouse interaction
-                if response.dragged_by(egui::PointerButton::Primary) {
-                    let delta = response.drag_delta();
-                    self.yaw += delta.x * 0.01;
-                    self.pitch = (self.pitch + delta.y * 0.01).clamp(-1.5, 1.5);
+                if let Some(error) = &mesh.details.scad_error {
+                    ui.scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(canvas_rect.shrink(12.))
+                            .layout(egui::Layout::top_down(egui::Align::Min)),
+                        |ui| {
+                            ui.heading("Source preview");
+                            egui::ScrollArea::vertical()
+                                .min_scrolled_height(0.)
+                                .show(ui, |ui| {
+                                    ui.label(error);
+                                });
+                        },
+                    );
+                    return;
+                }
+                if orbit_input(
+                    &response,
+                    &mut self.yaw,
+                    &mut self.pitch,
+                    &mut self.pan_offset,
+                    &mut self.zoom,
+                ) {
                     self.auto_rotate = false;
                 }
-
-                if response.dragged_by(egui::PointerButton::Secondary)
-                    || response.dragged_by(egui::PointerButton::Middle)
-                {
-                    self.pan_offset += response.drag_delta();
-                }
-
-                let scroll = clip_ui::ui_ext::wheel_delta(ui.ctx()).y;
-                if scroll.abs() > 0.1 && response.hovered() {
-                    let zoom_factor = if scroll > 0.0 { 1.15 } else { 0.85 };
-                    self.zoom = (self.zoom * zoom_factor).clamp(0.1, 20.0);
-                }
-
                 let budget = self
                     .config
                     .as_ref()
@@ -781,6 +773,7 @@ impl Model3dViewerState {
                     self.up_axis,
                     accent,
                     budget,
+                    Some((&self.spatial, response.dragged() || self.auto_rotate)),
                 );
             });
         });
@@ -803,10 +796,17 @@ fn render_mesh_projection(
     up_axis: UpAxis,
     accent: Color32,
     budget: usize,
+    spatial: Option<(&spatial::Controls, bool)>,
 ) {
     let center = canvas_rect.center() + pan_offset;
-    let max_dim = mesh.max_dimension.max(0.001);
-    let base_scale = (canvas_rect.width().min(canvas_rect.height()) * 0.4) / max_dim;
+    // Keep the entire bounding sphere visible through a complete orbit.
+    let fit =
+        if spatial.is_some() && (mesh.format.is_spatial() || mesh.format == ModelFormat::ThreeMf) {
+            0.90 / mesh.size.length().max(0.001)
+        } else {
+            0.4 / mesh.max_dimension.max(0.001)
+        };
+    let base_scale = canvas_rect.width().min(canvas_rect.height()) * fit;
     let scale = base_scale * zoom;
 
     let cy = yaw.cos();
@@ -838,29 +838,21 @@ fn render_mesh_projection(
     };
 
     if !mesh.details.marks.is_empty() {
-        let mut dots = egui::epaint::Mesh::default();
-        let step = triangle_sample_step(mesh.details.marks.len(), budget);
-        for mark in mesh.details.marks.iter().step_by(step) {
-            let color = mark
-                .color
-                .map_or(accent, |[r, g, b]| Color32::from_rgb(r, g, b));
-            let start = project(&mark.start).0;
-            if let Some(end) = mark.end {
-                painter.line_segment([start, project(&end).0], Stroke::new(1.25, color));
-            } else {
-                dots.add_colored_rect(egui::Rect::from_center_size(start, Vec2::splat(2.5)), color);
-            }
+        spatial::ProjectedMarks {
+            controls: spatial.map(|(state, _)| state),
+            moving: spatial.is_some_and(|(_, moving)| moving),
+            zoom,
+            budget,
         }
-        if !dots.is_empty() {
-            painter.add(dots);
-        }
+        .paint(mesh, painter, accent, project);
     }
 
-    let total_tris = mesh.triangles.len();
+    let selection = scene::Selection::new(mesh, spatial.map(|(controls, _)| &controls.scene));
+    let total_tris = selection.range.len();
     let skip_step = triangle_sample_step(total_tris, budget);
 
     let mut projected_tris = Vec::with_capacity(total_tris / skip_step + 1);
-    for i in (0..total_tris).step_by(skip_step) {
+    for i in selection.range.clone().step_by(skip_step) {
         let t = &mesh.triangles[i];
         let (p1, z1) = project(&t.v1);
         let (p2, z2) = project(&t.v2);
@@ -875,13 +867,9 @@ fn render_mesh_projection(
         let nz1 = -raw_nx * sy + raw_nz * cy;
         let ny = raw_ny * cx - nz1 * sx;
         let nz = raw_ny * sx + nz1 * cx;
-        let rotated_normal = Vec3::new(nx, ny, nz);
+        let rotated_normal = Vec3::new(nx, ny, nz).facing_viewer();
 
-        if rotated_normal.z <= 0.0 {
-            continue;
-        }
-
-        projected_tris.push((avg_z, [p1, p2, p3], rotated_normal, t.color));
+        projected_tris.push((avg_z, [p1, p2, p3], rotated_normal, i));
     }
 
     projected_tris.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
@@ -896,8 +884,9 @@ fn render_mesh_projection(
             painter.line_segment([pts[2], pts[0]], stroke);
         }
     } else {
-        let mut mesh_shape = egui::epaint::Mesh::default();
-        for (_, pts, norm, tri_color) in &projected_tris {
+        let mut mesh_shape = egui::epaint::Mesh::with_texture(selection.texture);
+        for &(_, pts, norm, index) in &projected_tris {
+            let (tri_color, uv) = selection.surface(index);
             let dot = (norm.x * light_dir.x + norm.y * light_dir.y + norm.z * light_dir.z).max(0.0);
             let ambient = 0.25;
             let intensity = (ambient + dot * 0.75).clamp(0.0, 1.0);
@@ -914,27 +903,30 @@ fn render_mesh_projection(
             );
 
             let idx = mesh_shape.vertices.len() as u32;
-            mesh_shape.vertices.push(egui::epaint::Vertex {
-                pos: pts[0],
-                uv: egui::epaint::WHITE_UV,
-                color: face_color,
-            });
-            mesh_shape.vertices.push(egui::epaint::Vertex {
-                pos: pts[1],
-                uv: egui::epaint::WHITE_UV,
-                color: face_color,
-            });
-            mesh_shape.vertices.push(egui::epaint::Vertex {
-                pos: pts[2],
-                uv: egui::epaint::WHITE_UV,
-                color: face_color,
-            });
+            for (pos, uv) in pts.into_iter().zip(uv) {
+                mesh_shape.vertices.push(egui::epaint::Vertex {
+                    pos,
+                    uv,
+                    color: face_color,
+                });
+            }
             mesh_shape
                 .indices
                 .extend_from_slice(&[idx, idx + 1, idx + 2]);
         }
 
         painter.add(egui::Shape::mesh(mesh_shape));
+    }
+}
+
+fn launch_original(
+    clicked: Option<&EscapeHatch>,
+    path: Option<&PathBuf>,
+    toast: &mut StatusToast,
+    now: f64,
+) {
+    if let (Some(editor), Some(path)) = (clicked, path) {
+        EscapeHatchLauncher::launch("3D Model Viewer", &editor.command, path, toast, now);
     }
 }
 
@@ -990,7 +982,7 @@ impl Drop for Model3dViewerState {
 mod tests {
     use super::*;
 
-    fn inline_test_mesh() -> Arc<Model3d> {
+    pub(super) fn inline_test_mesh() -> Arc<Model3d> {
         let triangle = little_clip_core::presentation::model3d::Triangle::new(
             Vec3::new(0.0, 0.0, 1.0),
             Vec3::new(-0.5, -0.5, 0.0),
@@ -1054,6 +1046,8 @@ mod tests {
         assert_ne!(first.id, second.id);
 
         let ctx = egui::Context::default();
+        let initial_yaw = second.yaw;
+        second.yaw = std::f32::consts::PI;
         let (initial, rects) = render_inline_pair(&ctx, &mut first, &mut second, Vec::new(), 0.0);
         let mesh_shapes: Vec<_> = initial
             .shapes
@@ -1064,6 +1058,8 @@ mod tests {
             })
             .collect();
         assert_eq!(mesh_shapes.len(), 2, "each visible host paints its mesh");
+        assert!(mesh_shapes.iter().all(|(_, m)| !m.vertices.is_empty()));
+        second.yaw = initial_yaw;
         for (clip_rect, mesh_shape) in mesh_shapes {
             assert!(rects.iter().any(|host| {
                 clip_rect.intersects(*host)
@@ -1290,6 +1286,31 @@ endsolid test_cache
                 ))
             })
             .collect()
+    }
+
+    #[test]
+    fn spatial_sources_present_their_own_controls_in_the_orbit_view() {
+        for (name, expected) in [
+            ("survey.las", "Classification"),
+            ("survey.laz", "Intensity"),
+            ("atrium.e57", "All scans"),
+            ("colmap/images.txt", "All cameras"),
+            ("walk.bvh", "Play"),
+            ("arm.urdf", "Reset joints"),
+            ("lab.sdf", "Collision"),
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../little-clip-core/tests/fixtures/models")
+                .join(name);
+            let model = Model3d::load_file(&path).unwrap();
+            let mut viewer = Model3dViewerState::from_model(model, None);
+            assert!(!viewer.auto_rotate);
+            let output = render_text_at_width(&mut viewer, 1024.);
+            assert!(
+                output.iter().any(|(s, _, _, _)| s.contains(expected)),
+                "{name} missing {expected}"
+            );
+        }
     }
 
     fn render_interaction_frame(
@@ -1620,7 +1641,13 @@ endsolid test_cache
     #[test]
     fn toolbar_loading_and_error_copy_fit_compact_and_wide_hosts() {
         for (size_name, width) in [("compact", 420.0), ("wide", 1400.0)] {
-            let mut ready = Model3dViewerState::from_model(test_mesh(), None);
+            let mut marks = Model3dViewerState::from_model(test_mesh(), None);
+            assert!(
+                !render_text_at_width(&mut marks, width)
+                    .iter()
+                    .any(|(text, ..)| text.contains("Wireframe") || text.contains("Blender"))
+            );
+            let mut ready = Model3dViewerState::from_shared_model(inline_test_mesh(), None);
             let toolbar_text = render_text_at_width(&mut ready, width);
             for required in ["Auto-Rotate", "Wireframe", "Axis: Y-Up", "Reset View"] {
                 let (text, bounds, elided, _) = toolbar_text

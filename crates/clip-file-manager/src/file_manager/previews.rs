@@ -241,7 +241,8 @@ impl EntryPreviews {
                 if let Some(ready) = self.cache.get(*id)
                     && !ready.data.transient_error
                 {
-                    let new_text = ready.data.document.is_some()
+                    let new_text = ready.data.reference().is_some()
+                        || ready.data.document.is_some()
                         || ready.data.binary().is_some()
                         || ready.data.multisample().is_some()
                         || ready.data.solar_trajectory;
@@ -251,7 +252,8 @@ impl EntryPreviews {
                         .filter(|(rev, _)| *rev == revision.0)
                         .map_or_else(
                             || {
-                                super::text_strip::known_text(path)
+                                super::reference::probe::candidate(path)
+                                    || super::text_strip::known_text(path)
                                     || super::binary_strip::known(path)
                                     || little_clip_core::diagram::Format::from_path(path).is_some()
                             },
@@ -379,8 +381,8 @@ impl EntryPreviews {
                 .cached(entry)
                 .is_some_and(|ready| ready.data.multisample().is_some())
     }
-    pub fn license(&self, entry: &Entry) -> Option<clip_file_formats::license::Match> {
-        self.cached(entry)?.data.document.as_ref()?.license
+    pub fn license(&self, entry: &Entry) -> Option<&clip_file_formats::license::Match> {
+        self.cached(entry)?.data.document.as_ref()?.license.as_ref()
     }
     pub fn has_workflow(&self, entry: &Entry) -> bool {
         self.cached(entry)
@@ -401,7 +403,8 @@ impl EntryPreviews {
             .filter(|(revision, _)| *revision == entry.revision);
         known.map_or_else(
             || {
-                super::text_strip::known_text(&entry.path)
+                super::reference::probe::candidate(&entry.path)
+                    || super::text_strip::known_text(&entry.path)
                     || super::binary_strip::known(&entry.path)
                     || little_clip_core::diagram::Format::from_path(&entry.path).is_some()
             },
@@ -996,11 +999,28 @@ impl EntryPreviews {
             );
             return (None, false);
         }
+        if let Some(ready) = self.listing(entry).filter(|r| r.data.reference().is_some()) {
+            let rect =
+                super::ui::information_strip(ui, row, entry, &ready.data.detail, columns, colors);
+            super::reference::paint(ui, rect, ready, colors);
+            return (None, false);
+        }
         if let Some(graph) = self
             .listing(entry)
             .and_then(|r| r.data.document.as_ref()?.workflow.as_ref())
         {
-            let rect = super::ui::information_strip(ui, row, entry, "ComfyUI", columns, colors);
+            let rect = super::ui::information_strip(
+                ui,
+                row,
+                entry,
+                if graph.limited {
+                    "ComfyUI · partial graph"
+                } else {
+                    "ComfyUI"
+                },
+                columns,
+                colors,
+            );
             super::reference::graph(ui, rect, graph, colors);
             return (None, false);
         }
@@ -1720,11 +1740,35 @@ mod tests {
         await_listing(&mut previews, &ctx, &entry);
         assert_eq!(previews.license(&entry).unwrap().template.id, "MIT");
         let frame = paint_document_row(&ctx, &mut previews, &entry, None);
-        for heading in ["Permissions", "Conditions", "Limitations"] {
+        for heading in ["Template only", "Permissions", "Conditions", "Limitations"] {
             assert!(frame.shapes.iter().any(|shape| {
                 matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text().starts_with(heading))
             }));
         }
+        let restriction = "Commercial use is strictly prohibited.";
+        let amended = text.replace("dadabots", &format!("dadabots · {restriction}"));
+        std::fs::write(&path, &amended).unwrap();
+        let modified = single_entry(folder.path());
+        await_listing(&mut previews, &ctx, &modified);
+        let frame = paint_document_row(&ctx, &mut previews, &modified, None);
+        let labels = frame
+            .shapes
+            .iter()
+            .filter_map(|shape| {
+                if let egui::Shape::Text(text) = &shape.shape {
+                    Some(text.galley.text())
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            labels.iter().any(|label| label.contains(restriction))
+                || (labels
+                    .iter()
+                    .any(|label| label.starts_with("Notice differs"))
+                    && !labels.iter().any(|label| label.starts_with("Permissions")))
+        );
         std::fs::write(&path, format!("{text}\nAdditional terms.")).unwrap();
         let revised = single_entry(folder.path());
         assert!(previews.license(&revised).is_none());

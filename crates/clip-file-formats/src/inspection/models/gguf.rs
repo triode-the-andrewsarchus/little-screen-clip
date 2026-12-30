@@ -140,6 +140,7 @@ fn tensors(
     Ok((total, entries))
 }
 fn ranges(report: &mut Report, mut entries: Offsets, size: u64) -> R<()> {
+    let (scale, unit) = payload_axis(size, true);
     entries.sort_unstable();
     for (i, &(at, index)) in entries.iter().enumerate() {
         let end = entries.get(i + 1).map_or(size, |e| e.0);
@@ -149,15 +150,13 @@ fn ranges(report: &mut Report, mut entries: Offsets, size: u64) -> R<()> {
         if !report.limited {
             report.rows[index].span = Some(Span {
                 lane: i % 8,
-                start: at as f64 / 1048576.,
-                end: end as f64 / 1048576.,
+                start: at as f64 / scale,
+                end: end as f64 / scale,
             });
         }
     }
     if !report.limited && !entries.is_empty() {
-        report.visual = Visual::Timeline {
-            unit: "MiB incl. padding",
-        };
+        report.visual = Visual::Timeline { unit };
     }
     Ok(())
 }

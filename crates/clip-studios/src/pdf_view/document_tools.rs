@@ -361,7 +361,8 @@ impl PdfEditorState {
     }
 
     pub(super) fn start_pdf_ocr(&mut self) {
-        if !self.edit_in_progress
+        if self.can_edit()
+            && !self.edit_in_progress
             && self.info_job.is_none()
             && self.page_count > 0
             && self.document_tools.layout.is_some()

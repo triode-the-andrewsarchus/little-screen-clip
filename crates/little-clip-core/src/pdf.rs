@@ -8,7 +8,6 @@ use crate::{file_source::ReadCheck, page_region::PageRegion, process::CommandReq
 use lopdf::{Document, Object};
 use std::{
     fs::File,
-    io::Read,
     ops::RangeInclusive,
     os::unix::fs::MetadataExt,
     path::Path,
@@ -16,7 +15,9 @@ use std::{
     time::Duration,
 };
 
+mod models;
 mod outline;
+pub use models::{PdfNavigationIndex, read_pdf_navigation};
 
 const MAX_LOPDF_BYTES: usize = 128 * 1024 * 1024;
 
@@ -311,26 +312,13 @@ pub fn read_pdf_outline(path: &Path) -> Result<Vec<PdfOutlineEntry>, String> {
 }
 
 fn load_pdf_document(path: &Path) -> Result<Document, String> {
-    let file =
+    let mut file =
         crate::kernel_interface::open_content(path, true).map_err(|error| error.to_string())?;
-    let budget = MAX_LOPDF_BYTES as u64;
-    let too_large = || {
-        format!(
-            "PDF exceeds the {} MiB in-process read limit",
-            MAX_LOPDF_BYTES / (1024 * 1024)
-        )
-    };
-    if file.metadata().map_err(|error| error.to_string())?.len() > budget {
-        return Err(too_large());
-    }
-    let mut bytes = Vec::new();
-    file.take(budget + 1)
-        .read_to_end(&mut bytes)
+    let (bytes, source) = crate::file_source::read_held_snapshot(&mut file, MAX_LOPDF_BYTES)
         .map_err(|error| error.to_string())?;
-    if bytes.len() > MAX_LOPDF_BYTES {
-        return Err(too_large());
-    }
-    Document::load_mem(&bytes).map_err(|error| error.to_string())
+    let document = Document::load_mem(&bytes).map_err(|error| error.to_string())?;
+    source.check_file(&file)?;
+    Ok(document)
 }
 
 /// Extracts one page's text through Poppler, keeping page boundaries explicit.

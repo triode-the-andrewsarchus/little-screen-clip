@@ -1,0 +1,333 @@
+//! Inspect package and disk inventories without mounting images or invoking
+//! installers, scripts, binaries from packages or commands in desktop entries.
+use super::{ImageThumbnail, Inspection, Report, sandbox};
+use little_clip_core::file_inventory::format_size;
+use std::{fs::File, io::Cursor, sync::atomic::AtomicBool};
+
+/// Shared with Files' read-only RAR, Cabinet and 7-Zip stream worker.
+pub const LIBARCHIVE_READER: &str = include_str!("libarchive.py");
+
+#[derive(serde::Deserialize)]
+struct Package {
+    ranges: Vec<(u64, u64, usize, String)>,
+    fields: Vec<(String, String)>,
+    files: Vec<(String, String, u64)>,
+    limited: bool,
+}
+
+pub(super) fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
+    let script = format!(
+        "{LIBARCHIVE_READER}\n{}\n{}\n{}\n{}",
+        include_str!("applications.py"),
+        include_str!("windows.py"),
+        include_str!("disk.py"),
+        include_str!("software.py")
+    );
+    let out = sandbox::run(file, &script, &[ext.to_owned()], false, cancel)?;
+    let split = out
+        .iter()
+        .position(|b| *b == b'\n')
+        .ok_or("Missing package inventory")?;
+    let package: Package = serde_json::from_slice(&out[..split]).map_err(|e| e.to_string())?;
+    let image = icon(&out[split + 1..]);
+    let packed = file.metadata().map_err(|e| e.to_string())?.len();
+    let report = package.report(packed, ext)?;
+    Ok(Inspection { image, report })
+}
+
+fn icon(data: &[u8]) -> Option<ImageThumbnail> {
+    if data.len() > 2 << 20 {
+        return None;
+    }
+    let format = image::guess_format(data).ok()?;
+    if !matches!(format, image::ImageFormat::Png | image::ImageFormat::WebP) {
+        return None;
+    }
+    let mut reader = image::ImageReader::with_format(Cursor::new(data), format);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(1024);
+    limits.max_image_height = Some(1024);
+    limits.max_alloc = Some(16 << 20);
+    reader.limits(limits);
+    let small = reader.decode().ok()?.thumbnail(160, 160);
+    Some(ImageThumbnail::from_rgba(small.into_rgba8()))
+}
+
+impl Package {
+    fn report(self, packed: u64, ext: &str) -> Result<Report, String> {
+        let mut report = Report::new(match ext {
+            "apk" => "Android application",
+            "xpi" => "Firefox extension",
+            "crx" => "Chrome extension",
+            "jar" => "Java archive",
+            "war" => "Java web archive",
+            "ear" => "Java enterprise archive",
+            "iso" => "ISO 9660",
+            "squashfs" | "sqfs" => "SquashFS",
+            "deb" => "Debian package",
+            "rpm" => "RPM package",
+            "appimage" => "AppImage",
+            "msi" => "Windows Installer",
+            "msix" => "MSIX application",
+            "appx" => "AppX application",
+            "cab" => "Windows Cabinet",
+            "dmg" => "Apple disk image",
+            "img" => "Raw disk image",
+            _ => "Arch Linux package",
+        });
+        report.limited = self.limited;
+        let disk = matches!(ext, "dmg" | "img");
+        for (key, value) in self.fields {
+            if key == "Name" {
+                report.title += &format!(" · {}", value.chars().take(120).collect::<String>());
+            }
+            let added = match key.as_str() {
+                "Install script" => report.row(key, "Text preview", value),
+                "Description" => report.row(
+                    key,
+                    value.lines().next().unwrap_or_default().to_owned(),
+                    value,
+                ),
+                _ if disk => report.row(key, value, "Disk image metadata"),
+                _ => report.row(key, value, "Package metadata"),
+            };
+            if !added {
+                break;
+            }
+        }
+        if !self.ranges.is_empty() {
+            report.map_size(packed, "bytes");
+            for (start, end, row, kind) in self.ranges {
+                report.map_range(start, end, row, &kind);
+            }
+        }
+        inventory(report, self.files, packed, disk)
+    }
+}
+
+fn inventory(
+    mut report: Report,
+    files: Vec<(String, String, u64)>,
+    packed: u64,
+    disk: bool,
+) -> Result<Report, String> {
+    storage_summary(&mut report, &files);
+    let mut sizes = Vec::new();
+    let mut count = 0;
+    let mut total = 0_u64;
+    let first = report.rows.len();
+    for (path, kind, size) in files {
+        let value = if kind == "Directory" {
+            format!("{} · contents", format_size(size))
+        } else {
+            count += 1;
+            total = total
+                .checked_add(size)
+                .ok_or("Package inventory size overflow")?;
+            format_size(size)
+        };
+        if !report.row(path, value, format!("{kind} · {size} bytes")) {
+            break;
+        }
+        sizes.push(if kind == "Directory" { 0 } else { size });
+    }
+    report.summary = if count == 0 {
+        let kind = if disk { "image" } else { "package" };
+        format!("{} on disk · {kind} metadata only", format_size(packed))
+    } else {
+        format!(
+            "{} on disk · {count} file{} · {} listed",
+            format_size(packed),
+            if count == 1 { "" } else { "s" },
+            format_size(total)
+        )
+    };
+    report.inventory(first, &sizes);
+    Ok(report)
+}
+
+fn storage_summary(report: &mut Report, files: &[(String, String, u64)]) {
+    let mut groups = std::collections::BTreeMap::<String, u64>::new();
+    for (path, kind, size) in files {
+        if kind != "Directory" {
+            let group = path.split_once('/').map_or("(root)", |(dir, _)| dir);
+            *groups.entry(group.to_owned()).or_default() += size;
+        }
+    }
+    let mut groups: Vec<_> = groups.into_iter().collect();
+    groups.sort_by_key(|(_, size)| std::cmp::Reverse(*size));
+    for (dir, size) in groups.into_iter().take(8) {
+        report.row(
+            "Storage",
+            format!("{} · {dir}", format_size(size)),
+            format!("{size} bytes · listed file sizes before compression"),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inspection::Visual;
+
+    fn sample(ext: &str) -> Vec<u8> {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../scripts/doc_disk_samples.py"
+        );
+        let source = File::open(path).unwrap();
+        let script = format!(
+            "{}\nimport sys\nsys.stdout.buffer.write({})",
+            std::fs::read_to_string(path).unwrap(),
+            match ext {
+                "msi" => "atlas_installer()",
+                "img" => "atlas_volume()",
+                "dmg" => "udif(atlas_volume())",
+                _ => unreachable!(),
+            }
+        );
+        sandbox::run(&source, &script, &[], false, &AtomicBool::new(false)).unwrap()
+    }
+
+    fn inspect(ext: &str, bytes: &[u8]) -> Result<Report, String> {
+        let package = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(package.path(), bytes).unwrap();
+        let mut file = File::open(package.path()).unwrap();
+        read(&mut file, ext, &AtomicBool::new(false)).map(|i| i.report)
+    }
+
+    #[test]
+    #[ignore = "requires bubblewrap, libarchive and 7-Zip"]
+    fn installer_follows_directory_refs_and_decodes_column_major_sizes() {
+        let bytes = sample("msi");
+        let report = inspect("msi", &bytes).unwrap();
+        assert!(report.title.contains("Atlas Field Notes"));
+        assert!(
+            report
+                .rows
+                .iter()
+                .any(|r| r.name == "Version" && r.value == "1.3.0")
+        );
+        assert!(
+            report
+                .rows
+                .iter()
+                .any(|r| r.name == "Atlas/Tide readings.csv" && r.detail.contains("9600 bytes"))
+        );
+        assert!(!report.limited);
+        assert!(inspect("msi", &bytes[..512]).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires bubblewrap, libarchive and 7-Zip"]
+    fn disk_images_list_volume_files_and_reject_bad_offsets() {
+        let image = sample("img");
+        let mut mbr = vec![0_u8; 512];
+        mbr[450] = 1; // FAT12
+        mbr[454] = 1; // first LBA
+        mbr[458] = 128;
+        mbr[510..].copy_from_slice(&[0x55, 0xaa]);
+        mbr.extend_from_slice(&image);
+        let mut dmg = sample("dmg");
+        for (ext, bytes, expected) in [
+            ("img", &image, "Filesystem"),
+            ("img", &mbr, "Partition"),
+            ("dmg", &dmg, "Section"),
+        ] {
+            let report = inspect(ext, bytes).unwrap();
+            assert!(report.title.contains("ATLAS"));
+            assert!(report.rows.iter().any(|r| r.name == expected));
+            assert!(report.rows.iter().any(|r| r.name == "TIDES.CSV"));
+            assert!(!report.storage.tree.is_empty());
+            let layout = report.storage.map.unwrap();
+            assert_eq!(layout.size, bytes.len() as u64);
+            assert!(!layout.ranges.is_empty());
+            if expected == "Filesystem" {
+                let used = layout.ranges.iter().find(|r| r.kind == "In use").unwrap();
+                assert_eq!((used.start, used.end), (2048, 3584));
+            }
+            assert!(
+                layout
+                    .ranges
+                    .iter()
+                    .all(|r| r.end <= layout.size && r.row < report.rows.len())
+            );
+            assert!(!report.limited);
+        }
+        let xml = dmg.len() - 512 + 216;
+        dmg[xml..xml + 8].fill(0xff);
+        assert!(inspect("dmg", &dmg).is_err());
+        assert!(inspect("img", &[0_u8; 512]).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires bubblewrap and libarchive"]
+    fn synthetic_debian_package_has_tree_metadata_and_embedded_icon() {
+        let mut file = File::open(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/harbor.deb"
+        ))
+        .unwrap();
+        let Inspection { report, image } = read(&mut file, "deb", &AtomicBool::new(false)).unwrap();
+        assert!(report.title.contains("harbor"));
+        assert!(
+            report
+                .rows
+                .iter()
+                .any(|r| r.name == "Depends" && r.value == "libc6 (>= 2.34)")
+        );
+        let i = report
+            .rows
+            .iter()
+            .position(|r| r.name == "usr/bin/harbor")
+            .unwrap();
+        let Visual::Graph(g) = report.visual else {
+            panic!("Expected inventory tree")
+        };
+        assert_eq!(report.rows[g.nodes[i].parent.unwrap()].name, "usr/bin");
+        assert!(image.is_some());
+    }
+
+    #[test]
+    #[ignore = "requires bubblewrap and libarchive"]
+    fn arch_install_script_is_inspected_as_text() {
+        let mut archive = tar::Builder::new(Vec::new());
+        for (name, content) in [
+            (".PKGINFO", "pkgname = harbor\ndepend = libdemo\n"),
+            (".BUILDINFO", "buildtool = sample tool\n"),
+            (".INSTALL", "post_install() { echo sample; }"),
+            ("usr/share/harbor/notice", "sample"),
+        ] {
+            let mut header = tar::Header::new_ustar();
+            header.set_size(content.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            archive
+                .append_data(&mut header, name, content.as_bytes())
+                .unwrap();
+        }
+        let zstd = zstd::stream::encode_all(&archive.into_inner().unwrap()[..], 1).unwrap();
+        // --ro-bind-fd needs a live path as well as a retained descriptor.
+        let package = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(package.path(), zstd).unwrap();
+        let mut file = File::open(package.path()).unwrap();
+        let inspection = read(&mut file, "pkg.tar.zst", &AtomicBool::new(false)).unwrap();
+        let rows = &inspection.report.rows;
+        assert!(
+            rows.iter()
+                .any(|r| r.name == "Install script" && r.detail.contains("post_install"))
+        );
+        assert!(
+            rows.iter()
+                .any(|r| r.name == "Build tool" && r.value == "sample tool")
+        );
+        assert!(
+            rows.iter()
+                .any(|r| r.name == "Depends" && r.value == "libdemo")
+        );
+    }
+}
+
+#[cfg(test)]
+#[path = "windows_tests.rs"]
+mod windows_tests;

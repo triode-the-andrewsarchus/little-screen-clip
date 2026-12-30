@@ -15,6 +15,55 @@ pub(super) struct Dbf {
     fields: Vec<(String, Range<usize>)>,
 }
 
+pub(in crate::geography) struct Layout {
+    pub(in crate::geography) header_len: usize,
+    pub(in crate::geography) record_len: usize,
+    pub(in crate::geography) count: usize,
+}
+
+pub(in crate::geography) fn layout(header: &[u8; 32], file_len: u64) -> Option<Layout> {
+    let header_len = u16::from_le_bytes([header[8], header[9]]) as usize;
+    let record_len = u16::from_le_bytes([header[10], header[11]]) as usize;
+    let count = u32::from_le_bytes(header[4..8].try_into().ok()?) as usize;
+    if header_len < 33
+        || record_len < 2
+        || count > MAX_RECORDS
+        || (count as u64) * (record_len as u64) + header_len as u64 > file_len
+    {
+        return None;
+    }
+    Some(Layout {
+        header_len,
+        record_len,
+        count,
+    })
+}
+
+pub(in crate::geography) fn fields(
+    descriptors: &[u8],
+    record_len: usize,
+) -> Option<Vec<(String, Range<usize>)>> {
+    let mut offset = 1;
+    let mut fields = Vec::new();
+    for descriptor in descriptors.as_chunks::<32>().0 {
+        if descriptor[0] == 0x0d {
+            break;
+        }
+        let end = descriptor[..11]
+            .iter()
+            .position(|&byte| byte == 0)
+            .unwrap_or(11);
+        let name = std::str::from_utf8(&descriptor[..end]).unwrap_or("");
+        let next = offset + usize::from(descriptor[16]);
+        if next > record_len {
+            return None;
+        }
+        fields.push((name.to_owned(), offset..next));
+        offset = next;
+    }
+    Some(fields)
+}
+
 impl Dbf {
     // Missing/unreadable sidecars use the caller's per-shape defaults. Invalid
     // declared table sizes are rejected before allocating records.
@@ -27,39 +76,16 @@ impl Dbf {
         if reader.read_exact(&mut header).is_err() {
             return Some(None);
         }
-        let header_len = u16::from_le_bytes([header[8], header[9]]) as usize;
-        let record_len = u16::from_le_bytes([header[10], header[11]]) as usize;
-        let count = u32::from_le_bytes(header[4..8].try_into().ok()?) as usize;
-        if header_len < 33
-            || record_len < 2
-            || count > MAX_RECORDS
-            || (count as u64) * (record_len as u64) + header_len as u64
-                > reader.get_ref().metadata().ok()?.len()
-        {
-            return None;
-        }
+        let Layout {
+            header_len,
+            record_len,
+            count,
+        } = layout(&header, reader.get_ref().metadata().ok()?.len())?;
         let mut descriptors = vec![0; header_len - 32];
         if reader.read_exact(&mut descriptors).is_err() {
             return Some(None);
         }
-        let mut offset = 1;
-        let mut fields = Vec::new();
-        for descriptor in descriptors.as_chunks::<32>().0 {
-            if descriptor[0] == 0x0d {
-                break;
-            }
-            let end = descriptor[..11]
-                .iter()
-                .position(|&byte| byte == 0)
-                .unwrap_or(11);
-            let name = std::str::from_utf8(&descriptor[..end]).unwrap_or("");
-            let next = offset + usize::from(descriptor[16]);
-            if next > record_len {
-                return None;
-            }
-            fields.push((name.to_owned(), offset..next));
-            offset = next;
-        }
+        let fields = fields(&descriptors, record_len)?;
         Some(Some(Self {
             reader,
             count,

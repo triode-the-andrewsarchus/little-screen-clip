@@ -1,13 +1,20 @@
-//! STEP and IGES use Open CASCADE in a private, offline bubblewrap namespace.
+//! Open CASCADE and OpenSCAD run in a private, offline bubblewrap namespace.
 //! The DRAW script, paths and arguments are fixed. Only the input stream comes
 //! from the model. No host project directories or user settings are mounted.
 use super::{Details, Model3d, ModelFormat};
 use crate::CommandRequest;
 use rustix::process::Resource;
-use std::{path::Path, sync::atomic::AtomicBool, time::Duration};
+use std::{fs::File, os::unix::fs::FileExt, path::Path, sync::atomic::AtomicBool, time::Duration};
 
 pub(super) const INPUT: usize = 64 << 20;
 const OUTPUT: usize = 48 << 20;
+
+pub(super) fn source(path: &Path, input: &mut File, limit: usize) -> Result<Vec<u8>, String> {
+    if nx_name(path) && !nx_input(path, input) {
+        return Err("Expected a Siemens NX part".into());
+    }
+    super::inputs::bounded(input, limit.min(INPUT))
+}
 
 pub(super) fn load(
     bytes: Vec<u8>,
@@ -15,23 +22,49 @@ pub(super) fn load(
     format: ModelFormat,
     token: &AtomicBool,
 ) -> Result<Model3d, String> {
+    if format == ModelFormat::Dwg {
+        return dwg(bytes, token)?.mesh(name, format);
+    }
     let mut details = Details::default();
+    let bytes = match format {
+        ModelFormat::StepZip => unpack(&bytes, &["step", "stp", "p21"], INPUT)?,
+        ModelFormat::Parasolid => parasolid(bytes, &mut details, token)?,
+        _ => bytes,
+    };
     let command = match format {
-        ModelFormat::Step => {
+        ModelFormat::Step | ModelFormat::StepZip => {
             step_header(&bytes, &mut details)?;
-            "ReadStep D /input"
+            "ReadStep D /input; XGetOneShape part D"
         }
+        ModelFormat::Parasolid => "ReadStep D /input; XGetOneShape part D",
         ModelFormat::Iges => {
             if bytes.get(72) != Some(&b'S') {
                 return Err("Expected an IGES start section".into());
             }
             let caption = String::from_utf8_lossy(&bytes[..72]);
             details.add("Start", caption);
-            "ReadIges D /input"
+            "ReadIges D /input; XGetOneShape part D"
+        }
+        ModelFormat::Brep => {
+            let header = String::from_utf8_lossy(&bytes[..bytes.len().min(256)]);
+            let version = header
+                .lines()
+                .map(str::trim)
+                .find(|line| line.starts_with("CASCADE Topology V"))
+                .ok_or("Expected a text Open CASCADE BREP shape")?;
+            details.add("Topology", version);
+            "restore /input part"
         }
         _ => return Err("Unsupported CAD format".into()),
     };
     let data = tessellate(bytes, command, token)?;
+    let mut mesh = binary_mesh(&data)?.mesh(name, format)?;
+    details.add("Tessellation", "Open CASCADE · 0.1 mm deflection");
+    mesh.details = details;
+    Ok(mesh)
+}
+
+pub(super) fn binary_mesh(data: &[u8]) -> Result<super::import::Geometry, String> {
     let count = data
         .get(80..84)
         .and_then(|s| s.try_into().ok())
@@ -40,11 +73,12 @@ pub(super) fn load(
     if count == 0 || count > 1_000_000 || data.len() != 84 + 50 * (count as usize) {
         return Err("Invalid CAD mesh or no solid faces".into());
     }
-    let mut mesh = Model3d::load_bytes(&data, "stl", name)?;
-    mesh.format = format;
-    details.add("Tessellation", "Open CASCADE · 0.1 mm deflection");
-    mesh.details = details;
-    Ok(mesh)
+    let mesh = scenix_loader::stl::load_bytes(data)
+        .map_err(|err| format!("Invalid CAD mesh ({err:?})"))?;
+    Ok(super::import::Geometry {
+        triangles: super::geometry_to_triangles(&mesh, None),
+        ..Default::default()
+    })
 }
 
 fn step_header(bytes: &[u8], details: &mut Details) -> Result<(), String> {
@@ -53,20 +87,76 @@ fn step_header(bytes: &[u8], details: &mut Details) -> Result<(), String> {
     if !text.starts_with("ISO-10303-21;") {
         return Err("Expected a STEP physical file".into());
     }
-    let header = text.split("ENDSEC;").next().unwrap_or_default();
-    for key in ["FILE_DESCRIPTION", "FILE_NAME", "FILE_SCHEMA"] {
-        if let Some((_, raw)) = header.split_once(key) {
-            let value = raw
-                .split(';')
-                .next()
-                .unwrap_or_default()
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
-            details.add(key, value);
+    // STEP strings escape apostrophes by doubling them. Commas and semicolons
+    // inside strings are data, including the standard implementation level '2;1'.
+    static TOKENS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?s)/\*.*?(?:\*/|\z)|'(?:''|[^'])*'|[A-Z_]+|[,();]").unwrap()
+    });
+    let mut fields = Vec::new();
+    let mut key = "";
+    let mut depth = 0usize;
+    for m in TOKENS.find_iter(text) {
+        let token = m.as_str();
+        match token {
+            "ENDSEC" => break,
+            "FILE_DESCRIPTION" | "FILE_SCHEMA" | "FILE_NAME" if depth == 0 => {
+                key = token;
+                fields.push(String::new());
+            }
+            "(" => depth += 1,
+            ")" => depth = depth.saturating_sub(1),
+            "," if depth == 1 && fields.len() < 16 => fields.push(String::new()),
+            ";" => {
+                add_fields(details, key, &fields);
+                key = "";
+                depth = 0;
+                fields.clear();
+            }
+            s if s.starts_with('\'') && !key.is_empty() => {
+                if let Some(field) = fields.last_mut()
+                    && field.len() < 512
+                {
+                    if !field.is_empty() {
+                        field.push_str(", ");
+                    }
+                    field.push_str(&s[1..s.len() - 1].replace("''", "'"));
+                }
+            }
+            _ => (),
         }
     }
     Ok(())
+}
+
+fn add_fields(details: &mut Details, key: &str, fields: &[String]) {
+    let labels: &[&str] = match key {
+        "FILE_DESCRIPTION" => &["Description", "Implementation level"],
+        "FILE_SCHEMA" => &["Schema"],
+        "FILE_NAME" => &[
+            "File name",
+            "Timestamp",
+            "Author",
+            "Organization",
+            "Preprocessor",
+            "Originating system",
+            "Authorization",
+        ],
+        _ => return,
+    };
+    for (label, value) in labels.iter().zip(fields) {
+        details.add(label, value);
+    }
+}
+
+#[test]
+fn step_header_keeps_quoted_punctuation_and_grouped_authors() {
+    let mut details = Details::default();
+    step_header(b"ISO-10303-21;HEADER;/* FILE_NAME('ignored'); */ FILE_DESCRIPTION(('door; part'),'2;1');FILE_NAME('test','2026',('O''Neil','B'),('Lab, Inc.'),'tool','CAD','');FILE_SCHEMA(('AP242'));ENDSEC;",&mut details).unwrap();
+    let pairs = details.properties;
+    assert!(pairs.contains(&("Description".into(), "door; part".into())));
+    assert!(pairs.contains(&("Author".into(), "O'Neil, B".into())));
+    assert!(pairs.contains(&("Organization".into(), "Lab, Inc.".into())));
+    assert!(pairs.contains(&("Schema".into(), "AP242".into())));
 }
 
 fn resource_root() -> Result<&'static str, String> {
@@ -77,17 +167,13 @@ fn resource_root() -> Result<&'static str, String> {
     ]
     .into_iter()
     .find(|dir| Path::new(dir).join("DrawResources/DrawDefault").is_file())
-    .ok_or("Install Open CASCADE DRAW resources for STEP and IGES previews".into())
+    .ok_or("Install Open CASCADE DRAW resources for STEP, BREP and IGES previews".into())
 }
 
-fn tessellate(bytes: Vec<u8>, read: &str, token: &AtomicBool) -> Result<Vec<u8>, String> {
+pub(crate) fn sandbox(work_dir: &str) -> Result<CommandRequest, String> {
     if rustix::process::geteuid().is_root() {
         return Err("CAD conversion requires an unprivileged session".into());
     }
-    let draw = ["/usr/bin/DRAWEXE", "/usr/bin/occt-draw"]
-        .into_iter()
-        .find(|path| Path::new(path).is_file())
-        .ok_or("Install Open CASCADE DRAW for STEP and IGES previews")?;
     let mut request = CommandRequest::helper("/usr/bin/bwrap")
         .current_dir("/")
         .timeout(Duration::from_secs(18))
@@ -106,20 +192,11 @@ fn tessellate(bytes: Vec<u8>, read: &str, token: &AtomicBool) -> Result<Vec<u8>,
             "ALL",
             "--clearenv",
             "--setenv",
-            "CASROOT",
-            "/occt",
-            "--setenv",
             "HOME",
             "/tmp",
             "--setenv",
             "LC_ALL",
             "C",
-            "--ro-bind",
-            resource_root()?,
-            "/occt/src",
-            "--ro-bind",
-            draw,
-            "/draw",
             "--ro-bind",
             "/usr/bin/sh",
             "/shell",
@@ -133,7 +210,7 @@ fn tessellate(bytes: Vec<u8>, read: &str, token: &AtomicBool) -> Result<Vec<u8>,
             "--tmpfs",
             "/tmp",
             "--chdir",
-            "/tmp",
+            work_dir,
         ]);
     for path in [
         "/usr/lib",
@@ -146,8 +223,27 @@ fn tessellate(bytes: Vec<u8>, read: &str, token: &AtomicBool) -> Result<Vec<u8>,
             request = request.args(["--ro-bind", path, path]);
         }
     }
+    Ok(request)
+}
+
+fn tessellate(bytes: Vec<u8>, read: &str, token: &AtomicBool) -> Result<Vec<u8>, String> {
+    let draw = ["/usr/bin/DRAWEXE", "/usr/bin/occt-draw"]
+        .into_iter()
+        .find(|path| Path::new(path).is_file())
+        .ok_or("Install Open CASCADE DRAW for STEP, BREP and IGES previews")?;
+    let request = sandbox("/tmp")?.args([
+        "--setenv",
+        "CASROOT",
+        "/occt",
+        "--ro-bind",
+        resource_root()?,
+        "/occt/src",
+        "--ro-bind",
+        draw,
+        "/draw",
+    ]);
     let script = format!(
-        r#"/draw -b -c "pload MODELING XDE; {read}; XGetOneShape part D; incmesh part 0.1; writestl part /tmp/mesh.stl" >&2 && exec /print /tmp/mesh.stl"#
+        r#"/draw -b -c "pload MODELING XDE; {read}; incmesh part 0.1; writestl part /tmp/mesh.stl" >&2 && exec /print /tmp/mesh.stl"#
     );
     let result = request
         .args([
@@ -174,4 +270,183 @@ fn tessellate(bytes: Vec<u8>, read: &str, token: &AtomicBool) -> Result<Vec<u8>,
         ));
     }
     Ok(result.stdout)
+}
+
+/// ZIP members never become host paths. Refuse ambiguous assemblies rather
+/// than choosing whichever payload happens to precede the others.
+pub(super) fn unpack(bytes: &[u8], extensions: &[&str], limit: usize) -> Result<Vec<u8>, String> {
+    let mut zip = crate::zip_content::archive(bytes)?;
+    let path = {
+        let mut models = zip.file_names().flatten().filter(|name| {
+            Path::new(name.as_ref()).extension().is_some_and(|ext| {
+                extensions
+                    .iter()
+                    .any(|wanted| ext.eq_ignore_ascii_case(wanted))
+            })
+        });
+        let path = models
+            .next()
+            .ok_or("No supported CAD model in package")?
+            .into_owned();
+        if models.next().is_some() {
+            return Err("Multiple CAD models in one package are unsupported".into());
+        }
+        path
+    };
+    crate::zip_content::entry(&mut zip, &path, limit)
+}
+
+fn dwg(bytes: Vec<u8>, token: &AtomicBool) -> Result<super::import::Geometry, String> {
+    let header = bytes
+        .get(..6)
+        .filter(|h| h.starts_with(b"AC") && h[2..].iter().all(u8::is_ascii_digit))
+        .ok_or("Expected a DWG version header")?;
+    let version = String::from_utf8_lossy(header).into_owned();
+    let data = converted(
+        bytes,
+        "dwg2dxf",
+        "dwg",
+        super::dxf::MAX_INPUT,
+        "/converter -o /tmp/drawing.dxf /model.dwg >&2; exec /print /tmp/drawing.dxf",
+        token,
+    )?;
+    let mut geometry = super::dxf::parse(&data)?;
+    geometry.details.add("DWG version", version);
+    geometry
+        .details
+        .add("Import", "LibreDWG · supported DXF entities only");
+    Ok(geometry)
+}
+
+fn converted(
+    bytes: Vec<u8>,
+    tool: &str,
+    kind: &str,
+    limit: usize,
+    script: &str,
+    token: &AtomicBool,
+) -> Result<Vec<u8>, String> {
+    let converter = crate::process::build_resource("cad-tools")
+        .map(|dir| dir.join(tool))
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| Path::new("/usr/bin").join(tool));
+    if !converter.is_file() {
+        return Err(format!(
+            "Install {tool} or run scripts/prepare_cad.sh {kind}"
+        ));
+    }
+    let source = format!("/model.{kind}");
+    let output = sandbox("/tmp")?
+        .max_output_bytes(limit)
+        .arg("--ro-bind")
+        .arg(converter)
+        .arg("/converter")
+        .args([
+            "--ro-bind-data",
+            "0",
+            &source,
+            "--",
+            "/shell",
+            "-ec",
+            script,
+        ])
+        .stdin_bytes(bytes)
+        .run_cancellable(token)
+        .map_err(|e| format!("Isolated {kind} import requires bubblewrap ({e})"))?;
+    if !output.status.success() || output.stdout_truncated {
+        return Err(format!(
+            "{tool} conversion failed or exceeded the preview limit. {}",
+            output.stderr_lossy().trim()
+        ));
+    }
+    Ok(output.stdout)
+}
+
+fn parasolid(bytes: Vec<u8>, details: &mut Details, token: &AtomicBool) -> Result<Vec<u8>, String> {
+    let mut data = converted(
+        bytes,
+        "xtopen-cli",
+        "parasolid",
+        INPUT,
+        "/converter inspect /model.parasolid; /converter convert /model.parasolid /tmp/out.step --units mm >&2; exec /print /tmp/out.step",
+        token,
+    )?;
+    let n = data
+        .iter()
+        .take(4096)
+        .position(|&b| b == b'\n')
+        .ok_or("Missing Parasolid topology summary")?;
+    let report: serde_json::Value =
+        serde_json::from_slice(&data[..n]).map_err(|_| "Invalid Parasolid summary")?;
+    details.add(
+        "Import",
+        "xtopen · STEP conversion of supported B-rep faces",
+    );
+    for (field, label) in [
+        ("format", "Container"),
+        ("schema", "Schema"),
+        ("bodies", "Bodies"),
+        ("faces", "Faces"),
+        ("edges", "Edges"),
+        ("vertices", "Vertices"),
+        ("warnings", "Reader warnings"),
+    ] {
+        if let Some(value) = report.get(field) {
+            details.add(
+                label,
+                value
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| value.to_string()),
+            );
+        }
+    }
+    data.drain(..=n);
+    if !data.starts_with(b"ISO-10303-21;") {
+        return Err("Invalid Parasolid STEP export".into());
+    }
+    Ok(data)
+}
+
+pub(super) fn nx_name(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("prt"))
+}
+
+/// Check ambiguous part filenames using a guarded, position-independent read.
+pub fn recognize_nx(path: &Path) -> bool {
+    nx_name(path) && super::inputs::open(path).is_ok_and(|file| nx_input(path, &file))
+}
+
+/// Siemens NX uses a named UG_PART stream in either modern or OLE storage.
+pub fn nx_input(path: &Path, file: &File) -> bool {
+    if !nx_name(path) {
+        return false;
+    }
+    let mut head = [0; 512];
+    if file.read_exact_at(&mut head, 0).is_err() {
+        return false;
+    }
+    if head.starts_with(b"SPLMSSTR") {
+        return &head[25..31] == b"HEADER";
+    }
+    if !head.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") {
+        return false;
+    }
+    // Probe the first directory sector only. A generic OLE signature alone
+    // is not sufficient evidence of an NX model.
+    let shift = u16::from_le_bytes([head[30], head[31]]);
+    if !matches!(shift, 9 | 12) {
+        return false;
+    }
+    let sector = u32::from_le_bytes(head[48..52].try_into().unwrap());
+    let offset = (u64::from(sector) + 1) << shift;
+    let mut data = [0; 4096];
+    let records = &mut data[..1 << shift];
+    file.read_exact_at(records, offset).is_ok()
+        && records
+            .as_chunks::<128>()
+            .0
+            .iter()
+            .any(|row| row[66] == 2 && row.starts_with(b"U\0G\0_\0P\0A\0R\0T\0\0\0"))
 }

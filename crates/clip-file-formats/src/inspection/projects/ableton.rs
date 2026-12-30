@@ -72,6 +72,11 @@ fn render_track(report: &mut Report, track: Xml<'_, '_>, lane: usize) -> usize {
     ) {
         return 0;
     }
+    if let Ok(index) = color.parse::<usize>()
+        && let Some(rgb) = palette_color(index)
+    {
+        report.lane_colors.insert(lane, rgb);
+    }
     let mut count = 0;
     for clip in track
         .descendants()
@@ -85,6 +90,29 @@ fn render_track(report: &mut Report, track: Xml<'_, '_>, lane: usize) -> usize {
     devices(report, track, name);
     automation(report, track, lane, name);
     count
+}
+
+// Live saves an index rather than RGB. Approximate its five rows of
+// fourteen swatches and retain the exact saved index in track details.
+fn palette_color(index: usize) -> Option<[u8; 3]> {
+    const HUES: [[u8; 3]; 14] = [
+        [255, 65, 65],
+        [255, 111, 24],
+        [255, 201, 34],
+        [251, 255, 72],
+        [172, 239, 50],
+        [58, 198, 64],
+        [35, 209, 173],
+        [34, 194, 244],
+        [48, 132, 255],
+        [51, 75, 216],
+        [139, 68, 249],
+        [208, 68, 228],
+        [255, 68, 161],
+        [205, 205, 205],
+    ];
+    let (gain, white) = *[(55, 45), (80, 20), (100, 0), (75, 0), (48, 0)].get(index / 14)?;
+    Some(HUES[index % 14].map(|v| ((i32::from(v) * gain + 255 * white) / 100) as u8))
 }
 
 fn is_arrangement_clip(node: Xml<'_, '_>) -> bool {

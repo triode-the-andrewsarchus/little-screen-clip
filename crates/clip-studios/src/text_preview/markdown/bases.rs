@@ -48,12 +48,11 @@ impl BasePreview {
         };
         let first = data.base.views.get(view).ok_or("Missing Base view")?;
         let layout = Layout::preferred(&first.kind);
-        let criteria = data.base.criteria(first);
         let mut state = Self {
             data: Arc::new(data),
             view,
             layout,
-            criteria,
+            criteria: String::new(),
             search: String::new(),
             sort: None,
             order: Vec::new(),
@@ -69,6 +68,11 @@ impl BasePreview {
         let Ok(sheet) = &self.data.sheets[self.view] else {
             return;
         };
+        self.criteria = self.data.base.criteria_with_sort(
+            &self.data.base.views[self.view],
+            self.sort
+                .map(|(column, descending)| (sheet.columns[column].as_str(), descending)),
+        );
         let needle = self.search.trim().to_lowercase();
         for (index, row) in sheet.rows.iter().enumerate() {
             if needle.is_empty()
@@ -102,7 +106,6 @@ impl BasePreview {
         });
         if old != self.view {
             self.layout = Layout::preferred(&self.data.base.views[self.view].kind);
-            self.criteria = self.data.base.criteria(&self.data.base.views[self.view]);
             self.sort = None;
             self.search.clear();
             self.rebuild();

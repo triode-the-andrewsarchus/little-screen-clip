@@ -37,9 +37,23 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
                     "program coordinates"
                 }
             );
+            for (name, value) in &document.slicer {
+                if matches!(
+                    *name,
+                    "Slicer"
+                        | "Estimate"
+                        | "Layers"
+                        | "Layer height (mm)"
+                        | "Filament"
+                        | "Total filament (g)"
+                ) {
+                    data.detail += &format!(" · {name} {value}");
+                }
+            }
             let step = document.moves.len().div_ceil(512).max(1);
             document.moves = document.moves.into_iter().step_by(step).collect();
-            document.source.clear();
+            document.source = String::new();
+            document.slicer = Vec::new();
             document.notes.clear();
             data.payload = crate::file_manager::media::PreviewPayload::Toolpath(Arc::new(document));
         }
@@ -225,6 +239,14 @@ impl Viewer {
                 if let Some(feed)=movement.feed_mm_min {ui.label(format!("Feed {feed:.1} mm/min"));}
                 ui.label(if movement.rapid {"Rapid travel"} else if movement.extruding {"Extruding"} else {"Feed / cutting move"});
             }
+            if !self.document.slicer.is_empty() {
+                ui.separator();
+                ui.strong("Saved slicer settings");
+                for (name,value) in &self.document.slicer {
+                    ui.label(format!("{name}  {value}"));
+                }
+                ui.separator();
+            }
             for note in &self.document.notes {ui.add(egui::Label::new(note).wrap());}
             ui.label("Length estimates the sampled path. Arcs use steps up to 2°. G90/G91 reset extrusion mode. M82/M83 override it.");
         });
@@ -361,6 +383,7 @@ mod tests {
                 == Some(little_clip_core::file_format::Format::Toolpath))
         );
         let data = load(&path, &AtomicBool::new(false));
+        assert!(data.detail.contains("Estimate 0h 00m 28s"));
         let summary = data.toolpath().unwrap();
         assert!(summary.moves.len() <= 512);
         assert!(summary.source.is_empty());

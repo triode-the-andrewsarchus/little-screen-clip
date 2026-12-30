@@ -1,12 +1,39 @@
 //! Bounded, passive inspection from a single retained ordinary file. Rows carry
 //! their visual data so a selection in a strip and a reader uses the same source.
+mod appliance;
+pub mod arrays;
+pub mod artwork;
+mod bibliography;
+pub mod binary;
+pub mod blocks;
+mod chd;
+#[cfg(test)]
+mod collections_tests;
+pub mod engineering;
+pub mod firmware;
+pub mod hardware;
+pub mod levels;
+mod software;
+pub mod storage;
+pub(crate) mod streaming;
+mod torrent;
+mod virtual_disk;
+pub mod visual;
+pub mod voxel;
+pub use software::LIBARCHIVE_READER;
 mod astronomy;
 mod correspondence;
+mod design;
 mod games;
+pub mod graph;
 mod models;
 mod packages;
+pub mod paging;
 mod projects;
+mod resin;
+mod sandbox;
 mod tables;
+mod vector_art;
 
 use little_clip_core::{ImageThumbnail, file_source::FileSource};
 use std::{
@@ -14,6 +41,16 @@ use std::{
     io::{Read, Seek},
     sync::atomic::{AtomicBool, Ordering},
 };
+
+#[cfg(test)]
+fn fixture(name: &str) -> File {
+    File::open(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name),
+    )
+    .unwrap()
+}
 
 const MAX_ROWS: usize = 16_384;
 const MAX_TEXT: usize = 8 << 20;
@@ -23,8 +60,15 @@ pub struct Report {
     pub title: String,
     pub summary: String,
     pub rows: Vec<Row>,
+    /// Indices of paragraphs or slides in reading order, excluding metadata.
+    pub reading_order: Vec<usize>,
     pub visual: Visual,
+    pub storage: storage::Storage,
+    pub branches: Vec<hardware::Branch>,
+    pub register_bits: Vec<hardware::RegisterLayout>,
     pub limited: bool,
+    pub offline: Option<std::sync::Arc<str>>,
+    pub navigation: Option<paging::Navigation>,
     text_bytes: usize,
     pub lane_colors: std::collections::BTreeMap<usize, [u8; 3]>,
     media: Vec<(usize, String)>,
@@ -34,19 +78,33 @@ pub struct Report {
 pub enum Visual {
     #[default]
     List,
+    Artwork(Box<artwork::Artwork>),
+    Arrays(Box<arrays::Arrays>),
+    Voxel(Box<voxel::Voxel>),
+    Blocks(Box<blocks::Blocks>),
+    Levels(Box<levels::Levels>),
+    Graph(Box<graph::Graph>),
+    Asset(Box<visual::Asset>),
+    Frames(paging::Frames),
     Timeline {
         unit: &'static str,
     },
     Board(Vec<[u8; 64]>),
     Score(Vec<Vec<crate::reference::score::Mark>>),
-    Table(Vec<Vec<String>>),
+    Table(Vec<Vec<Option<String>>>),
     Family(Vec<Vec<usize>>),
-    Bits(Vec<Vec<u16>>),
+    Bits(Vec<SignalLayout>),
+    Binary(Box<binary::Profile>),
     Sky {
         width: usize,
         height: usize,
         samples: Vec<f32>,
     },
+}
+
+pub struct SignalLayout {
+    pub payload_bytes: u64,
+    pub bits: Vec<u16>,
 }
 
 pub struct Row {
@@ -163,12 +221,20 @@ impl Report {
     }
     pub fn heap_bytes(&self) -> usize {
         let visual = match &self.visual {
+            Visual::Artwork(v) => v.heap_bytes(),
+            Visual::Arrays(v) => v.heap_bytes(),
+            Visual::Voxel(v) => v.heap_bytes(),
+            Visual::Blocks(v) => v.heap_bytes(),
+            Visual::Levels(v) => v.heap_bytes(),
+            Visual::Graph(g) => g.heap_bytes(),
+            Visual::Frames(f) => f.pixels.capacity() + f.timestamps.capacity() * size_of::<f64>(),
+            Visual::Asset(asset) => asset.heap_bytes(),
             Visual::Table(v) => {
-                v.capacity() * size_of::<Vec<String>>()
+                v.capacity() * size_of::<Vec<Option<String>>>()
                     + v.iter()
                         .map(|r| {
-                            r.capacity() * size_of::<String>()
-                                + r.iter().map(String::capacity).sum::<usize>()
+                            r.capacity() * size_of::<Option<String>>()
+                                + r.iter().flatten().map(String::capacity).sum::<usize>()
                         })
                         .sum::<usize>()
             }
@@ -185,14 +251,20 @@ impl Report {
                         .map(|a| a.capacity() * size_of::<usize>())
                         .sum::<usize>()
             }
+            Visual::Binary(profile) => profile.heap_bytes(),
             Visual::Bits(v) => {
-                v.capacity() * size_of::<Vec<u16>>()
-                    + v.iter().map(|a| a.capacity() * 2).sum::<usize>()
+                v.capacity() * size_of::<SignalLayout>()
+                    + v.iter().map(|a| a.bits.capacity() * 2).sum::<usize>()
             }
             Visual::Sky { samples, .. } => samples.capacity() * 4,
             _ => 0,
         };
         self.text_bytes
+            + self.reading_order.capacity() * size_of::<usize>()
+            + self.offline.as_ref().map_or(0, |s| s.len())
+            + self.navigation.as_ref().map_or(0, |n| {
+                n.sections.iter().map(String::capacity).sum::<usize>()
+            })
             + self.media.capacity() * size_of::<(usize, String)>()
             + self
                 .media
@@ -200,6 +272,14 @@ impl Report {
                 .map(|(_, name)| name.capacity())
                 .sum::<usize>()
             + self.lane_colors.len() * 32
+            + self.storage.heap_bytes()
+            + self.branches.capacity() * size_of::<hardware::Branch>()
+            + self.register_bits.capacity() * size_of::<hardware::RegisterLayout>()
+            + self
+                .register_bits
+                .iter()
+                .map(|v| v.bits.capacity() * size_of::<u16>())
+                .sum::<usize>()
             + self.summary.capacity()
             + self.title.capacity()
             + self.rows.capacity() * size_of::<Row>()
@@ -226,13 +306,45 @@ fn bytes(file: &mut File, limit: u64) -> Result<Vec<u8>, String> {
     Ok(result)
 }
 
+/// Keep legacy font parsers outside the process. Only normalized outlines
+/// cross the sandbox boundary, using the same pinned file as the other readers.
+pub fn outline_bytes(file: &mut File, ext: &str, token: &AtomicBool) -> Result<Vec<u8>, String> {
+    const MAX: u64 = 32 << 20;
+    if token.load(Ordering::Relaxed) {
+        return Err("Font preview cancelled".into());
+    }
+    if !matches!(ext, "pfa" | "pfb" | "sfd") {
+        return bytes(file, MAX);
+    }
+    if file.metadata().map_err(|e| e.to_string())?.len() > MAX {
+        return Err("Font preview is limited to 32 MiB".into());
+    }
+    sandbox::run(file, include_str!("outline.py"), &[ext.into()], true, token)
+}
+
 pub fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
+    read_with_resources(file, ext, cancel, None)
+}
+
+pub fn read_with_resources(
+    file: &mut File,
+    ext: &str,
+    cancel: &AtomicBool,
+    root: Option<&little_clip_core::kernel_interface::DocumentResources>,
+) -> Result<Inspection, String> {
     let source = FileSource::capture_file(file)?;
     if cancel.load(Ordering::Relaxed) {
         return Err("Preview cancelled".into());
     }
     file.rewind().map_err(|e| e.to_string())?;
-    let result = decode(file, ext, cancel)?;
+    let result = match (ext, root) {
+        ("zarr-directory", Some(dir)) => arrays::read_directory(file, dir, cancel)?,
+        ("pxd-directory" | "pxm-directory", Some(dir)) => {
+            design::read_directory(file, dir, cancel)?
+        }
+        ("vmt", dir) => levels::material(file, dir, cancel)?,
+        _ => decode(file, ext, cancel)?,
+    };
     if cancel.load(Ordering::Relaxed) {
         return Err("Preview cancelled".into());
     }
@@ -241,35 +353,92 @@ pub fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspectio
 }
 
 fn decode(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
+    match ext {
+        "mpd" | "m4s" | "insv" | "m3u8" | "m3u" => streaming::read(file, ext, cancel),
+        "wpd" | "key" | "pages" => artwork::read(file, ext, cancel),
+        "msi" | "dmg" | "img" | "msix" | "appx" | "cab" => software::read(file, ext, cancel),
+        "ova" | "ovf" | "vbox" => appliance::read(file, ext, cancel),
+        "vdi" | "vmdk" | "qcow2" => virtual_disk::read(file, ext, cancel),
+        "chd" => chd::read(file, cancel),
+        "hex" | "srec" | "s19" | "s28" | "s37" | "uf2" => firmware::read(file, ext, cancel),
+        "dts" | "dtsi" | "dtb" | "svd" => hardware::read(file, ext, cancel),
+        "map" | "svf" | "bit" | "sof" => engineering::read(file, ext, cancel),
+        "torrent" => torrent::read(file, cancel),
+        "ai" | "cdr" | "eps" | "emf" | "wmf" | "cgm" => vector_art::read(file, ext, cancel),
+        "prt" | "drw" | "sat" | "sab" | "rvt" | "rfa" | "ipt" | "iam" | "idw" | "slddrw"
+        | "par" | "asm" | "psm" | "dft" | "skp" | "f3d" | "f3z" | "dwf" | "dwfx" | "3dxml"
+        | "catpart" | "catdrawing" | "catproduct" | "pln" | "pla" => {
+            artwork::saved_model(file, ext, cancel)
+        }
+        "afphoto" | "afdesign" | "afpub" | "pxd" | "pxm" => design::read(file, ext, cancel),
+        "dpx" | "drm" | "clip" | "sketch" | "idml" => artwork::read(file, ext, cancel),
+        "vpk" => levels::read_vpk(file, cancel),
+        "vmf" | "bsp" => levels::read(file, ext, cancel),
+        "maxpat" | "sb3" | "blocks" => blocks::read(file, ext, cancel),
+        "hdf" | "h4" | "hdf4" | "h5" | "hdf5" | "nc4" | "zarr" | "grib" | "grib2" | "grb"
+        | "grb2" | "nc" | "mat" => arrays::read(file, ext, cancel),
+        "nbt" | "mcr" | "schematic" | "schem" | "litematic" | "mcworld" | "mctemplate"
+        | "mcpack" | "mcaddon" => voxel::read(file, ext, cancel),
+        "apk" | "jar" | "war" | "ear" | "crx" | "xpi" | "iso" | "squashfs" | "sqfs" | "deb"
+        | "rpm" | "pkg.tar.zst" | "pkg.tar.xz" | "appimage" => software::read(file, ext, cancel),
+        "wad" | "pk3" | "pk4" => levels::read(file, ext, cancel),
+        "ktx" | "ktx2" | "vtf" | "icc" | "icm" | "psf" | "psfu" | "psf.gz" | "psfu.gz"
+        | "pcf.gz" | "bdf" | "pcf" | "fon" | "fnt" | "afm" | "pfm" | "sysx" | "wt"
+        | "vstpreset" | "vcvs" | "vcvm" => visual::read(file, ext, cancel),
+        "ctb" | "photon" | "pws" | "pwma" => resin::read(file, ext, cancel),
+        "djv" | "djvu" | "xps" | "oxps" | "lottie" | "heics" | "heifs" => {
+            paging::read(file, ext, cancel)
+        }
+        _ => decode_report(file, ext, cancel),
+    }
+}
+
+fn decode_report(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
     let mut image = None;
     let report = match ext {
+        "xmind" | "pd" | "tscn" | "tres" | "godot" => graph::read(file, ext)?,
         "safetensors" | "gguf" | "onnx" => models::read(file, ext, cancel)?,
         "fcstd" | "mscz" => packages::read(file, ext, &mut image)?,
         "parquet" | "arrow" | "feather" | "ddb" | "duckdb" => tables::read(file, ext, cancel)?,
         "fits" | "xisf" => astronomy::read(file, ext, &mut image, cancel)?,
         "als" | "rpp" | "dawproject" | "bwproject" => projects::read(file, ext, cancel)?,
-        "dbc" => dbc(&bytes(file, 8 << 20)?, cancel)?,
-        "pgn" | "ged" => games::read(&bytes(file, 4 << 20)?, ext, cancel)?,
-        "har" | "mht" | "mhtml" | "mbox" => {
-            correspondence::read(&bytes(file, 16 << 20)?, ext, cancel)?
-        }
-        _ => return Err("Unknown inspection format".into()),
+        _ => decode_text(file, ext, cancel)?,
     };
     Ok(Inspection { report, image })
 }
 
+fn decode_text(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Report, String> {
+    match ext {
+        "dbc" => dbc(&bytes(file, 8 << 20)?, cancel),
+        "pgn" | "ged" => games::read(&bytes(file, 4 << 20)?, ext, cancel),
+        "bib" | "ris" => bibliography::read(&bytes(file, 16 << 20)?, ext),
+        "har" | "mht" | "mhtml" | "mbox" => {
+            correspondence::read(&bytes(file, 16 << 20)?, ext, cancel)
+        }
+        _ => Err("Unknown inspection format".into()),
+    }
+}
+
 fn dbc(input: &[u8], cancel: &AtomicBool) -> Result<Report, String> {
     let db = little_clip_core::engineering::can::dbc::Database::parse(input, cancel)?;
-    let mut report = Report::new(format!("CAN database · {} messages", db.message_count()));
+    let count = db.message_count();
+    let mut report = Report::new(format!(
+        "CAN database · {count} message{}",
+        if count == 1 { "" } else { "s" }
+    ));
+    let mut fields = 0;
     let mut bits = Vec::new();
     'messages: for msg in db.messages() {
-        let id = format!("{} · {}", msg.id, msg.name);
+        let id = format!("{} · {} · {} B", msg.id, msg.name, msg.payload_bytes);
         if msg.signals.is_empty() && report.row(&id, "No signals", "") {
-            bits.push(Vec::new());
+            bits.push(SignalLayout {
+                payload_bytes: msg.payload_bytes,
+                bits: Vec::new(),
+            });
         }
         for field in &msg.signals {
             let detail = format!(
-                "Physical value = raw × {} + {} {}\nBit positions, least significant first · {:?}",
+                "Physical value = raw × {} {:+} {}\nBit positions, least significant first · {:?}",
                 field.factor,
                 field.offset,
                 field.unit,
@@ -287,13 +456,18 @@ fn dbc(input: &[u8], cancel: &AtomicBool) -> Result<Report, String> {
             ) {
                 break 'messages;
             }
-            bits.push(field.bits().to_vec());
+            fields += 1;
+            bits.push(SignalLayout {
+                payload_bytes: msg.payload_bytes,
+                bits: field.bits().to_vec(),
+            });
         }
     }
-    report.summary = format!(
-        "{} fields · select a signal to highlight its bit positions",
-        bits.len()
-    );
+    report.summary = match fields {
+        0 => "No signal definitions".to_owned(),
+        1 => "1 field · highlighted bits show the signal position".to_owned(),
+        _ => format!("{fields} fields · select a signal to highlight its bit positions"),
+    };
     report.visual = Visual::Bits(bits);
     Ok(report)
 }

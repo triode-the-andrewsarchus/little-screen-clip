@@ -27,6 +27,7 @@ use clip_ui::buttons::ButtonRole;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke, TextureHandle, Vec2, pos2, vec2};
 use little_clip_core::eda::{
     CompanionScope, Document, EdaFormat, RasterRegion, StripSummary,
+    drawing::Drawing,
     gerber::GerberDocument,
     hpgl::{HpglDocument, pen_rgb},
     kicad::PcbLayerBucket,
@@ -48,10 +49,12 @@ pub(super) static LARGE_SPICE_JOBS: LazyLock<BackgroundJobs> =
 pub(super) const SPICE_LAYOUT_SECONDS: u64 = 10;
 
 /// Resolve ambiguous brush, RAW image and text suffixes on the reader worker.
-pub(super) fn identified(path: &Path) -> bool {
-    is_gerber_gbr_file(path)
+pub(super) fn identified(path: &Path, cancel: &AtomicBool) -> bool {
+    EdaFormat::extension_hint(path).is_some()
+        || is_gerber_gbr_file(path)
         || is_spice_raw_file(path)
         || little_clip_core::eda::ltspice::is_schematic_path(path)
+        || little_clip_core::eda::is_import_path(path, cancel)
 }
 
 pub(super) fn is_gerber_gbr_file(path: &Path) -> bool {
@@ -64,7 +67,8 @@ pub(super) fn is_spice_raw_file(path: &Path) -> bool {
 
 pub(super) fn icon_for_format(format: EdaFormat) -> Icon {
     match format {
-        EdaFormat::Gerber
+        EdaFormat::Drawing(..)
+        | EdaFormat::Gerber
         | EdaFormat::Excellon
         | EdaFormat::KicadPcb
         | EdaFormat::KicadFootprint
@@ -291,6 +295,9 @@ struct ViewerState {
     hidden_pens: BTreeSet<u16>,
     show_rapid_moves: bool,
     show_vector_overlay: bool,
+    hidden_layers: BTreeSet<Arc<str>>,
+    fit_board: bool,
+    pads_side: Option<&'static str>,
     pcb_layers: BTreeSet<PcbLayerBucket>,
     pcb_footprint_rows: Option<(String, Vec<usize>)>,
     filter_query: String,
@@ -433,6 +440,7 @@ impl Viewer {
         if let Document::SpiceNetlist(net) = &doc {
             state.spice_outline = spice::netlist_outline(&net.source_excerpt);
         }
+        state.fit_board = matches!(&doc, Document::Drawing(d) if d.board_bounds.is_some());
         state.drawing = retained::Drawing::prepare(&doc, cancelled);
         if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
             return Err("EDA viewer preparation cancelled".into());
@@ -603,6 +611,7 @@ impl Viewer {
             ui.weak(note);
         }
         if reset_view {
+            self.state.fit_board = false;
             self.state.zoom = 1.0;
             self.state.pan = Vec2::ZERO;
         }
@@ -708,6 +717,7 @@ fn render_left_panel(
             render_pick_place_details(ui, pos_doc, state, WorkbenchColors::from_palette(palette));
         }
         Document::Hpgl(hpgl) => render_hpgl_details(ui, hpgl, state, palette),
+        Document::Drawing(sheet) => drawing_details(ui, sheet, state),
         Document::KicadPcb(pcb) => kicad::render_pcb_details(ui, pcb, state),
         Document::KicadSchematic(sch) => kicad::render_schematic_details(ui, sch, state),
         Document::KicadFootprint(fp) => kicad::render_footprint_details(ui, fp),
@@ -740,6 +750,155 @@ fn render_left_panel(
     }
 }
 
+fn on_board_side(layer: &str, side: &str) -> bool {
+    layer.starts_with(side) || matches!(layer, "Vias" | "Drills" | "Through pads" | "Board outline")
+}
+
+impl ViewerState {
+    fn layer_visibility(&mut self, layer: &Arc<str>, visible: bool) {
+        if visible {
+            self.hidden_layers.remove(layer);
+        } else {
+            self.hidden_layers.insert(layer.clone());
+        }
+    }
+}
+
+fn layer_group(
+    ui: &mut egui::Ui,
+    sheet: &Drawing,
+    state: &mut ViewerState,
+    label: &str,
+    include: fn(&str) -> bool,
+) {
+    let side = state.pads_side;
+    let layers = sheet
+        .layers
+        .keys()
+        .filter(|l| include(l) && side.is_none_or(|s| on_board_side(l, s)));
+    if layers.clone().next().is_none() {
+        return;
+    }
+    let mut visible = layers.clone().any(|l| !state.hidden_layers.contains(l));
+    if ui.checkbox(&mut visible, label).changed() {
+        for layer in layers {
+            state.layer_visibility(layer, visible);
+        }
+    }
+}
+
+fn pads_controls(ui: &mut egui::Ui, sheet: &Drawing, state: &mut ViewerState) {
+    ui.horizontal_wrapped(|ui| {
+        for side in ["Top", "Bottom"] {
+            if ui
+                .selectable_label(state.pads_side == Some(side), side)
+                .on_hover_text("Show this side and shared through holes")
+                .clicked()
+            {
+                state.pads_side = Some(side);
+                state.hidden_layers = sheet
+                    .layers
+                    .keys()
+                    .filter(|layer| !on_board_side(layer, side))
+                    .cloned()
+                    .collect();
+            }
+        }
+        if sheet.board_bounds.is_some()
+            && ui
+                .small_button("Fit board")
+                .on_hover_text(
+                    "Zoom to the board outline. Fit view shows off-board components too.",
+                )
+                .clicked()
+        {
+            state.fit_board = true;
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        layer_group(ui, sheet, state, "Pours", |l| l.contains("pour"));
+        layer_group(ui, sheet, state, "References", |l| {
+            matches!(l, "Top" | "Bottom")
+        });
+    });
+}
+
+fn drawing_layers(ui: &mut egui::Ui, sheet: &Drawing, state: &mut ViewerState) {
+    let pads = sheet.name == "PADS binary PCB" && sheet.units == "mm";
+    ui.horizontal_wrapped(|ui| {
+        ui.strong("Layers");
+        if ui.small_button("Show all").clicked() {
+            state.hidden_layers.clear();
+            state.pads_side = None;
+        }
+    });
+    if pads {
+        pads_controls(ui, sheet, state);
+    }
+    for (layer, count) in &sheet.layers {
+        let mut on = !state.hidden_layers.contains(layer);
+        ui.horizontal(|ui| {
+            let [r, g, b, _] = sheet.layer_color(layer);
+            ui.colored_label(Color32::from_rgb(r, g, b), "■");
+            let label = match layer.as_ref() {
+                "Top" if pads => "Top references",
+                "Bottom" if pads => "Bottom references",
+                name => name,
+            };
+            let response = ui
+                .checkbox(&mut on, format!("{label} · {count}"))
+                .on_hover_text("Right-click to isolate this layer");
+            if response.secondary_clicked() {
+                state.pads_side = None;
+                state.hidden_layers = sheet
+                    .layers
+                    .keys()
+                    .filter(|l| *l != layer)
+                    .cloned()
+                    .collect();
+            } else if response.changed() {
+                if on
+                    && state
+                        .pads_side
+                        .is_some_and(|side| !on_board_side(layer, side))
+                {
+                    state.pads_side = None;
+                }
+                state.layer_visibility(layer, on);
+            }
+        });
+    }
+}
+
+fn drawing_details(ui: &mut egui::Ui, sheet: &Drawing, state: &mut ViewerState) {
+    ui.strong(&sheet.title);
+    ui.label(sheet.summary_line());
+    for note in &sheet.notes {
+        ui.weak(note);
+    }
+    ui.separator();
+    drawing_layers(ui, sheet, state);
+    if !sheet.details.is_empty() {
+        ui.separator();
+        ui.strong("Details");
+        ui.text_edit_singleline(&mut state.filter_query);
+        let query = state.filter_query.trim().to_lowercase();
+        for (key, value) in sheet
+            .details
+            .iter()
+            .filter(|(k, v)| {
+                query.is_empty()
+                    || k.to_lowercase().contains(&query)
+                    || v.to_lowercase().contains(&query)
+            })
+            .take(256)
+        {
+            ui.label(egui::RichText::new(key).strong());
+            ui.add(egui::Label::new(value).wrap().selectable(true));
+        }
+    }
+}
+
 fn paint_canvas_document(
     ui: &mut egui::Ui,
     rect: Rect,
@@ -755,7 +914,8 @@ fn paint_canvas_document(
             paint_pick_place_canvas(ui, rect, response, pos_doc, state, colors)
         }
         Document::Hpgl(hpgl) => paint_hpgl_canvas(ui, rect, response, hpgl, state, colors),
-        Document::KicadSchematic(_)
+        Document::Drawing(_)
+        | Document::KicadSchematic(_)
         | Document::LtspiceSchematic(_)
         | Document::KicadPcb(_)
         | Document::KicadFootprint(_) => {
@@ -772,7 +932,9 @@ fn paint_canvas_document(
     };
 
     let zoom_pct = (state.zoom * 100.0).round() as i32;
-    let units = if matches!(doc, Document::LtspiceSchematic(_)) {
+    let units = if let Document::Drawing(sheet) = doc {
+        sheet.units
+    } else if matches!(doc, Document::LtspiceSchematic(_)) {
         "sheet units"
     } else {
         "mm"
@@ -890,6 +1052,11 @@ fn render_center_panel(
         if let Some(request) = RasterRequest::for_document(doc, state) {
             state.raster.update(ui.ctx(), doc, request);
         }
+        if state.fit_board
+            && let Document::Drawing(sheet) = doc.as_ref()
+        {
+            fit_board(rect, state, sheet);
+        }
         update_detail(ui, rect, doc, state);
     }
     let coord_text = paint_canvas_document(ui, rect, &response, doc, state, colors);
@@ -913,6 +1080,27 @@ fn render_center_panel(
     }
 }
 
+// Adjust the camera once the overview arrives. Keep the original world
+// transform so detail tiles, cursor coordinates and off-board parts still agree.
+fn fit_board(rect: Rect, state: &mut ViewerState, sheet: &Drawing) {
+    let Some([x, y, right, bottom]) = sheet.board_bounds else {
+        return;
+    };
+    let Some(texture) = state.raster.texture() else {
+        return;
+    };
+    let (full, _) = fit_preview(rect, texture.resolution_vec2(), 1., Vec2::ZERO);
+    let size = texture.resolution().map(|v| v as u32);
+    let Some(mapping) = RasterMapping::new(full, size, sheet.bounds, true) else {
+        return;
+    };
+    let board = Rect::from_two_pos(mapping.screen([x, y]), mapping.screen([right, bottom]));
+    let ratio = eda_fit_rect(rect).size() / board.size();
+    state.zoom = (ratio.x.min(ratio.y) * 0.96).clamp(1., EDA_MAX_ZOOM);
+    state.pan = (rect.center() - board.center()) * state.zoom;
+    state.fit_board = false;
+}
+
 fn update_detail(ui: &egui::Ui, rect: Rect, doc: &Arc<Document>, state: &mut ViewerState) {
     let regions = detail_geometry(doc)
         .and_then(|(bounds, y_down)| {
@@ -930,7 +1118,13 @@ fn update_detail(ui: &egui::Ui, rect: Rect, doc: &Arc<Document>, state: &mut Vie
     let layers = matches!(doc.as_ref(), Document::KicadPcb(_)).then(|| state.pcb_layers.clone());
     let wanted = regions
         .into_iter()
-        .map(|region| RasterRequest::Detail(region, layers.clone()))
+        .map(|region| {
+            if matches!(doc.as_ref(), Document::Drawing(_)) {
+                RasterRequest::Drawing(Some(region), state.hidden_layers.clone())
+            } else {
+                RasterRequest::Detail(region, layers.clone())
+            }
+        })
         .collect();
     let document = Arc::clone(doc);
     state.detail.update(
@@ -952,6 +1146,7 @@ fn spice_tabs(ui: &mut egui::Ui, state: &mut ViewerState, primary: &str) {
 
 #[derive(Clone, PartialEq)]
 enum RasterRequest {
+    Drawing(Option<RasterRegion>, BTreeSet<Arc<str>>),
     Fixed([u32; 2]),
     Pcb(BTreeSet<PcbLayerBucket>),
     Symbol(usize, i64),
@@ -961,6 +1156,7 @@ enum RasterRequest {
 impl RasterRequest {
     fn for_document(doc: &Document, state: &ViewerState) -> Option<Self> {
         Some(match doc {
+            Document::Drawing(_) => Self::Drawing(None, state.hidden_layers.clone()),
             Document::KicadPcb(_) => Self::Pcb(state.pcb_layers.clone()),
             Document::KicadSymbolLib(_) => Self::Symbol(state.selected_symbol, state.selected_unit),
             Document::Gerber(_) => Self::Fixed(retained::ARTWORK_SIZE),
@@ -975,6 +1171,7 @@ impl RasterRequest {
 
     fn compatible(&self, other: &Self) -> bool {
         match (self, other) {
+            (Self::Drawing(_, layers), Self::Drawing(_, other_layers)) => layers == other_layers,
             (Self::Detail(_, layers), Self::Detail(_, other_layers)) => layers == other_layers,
             _ => self == other,
         }
@@ -982,6 +1179,9 @@ impl RasterRequest {
 
     fn render(self, doc: &Document, cancelled: &AtomicBool) -> Result<egui::ColorImage, String> {
         let image = match (self, doc) {
+            (Self::Drawing(region, hidden), Document::Drawing(sheet)) => {
+                sheet.render(region, [1400, 1000], &hidden, cancelled)
+            }
             (Self::Fixed(size), doc) => doc.render_thumbnail(size, cancelled),
             (Self::Pcb(layers), Document::KicadPcb(pcb)) => {
                 pcb.render_layers([1400, 1000], &layers, cancelled)
@@ -1157,7 +1357,11 @@ fn paint_raster(
     let mapping = view.mapping(bounds, y_down)?;
     let detail_painter = painter.with_clip_rect(view.drawn.intersect(painter.clip_rect()));
     for (request, texture) in state.detail.visible() {
-        if let (RasterRequest::Detail(region, _), Ok(texture)) = (request, texture) {
+        if let (
+            RasterRequest::Detail(region, _) | RasterRequest::Drawing(Some(region), _),
+            Ok(texture),
+        ) = (request, texture)
+        {
             detail_painter.image(
                 texture.id(),
                 mapping.region_rect(*region),
@@ -1208,6 +1412,7 @@ fn fit_preview(rect: Rect, size: Vec2, zoom: f32, pan: Vec2) -> (Rect, f32) {
 
 fn detail_geometry(doc: &Document) -> Option<([f64; 4], bool)> {
     match doc {
+        Document::Drawing(sheet) => Some((sheet.bounds, true)),
         Document::Gerber(artwork) => Some((artwork.bounds_mm, false)),
         Document::LtspiceSchematic(sch) => Some((sch.bounds, true)),
         Document::KicadPcb(pcb) => Some((pcb.bounds_mm, true)),
@@ -1699,6 +1904,7 @@ fn render_source_rows(ui: &mut egui::Ui, source: &str, state: &mut ViewerState) 
 
 fn source_text_for(doc: &Document) -> &str {
     match doc {
+        Document::Drawing(sheet) => &sheet.source_excerpt,
         Document::Gerber(g) => &g.source_excerpt,
         Document::PickAndPlace(p) => &p.source_excerpt,
         Document::Hpgl(h) => &h.source_excerpt,
@@ -1787,6 +1993,19 @@ mod tests {
     use super::*;
     use egui_kittest::{Harness, kittest::Queryable};
     use little_clip_core::config::WorkbenchAppearance;
+
+    #[test]
+    fn pads_side_presets_show_shared_holes_without_opposite_copper() {
+        for side in ["Top", "Bottom"] {
+            for shared in ["Drills", "Vias", "Board outline", "Through pads"] {
+                assert!(on_board_side(shared, side));
+            }
+            assert!(on_board_side(&format!("{side} pads"), side));
+            assert!(!on_board_side("Inner 2", side));
+        }
+        assert!(!on_board_side("Top copper", "Bottom"));
+        assert!(!on_board_side("Bottom pours", "Top"));
+    }
 
     fn viewer_harness(viewer: Viewer) -> Harness<'static, Viewer> {
         let palette = crate::ui_appearance::palette(WorkbenchAppearance::Dark);
@@ -2016,6 +2235,8 @@ R2 out 0 1k
             "%TF.FileFunction,Copper,L1,Top*%\n%MOMM*%\n%FSLAX46Y46*%\n%ADD10C,0.400000*%\nD10*\nX0Y0D02*\nX5000000Y5000000D01*\nM02*\n",
         )
         .unwrap();
+        let pho_path = gbr_path.with_extension("pho");
+        std::fs::copy(&gbr_path, &pho_path).unwrap();
         let drl_path = dir.path().join("drill.xln");
         std::fs::write(
             &drl_path,
@@ -2053,7 +2274,7 @@ R2 out 0 1k
         assert!(brush_strip.eda().is_none());
 
         let palette = crate::ui_appearance::palette(WorkbenchAppearance::Dark);
-        for path in [&gbr_path, &drl_path, &pos_path, &hpgl_path] {
+        for path in [&gbr_path, &pho_path, &drl_path, &pos_path, &hpgl_path] {
             let mut viewer = Viewer::load(path, &cancel).unwrap();
             render_single_frame(&mut viewer, &palette);
             if matches!(viewer.doc.as_ref(), Document::Gerber(_)) {

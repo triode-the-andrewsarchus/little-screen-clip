@@ -47,3 +47,61 @@ Select **Markdown** to find explanatory cells and **Code** to review inputs. Cho
 Select a member in the sample ZIP and compare the text, table and image previews. The path at the top is inside the archive. Use **Up** to return from a nested directory. This is a read-only view. A member that cannot be previewed may still be present in the archive.
 
 ![Archives in Files](screen:viewer-archives)
+
+## Installers and disk images
+
+Open an MSI package to inspect its product version, publisher and declared files. Filter by filename to check a destination. Install-time choices can change actual paths. Files never runs the installer.
+
+![Windows Installer file inventory](screen:viewer-installer)
+
+An Apple disk image shows the UDIF layout and the files available on a readable volume. Files reads the inventory without mounting it.
+
+![Apple disk image inventory](screen:viewer-apple-disk)
+
+A raw disk image can contain a partition map or a single filesystem. On a standalone FAT volume the map distinguishes reserved sectors, allocation tables and clusters marked free or in use. Check the layout and capacity first. A file list can cover just one volume, and its total reflects only the entries shown. It does not measure free space.
+
+![Raw disk with a FAT volume](screen:viewer-disk-image)
+
+## Application packages and cabinets
+
+Choose **Sizes** to compare the space taken by the listed files before compression. Select a directory to look inside it. Use **Up** to return to its parent or **All files** to start again. **File tree** includes entries with no size. Try filtering for a capability or publisher while inspecting an application. A signature entry alone does not verify the publisher.
+
+![AppX contents](screen:viewer-appx)
+
+![MSIX dependencies and files](screen:viewer-msix)
+
+In **Archive contents**, open a file inside a standalone cabinet to preview it. Split cabinets show their header information and leave the rest of the set unopened.
+
+![Windows cabinet contents](screen:viewer-cab)
+
+## Virtual disks and optical media
+
+Select a colored region to see the byte range it covers. Choose **Fit selection** to inspect a small region, drag horizontally to pan, and use **Fit all** to restore the overview. In a virtual disk the upper band shows readable partitions and the lower band shows how guest addresses are stored. The volume can have free space inside an allocated block.
+
+![VirtualBox disk blocks](screen:viewer-vdi)
+
+![VMware disk extents](screen:viewer-vmdk)
+
+For QEMU images, check the active mapping and snapshot records separately. A backing file is a reference. Files leaves it closed, so its own allocation and any further backing files are unknown.
+
+![QEMU disk clusters](screen:viewer-qcow2)
+
+CHD optical tracks are sized by their frame counts. Select a track for its format and recorded gaps. Uncompressed v5 disks show mapped hunks. Other disks show header, hunk table and metadata positions in the stored file. The reader reports saved checksums without verifying the full image.
+
+![CHD track boundaries](screen:viewer-chd)
+
+## Virtual machines
+
+Follow the connections from a machine to its controllers and adapters. Search for a disk name or network to find its attachment. An OVF describes the configuration. An OVA can also contain the disk files. Files checks the archive listing without starting a machine or following external references.
+
+![VirtualBox hardware](screen:viewer-vbox)
+
+![Virtual appliance descriptor](screen:viewer-ovf)
+
+![Packaged appliance](screen:viewer-ova)
+
+## Torrent files
+
+**Pieces** lays out the files in download order. The vertical marks divide pieces or groups of pieces at smaller scales. Select a file to see its first and last piece numbers, starting at zero. Adjacent files may share a piece. Choose **Sizes** to compare folders instead. The preview stays offline and hides tracker credentials, paths and queries.
+
+![Torrent contents and piece ranges](screen:viewer-torrent)

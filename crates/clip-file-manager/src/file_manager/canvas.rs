@@ -3,7 +3,7 @@ mod assets;
 pub(super) use assets::playback::Playback;
 mod cards;
 mod focus;
-pub(super) use focus::Paper;
+pub(super) use focus::{PackageViewer, Paper};
 mod paint;
 mod web;
 use super::{
@@ -35,6 +35,26 @@ impl Summary {
     pub(super) fn heap_bytes(&self) -> usize {
         self.scene.heap_bytes()
     }
+}
+
+fn connection(
+    edge: &clip_file_formats::canvas::Edge,
+    node: usize,
+) -> Option<(usize, &'static str)> {
+    let (here, other) = if edge.from.node == node {
+        (&edge.from, &edge.to)
+    } else if edge.to.node == node {
+        (&edge.to, &edge.from)
+    } else {
+        return None;
+    };
+    let marker = match (here.arrow, other.arrow) {
+        (false, true) => "→",
+        (true, false) => "←",
+        (true, true) => "↔",
+        (false, false) => "—",
+    };
+    Some((other.node, marker))
 }
 
 fn description(doc: &Document) -> String {
@@ -479,11 +499,7 @@ impl Viewer {
                     ui.separator();
                     ui.strong("Connections");
                     for edge in &self.doc.edges {
-                        let (other, arrow) = if edge.from.node == i {
-                            (edge.to.node, "→")
-                        } else if edge.to.node == i {
-                            (edge.from.node, "←")
-                        } else {
+                        let Some((other, arrow)) = connection(edge, i) else {
                             continue;
                         };
                         let name = &self.scene.tiles[other].title;
@@ -517,7 +533,13 @@ impl Viewer {
             if !query.is_empty() {
                 self.filtered
                     .extend(self.scene.tiles.iter().enumerate().filter_map(|(i, tile)| {
-                        tile.title.to_lowercase().contains(&query).then_some(i)
+                        (tile.title.to_lowercase().contains(&query)
+                            || self.doc.nodes[i]
+                                .body
+                                .content()
+                                .to_lowercase()
+                                .contains(&query))
+                        .then_some(i)
                     }));
             }
         }
@@ -548,6 +570,35 @@ impl Viewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connection_markers_are_relative_to_the_inspected_node() {
+        use clip_file_formats::canvas::{Edge, Endpoint};
+        for (from, to, left, right) in [
+            (true, false, "←", "→"),
+            (false, true, "→", "←"),
+            (true, true, "↔", "↔"),
+            (false, false, "—", "—"),
+        ] {
+            let edge = Edge {
+                from: Endpoint {
+                    node: 0,
+                    side: None,
+                    arrow: from,
+                },
+                to: Endpoint {
+                    node: 1,
+                    side: None,
+                    arrow: to,
+                },
+                color: String::new(),
+                label: String::new(),
+            };
+            assert_eq!(connection(&edge, 0), Some((1, left)));
+            assert_eq!(connection(&edge, 1), Some((0, right)));
+            assert_eq!(connection(&edge, 2), None);
+        }
+    }
 
     fn settle(viewer: &mut Viewer) {
         let ctx = egui::Context::default();

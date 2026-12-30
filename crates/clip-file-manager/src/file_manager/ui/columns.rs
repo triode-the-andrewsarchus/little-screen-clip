@@ -103,7 +103,7 @@ fn row(ui: &mut Ui, entry: &Entry, selected: bool, colors: WorkbenchColors) -> e
         &entry.name,
         colors.text_primary,
     );
-    if entry.directory || super::super::container_preview::inventory::archive(&entry.path) {
+    if entry.directory || super::super::container_preview::candidate(entry) {
         Icon::ArrowRight.paint(
             &painter,
             Rect::from_center_size(rect.right_center() - vec2(12.0, 0.0), vec2(12.0, 12.0)),
@@ -165,9 +165,7 @@ impl FileManager {
                             directory.entries.iter().any(|entry| {
                                 &entry.path == path
                                     && (entry.directory
-                                        || super::super::container_preview::inventory::archive(
-                                            &entry.path,
-                                        ))
+                                        || super::super::container_preview::candidate(entry))
                             })
                         })
                     });
@@ -292,7 +290,7 @@ impl FileManager {
         }
         if let Some((path, directory)) = navigation {
             if !directory && super::super::container_preview::inventory::archive(&path) {
-                self.open_archive(path);
+                self.open_path(path);
                 return;
             }
             let target = if directory {

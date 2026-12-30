@@ -12,20 +12,20 @@ pub(super) fn show(
     entry: &Entry,
     columns: Option<ListColumns>,
     colors: WorkbenchColors,
-    matched: Match,
+    matched: &Match,
 ) {
     let license = matched.template;
     let detail = match matched.quality {
         Quality::Exact => license.title.clone(),
         Quality::Formatting => format!("{} · formatting differs", license.title),
-        Quality::Notice => format!("{} · notice differs", license.title),
+        Quality::Notice => format!("{} template · compare notice", license.title),
         Quality::Similar(percent) => format!("{percent}% phrase overlap"),
     };
     let rect = information_strip(ui, row, entry, &detail, columns, colors);
     paint(ui, rect, colors, matched);
 }
 
-pub(super) fn paint(ui: &Ui, rect: Rect, colors: WorkbenchColors, matched: Match) {
+pub(super) fn paint(ui: &Ui, rect: Rect, colors: WorkbenchColors, matched: &Match) {
     let license = matched.template;
     if !rect.is_positive() {
         return;
@@ -51,6 +51,34 @@ pub(super) fn paint(ui: &Ui, rect: Rect, colors: WorkbenchColors, matched: Match
         );
         return;
     }
+    let notice = matches!(matched.quality, Quality::Notice);
+    let rect = if notice {
+        let heading = matched.saved_notice.as_deref().map(|text| {
+            painter.layout_no_wrap(
+                format!("Template only · Saved notice · {text}"),
+                FontId::proportional(13.),
+                colors.warning,
+            )
+        });
+        let at = rect.min + vec2(4., 1.);
+        let Some(heading) = heading.filter(|g| g.size().x + 8. <= rect.width()) else {
+            painter.text(
+                at,
+                Align2::LEFT_TOP,
+                "Notice differs. Open License to compare.",
+                FontId::proportional(13.),
+                colors.warning,
+            );
+            return;
+        };
+        painter.galley(at, heading, colors.warning);
+        if rect.height() < 50. {
+            return;
+        }
+        Rect::from_min_max(rect.min + vec2(0., 18.), rect.max)
+    } else {
+        rect
+    };
     for (i, (title, tint, rules)) in clip_studios::text_editor::license::groups(license, colors)
         .into_iter()
         .enumerate()

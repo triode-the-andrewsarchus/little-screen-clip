@@ -12,12 +12,23 @@ pub(super) fn read(
     let (name, root) = if ext == "fcstd" {
         ("Document.xml".to_owned(), "Document")
     } else {
-        let path = zip
+        let score_path = if zip
             .file_names()
-            .filter_map(Result::ok)
-            .find(|s| s.ends_with(".mscx"))
-            .ok_or("No MuseScore score in package")?;
-        (path.into_owned(), "museScore")
+            .flatten()
+            .any(|name| name == "META-INF/container.xml")
+        {
+            let manifest = entry(&mut zip, "META-INF/container.xml", 1 << 20)?;
+            score_root(&manifest)?
+        } else {
+            // Legacy packages may omit the manifest. Prefer the top level to excerpts.
+            zip.file_names()
+                .flatten()
+                .filter(|name| name.ends_with(".mscx"))
+                .min_by_key(|name| name.matches('/').count())
+                .ok_or("No MuseScore score in package")?
+                .into_owned()
+        };
+        (score_path, "museScore")
     };
     let xml = entry(&mut zip, &name, 16 << 20)?;
     let doc = crate::xml(&xml)?;
@@ -26,11 +37,25 @@ pub(super) fn read(
         return Err("Invalid document root".into());
     }
     if ext == "fcstd" {
-        freecad(node)
+        let mut report = freecad(node)?;
+        if image.is_some() {
+            report.summary += " · saved preview";
+        }
+        Ok(report)
     } else {
         score(node)
     }
 }
+fn score_root(manifest: &[u8]) -> Result<String, String> {
+    crate::xml(manifest)?
+        .descendants()
+        .filter(|n| n.has_tag_name("rootfile"))
+        .filter_map(|n| n.attribute("full-path"))
+        .find(|name| name.ends_with(".mscx"))
+        .map(str::to_owned)
+        .ok_or_else(|| "Missing MuseScore root document in container.xml".into())
+}
+
 fn freecad(root: roxmltree::Node<'_, '_>) -> Result<Report, String> {
     let mut report = Report::new("FreeCAD · model features");
     let mut types = std::collections::HashMap::new();
@@ -85,10 +110,7 @@ fn freecad(root: roxmltree::Node<'_, '_>) -> Result<Report, String> {
     if groups.iter().any(|g| !g.is_empty()) {
         group_components(&mut report, &by_name, &groups);
     }
-    report.summary = format!(
-        "{} components · saved preview and model properties",
-        report.rows.len()
-    );
+    report.summary = format!("{} components · model properties", report.rows.len());
     Ok(report)
 }
 // A component may be shared by several groups. Visit each object once and
@@ -254,8 +276,16 @@ mod tests {
         .unwrap();
         let report = freecad(xml.root_element()).unwrap();
         assert_eq!(report.rows.len(), 2);
+        assert!(!report.summary.contains("saved preview"));
         assert_eq!(report.rows[0].name, "Body");
         assert_eq!(report.rows[1].name, "└ Pad");
+    }
+
+    #[test]
+    fn score_root_uses_the_container_declaration() {
+        let xml=br#"<container><rootfiles><rootfile full-path="Complete.mscx"/><rootfile full-path="Excerpts/Flute.mscx"/></rootfiles></container>"#;
+        assert_eq!(score_root(xml).unwrap(), "Complete.mscx");
+        assert!(score_root(b"<container/>").is_err());
     }
 
     #[test]

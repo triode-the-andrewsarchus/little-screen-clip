@@ -22,12 +22,19 @@ Time runs from left to right. Each timeline fits its own duration, so the same d
 | [Audio](strip:audio) | .mp2 .mp3 .wav .wave .flac .ogg .oga .m4a .m4b .aac .adts .caf .mka .alac .aiff .aif .aifc .opus .wma .xwma .xwm .ncw .ac3 .ape .mpc .tta .wv .au .dsf .dff | Waveform or [Dadaspec](../dadaspec-user.md) spectrogram. Drag to select a range. |
 | [Tracker audio](strip:tracker) | .mod .xm .s3m .it | Rendered waveform. Hover to see a pattern excerpt and instrument names for supported module layouts. Open the Audio Studio or focus a Canvas attachment for more pattern rows and the saved order excerpt. Playback uses the media worker and an FFmpeg build with libopenmpt. |
 | [Staff notation](strip:notation) | .musicxml .mxl .abc .ly .ily | Quick staff excerpt. Open the file and choose **Engrave full score** for paginated notation. |
+| [HLS playlists](strip:hls) | .m3u8 .m3u | Read segment durations or compare variant bitrates. Media and encryption keys stay offline. |
+| [MPEG-DASH manifests](strip:dash) | .mpd | Compare advertised bandwidth, codecs and frame sizes. Select a representation to see its segment template. |
+| [Media fragments](strip:fragment) | .m4s | Inspect the box layout, sample runs, track timing or initialization records without playing the stream. |
 | [Playlists](strip:playlist) | .m3u .m3u8 .pls .xspf .asx | Ordered track names. XML ASX lists use the first reference for each entry. Open the list and select a relative local audio file to play it. |
 | [Cue sheets](strip:cue-sheet) | .cue | Track numbers, titles and start times. Open the sheet and select a chapter to play its bounded range in the referenced local audio file. |
 | [MIDI](strip:midi) | .mid .midi .kar .rmi | Piano roll with time and pitch. Select a passage to audition it. |
-| [Video](strip:video) | .mp4 .mkv .webm .mov .avi .m4v .flv .wmv .ogv .ts .mpeg .mpg .3gp .qt .m2ts .mts .f4v .asf .vob .3g2 .mxf | Frame timeline. Hover to scrub or drag to loop a clip. Transport streams share names with TypeScript. |
+| [Video](strip:video) | .mp4 .mkv .webm .mov .avi .m4v .flv .wmv .ogv .ts .mpeg .mpg .3gp .qt .m2ts .mts .f4v .asf .vob .3g2 .mxf .insv | Frame timeline. Insta360 shows one recorded video stream. Hover to scrub or drag to loop a clip. Transport streams share names with TypeScript. |
 | [Elementary MPEG video](strip:mpeg-video) | .m1v .m2v | MPEG-1 or MPEG-2 video frame preview. Raw streams may need playback to establish their duration. |
-| [DAW projects](strip:music-project) | .dawproject .rpp .als .bwproject | Arrangement clips, tracks, device names and automation where available. Media references are shown as text. Supported native Bitwig headers show saved project metadata. |
+| [Pure Data patches](strip:patches) | .pd | Follow the cables between saved objects. Select a subpatch and open it to inspect its own wiring. |
+| [Max patches](strip:maxpatch) | .maxpat | Follow each cable to its inlet or outlet and open saved subpatches. The patch stays stopped. |
+| [Synth presets](strip:presets) | .vstpreset .sysx .vcvs .vcvm | View saved identifiers, parameter data or packet boundaries. Files does not load the plug-in or send MIDI. |
+| [Wavetables](strip:wavetable) | .wt | Compare cycles and move through the table to inspect the waveform. |
+| [DAW projects](strip:music-project) | .dawproject .rpp .als .bwproject | Arrangement clips, tracks, device names and automation where available. Media references are shown as text. Ableton track colors approximate the saved palette indices shown in track details. Bitwig shows recognized arranger clips and falls back to saved metadata for unsupported structures. |
 | [MuseScore packages](strip:score-package) | .mscz | Score metadata and counts for parts, measures and notes. |
 | [Multisample instruments](strip:instruments) | .sfz .sf2 .nki .dspreset .dslibrary .multisample .xrni .exs .xml | [Keyboard and velocity mapping](../multisample_readers-user.md). EXS and XML need a recognized instrument with mapped regions. |
 | [VCV Rack](strip:rack) | .vcv .vcvss | Patch or selection with modules and cables. |
@@ -51,19 +58,40 @@ For an **AI character card**, hover over the small portrait and move the pointer
 
 | Format | File names | Preview |
 | --- | --- | --- |
-| [Raster images](strip:raster) | .jpg .jpeg .jfif .png .apng .gif .webp .tif .tiff .tga .bmp .ico .pcx .hdr .exr .pbm .pam .ppm .pgm .pnm .ff .qoi | Thumbnail, dimensions and image details. GIFs also support motion previews. |
+| [Raster images](strip:raster) | .jpg .jpeg .insp .jfif .png .apng .gif .webp .tif .tiff .tga .bmp .ico .pcx .hdr .exr .pbm .pam .ppm .pgm .pnm .ff .qoi | Thumbnail, dimensions and image details. GIFs also support motion previews. |
 | [AI character cards](strip:character-card) | .png .webp | Embedded profile, artwork, tags and greeting counts. Hover over the portrait. |
 | [HEIF, JPEG XL and JPEG 2000](strip:codecs) | .heif .heic .avif .jxl .jp2 .jpg2 .jpf .j2k .j2c .jpc | Decoded image when the installed codecs support it. |
 | [Scalable graphics](strip:svg) | .svg .svgz | Vector artwork fitted to the preview. |
 | [Layered images](strip:layers) | .psd .kra .xcf .ora | Open a saved composite to inspect the layer tree or export a raster edit. XCF uses a separate GIMP renderer. |
-| [Camera RAW](strip:raw) | .raw .cr2 .cr3 .crw .nef .nrw .arw .srf .sr2 .dng .raf .orf .rw2 .pef .srw .iiq .mos .3fr .fff .mrw .x3f .kdc .dcr .dcs .erf .mef .mdc .ari | Embedded preview when present. SPICE waveforms also use .raw. |
+| [Illustrator](strip:illustrator) | .ai | The first PDF-compatible page or a legacy PostScript preview. Select a record to inspect the saved drawing. |
+| [CorelDRAW](strip:coreldraw) | .cdr | Inspect the saved preview or a rendered import alongside document records. |
+| [Encapsulated PostScript](strip:eps) | .eps | Compare the declared bounds with the rendered artwork. |
+| [Enhanced Metafile](strip:emf) | .emf | See the drawing and inspect record types. |
+| [Windows Metafile](strip:wmf) | .wmf | Inspect a Windows drawing. A .wfm file needs a matching metafile header to take this route. |
+| [Computer Graphics Metafile](strip:cgm) | .cgm | Inspect pictures and drawing records in binary CGM files. |
+| [Affinity](strip:affinity) | .afphoto .afdesign .afpub | The current saved thumbnail and container details. A document without a thumbnail shows its records. |
+| [Pixelmator Pro and Pixlr](strip:pixelmator-pro) | .pxd | Look for a Quick Look image and layer records, or the saved Pixlr composite. Cython declarations keep their text preview. |
+| [Pixelmator Classic](strip:pixelmator) | .pxm | View the saved canvas and layer records. For a folder package, click the strip to inspect the document. |
+| [Film frames](strip:film) | .dpx | Inspect the color bars, timecode, film edge code and transfer characteristic. The display copy is 8-bit. |
+| [Procreate Dreams](strip:dreams) | .drm | Experimental. Look for verified embedded PNGs in a Valkyrie container. This synthetic example tests one image split across blocks. |
+| [HEIC sequences](strip:heics) | .heics | The strip loops the opening frames. Open the viewer to scrub the full timed track within the frame limit. |
+| [HEIF sequences](strip:heifs) | .heifs | Play at the saved frame times, including variable-rate sequences. |
+| [Clip Studio Paint](strip:illustration) | .clip | Zoom into the saved canvas preview. Select a layer to inspect its visibility and opacity. |
+| [Sketch layouts](strip:sketch) | .sketch | Choose a page or artboard and switch between the saved image and layer bounds. Select a swatch to read its color. |
+| [InDesign layouts](strip:indesign) | .idml | Choose a spread and select a text frame to read its story. Search for fonts, colors and linked artwork. The outlines show frame bounds. |
+| [Camera RAW](strip:raw) | .raw .cr2 .cr3 .crw .nef .nrw .arw .srf .sr2 .dng .raf .orf .rw2 .pef .srw .iiq .mos .3fr .fff .mrw .x3f .kdc .dcr .dcs .erf .mef .mdc .ari .bay .cap .drf .k25 .gpr .rwl | Embedded photograph or camera details. Open for sensor development and metadata. Coverage depends on the camera. Phase One .cap needs a camera header. SPICE waveforms also use .raw. |
 | [Brushes and presets](strip:brushes) | .abr .brush .brushset .kpp .bundle .sut .gbr .gih .vbr .mpyb .myb .afbrushes | Open a library to try up to 256 presets with different colors or overlapping strokes. Gerber artwork can also use .gbr. |
 | [Aseprite animation](strip:sprite) | .aseprite .ase | The first 64 frames use the saved timing. Open the animation to loop an available tag. |
 | [Color palettes](strip:swatches) | .gpl .ase .act .pal | Swatches in file order. Enlarge the preview to see color names. |
 | [Color grading](strip:grading) | .cube | Compare the original reference chart on the left with the graded colors on the right. |
 | [ComfyUI workflow](strip:workflow) | .json | Pan and zoom the saved graph. **Original file** returns to the JSON. Files never runs the workflow. |
 | [Image with workflow](strip:workflow-png) | .png | Open the graph and choose **Original file** to see the image. |
-| [Fonts](strip:fonts) | .ttf .ttc .otf .otc .woff .woff2 | Letter samples from the font or collection. |
+| [Bitmap fonts](strip:bitmap-font) | .bdf .pcf .psf .psfu .pcf.gz .psf.gz .psfu.gz .fon .fnt | Read bitmap glyphs at their pixel resolution. Select a size in a Windows font library and type a sample. |
+| [Display profiles](strip:color-profile) | .icc .icm | Compare the saved primaries and response curves with reference colors where available. |
+| [GPU textures](strip:textures) | .ktx .ktx2 .vtf | Inspect individual color channels, mip levels, faces and layers. |
+| [dotLottie animations](strip:animation) | .lottie | Watch the start of the animation. Open the file to choose an animation, scrub frames, set the speed or loop it. |
+| [Fonts](strip:fonts) | .ttf .ttc .otf .otc .woff .woff2 .eot .pfa .pfb .sfd | Type a sample, choose a face and check names, license and OpenType features. |
+| [Font metrics](strip:font-metrics) | .afm .pfm | Each bar shows the horizontal advance of a glyph. Select one in the viewer or search for kerning pairs. |
 | [Embroidery](strip:embroidery) | .pec .pes .phb .phc .jef .ptn .jef+ .jpx .exp .stx .sew .hus .vip .dst .tap .exy .dsb .dsz .fxy .10o .inb .ksm .u01 .zxy .stc .vp3 .xxx .tbf .shv .emd .mit .pcs .pcq .pmv .spx .zhs | Thread colors and sewn paths. |
 
 ## Documents and data
@@ -81,7 +109,13 @@ The header tells you what the row counts. A document can have more pages, cells 
 
 | Format | File names | Preview |
 | --- | --- | --- |
+| [Fixed pages](strip:paper) | .xps .oxps | First page. Open to page through the document and zoom in. |
+| [DjVu scans](strip:scans) | .djvu .djv | Scan preview with page navigation and zoom. |
+| [Bibliographies](strip:bibliography) | .bib .ris | Filter by title, author or year. Select an entry to copy its citation or inspect the saved fields. |
 | [PDF](strip:pdf) | .pdf | Page thumbnails. Click a page to open it or select a range to copy. |
+| [WordPerfect](strip:wordperfect) | .wpd | Read the document, then inspect version, styles and metadata. |
+| [Apple Pages](strip:pages) | .pages | Saved preview and extracted text from a packaged document. |
+| [Apple Keynote](strip:keynote) | .key | Browse saved slide images and select slide text. Private keys are excluded. |
 | [Office documents](strip:office) | .doc .docx .odt .rtf .ppt .pptx .odp .docm .dotx .dotm .ott .odg .otg .pptm .potx .potm .ppsx .ppsm .pps .otp | Page previews after conversion. Drawings, slides and some templates need LibreOffice. Macros stay disabled. |
 | [Spreadsheets and delimited text](strip:sheet) | .csv .tsv .xlsx .xls .xlsb .ods .xlsm .xltx .xltm .xlam .ots | Worksheet cells. Measurements, radio channels and trajectories can take priority over a CSV grid. |
 | [Handwritten notebooks](strip:handwriting) | .note .xopp .xoj .rm .rmdoc .rmn | Supernote, Xournal and reMarkable pages, subject to header and version checks. |
@@ -90,13 +124,18 @@ The header tells you what the row counts. A document can have more pages, cells 
 | [Comics](strip:comics) | .cbz .cbt .cb7 .cbr | Page previews and navigation through the contained images. |
 | [Email](strip:email) | .eml | Message details. A recognized Proxmark dump uses the tag strip. |
 | [Mailboxes](strip:mailbox) | .mbox | Message subjects, envelopes and excerpts. Select a message to read its available details. |
-| [Saved web pages](strip:web-archive) | .mht .mhtml | Offline message and page excerpts. Embedded resources are reported as metadata. |
+| [Saved web pages](strip:web-archive) | .mht .mhtml | Offline message and page excerpts. Choose **Show offline layout** to see saved styles and embedded images when available. |
 | [Contacts](strip:contact) | .vcf .vcard | Contact fields and an embedded portrait when present. |
 | [Web shortcuts](strip:shortcut) | .url .webloc .gdoc .gsheet .gslides .gform .gdraw | Check the address, then choose **Load web page** to browse inside Files or follow the link in your browser. |
 | [Local HTML](strip:offline-html) | .html .htm .xhtml | The strip shows headings and text. Open the file for an optional offline layout with inline styles. |
 | [Calendar](strip:calendar) | .ics | Calendar entries and dates. |
 | [SQLite](strip:database) | .sqlite .sqlite3 .db .db3 | Database tables and schema information. |
-| [Arrow and Parquet tables](strip:columnar) | .arrow .feather .parquet .duckdb .ddb | Column or table summaries and bounded samples when the corresponding reader is available. |
+| [Arrow and Parquet tables](strip:columnar) | .arrow .feather .parquet .duckdb .ddb | Open to page through rows and columns. Select a base table for DuckDB. |
+| [HDF datasets](strip:hdf) | .hdf .h4 .hdf4 .h5 .hdf5 | Browse dataset paths and select a numeric array. Move a dimension slider to sample another plane. |
+| [NetCDF variables](strip:netcdf) | .nc .nc4 | Check the units and dimensions, then compare a row profile with the heatmap. |
+| [MATLAB workspaces](strip:matlab) | .mat | Choose a saved variable and inspect a plane, profile or histogram. Large Level 5 arrays can show metadata only. |
+| [Zarr stores](strip:zarr) | .zarr zarr.json .zarray .zgroup | Click a dataset folder’s strip to inspect it. You can also open a metadata file or a zipped store with the .zarr extension. |
+| [Weather fields](strip:weather) | .grib .grib2 .grb .grb2 | Choose a variable, time and level. Point at the grid to see a value and its location. Toggle **Borders** on regular latitude–longitude grids. Some grids have metadata only. |
 | [Model tensors and graphs](strip:tensor-models) | .safetensors .gguf .onnx | Declared tensor shapes, model metadata or graph operators. Inspection does not run the model. |
 | [Chess games](strip:chess) | .pgn | Recorded moves and replayed board positions. |
 | [Family records](strip:genealogy) | .ged | People, families and links from GEDCOM records. |
@@ -119,19 +158,48 @@ Each row fits its subject into the available space. Use the dimensions and units
 
 | Format | File names | Preview |
 | --- | --- | --- |
-| [3D meshes](strip:mesh) | .stl .obj .gltf .glb .fbx .ply .vrm .step .stp .iges .igs | Orbit views of the scene. GLB and PLY content determine the renderer. STEP and IGES require the isolated CAD helper. |
+| [Motion capture](strip:motion) | .bvh | Orbit the skeleton, inspect a joint and play or scrub poses. |
+| [LiDAR surveys](strip:lidar) | .las .laz | Inspect a sampled point cloud. Switch between elevation, intensity, classification and recorded color when available. |
+| [Robot assemblies](strip:robot) | .urdf .sdf | Move joints and compare visual and collision geometry. |
+| [Level resources](strip:levels) | .wad .pk3 .pk4 | Browse saved maps, plan views and supported textures. |
+| [Compiled maps](strip:valvemap) | .bsp | Pan and zoom across the overhead plan. Find entities, coordinates and map sections in the records below. |
+| [Hammer maps](strip:hammer) | .vmf | Inspect the world and entity brushes. The plan shows the underlying brush geometry for displaced surfaces. |
+| [Valve materials](strip:valvematerials) | .vmt | Read shader parameters and inspect the base texture when its VTF file is available beneath the material folder. |
+| [Valve packages](strip:valvepackages) | .vpk | Open the directory file to search paths and read sizes, archive numbers and stored checksums. |
+| [OpenSCAD](strip:openscad) | .scad | Orbit a solid, change its parameters and follow the outline to the original script. Try the [flange example](../Studios/spatial-user.md#openscad). |
+| [Building models](strip:ifc) | .ifc | Open the model to isolate a storey or see the whole building. |
+| [USD scenes](strip:usd) | .usd .usda .usdc | Inspect the static geometry, part paths and stage properties. |
+| [Packaged USD](strip:usdz) | .usdz | Orbit the scene and inspect available embedded textures. |
+| [COLLADA](strip:collada) | .dae | Compare transformed parts of the saved scene. |
+| [3D Studio](strip:studio-mesh) | .3ds | Inspect the static mesh, material colors and parts. |
+| [VRML](strip:vrml) | .wrl | Browse VRML 2 shapes and their saved colors. |
+| [X3D](strip:x3d) | .x3d | Orbit the static XML scene and isolate a part. |
+| [Laser scans](strip:e57) | .e57 | Compare sampled scans by position, elevation, intensity or saved color. |
+| [Camera reconstruction](strip:colmap) | cameras, images and points3D (.txt or .bin) | Orbit the sparse cloud and inspect the viewing directions of the cameras. Keep companion files together. |
+| [STEP](strip:step) | .step .stp | Check dimensions and open the details for the schema, author and source system. Requires the isolated CAD helper. |
+| [3D meshes](strip:mesh) | .stl .obj .gltf .glb .fbx .ply .vrm .iges .igs | Orbit views of the scene. GLB and PLY content determine the renderer. IGES requires the isolated CAD helper. |
 | [Gaussian scenes](strip:gaussian) | .ply .splat .sog .spz .glb | Orbit previews for supported splat data. |
+| [ChituBox](strip:resin) | .ctb | Review print settings and step through readable exposure masks. Protected layers retain the job overview. |
+| [Anycubic Photon](strip:photon) | .photon | Compare the saved preview with the primary exposure plane for a selected layer. |
+| [Photon Workshop](strip:pwma) | .pws .pwma | Scrub the layers and inspect exposure and lift settings. |
 | [Print packages](strip:print-package) | .3mf .amf | Mesh previews with saved units and available print metadata. |
-| [CAD drawings](strip:cad-drawing) | .dxf | Geometry from supported ASCII DXF entities. |
+| [Published drawings](strip:dwf) | .dwf .dwfx | Browse saved views and inspect sheet, model and resource details. |
+| [CAD drawings](strip:cad-drawing) | .dxf | Follow outlines, curved polylines, block instances and saved dimension geometry in ASCII drawings. |
 | [FreeCAD packages](strip:cad-package) | .fcstd | Saved thumbnail and feature properties from the project package. |
 | [Blender](strip:blender) | .blend | Saved preview when embedded in the project. |
 | [Wavefront materials](strip:materials) | .mtl | Material library samples. |
-| [G-code](strip:toolpath) | .gcode .gco | Toolpath preview. |
+| [G-code](strip:toolpath) | .gcode .gco | Inspect the toolpath and read the slicer’s reported time, material and temperatures when available. |
+| [GIS layers](strip:gis) | .osm .gpkg .shp .shx .dbf .prj | Inspect local vector layers and feature properties. Keep shapefile companions together. |
 | [Geographic data](strip:maps) | .gpx .geojson .rctrk .poi .kml .kmz .tcx | Tracks, shapes or points of interest. KML links and overlays stay offline. TCX tracks show gaps where GPS positions are missing. |
 | [Fitness activities](strip:fitness) | .fit | Activity track and recorded sensor values where available. |
 | [Astronomical images](strip:astronomy) | .fits .xisf | Image preview with saved header and capture information. |
 | [Solar system trajectories](strip:orbits) | .txt .csv .dat .eph .horizons .json .oem .kvn .xml | Recognized [JPL Horizons, CCSDS and CSV paths](../examples/solar-system/README-user.md). |
 | [Minecraft Java](strip:minecraft) | level.dat level.dat_old .mca | 4x-tall map preview for a recognized world folder, level or region. |
+| [Block structures](strip:voxel) | .schematic .schem .litematic | Drag to orbit, slice the model and select a block type from its palette. Colors are approximate. |
+| [Named binary tags](strip:nbt) | .nbt | Expand groups and search tag names, types and sampled values. |
+| [McRegion maps](strip:mc-region) | .mcr | Locate occupied chunk slots and inspect storage offsets and modification times. |
+| [Bedrock worlds](strip:bedrock) | .mcworld .mctemplate | Inspect the world name, icon, saved settings and archive inventory. |
+| [Bedrock packs](strip:bedrockpacks) | .mcpack .mcaddon | Read the manifest, version and modules and see the included pack icon. |
 
 ## Electronics and measurements
 
@@ -150,8 +218,9 @@ An analysis session can show just the recording and equation counts. Open it in 
 
 | Format | File names | Preview |
 | --- | --- | --- |
-| [Gerber and drill files](strip:gerber) | .ger .gbr .gbrjob .drl .xln | [Board layers and drill patterns](../eda_previews-user.md). Files checks .gbr for a brush or a board. |
+| [Gerber and drill files](strip:gerber) | .ger .gbr .pho .gbrjob .drl .xln | [Board layers and drill patterns](../eda_previews-user.md). Files checks .gbr for a brush or a board. |
 | [Placement and plot data](strip:plot) | .pos .hpgl .plt | Pick-and-place coordinates or HPGL drawing. LTspice plot settings also use .plt. |
+| [PADS Layout](strip:pads) | .pcb | [Board outline, footprints, routing and saved copper](../Studios/engineering-user.md#pads-boards). |
 | [KiCad](strip:kicad) | .kicad_pcb .kicad_sch .kicad_pro .kicad_mod .kicad_sym | Board, schematic, project, footprint or symbol library. |
 | [SPICE and LTspice](strip:spice) | .cir .sp .spice .asc .raw .plt | Netlist, schematic, waveform or plot settings. Files checks shared suffixes before choosing this preview. |
 | [Oscilloscope](strip:scope) | .wfm .csv .bin .trc | Signal traces. Shared names require matching measurement headers. |
@@ -169,6 +238,34 @@ An analysis session can show just the recording and equation counts. Open it in 
 | [Radio programming](strip:radio) | .chirp .icf .csv | CHIRP or Icom radio channels. |
 | [GNU Radio](strip:flowgraph) | .grc | Flowgraph blocks and connections. |
 | [I/Q samples](strip:iq) | .sigmf-meta .sigmf-data | Paired SigMF recording and metadata. |
+
+## Firmware and hardware
+
+### Reading an address map
+
+Each block of color represents a run of bytes with a known address. The end labels are hexadecimal. A gap means the file supplies no data there. A double slash marks a large gap that Files shortened to keep separate memory banks visible. Open the file and enable **True scale** to restore the gap.
+
+- **Firmware** The six Coast station files below describe the same four ranges. Compare the shapes even though the file sizes differ. Check the record or block count on the right. A multi-target UF2 lists each family separately.
+- **Linker reports** When the linker supplies both, the upper band shows memory regions and the lower band shows the sections assigned to them. A region can be larger than the sections it holds.
+- **Hardware trees** The diagram connects parents to children. In a large tree, the top four levels appear as bands. Wider branches have more entries under them. The counts and first few names appear alongside.
+- **FPGA files** Configuration files show offsets within the file. A scan sequence uses command order. No preview sends commands to a board.
+
+| Format | File names | Preview |
+| --- | --- | --- |
+| [Intel HEX](strip:hex) | .hex | Mapped data, gaps and record checksums. |
+| [Motorola S-record](strip:srec) | .srec | Address ranges reconstructed from data records. |
+| [Motorola S1](strip:s19) | .s19 | A sample with 16-bit addresses. |
+| [Motorola S2](strip:s28) | .s28 | The same data with 24-bit addresses. |
+| [Motorola S3](strip:s37) | .s37 | The same data with 32-bit addresses. |
+| [UF2](strip:uf2) | .uf2 | Flash blocks grouped by target family. |
+| [Linker memory map](strip:linker-map) | .map | Recognized GNU ld, LLVM lld, Keil or IAR reports. |
+| [Peripheral registers](strip:svd) | .svd | Device, peripheral, register and field counts. |
+| [Device tree source](strip:dts) | .dts | Hardware nodes and their properties. |
+| [Device tree include](strip:dtsi) | .dtsi | Local definitions and references in the fragment. |
+| [Flattened device tree](strip:dtb) | .dtb | The compiled hierarchy and property inventory. |
+| [FPGA bitstream](strip:bit) | .bit | Recognized Xilinx and Lattice headers and configuration data. |
+| [Altera SRAM object](strip:sof) | .sof | Declared records and their byte ranges. |
+| [Serial Vector Format](strip:svf) | .svf | Scan commands and control steps in order. |
 
 ## Diagrams
 
@@ -192,6 +289,12 @@ Compare the first two examples. Pikchr and Mermaid describe the same three steps
 | [Drawing editors](strip:editors) | .excalidraw .excalidraw.json .json .drawio .dio .drawio.xml .dio.xml .xml | Excalidraw or diagrams.net drawing. |
 | [Wiring](strip:wiring) | .wireviz .wire.yaml .wire.yml .yaml .yml | WireViz harness. |
 | [UML and architecture](strip:uml) | .nomnoml .noml .plantuml .puml .pu .iuml .structurizr .dsl .umlet .uxf .xml | Class, deployment, sequence or architecture drawing. |
+| [Mind maps](strip:mindmap) | .xmind | Choose a sheet, find a topic, collapse branches and read notes. |
+| [Godot scenes and resources](strip:godot) | .tscn .tres .godot | Follow the scene tree and inspect saved properties. **Scene positions** plots 2D node origins. |
+| [Scratch projects](strip:scratch) | .sb3 | Select a sprite to inspect its saved stage position, costumes and block stacks. Projects stay stopped. |
+| [Blockly workspaces](strip:blockly) | .blocks .xml .json | Follow nested statements and inputs. Select a block to inspect its fields. |
+| [Node-RED flows](strip:node-red) | .json | Choose a tab or subflow and trace the connections between nodes. The viewer omits credentials and parameters. |
+| [n8n workflows](strip:n8n) | .json | Choose a workflow and follow its connections. The viewer shows saved positions and leaves actions inactive. |
 | [Database diagrams](strip:schema) | .dbml .erd .er | Tables, fields and relationships. XML variants retain their text view. |
 | [Bytefield](strip:bytefield) | .bytefield .edn .bf | Packet layout. |
 | [Vega charts](strip:charts) | .vega .vegalite .vega.json .vg.json .vega-lite.json .vegalite.json .vl.json .json | Vega or Vega-Lite chart. |
@@ -207,17 +310,41 @@ Folder and archive strips show items inside a container. Binary strips show posi
 - **Contents** The **Open** tile refers to the whole folder or archive. Each smaller card represents an entry. Hover to read its name and inspect a preview when available. In desktop Files, scroll sideways to reach more cards.
 - **Counts and limits** A plus sign after the item count means Files has seen at least that many entries. **More inside** signals an incomplete listing. An omitted count explains why fewer cards may appear than the total suggests.
 - **Binary thumbnail** An executable can supply its own icon. Otherwise the square shows a pattern made from the file’s SHA-256 hash. Hover over either to read the full fingerprint.
-- **Byte values** Read from the start of the file on the left to the end on the right. Darker marks mean lower byte values and brighter marks mean higher ones. Dense regions show averages. The example repeats the values 0 through 255.
+- **Byte values** Read from the start of the file on the left to the end on the right. Darker marks mean lower byte values and brighter marks mean higher ones. Dense regions show averages. The example includes text, zeroes, repeated ramps from 0 through 255 and a run of FF bytes.
+- **Byte distribution** Colors along the lower edge show the proportions of different byte classes. The white line rises as the byte values in a region become more evenly distributed. Hover for the local entropy and counts.
 - **Offsets and sections** Hover over the byte strip to find a position. The prefix `0x` means the byte offset is in hexadecimal. Colored spans identify named sections when Files recognizes the file structure.
+- **Sizes** Compare the listed, unpacked sizes of files and directories by area. Open a folder in the treemap to see its contents. The file tree also includes empty files.
+- **Disk layout** Follow byte offsets from left to right. Colored regions describe the image structure or guest mappings. A mapped sector can still be free inside the guest filesystem.
 - **Linux system entries** The eye icon marks a row you can inspect in desktop Files. The summary describes the device or kernel object. In the synthetic null device example, **1:3** is the major and minor device number, followed by what happens on reads and writes.
 
 | Format | File names | Preview |
 | --- | --- | --- |
 | [Directories](strip:folders) | Folder | Child cards for browsing a folder’s contents. |
-| [Archives](strip:archives) | .zip .tar .tar.gz .tgz .tar.bz2 .tbz2 .tbz .tar.xz .txz .tar.zst .tzst | Member cards for ZIP, TAR and compressed TAR archives. |
+| [Linux packages](strip:software) | .deb .rpm .pkg.tar.zst .pkg.tar.xz .AppImage | Inspect package details, dependencies where available, file sizes and folders without installing anything. |
+| [Android applications](strip:android) | .apk | Read the package name, permissions and SDK levels. A bundled icon may differ from the launcher’s adaptive icon. |
+| [Java archives](strip:java-archive) | .jar .war .ear | Inspect manifest attributes, bundled dependencies and file sizes. |
+| [Chrome extensions](strip:chrome-extension) | .crx | Check requested permissions and host access before browsing the included files. |
+| [Firefox extensions](strip:firefox-extension) | .xpi | Review the WebExtension manifest and browse files without installing the extension. |
+| [Windows Installer](strip:installer) | .msi | Check the product, version, publisher and declared file destinations without installing anything. |
+| [AppX applications](strip:appx) | .appx | Check package identity, publisher, capabilities and dependencies. |
+| [MSIX applications](strip:msix) | .msix | Inspect the package manifest, declared device support and the sizes of bundled files. |
+| [Windows cabinets](strip:cab) | .cab | Check the compression method and file inventory. Open the archive to preview supported members of a standalone cabinet. |
+| [Apple disk images](strip:apple-disk) | .dmg | Read the UDIF layout and available volume contents without mounting. |
+| [Disk images](strip:disk-image) | .img | Recognized partition maps and volumes. Select a directory to see listed sizes. |
+| [ISO 9660 images](strip:iso) | .iso | Read volume details and compare directory sizes without mounting the disc. |
+| [SquashFS images](strip:squashfs) | .squashfs .sqfs | Check the compression method, inode count and block size, then browse the directory tree. |
+| [VirtualBox disks](strip:vdi) | .vdi | Compare guest capacity with mapped blocks. A partition band appears when the guest header is readable. |
+| [VMware disks](strip:vmdk) | .vmdk | Inspect sparse grains or descriptor extents. Separate disk files stay closed. |
+| [QEMU disks](strip:qcow2) | .qcow2 | Compare mapped and backed ranges. Check for saved snapshots and backing references. |
+| [VirtualBox machines](strip:vbox) | .vbox | Follow connections from the machine to controllers, storage and network adapters. |
+| [Virtual appliance descriptors](strip:ovf) | .ovf | Check the systems and their declared hardware, disks and networks. |
+| [Virtual appliance archives](strip:ova) | .ova | Inspect the enclosed descriptor and archive inventory without extracting disks. |
+| [CHD media](strip:chd) | .chd | Inspect stored hunk geometry and compression. Optical tracks show relative lengths in frames. |
+| [BitTorrent metainfo](strip:torrent) | .torrent | See the file order and piece boundaries. No trackers or peers are contacted. |
+| [Archives](strip:archives) | .zip .tar .tar.gz .tgz .tar.bz2 .tbz2 .tbz .tar.xz .txz .tar.zst .tzst | Member cards for ZIP, TAR and compressed TAR archives. Recognized ZIP documents can switch between their reader and **Archive contents**. |
 | [7z and RAR archives](strip:packed-archives) | .7z .rar | Bounded member inventory. Available member previews depend on the archive and installed helper. |
 | [Compressed files](strip:compressed-stream) | .gz .bz2 .xz .zst | One decompressed stream, with a bounded preview when the stored content is recognizable. |
-| [Binary and executable files](strip:binary) | .bin .uf2 .elf .so .so.N .dll .exe .o .a .dylib .wasm | Byte brightness, named sections where available and a cursor offset. Also used for detected binary data. |
+| [Binary and executable files](strip:binary) | .bin .elf .so .so.N .dll .exe .o .a .dylib .wasm | Byte brightness, named sections where available and a cursor offset. Also used for detected binary data. |
 | [Linux system entries](strip:system) | /dev /sys /proc /sys/fs/cgroup | Special device and kernel rows show permitted metadata or system observations. The example uses synthetic metadata for the null device. |
 
 ### Exploring Linux system entries

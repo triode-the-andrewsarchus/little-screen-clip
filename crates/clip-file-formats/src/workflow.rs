@@ -6,6 +6,7 @@ use std::{
     sync::atomic::AtomicBool,
 };
 pub struct Graph {
+    pub limited: bool,
     pub nodes: Vec<(String, [f32; 2])>,
     pub edges: Vec<(usize, usize)>,
 }
@@ -46,6 +47,7 @@ impl Graph {
     }
     fn layout(nodes: &[Value], links: &[Value]) -> Option<Self> {
         let mut graph = Self {
+            limited: nodes.len() > 256 || links.len() > 1024,
             nodes: vec![],
             edges: vec![],
         };
@@ -83,6 +85,7 @@ impl Graph {
             .map(|(i, k)| (k.as_str(), i))
             .collect();
         let mut graph = Self {
+            limited: map.len() > 256,
             nodes: vec![],
             edges: vec![],
         };
@@ -92,12 +95,18 @@ impl Graph {
                 name.chars().take(64).collect(),
                 [(i % 5) as f32 * 210., (i / 5) as f32 * 115.],
             ));
-            for v in n["inputs"].as_object()?.values().take(64) {
+            let inputs = n["inputs"].as_object()?;
+            graph.limited |= inputs.len() > 64;
+            for v in inputs.values().take(64) {
                 if let Some(pair) = v.as_array()
                     && pair.len() == 2
                     && pair[1].is_u64()
                     && let Some(&src) = pair[0].as_str().and_then(|id| ids.get(id))
                 {
+                    if graph.edges.len() == 1024 {
+                        graph.limited = true;
+                        break;
+                    }
                     graph.edges.push((src, i))
                 }
             }
@@ -108,6 +117,17 @@ impl Graph {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reports_clipping_in_layout_and_api() {
+        let nodes = vec![serde_json::json!({"id":1, "type":"test","pos":[1,2]}); 257];
+        let graph = Graph::layout(&nodes, &[]).unwrap();
+        assert!(graph.limited);
+        assert_eq!(graph.nodes.len(), 256);
+        let inputs: serde_json::Map<_, _> = (0..65).map(|i| (i.to_string(), Value::Null)).collect();
+        let doc = serde_json::json!({"n":{"class_type":"sample","inputs":inputs}});
+        assert!(Graph::api(&doc).unwrap().limited);
+    }
+
     #[test]
     fn exported_layout_and_api_links() {
         let g=Graph::parse(br#"{"nodes":[{"type":"A","id":1,"pos":[10,0]},{"type":"B","id":2,"pos":[19,0]}],"links":[[1,1,0,2,0,"IMAGE"]]}"#).unwrap();

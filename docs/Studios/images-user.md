@@ -24,9 +24,55 @@ The large image is the saved composite. Choose **Top patch**, then **Hidden tint
 
 ## Camera RAW
 
-Open **Metadata** and find the synthetic camera name. The browser uses the photograph embedded in this file. Its dimensions and color can differ from a full development of the sensor data. Compare the orientation here with the [RAW strip](strip:raw).
+Compare the [RAW strip](strip:raw) with Picture Studio. The strip and Canvas use the camera’s embedded picture. With no usable embedded picture they show file and camera details. Open the file or double-click its Canvas card to develop the sensor data. Color, framing and dimensions can differ from the camera preview.
+
+Open **Metadata** and find the synthetic camera name. With ExifTool installed, look for the four-star rating in the separate **XMP sidecar** group. Files checks both `photo.xmp` and `photo.dng.xmp`, including uppercase `.XMP`. Sidecar information stays separate from embedded EXIF, IPTC and XMP. Adjustment settings in a sidecar don’t change the developed pixels.
+
+Save edits to a new image to keep the sensor file intact. Very large sensors can open at half size. Check **RAW development** in Metadata for that notice.
 
 ![Camera RAW in Files](screen:viewer-raw)
+
+## Print and technical drawings
+
+Open a drawing to zoom into its display copy and inspect the document records below. The preview uses the first PDF-compatible page of an Illustrator file, the saved image or an import of a CorelDRAW drawing, or a rendered PostScript or metafile drawing. Font substitution and unsupported effects can change the result. If a renderer is unavailable, check the record list for details.
+
+![Illustrator first page](screen:viewer-illustrator)
+
+![CorelDRAW import](screen:viewer-coreldraw)
+
+![Encapsulated PostScript bounds](screen:viewer-eps)
+
+![Enhanced Metafile records](screen:viewer-emf)
+
+![Windows Metafile records](screen:viewer-wmf)
+
+![Binary CGM picture](screen:viewer-cgm)
+
+## Saved artwork
+
+Affinity previews use the thumbnail referenced by the current save. Pixelmator packages can also include canvas and layer details. On a folder package, click the preview to inspect it or open the folder to browse its members. These readers leave the original layers untouched.
+
+![Affinity thumbnail](screen:viewer-affinity)
+
+![Pixelmator Pro records](screen:viewer-pixelmator-pro)
+
+![Pixelmator Classic preview](screen:viewer-pixelmator)
+
+## Film and animation
+
+Use the DPX records to check bit depth, timecode, transfer characteristic and film edge code. The display copy has no film grading LUT. Use the original frame for color work.
+
+![DPX test bars and film metadata](screen:viewer-film)
+
+HEIC and HEIF sequences have a playback control and frame slider. Try pausing during a seek. The strip repeats a short opening window, while the viewer can load later frames. A still cover is separate from the timed track.
+
+![HEVC image sequence](screen:viewer-heics)
+
+![Variable-rate HEIF sequence](screen:viewer-heifs)
+
+The experimental Procreate Dreams inspector looks for embedded images. A picture may be source media or an older save. This example is a synthetic container for checking a split image. Movie playback, layers and the edit timeline are unavailable.
+
+![Embedded PNG demonstration](screen:viewer-dreams)
 
 ## SVG graphics
 
@@ -45,3 +91,21 @@ The sample is a small JPEG XL image with contrasting panels. Compare the encoded
 Adjust the specimen size. Compare the digits, punctuation and similar letter shapes at the size you plan to use. Check the character range for coverage. Viewing the specimen leaves the font uninstalled.
 
 ![Font specimen in Files](screen:viewer-fonts)
+
+Choose **Names and license** to see the designer, version and license text supplied by the font. For collections, change **Face** to check another style. **OpenType layout** groups substitution and positioning features by tag. For example, look for `liga` for standard ligatures and `kern` for kerning. The sample draws individual glyphs.
+
+Open **Container** in a web font to inspect the optional XML and a hexadecimal preview of private data. For an icon font, the specimen starts with symbols the font contains.
+
+## Bitmap fonts
+
+Click a glyph to add it to your sample. In a Windows font library, choose a size to compare the pixels at different resolutions.
+
+![Bitmap font in Files](screen:viewer-bitmap-font)
+
+## Font metrics
+
+An advance is the distance to move before drawing the next character. Click a bar to find its record, or filter for `KPX` to see how much a pair changes that distance. Negative adjustments bring the letters closer. Metrics files contain measurements only. Open a matching Type 1 font to see the shapes.
+
+![Glyph advances and kerning in Files](screen:viewer-font-metrics)
+
+Double-click a font card on a Canvas to use its viewer. In Files, select two fonts and choose **Compare** to check decoded fields or inspect byte differences.

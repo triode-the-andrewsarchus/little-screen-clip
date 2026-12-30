@@ -11,6 +11,17 @@ import wave
 from zipfile import ZipFile
 import zlib
 
+from doc_disk_samples import disk_examples
+from doc_engineering_samples import engineering_examples
+from doc_firmware_samples import firmware_examples, binary_example
+from doc_hardware_samples import hardware_examples
+from doc_storage_samples import storage_examples
+from doc_appliance_samples import appliance_examples
+from doc_virtual_disks import virtual_disk_examples
+from doc_windows_packages import windows_examples
+from doc_dwf_sample import dwf_example
+from doc_office_samples import office_examples
+from doc_pads_sample import pads_example
 import ui_acceptance_fixtures as fixtures
 
 
@@ -22,6 +33,72 @@ SCENES = ROOT / 'crates/little-clip-scene/tests/fixtures'
 DIAGRAMS = ROOT / 'docs/examples/diagrams'
 
 SAMPLES = {
+    'openscad': CORE / 'models/flange.scad',
+    'ifc': CORE / 'models/tower.ifc',
+    'usd': CORE / 'models/lantern.usda',
+    'usdz': CORE / 'models/lantern.usdz',
+    'collada': CORE / 'models/beacon.dae',
+    'studio-mesh': CORE / 'models/beacon.3ds',
+    'vrml': CORE / 'models/beacon.wrl',
+    'x3d': CORE / 'models/beacon.x3d',
+    'e57': CORE / 'models/atrium.e57',
+    'colmap': CORE / 'models/colmap/points3D.txt',
+    'resin': FORMATS / 'reef.ctb',
+    'photon': FORMATS / 'reef.photon',
+    'pwma': FORMATS / 'reef.pwma',
+    'print-package': CORE / 'models/flange.3mf',
+    'maxpatch': FORMATS / 'harbor.maxpat',
+    'illustrator': FORMATS / 'harbor.ai',
+    'coreldraw': FORMATS / 'harbor.cdr',
+    'eps': FORMATS / 'harbor.eps',
+    'emf': FORMATS / 'harbor.emf',
+    'wmf': FORMATS / 'harbor.wmf',
+    'cgm': FORMATS / 'harbor.cgm',
+    'affinity': FORMATS / 'harbor.afdesign',
+    'pixelmator-pro': FORMATS / 'harbor.pxd',
+    'pixelmator': FORMATS / 'harbor.pxm',
+    'film': FORMATS / 'bars.dpx',
+    'dreams': FORMATS / 'embedded-preview.drm',
+    'heics': FORMATS / 'harbor.heics',
+    'heifs': FORMATS / 'harbor.heifs',
+    'illustration': FORMATS / 'harbor.clip',
+    'sketch': FORMATS / 'harbor.sketch',
+    'indesign': FORMATS / 'harbor.idml',
+    'hdf': FORMATS / 'tide.h5',
+    'netcdf': FORMATS / 'tide.nc',
+    'matlab': FORMATS / 'tide.mat',
+    'zarr': FORMATS / 'tide.zarr',
+    'weather': FORMATS / 'breeze.grib2',
+    'valvemap': FORMATS / 'valve/atrium.bsp',
+    'hammer': FORMATS / 'valve/atrium.vmf',
+    'valvematerials': FORMATS / 'harbor.vmt',
+    'valvepackages': FORMATS / 'harbor_dir.vpk',
+    'voxel': FORMATS / 'voxel/arch.litematic',
+    'nbt': FORMATS / 'voxel/arch.nbt',
+    'mc-region': FORMATS / 'voxel/r.0.0.mcr',
+    'bedrock': FORMATS / 'voxel/arch.mcworld',
+    'bedrockpacks': FORMATS / 'voxel/arch.mcpack',
+    'scratch': FORMATS / 'harbor.sb3',
+    'blockly': FORMATS / 'harbor.blocks',
+    'node-red': FORMATS / 'harbor-node-red.json',
+    'n8n': FORMATS / 'harbor-n8n.json',
+    'android': FORMATS / 'harbor.apk',
+    'java-archive': FORMATS / 'harbor.jar',
+    'chrome-extension': FORMATS / 'harbor.crx',
+    'firefox-extension': FORMATS / 'harbor.xpi',
+    'iso': FORMATS / 'harbor.iso',
+    'squashfs': FORMATS / 'harbor.squashfs',
+    'motion': CORE / 'models/walk.bvh',
+    'lidar': CORE / 'models/survey.las',
+    'robot': CORE / 'models/arm.urdf',
+    'gis': CORE / 'geography/harbor.osm',
+    'levels': FORMATS / 'harbor.wad',
+    'textures': FORMATS / 'survey.ktx',
+    'wavetable': FORMATS / 'tide.wt',
+    'animation': FORMATS / 'beacon.lottie',
+    'paper': FORMATS / 'harbor.xps',
+    'scans': FORMATS / 'shore.djvu',
+    'software': FORMATS / 'harbor.deb',
     'subtitles': CORE / 'subtitles/sample.vtt',
     'video': CORE / 'video/playback-colors.mp4',
     'mpeg-video': CORE / 'video/synthetic.m2v',
@@ -308,18 +385,128 @@ def new_media_examples(sample, audio):
                    '    TITLE "High range"\n    INDEX 01 00:02:00\n')
     shutil.copyfile(audio, cue.with_name('sweep.wav'))
     sample('fitness', 'lookout.fit').write_bytes(activity_recording())
-    with ZipFile(sample('print-package', 'marker.3mf'), 'w') as archive:
-        archive.writestr('3D/3dmodel.model', '''<model unit="millimeter"><metadata name="Title">Pier marker</metadata>
-<resources><object id="1"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="24" y="0" z="0"/>
-<vertex x="0" y="18" z="0"/><vertex x="7" y="7" z="12"/></vertices><triangles>
-<triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="1" v3="3"/>
-<triangle v1="1" v2="2" v3="3"/><triangle v1="2" v2="0" v3="3"/>
-</triangles></mesh></object></resources><build><item objectid="1"/></build></model>''')
-    sample('cad-drawing', 'marker.dxf').write_text('0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n8\nOutline\n'
-        '70\n1\n10\n0\n20\n0\n10\n24\n20\n0\n10\n24\n20\n18\n10\n0\n20\n18\n'
-        '0\nCIRCLE\n8\nDrill\n10\n12\n20\n9\n40\n3\n0\nENDSEC\n0\nEOF\n')
     shutil.copyfile(FILES / 'comic.cb7', sample('packed-archives', 'field-notes.7z'))
     sample('compressed-stream', 'notices.txt.xz').write_bytes(lzma.compress(TEXT['text'][1].encode()))
+
+
+def model_examples(paths, sample):
+    for companion in ('cameras.txt', 'images.txt'):
+        shutil.copyfile(SAMPLES['colmap'].with_name(companion), paths['colmap'].with_name(companion))
+    with ZipFile(CORE / 'models/box-cad.zip') as models:
+        sample('step', 'box.step').write_bytes(models.read('box.step'))
+    sample('cad-drawing', 'marker.dxf').write_text('0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n8\nOutline\n'
+        '70\n1\n10\n0\n20\n0\n42\n0.32\n10\n24\n20\n0\n10\n24\n20\n18\n10\n0\n20\n18\n'
+        '0\nCIRCLE\n8\nDrill\n10\n12\n20\n9\n40\n3\n0\nENDSEC\n0\nEOF\n')
+
+
+def asset_examples(sample):
+    from PIL import ImageCms
+
+    profile = ImageCms.ImageCmsProfile(ImageCms.createProfile('sRGB'))
+    sample('color-profile', 'display.icc').write_bytes(profile.tobytes())
+    patterns = {'A': '708888F8888888', 'B': 'F08888F08888F0', 'C': '78808080808078',
+                'D': 'F08888888888F0', 'E': 'F88080F08080F8', 'F': 'F88080F0808080'}
+    glyphs = [f'STARTCHAR {ch}\nENCODING {ord(ch)}\nDWIDTH 6 0\nBBX 5 7 0 0\nBITMAP\n'
+              + '\n'.join(bits[i:i+2] for i in range(0, len(bits), 2)) + '\nENDCHAR\n'
+              for ch, bits in patterns.items()]
+    sample('bitmap-font', 'pier.bdf').write_text('STARTFONT 2.1\nFONT Pier\nSIZE 7 75 75\n'
+        'FONTBOUNDINGBOX 5 7 0 0\nCHARS 6\n' + ''.join(glyphs) + 'ENDFONT\n')
+    widths = [620, 610, 680, 685, 550, 512, 700, 692, 280, 390, 650, 498, 862,
+              690, 740, 575, 740, 622, 532, 568, 670, 620, 895, 634, 612, 585]
+    advances = ''.join(f'C {code} ; WX {w} ; N {chr(code)} ;\n'
+                       for code, w in enumerate(widths, 65))
+    sample('font-metrics', 'pier.afm').write_text(
+        'StartFontMetrics 4.1\nFontName Pier\nFamilyName Pier\nStartCharMetrics 26\n'
+        + advances + 'EndCharMetrics\nStartKernData\nStartKernPairs 2\n'
+        'KPX A V -72\nKPX T O -38\nEndKernPairs\nEndKernData\nEndFontMetrics\n')
+    sample('presets', 'oscillator.vcvm').write_text(json.dumps({
+        'plugin': 'Fundamental', 'model': 'VCO', 'version': '2.0',
+        'params': [{'id': i, 'value': n} for i, n in enumerate([0.75, 12, 0.02, 0.5])]}))
+    sample('patches', 'routing.pd').write_text(
+        '#N canvas 20 20 640 480 12;\n#X obj 40 50 inlet~;\n#X obj 225 50 inlet~;\n'
+        '#X obj 130 140 +~;\n#X obj 130 215 outlet~;\n'
+        '#X connect 0 0 2 0;\n#X connect 1 0 2 1;\n#X connect 2 0 3 0;\n')
+    sample('godot', 'landing.tscn').write_text(
+        '[gd_scene format=3]\n[node name="Landing" type="Node2D"]\n'
+        '[node name="Jetty" type="Node2D" parent="."]\nposition = Vector2(200, 120)\n'
+        '[node name="Lamp" type="PointLight2D" parent="Jetty"]\nposition = Vector2(240, -90)\n')
+    sample('bibliography', 'crossings.bib').write_text(
+        '@book{atlas, author={Bell, Ana}, title={Atlas of Crossings}, year={2026}, publisher={Shore Press}}\n'
+        '@article{shore, author={Lake, Ivo and Bell, Ana}, title={Shifting Sand}, journal={Coastal Notes}, year={2025}}\n')
+    with ZipFile(sample('mindmap', 'route.xmind'), 'w') as archive:
+        def topic(title, *nodes):
+            return dict(id=title.lower(), title=title, children=dict(attached=nodes))
+        sheets = [dict(title='Route', rootTopic=topic('Harbor', topic('Cove', topic('Signal'), topic('Landing')),
+                                                      topic('Island', topic('Jetty'), topic('Lookout')))),
+                  dict(title='Packing', rootTopic=topic('Kit', topic('Compass'), topic('Charts')))]
+        archive.writestr('content.json', json.dumps(sheets))
+        archive.writestr('metadata.json', '{}')
+        archive.writestr('manifest.json', '{}')
+
+
+def stream_examples(sample):
+    sample('hls', 'Morning.m3u8').write_text("""#EXTM3U
+#EXT-X-VERSION:7
+#EXT-X-TARGETDURATION:6
+#EXT-X-MEDIA-SEQUENCE:117
+#EXT-X-MAP:URI="init.mp4"
+#EXTINF:5.75,
+pier.m4s
+#EXTINF:4.25,
+bay.m4s
+#EXT-X-DISCONTINUITY
+#EXTINF:3.2,
+hills.m4s
+#EXTINF:2.0,
+trail.m4s
+#EXT-X-ENDLIST
+""")
+    sample('dash', 'Harbor.mpd').write_text("""<MPD xmlns="urn:mpeg:dash:schema:mpd:2011"
+        type="static" mediaPresentationDuration="PT2M" minBufferTime="PT2S">
+      <Period id="main">
+        <AdaptationSet mimeType="video/mp4" codecs="avc1.4D401F">
+          <SegmentTemplate timescale="1000" media="$RepresentationID$/part-$Number$.m4s"
+                           initialization="$RepresentationID$/init.mp4">
+            <SegmentTimeline><S t="0" d="5000" r="23"/></SegmentTimeline>
+          </SegmentTemplate>
+          <Representation id="high" bandwidth="5800000" width="1920" height="1080"/>
+          <Representation id="mid" bandwidth="3400000" width="1280" height="720"/>
+          <Representation id="low" bandwidth="1100000" width="854" height="480"/>
+        </AdaptationSet>
+      </Period>
+    </MPD>""")
+
+    # A structural fragment with four inert samples and explicit durations.
+    def box(tag, body):
+        return struct.pack('>I4s', 8 + len(body), tag) + body
+
+    def fragment(offset):
+        header = box(b'mfhd', struct.pack('>II', 0, 117))
+        track = box(b'tfhd', struct.pack('>III', 0x20008, 1, 1024))
+        time = box(b'tfdt', struct.pack('>II', 0, 16384))
+        run = box(b'trun', struct.pack('>7I', 0x201, 4, offset, 12, 8, 8, 12))
+        return box(b'moof', header + box(b'traf', track + time + run))
+
+    data = box(b'styp', b'msdh' + bytes(4) + b'msdhmsix')
+    sample('fragment', 'Pier.m4s').write_bytes(
+        data + fragment(len(fragment(0)) + 8) + box(b'mdat', bytes(40)))
+
+
+def web_font_example(path):
+    """Add inert sample blocks to the guide's private copy of the WOFF fixture."""
+    data = bytearray(path.read_bytes())
+    xml = b'<metadata version="1.0">\n  <vendor name="Little Clip demo"/>\n</metadata>'
+    compressed = zlib.compress(xml)
+    private = b'Pier'
+    data.extend(bytes(-len(data) % 4))
+    metadata_offset = len(data)
+    data.extend(compressed)
+    data.extend(bytes(-len(data) % 4))
+    struct.pack_into('>5I', data, 24, metadata_offset, len(compressed), len(xml),
+                     len(data), len(private))
+    data.extend(private)
+    struct.pack_into('>I', data, 8, len(data))
+    path.write_bytes(data)
 
 
 def samples(root):
@@ -334,7 +521,25 @@ def samples(root):
 
     for key, source in SAMPLES.items():
         shutil.copyfile(source, sample(key, source.name))
+    web_font_example(paths['fonts'])
+    paths['raw'].with_suffix('.xmp').write_text(
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+        '<rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" '
+        'xmp:Rating="4" xmp:Label="Harbor"/>'
+        '</rdf:RDF></x:xmpmeta>')
     shutil.copyfile(ROOT / 'crates/little-clip-core/LICENSE-dadaspec', sample('license', 'LICENSE.md'))
+    shutil.copyfile(FORMATS / 'harbor.vtf', paths['valvematerials'].with_suffix('.vtf'))
+    model_examples(paths, sample)
+    asset_examples(sample)
+    disk_examples(sample)
+    storage_examples(sample)
+    appliance_examples(sample)
+    virtual_disk_examples(sample)
+    windows_examples(sample)
+    dwf_example(sample)
+    pads_example(sample)
+    office_examples(sample)
+    stream_examples(sample)
     reading_room(sample)
     cartridge_examples(sample)
     for key, (name, source) in TEXT.items():
@@ -356,7 +561,10 @@ def samples(root):
     new_media_examples(sample, paths['audio'])
     inspection_examples(sample)
     sample('rack', 'filter.vcv').write_text(rack())
-    sample('binary', 'ramp.bin').write_bytes(bytes(range(256)) * 10)
+    firmware_examples(sample)
+    engineering_examples(sample)
+    hardware_examples(sample)
+    binary_example(sample)
     sample('system', 'null').write_bytes(b'')
     sample('power', 'sensor.jls').write_bytes(recording())
     sample('analysis', 'clock.clip-analysis').with_suffix('.vcd').write_text(TEXT['logic'][1])
@@ -450,6 +658,7 @@ def screen_inputs(root, paths, keys):
     # the synthetic observation named by the screen, never a host kernel path.
     viewers = {**paths, 'compare': paths['gerber'], 'rf': paths['touchstone'], 'optical': photos,
                'system-memory': paths['system'], 'system-sensors': paths['system']}
+    viewers['firmware-compare'] = paths['hex']
     viewers['embedded-base'] = paths['base'].with_name('Index.md')
     catalog = json.loads((ROOT / 'crates/clip-file-formats/src/license/catalog.json').read_text())
     template = next(entry['text'] for entry in catalog if entry['id'] == 'MIT')

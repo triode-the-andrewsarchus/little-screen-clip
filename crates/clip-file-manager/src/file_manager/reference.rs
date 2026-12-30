@@ -1,8 +1,33 @@
 //! The same passive content is used in a row, on a board and in the reader.
 //! Active actions live only in the reader and selected attachment controls.
 mod engraving;
-mod inspection;
-pub(super) use inspection::Inspector;
+pub(super) mod probe;
+pub(super) fn package_metadata(dir: &Path) -> Result<std::path::PathBuf, String> {
+    let root = DocumentResources::in_directory(dir).map_err(|e| e.to_string())?;
+    for &name in little_clip_core::file_format::package_markers(dir) {
+        if let Ok(file) = root.open_reference(name) {
+            let source = little_clip_core::file_source::FileSource::capture_file(&file)?;
+            return Ok(source.path().to_owned());
+        }
+    }
+    Err("Missing document package metadata".into())
+}
+
+pub(super) fn identified(path: &Path, token: &AtomicBool) -> Option<Result<PreviewData, String>> {
+    if !probe::candidate(path) {
+        return None;
+    }
+    let mut file = little_clip_core::file_source::open_regular_file(path, true).ok()?;
+    let source = little_clip_core::file_source::FileSource::capture_file(&file).ok()?;
+    let ext = probe::recognize(&file, path, token)?;
+    Some(inspect(&mut file, ext, token, None).and_then(|data| {
+        source.check()?;
+        Ok(data)
+    }))
+}
+
+pub(super) mod inspection;
+pub(super) use inspection::{Inspector, canvas_image};
 
 pub(super) fn inspect(
     file: &mut std::fs::File,
@@ -10,7 +35,7 @@ pub(super) fn inspect(
     token: &AtomicBool,
     companions: Option<&DocumentResources>,
 ) -> Result<PreviewData, String> {
-    let mut doc = clip_file_formats::inspection::read(file, ext, token)?;
+    let mut doc = clip_file_formats::inspection::read_with_resources(file, ext, token, companions)?;
     if let Some(root) = companions {
         doc.report.check_media(root, token);
     }
@@ -68,11 +93,22 @@ fn read_inspection(
     let mut file =
         little_clip_core::file_source::open_regular_file(path, true).map_err(|e| e.to_string())?;
     let source = little_clip_core::file_source::FileSource::capture_file(&file)?;
-    let companions = if matches!(focus, Some(CompanionScope::Local))
-        && matches!(ext, "rpp" | "als" | "dawproject")
-    {
-        path.parent()
-            .and_then(|p| DocumentResources::in_directory(p).ok())
+    let companions = if (matches!(
+        ext,
+        "vmt" | "zarr-directory" | "pxd-directory" | "pxm-directory"
+    ) && !matches!(focus, Some(CompanionScope::SourceOnly)))
+        || matches!(focus, Some(CompanionScope::Local))
+            && matches!(
+                ext,
+                "rpp" | "als" | "dawproject" | "tscn" | "tres" | "bwproject" | "idml" | "vpk"
+            ) {
+        let parent = path.parent();
+        let dir = if ext == "pxm-directory" {
+            parent.and_then(Path::parent)
+        } else {
+            parent
+        };
+        dir.and_then(|p| DocumentResources::in_directory(p).ok())
     } else {
         None
     };
@@ -87,6 +123,9 @@ fn read(
 ) -> Result<(PreviewData, Option<engraving::Engraving>), String> {
     if let Some(ext) = little_clip_core::file_format::inspection_extension(path) {
         return read_inspection(path, &ext, token, focus).map(|data| (data, None));
+    }
+    if let Some(result) = identified(path, token) {
+        return result.map(|d| (d, None));
     }
     let (bytes, source) =
         little_clip_core::file_source::read_file_snapshot_with_source(path, 32 * 1024 * 1024)
@@ -122,6 +161,19 @@ fn read(
     Ok((data, engraving))
 }
 pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
+    let marker;
+    let path = if !little_clip_core::file_format::package_markers(path).is_empty() && path.is_dir()
+    {
+        match package_metadata(path) {
+            Ok(file) => {
+                marker = file;
+                &marker
+            }
+            Err(e) => return PreviewData::new(String::new(), e, Icon::Text),
+        }
+    } else {
+        path
+    };
     read(path, token, None)
         .map(|(data, _)| data)
         .unwrap_or_else(|e| PreviewData::new(String::new(), e, Icon::Text))
@@ -138,7 +190,9 @@ pub(super) fn paint(ui: &Ui, mut rect: Rect, ready: &Ready, c: WorkbenchColors) 
         artwork(ui, rect, ready, content, None);
         return;
     }
-    if let Some(tex) = &ready.texture {
+    if let Some(tex) = &ready.texture
+        && !matches!(content.as_ref(),Content::Inspection(report) if matches!(&report.visual,clip_file_formats::inspection::Visual::Frames(frames) if frames.fps>0.))
+    {
         let size = tex.resolution_vec2();
         let scaled = size * (rect.height() / size.y).min(rect.width() * 0.35 / size.x);
         p.image(
@@ -297,7 +351,19 @@ impl Viewer {
         } else {
             None
         };
-        Ok(Self {
+        Ok(Self::from_data(data, engraving, root))
+    }
+
+    pub(in crate::file_manager) fn from_inspection(data: PreviewData) -> Self {
+        Self::from_data(data, None, None)
+    }
+
+    fn from_data(
+        data: PreviewData,
+        engraving: Option<engraving::Engraving>,
+        root: Option<Arc<DocumentResources>>,
+    ) -> Self {
+        Self {
             engraving,
             inspector: Default::default(),
             ready: Ready::new(data),
@@ -306,7 +372,7 @@ impl Viewer {
             offline: Offline::default(),
             link: Default::default(),
             sprite: Default::default(),
-        })
+        }
     }
     pub fn ui(&mut self, ui: &mut Ui, close: &mut bool, palette: &AppPalette) {
         StudioShell::new(&self.ready.data.detail, Icon::Text, palette, close)
@@ -513,6 +579,18 @@ pub(super) fn graph(
         return;
     }
     let p = ui.painter_at(rect);
+    let rect = if graph.limited && rect.height() > 24. {
+        p.text(
+            rect.left_top(),
+            Align2::LEFT_TOP,
+            "Partial graph",
+            FontId::proportional(12.),
+            c.warning,
+        );
+        Rect::from_min_max(rect.min + vec2(0., 16.), rect.max)
+    } else {
+        rect
+    };
     let node_size = vec2(174., 58.);
     let bounds = graph.nodes.iter().fold(Rect::NOTHING, |bounds, (_, pos)| {
         bounds.union(Rect::from_min_size(pos2(pos[0], pos[1]), node_size))

@@ -38,8 +38,8 @@ impl Review {
 
     pub(super) fn show(&mut self, ui: &mut Ui, palette: &AppPalette, source: &str, draft: bool) {
         let colors = WorkbenchColors::from_palette(palette);
-        let matched = self.data.matched;
-        let license = matched.template;
+        let license = self.data.matched.template;
+        let quality = self.data.matched.quality;
         egui::ScrollArea::vertical()
             .id_salt("license-summary")
             .show(ui, |ui| {
@@ -52,7 +52,7 @@ impl Review {
                         "Choose a License",
                         format!("https://choosealicense.com/licenses/{}/", license.slug),
                     );
-                    match matched.quality {
+                    match quality {
                         Quality::Exact => ui.weak("Exact template match"),
                         Quality::Formatting => ui.weak("Formatting or capitalization differs"),
                         Quality::Notice => ui.weak("Copyright notice or heading differs"),
@@ -68,7 +68,7 @@ impl Review {
                         "Showing the last saved version. Edit text contains unsaved changes.",
                     );
                 }
-                if matches!(matched.quality, Quality::Similar(_)) {
+                if matches!(quality, Quality::Notice | Quality::Similar(_)) {
                     ui.colored_label(
                         colors.warning,
                         "The saved text differs. These rules describe the reference template only.",

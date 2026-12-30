@@ -69,6 +69,7 @@ pub struct Viewer {
     overlay: overlay::Overlay,
     interpolate_gpx: bool,
     selected: usize,
+    layer: Option<usize>,
     current: Option<Hit>,
     camera: GlobeCamera,
     moon_camera: Option<GlobeCamera>,
@@ -178,6 +179,7 @@ impl Viewer {
             capture_time: None,
             features: Vec::new(),
             activity_plots: Vec::new(),
+            layers: Vec::new(),
             bounds: [0.0, 0.0, 1.0, 1.0],
             geographic_bounds: None,
             notes: Vec::new(),
@@ -224,6 +226,7 @@ impl Viewer {
             coverage: Default::default(),
             interpolate_gpx,
             selected,
+            layer: None,
             current: None,
             camera: GlobeCamera::default(),
             moon_camera: None,
@@ -317,9 +320,35 @@ impl Viewer {
         self.moon_camera = None;
     }
 
+    fn layer_indices(&self) -> Option<&[usize]> {
+        self.layer
+            .and_then(|i| self.document.layers.get(i))
+            .map(|(_, v)| v.as_slice())
+    }
+
+    fn select_layer(&mut self, index: Option<usize>) {
+        self.layer = index.filter(|i| *i < self.document.layers.len());
+        let indices = self.layer.map(|i| self.document.layers[i].1.as_slice());
+        self.overlay.show_layer(indices);
+        if let Some(&first) = indices.and_then(|v| v.first()) {
+            self.select(first);
+        }
+        self.fit_document();
+    }
+
     fn fit_document(&mut self) {
         self.return_to_map();
-        self.camera.fit_bounds(self.document.geographic_bounds);
+        let bounds = match self.layer_indices() {
+            None => self.document.geographic_bounds,
+            Some(indices) => little_clip_core::geography::geographic_bounds(
+                indices
+                    .iter()
+                    .flat_map(|&i| self.document.features[i].paths.iter())
+                    .flatten()
+                    .map(|sample| [sample.point.lat, sample.point.lon]),
+            ),
+        };
+        self.camera.fit_bounds(bounds);
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, close: &mut bool, palette: &AppPalette) {
@@ -781,6 +810,12 @@ impl Viewer {
             }
             finder::Target::Feature(index) => {
                 self.return_to_map();
+                if self
+                    .layer_indices()
+                    .is_some_and(|indices| !indices.contains(&index))
+                {
+                    self.select_layer(None);
+                }
                 self.select(index);
                 if let Some(point) = self
                     .current

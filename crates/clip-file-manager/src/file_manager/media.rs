@@ -442,7 +442,18 @@ pub(super) struct VideoMetadata {
 
 pub(super) fn inspect_video(path: &std::path::Path) -> Result<VideoMetadata, String> {
     let metadata = inspect_video_header(path, &std::sync::atomic::AtomicBool::new(false))?;
-    validate_video_dimensions(metadata.dimensions)?;
+    if let Err(error) = validate_video_dimensions(metadata.dimensions) {
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("insv"))
+        {
+            return Err(format!(
+                "{} · Open to inspect camera tracks · Exceeds playback limit",
+                metadata.description
+            ));
+        }
+        return Err(error);
+    }
     Ok(metadata)
 }
 
@@ -453,6 +464,12 @@ pub(super) fn inspect_video_header(
 ) -> Result<VideoMetadata, String> {
     let (input, source) = crate::file_source::ReadCheck::default().open(path, None, cancel)?;
     let size_bytes = input.metadata().map_err(|error| error.to_string())?.len();
+    let camera = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("insv"));
+    let trailer = camera
+        .then(|| timing::CameraTrailer::read(&input, size_bytes))
+        .flatten();
     let probe = little_clip_core::media_backend::probe_request(
         little_clip_core::media_backend::VIDEO_FORMATS,
     )
@@ -472,8 +489,11 @@ pub(super) fn inspect_video_header(
         return Err("Video changed while opening; open it again.".into());
     }
     let (_, video) = selected_video_stream(&value)?;
-    let (description, audio_description) =
+    let (mut description, audio_description) =
         video_details::describe(&value, video, duration_ms, (width, height));
+    if camera {
+        video_details::camera_description(&mut description, &value, trailer);
+    }
     Ok(VideoMetadata {
         source,
         dimensions: (width, height),

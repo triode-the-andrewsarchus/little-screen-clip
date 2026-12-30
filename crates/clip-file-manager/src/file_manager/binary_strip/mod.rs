@@ -1,5 +1,7 @@
 //! Whole-file byte brightness with format-aware section colors, never hex glyphs.
 mod analysis;
+pub(super) use analysis::inspect_held;
+use clip_file_formats::inspection::{Report, binary::Profile};
 mod icon;
 use super::{filesystem::Entry, media::PreviewData, shelf::preview::Ready};
 use crate::{icons::Icon, ui_appearance::WorkbenchColors};
@@ -24,10 +26,15 @@ pub(super) struct Document {
     description: String,
     sections: Vec<Section>,
     values: Vec<u8>,
+    profile: Box<Profile>,
     hash: String,
     icon: Option<ImageThumbnail>,
     uf2: bool,
     uf2_payload: Vec<u16>,
+}
+pub(super) fn raw(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("bin"))
 }
 pub(super) fn known(path: &Path) -> bool {
     let name = path
@@ -41,7 +48,7 @@ pub(super) fn known(path: &Path) -> bool {
                 .and_then(|s| s.to_str())
                 .map(str::to_ascii_lowercase)
                 .as_deref(),
-            Some("bin" | "uf2" | "elf" | "so" | "dll" | "exe" | "o" | "a" | "dylib" | "wasm")
+            Some("bin" | "elf" | "so" | "dll" | "exe" | "o" | "a" | "dylib" | "wasm")
         )
 }
 pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
@@ -59,9 +66,23 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
     }
     data
 }
+pub(super) fn inspection(path: &Path, token: &AtomicBool) -> Result<PreviewData, String> {
+    let report = analysis::inspect(path, token)?.into_report();
+    let mut data = PreviewData::new(String::new(), report.title.clone(), Icon::Text);
+    let content = clip_file_formats::reference::Content::Inspection(Box::new(report));
+    data.payload = super::media::PreviewPayload::Reference(Arc::new(content));
+    Ok(data)
+}
+
 impl Document {
+    pub(super) fn into_report(self) -> Report {
+        let sections = self.section_list();
+        self.profile.report(self.description, self.hash, sections)
+    }
+
     pub(super) fn heap_bytes(&self) -> usize {
         self.description.capacity()
+            + self.profile.heap_bytes()
             + self.hash.capacity()
             + self.values.capacity()
             + self.uf2_payload.capacity() * size_of::<u16>()
@@ -190,7 +211,7 @@ pub(super) fn show(
     let label_font = egui::FontId::monospace(9.0);
     let label_height = ui.fonts_mut(|fonts| fonts.row_height(&label_font));
     // Leave room for the section bar, its gaps, and a full line of text.
-    let strip = Rect::from_min_max(
+    let mut strip = Rect::from_min_max(
         pos2(thumbnail.right() + 8.0, body.top()),
         pos2(body.right(), body.bottom() - label_height - 9.0),
     );
@@ -227,6 +248,13 @@ pub(super) fn show(
                 egui::Color32::from_rgb(section.color[0], section.color[1], section.color[2]),
             );
         }
+        if strip.height() > 16. {
+            let ribbon = Rect::from_min_max(
+                pos2(strip.left(), strip.bottom() - 10.),
+                strip.right_bottom(),
+            );
+            super::reference::inspection::binary::ribbon(ui, ribbon, &document.profile, colors);
+        }
         if super::ui::preview_hovered(ui, strip) {
             let point = ui.ctx().pointer_hover_pos().unwrap_or(strip.min);
             let offset = (((point.x - strip.left()) / strip.width()).clamp(0.0, 1.0) as f64
@@ -240,6 +268,21 @@ pub(super) fn show(
             )
             .show(|ui| {
                 ui.label(format!("{name} · offset 0x{offset:x}"));
+                let profile = &document.profile;
+                let index = profile.windows.partition_point(|w| w.end <= offset);
+                if let Some(w) = profile
+                    .windows
+                    .get(index)
+                    .or_else(|| profile.windows.last())
+                {
+                    ui.label(format!(
+                        "0x{:X} – 0x{:X} · {:.3} bits/byte",
+                        w.start,
+                        w.end - 1,
+                        w.entropy
+                    ));
+                    ui.label(w.breakdown());
+                }
                 ui.label(
                     "Brightness represents byte value; dense regions use average byte values.",
                 );
@@ -268,6 +311,9 @@ pub(super) fn show(
                 ui.monospace(&document.hash);
                 ui.label("Matching SHA-256 hashes identify identical file bytes.");
             });
+        }
+        if strip.height() > 16. {
+            strip.max.y -= 11.;
         }
     }
     strip

@@ -28,6 +28,9 @@ impl Workflow {
                 if ui.button("Fit").clicked() {
                     self.plane = Plane::default();
                 }
+                if self.graph.limited {
+                    ui.colored_label(ui.visuals().warn_fg_color, "Partial graph · showing");
+                }
                 ui.weak(format!(
                     "{} nodes · {} links · Drag to pan, scroll to zoom",
                     self.graph.nodes.len(),

@@ -210,16 +210,26 @@ pub(crate) fn deferred(path: &Path) -> bool {
     use little_clip_core::model3d::ModelFormat;
     little_clip_core::file_format::is_splat_file(path)
         || matches!(
-            path.extension()
-                .and_then(|s| s.to_str())
-                .and_then(ModelFormat::from_extension),
+            ModelFormat::from_path(path),
             Some(
                 ModelFormat::ThreeMf
+                    | ModelFormat::Scene(_)
                     | ModelFormat::Amf
                     | ModelFormat::Vrm
+                    | ModelFormat::Parasolid
+                    | ModelFormat::Brep
+                    | ModelFormat::StepZip
+                    | ModelFormat::Dwg
                     | ModelFormat::Dxf
+                    | ModelFormat::Scad
                     | ModelFormat::Step
                     | ModelFormat::Iges
+                    | ModelFormat::Bvh
+                    | ModelFormat::Las
+                    | ModelFormat::Laz
+                    | ModelFormat::E57
+                    | ModelFormat::Urdf
+                    | ModelFormat::Sdf
             )
         )
 }

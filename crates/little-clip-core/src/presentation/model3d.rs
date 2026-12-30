@@ -5,17 +5,27 @@
 //! glTF / GLB, and static FBX assets.
 
 mod cad;
+pub(crate) use cad::sandbox as conversion_sandbox;
+pub use cad::{nx_input, recognize_nx};
+mod scene;
+pub use scene::{Atlas, Scene, SceneFormat};
 mod dxf;
 mod import;
 #[cfg(test)]
 mod import_tests;
+pub mod saved;
+pub mod scad;
 pub use import::{Details, Mark};
 #[path = "model3d/fbx.rs"]
 mod fbx;
 #[path = "model3d/inputs.rs"]
 mod inputs;
+mod lidar;
 #[path = "model3d/materials.rs"]
 pub mod materials;
+pub use lidar::{Cloud, CloudColor, Station, colmap_input, is_colmap, is_survey, recognize_colmap};
+mod rig;
+pub use rig::{DisplayPose, Joint, Rig};
 mod ply;
 mod printing;
 mod vrm;
@@ -179,9 +189,14 @@ fn model_cache_identity(
     limit: usize,
 ) -> Option<ModelCacheIdentity> {
     let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    if is_survey(path) {
+        // Point sampling depends on headroom. COLMAP groups have companion files.
+        return None;
+    }
     let dependencies = match extension.as_str() {
-        // GLB may reference external assets in its JSON chunk: bypass caching.
-        "glb" => return None,
+        // GLB and robot dependencies are resolved at import.
+        "glb" | "urdf" | "sdf" => return None,
+        "3ds" | "dae" | "x3d" | "wrl" | "usd" | "usda" => return None,
         "obj" => {
             let directory = crate::kernel_interface::DocumentResources::new(path).ok()?;
             materials::obj_libraries(input, limit)
@@ -332,6 +347,11 @@ impl Vec3 {
         (self.x * self.x + self.y * self.y + self.z * self.z).sqrt()
     }
 
+    /// Orient a view-space surface normal for two-sided lighting.
+    pub fn facing_viewer(self) -> Vec3 {
+        if self.z < 0.0 { self.scale(-1.) } else { self }
+    }
+
     /// Returns unit length vector in same direction, or Z-up fallback if zero length.
     pub fn normalize(self) -> Vec3 {
         let l = self.length();
@@ -388,6 +408,8 @@ pub enum ModelFormat {
     Gltf,
     /// Autodesk FBX (.fbx), imported as a static scene.
     Fbx,
+    /// Passive scene import (legacy meshes, IFC and USD).
+    Scene(SceneFormat),
     /// Manufacturing package with a default build.
     ThreeMf,
     /// Additive manufacturing geometry.
@@ -396,12 +418,36 @@ pub enum ModelFormat {
     Vrm,
     /// Polygon mesh or point cloud, excluding Gaussian splats.
     Ply,
-    /// AutoCAD ASCII Drawing Exchange Format.
+    /// AutoCAD text or binary Drawing Exchange Format.
     Dxf,
     /// STEP physical file with tessellated solid faces.
     Step,
+    /// OpenSCAD script in the isolated geometry reader.
+    Scad,
     /// IGES model with tessellated faces.
     Iges,
+    /// LiDAR survey.
+    Las,
+    /// LASzip-compressed LiDAR survey.
+    Laz,
+    /// Motion capture hierarchy.
+    Bvh,
+    /// Robot description.
+    Urdf,
+    /// Simulation Description Format.
+    Sdf,
+    /// ASTM E57 scans.
+    E57,
+    /// COLMAP sparse reconstruction.
+    Colmap,
+    /// Open CASCADE saved shape.
+    Brep,
+    /// A single Part 21 STEP model inside a ZIP package.
+    StepZip,
+    /// AutoCAD native drawing, shown through its exported DXF entities.
+    Dwg,
+    /// Parasolid XT, or an embedded XT model from a Siemens NX part.
+    Parasolid,
 }
 
 impl ModelFormat {
@@ -412,13 +458,26 @@ impl ModelFormat {
             Self::Obj => "OBJ",
             Self::Gltf => "GLTF",
             Self::Fbx => "FBX",
+            Self::Scene(format) => format.badge(),
             Self::ThreeMf => "3MF",
             Self::Amf => "AMF",
             Self::Vrm => "VRM",
             Self::Ply => "PLY",
             Self::Dxf => "DXF",
+            Self::Dwg => "DWG",
+            Self::Parasolid => "Parasolid",
+            Self::Brep => "BREP",
+            Self::StepZip => "STPZ",
             Self::Step => "STEP",
+            Self::Scad => "OpenSCAD",
             Self::Iges => "IGES",
+            Self::Las => "LAS",
+            Self::Laz => "LAZ",
+            Self::E57 => "E57",
+            Self::Colmap => "COLMAP",
+            Self::Bvh => "BVH",
+            Self::Urdf => "URDF",
+            Self::Sdf => "SDF",
         }
     }
 
@@ -426,17 +485,97 @@ impl ModelFormat {
     pub fn z_up(self) -> bool {
         matches!(
             self,
-            Self::Stl | Self::ThreeMf | Self::Amf | Self::Dxf | Self::Step | Self::Iges
+            Self::Stl
+                | Self::ThreeMf
+                | Self::Amf
+                | Self::Dxf
+                | Self::Dwg
+                | Self::Parasolid
+                | Self::Brep
+                | Self::StepZip
+                | Self::Scene(SceneFormat::Rhino | SceneFormat::Dgn)
+                | Self::Step
+                | Self::Scad
+                | Self::Iges
+                | Self::Urdf
+                | Self::Sdf
+                | Self::Las
+                | Self::Laz
+                | Self::E57
+                | Self::Colmap
         )
     }
     /// Coordinate units after import.
     pub fn units(self) -> &'static str {
         match self {
-            Self::Fbx | Self::Vrm => "m",
-            Self::ThreeMf | Self::Amf | Self::Step | Self::Iges => "mm",
+            Self::Scene(f)
+                if f.is_usd()
+                    || matches!(f, SceneFormat::Ifc | SceneFormat::IfcZip | SceneFormat::Jt) =>
+            {
+                "m"
+            }
+            Self::Scene(SceneFormat::SolidPart | SceneFormat::SolidAssembly) => "mm",
+            Self::Fbx | Self::Vrm | Self::Urdf | Self::Sdf | Self::E57 => "m",
+            Self::ThreeMf
+            | Self::Amf
+            | Self::Step
+            | Self::StepZip
+            | Self::Iges
+            | Self::Parasolid => "mm",
             _ => "model units",
         }
     }
+    pub fn is_spatial(self) -> bool {
+        self.scene_limit().is_some()
+            || matches!(self, Self::Las | Self::Laz | Self::E57 | Self::Colmap)
+    }
+
+    fn buffer_limit(self) -> usize {
+        match self {
+            Self::Dxf => dxf::MAX_INPUT,
+            Self::ThreeMf | Self::Amf => printing::MAX_XML,
+            Self::Ply | Self::Vrm => 256 << 20,
+            _ => inputs::MAX_SOURCE,
+        }
+    }
+
+    /// Buffered scenes use the same input limits and companion policy in every host.
+    /// Surveys instead stream a sample from the original seekable source.
+    fn scene_limit(self) -> Option<usize> {
+        match self {
+            Self::Scad => Some(scad::LIMIT),
+            Self::Urdf | Self::Sdf | Self::Bvh => Some(rig::MAX_BYTES),
+            Self::Scene(_) => Some(scene::INPUT),
+            _ => None,
+        }
+    }
+    fn decode_scene(
+        self,
+        bytes: std::borrow::Cow<'_, [u8]>,
+        mut companion: impl FnMut(&str) -> Option<File>,
+        token: &AtomicBool,
+    ) -> Result<import::Geometry, String> {
+        match self {
+            Self::Scad => scad::read(&bytes, companion, token),
+            Self::Urdf | Self::Sdf => rig::robot(&bytes, self, &mut companion, token),
+            Self::Bvh => rig::motion(&bytes, token),
+            Self::Scene(format) => scene::load(bytes.into_owned(), format, companion, token),
+            _ => Err("Expected a buffered scene".into()),
+        }
+    }
+
+    /// Resolves model names after admission. General text/binary routing must also
+    /// check [`colmap_input`] and [`nx_input`] before claiming ambiguous names.
+    pub fn from_path(path: &Path) -> Option<Self> {
+        if is_colmap(path) {
+            return Some(Self::Colmap);
+        }
+        if cad::nx_name(path) {
+            return Some(Self::Parasolid);
+        }
+        Self::from_extension(path.extension()?.to_str()?)
+    }
+
     /// Identifies model format from file extension.
     pub fn from_extension(ext: &str) -> Option<Self> {
         let ext = ext.trim().to_ascii_lowercase();
@@ -445,16 +584,50 @@ impl ModelFormat {
             "obj" => Some(Self::Obj),
             "gltf" | "glb" => Some(Self::Gltf),
             "fbx" => Some(Self::Fbx),
+            "ifc" => Some(Self::Scene(SceneFormat::Ifc)),
+            "ifczip" => Some(Self::Scene(SceneFormat::IfcZip)),
+            "jt" => Some(Self::Scene(SceneFormat::Jt)),
+            "dgn" => Some(Self::Scene(SceneFormat::Dgn)),
+            "3dm" => Some(Self::Scene(SceneFormat::Rhino)),
+            "sldprt" => Some(Self::Scene(SceneFormat::SolidPart)),
+            "sldasm" => Some(Self::Scene(SceneFormat::SolidAssembly)),
+            "3ds" => Some(Self::Scene(SceneFormat::ThreeDs)),
+            "dae" => Some(Self::Scene(SceneFormat::Collada)),
+            "x3d" => Some(Self::Scene(SceneFormat::X3d)),
+            "wrl" => Some(Self::Scene(SceneFormat::Vrml)),
+            "usd" => Some(Self::Scene(SceneFormat::Usd)),
+            "usda" => Some(Self::Scene(SceneFormat::Usda)),
+            "usdc" => Some(Self::Scene(SceneFormat::Usdc)),
+            "usdz" => Some(Self::Scene(SceneFormat::Usdz)),
             "3mf" => Some(Self::ThreeMf),
             "amf" => Some(Self::Amf),
             "vrm" => Some(Self::Vrm),
             "ply" => Some(Self::Ply),
             "dxf" => Some(Self::Dxf),
-            "step" | "stp" => Some(Self::Step),
+            "scad" => Some(Self::Scad),
+            "step" | "stp" | "p21" => Some(Self::Step),
+            "stpz" => Some(Self::StepZip),
+            "brep" | "brp" => Some(Self::Brep),
+            "dwg" => Some(Self::Dwg),
+            "x_t" | "x_b" | "x_p" => Some(Self::Parasolid),
             "iges" | "igs" => Some(Self::Iges),
+            "las" => Some(Self::Las),
+            "laz" => Some(Self::Laz),
+            "e57" => Some(Self::E57),
+            "bvh" => Some(Self::Bvh),
+            "urdf" => Some(Self::Urdf),
+            "sdf" => Some(Self::Sdf),
             _ => None,
         }
     }
+}
+
+/// Uses the pinned spatial reader for surveys, motion capture and robots.
+pub fn is_spatial(path: &Path) -> bool {
+    path.extension()
+        .and_then(|s| s.to_str())
+        .and_then(ModelFormat::from_extension)
+        .is_some_and(ModelFormat::is_spatial)
 }
 
 /// Returns `true` for a supported mesh or point-cloud extension.
@@ -527,6 +700,37 @@ impl Model3d {
         Self::load_input(path, &mut inputs::open(path)?, usize::MAX, token)
     }
 
+    /// Load a bounded spatial preview from an already admitted file. Companion
+    /// names are relative to the source directory and must be checked by the host.
+    pub fn load_spatial_input(
+        path: &Path,
+        input: &mut File,
+        preview: bool,
+        token: &AtomicBool,
+        companion: impl FnMut(&str) -> Option<File>,
+    ) -> Result<Self, String> {
+        let revision = pinned_revision(input).ok_or("Missing spatial source")?;
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Scene")
+            .to_owned();
+        let format = ModelFormat::from_path(path).ok_or("Unknown spatial format")?;
+        let data = match format {
+            ModelFormat::Las | ModelFormat::Laz => lidar::read(&mut *input, preview, token)?,
+            ModelFormat::E57 => lidar::scans(&mut *input, preview, token)?,
+            ModelFormat::Colmap => lidar::reconstruction(path, input, preview, token, companion)?,
+            _ => {
+                let limit = format.scene_limit().ok_or("Unsupported spatial data")?;
+                format.decode_scene(inputs::bounded(input, limit)?.into(), companion, token)?
+            }
+        };
+        if token.load(Ordering::Relaxed) || pinned_revision(input).as_ref() != Some(&revision) {
+            return Err("Spatial source changed or cancelled".into());
+        }
+        data.mesh(name, format)
+    }
+
     fn load_input(
         path: &Path,
         input: &mut File,
@@ -540,7 +744,7 @@ impl Model3d {
             .extension()
             .and_then(|s| s.to_str())
             .ok_or_else(|| "File has no extension".to_string())?;
-        let format = ModelFormat::from_extension(ext)
+        let format = ModelFormat::from_path(path)
             .ok_or_else(|| format!("Unsupported 3D file format: .{}", ext))?;
         let name = path
             .file_stem()
@@ -549,8 +753,27 @@ impl Model3d {
             .to_string();
 
         match format {
-            ModelFormat::Step | ModelFormat::Iges => {
-                let bytes = inputs::bounded(input, limit.min(cad::INPUT))?;
+            ModelFormat::Las
+            | ModelFormat::Laz
+            | ModelFormat::E57
+            | ModelFormat::Colmap
+            | ModelFormat::Scene(_)
+            | ModelFormat::Scad
+            | ModelFormat::Bvh
+            | ModelFormat::Urdf
+            | ModelFormat::Sdf => {
+                let directory = crate::kernel_interface::DocumentResources::new(path).ok();
+                Self::load_spatial_input(path, input, limit != usize::MAX, token, |name| {
+                    directory.as_ref()?.open_reference(name).ok()
+                })
+            }
+            ModelFormat::Step
+            | ModelFormat::Iges
+            | ModelFormat::Brep
+            | ModelFormat::StepZip
+            | ModelFormat::Parasolid
+            | ModelFormat::Dwg => {
+                let bytes = cad::source(path, input, limit)?;
                 cad::load(bytes, name, format, token)
             }
             ModelFormat::Dxf
@@ -559,13 +782,7 @@ impl Model3d {
             | ModelFormat::Ply
             | ModelFormat::Vrm
             | ModelFormat::Stl => {
-                let cap = match format {
-                    ModelFormat::Dxf => dxf::MAX_INPUT,
-                    ModelFormat::ThreeMf | ModelFormat::Amf => printing::MAX_XML,
-                    ModelFormat::Ply | ModelFormat::Vrm => 256 << 20,
-                    _ => inputs::MAX_SOURCE,
-                };
-                let bytes = inputs::bounded(input, limit.min(cap))?;
+                let bytes = inputs::bounded(input, limit.min(format.buffer_limit()))?;
                 Self::load_bytes(&bytes, ext, name)
             }
             ModelFormat::Obj => Self::load_obj_file(path, input, limit, name),
@@ -638,7 +855,15 @@ impl Model3d {
         if pinned_revision(&input).as_ref() != Some(&source) {
             return Err("Mesh changed during import.".into());
         }
-        if newly_loaded && let Some(identity) = identity {
+        if newly_loaded
+            // The immutable viewer can reuse its captured companions. A fresh
+            // open must collect their current revisions again.
+            && model.details.scad_error.is_none()
+            && model.details.scad.as_ref().is_none_or(|s| {
+                s.missing.is_empty() && s.references().next().is_none()
+            })
+            && let Some(identity) = identity
+        {
             let mut guard = MODEL_CACHE.lock().unwrap_or_else(|p| p.into_inner());
             let cache = guard.get_or_insert_with(ModelCache::default);
             cache.insert(
@@ -657,7 +882,12 @@ impl Model3d {
         let format = ModelFormat::from_extension(ext)
             .ok_or_else(|| format!("Unsupported 3D file format: .{}", ext))?;
         match format {
-            ModelFormat::Step | ModelFormat::Iges => {
+            ModelFormat::Step
+            | ModelFormat::Iges
+            | ModelFormat::Brep
+            | ModelFormat::StepZip
+            | ModelFormat::Parasolid
+            | ModelFormat::Dwg => {
                 if buffer.len() > cad::INPUT {
                     return Err("CAD source exceeds the 64 MiB limit".into());
                 }
@@ -667,6 +897,27 @@ impl Model3d {
                     format,
                     &AtomicBool::new(false),
                 )
+            }
+            ModelFormat::E57 => {
+                lidar::scans(std::io::Cursor::new(buffer), false, &AtomicBool::new(false))?
+                    .mesh(default_name, format)
+            }
+            ModelFormat::Colmap => Err("A COLMAP reconstruction needs a named source file".into()),
+            ModelFormat::Las | ModelFormat::Laz => {
+                lidar::read(std::io::Cursor::new(buffer), false, &AtomicBool::new(false))?
+                    .mesh(default_name, format)
+            }
+            ModelFormat::Urdf
+            | ModelFormat::Sdf
+            | ModelFormat::Bvh
+            | ModelFormat::Scad
+            | ModelFormat::Scene(_) => {
+                if buffer.len() > format.scene_limit().unwrap_or_default() {
+                    return Err("Scene exceeds the preview limit".into());
+                }
+                format
+                    .decode_scene(buffer.into(), |_| None, &AtomicBool::new(false))?
+                    .mesh(default_name, format)
             }
             ModelFormat::Dxf => dxf::parse(buffer)?.mesh(default_name, format),
             ModelFormat::ThreeMf => printing::three_mf(buffer)?.mesh(default_name, format),
@@ -680,15 +931,19 @@ impl Model3d {
                 Self::build_mesh(default_name, ModelFormat::Stl, triangles)
             }
             ModelFormat::Obj | ModelFormat::Gltf | ModelFormat::Fbx => {
-                let mut temp = tempfile::Builder::new()
-                    .suffix(&format!(".{}", ext))
-                    .tempfile()
-                    .map_err(|e| format!("Failed to create temporary 3D file: {}", e))?;
-                temp.write_all(buffer)
-                    .map_err(|e| format!("Failed to write temporary 3D data: {}", e))?;
-                Self::load_file(temp.path())
+                Self::import_temporary(buffer, ext)
             }
         }
+    }
+
+    fn import_temporary(buffer: &[u8], ext: &str) -> Result<Self, String> {
+        let mut temp = tempfile::Builder::new()
+            .suffix(&format!(".{}", ext))
+            .tempfile()
+            .map_err(|e| format!("Failed to create temporary 3D file: {}", e))?;
+        temp.write_all(buffer)
+            .map_err(|e| format!("Failed to write temporary 3D data: {}", e))?;
+        Self::load_file(temp.path())
     }
 
     fn load_obj_file(
@@ -766,8 +1021,23 @@ impl Model3d {
 
     /// Counts primitives by type for model badges and thumbnails.
     pub fn summary(&self) -> String {
+        if self.details.scad_error.is_some() {
+            return "Source only".into();
+        }
         if !self.triangles.is_empty() {
             return format!("{} triangles", self.triangles.len());
+        }
+        if let Some(cloud) = &self.details.cloud {
+            return cloud.summary();
+        }
+        if let Some(rig) = &self.details.rig {
+            let kind = if matches!(self.format, ModelFormat::Urdf | ModelFormat::Sdf) {
+                "link"
+            } else {
+                "joint"
+            };
+            let count = rig.joints.len();
+            return format!("{count} {kind}{}", if count == 1 { "" } else { "s" });
         }
         let primitive = if self.format == ModelFormat::Ply {
             "points"
@@ -785,6 +1055,20 @@ impl Model3d {
     ) -> Result<Self, String> {
         let import::Geometry { triangles, details } = data;
         if triangles.is_empty() && details.marks.is_empty() {
+            if details.scad_error.is_some() {
+                return Ok(Self {
+                    name,
+                    format,
+                    details,
+                    triangles,
+                    thumbnail_triangles: Vec::new(),
+                    min_bounds: Vec3::ZERO,
+                    max_bounds: Vec3::ZERO,
+                    size: Vec3::ZERO,
+                    center: Vec3::ZERO,
+                    max_dimension: 1.,
+                });
+            }
             return Err("3D model contains no geometry".to_string());
         }
 

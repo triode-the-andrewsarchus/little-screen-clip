@@ -21,14 +21,21 @@ impl Context {
     pub fn new(mut bounds: [f64; 4]) -> Self {
         let [west, south, east, north] = bounds;
         let [lat, lon] = [south.midpoint(north), west.midpoint(east)];
-        let minimum_span = if west == east && south == north {
-            0.55
-        } else {
-            0.09
-        };
-        let city = ((east - west).max(north - south) < 2.0)
+        let lon_scale = lat.to_radians().cos().abs().max(0.25);
+        let span = ((east - west) * lon_scale).max(north - south);
+        let minimum_span = if span == 0.0 { 0.55 } else { 0.0 };
+        // Keep regional context for a pin. A route must remain legible even
+        // when the nearest city is many route lengths away.
+        let city = (span < 2.0)
             .then(|| nearest_city(lat, lon))
-            .flatten();
+            .flatten()
+            .filter(|city| {
+                let [y, x] = city.lat_lon;
+                (y - lat)
+                    .abs()
+                    .max(wrap_lon_delta(x - lon).abs() * lon_scale)
+                    <= span.max(minimum_span) * 2.0
+            });
         if let Some(city) = city {
             let [city_lat, city_lon] = city.lat_lon;
             let city_lon = lon + wrap_lon_delta(city_lon - lon);
@@ -91,6 +98,16 @@ fn nearest_city(lat: f64, lon: f64) -> Option<City> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_track_does_not_fit_a_distant_city() {
+        let context = Context::new([-122.352, 47.616, -122.351, 47.617]);
+        assert!(context.city.is_none());
+        let camera = context.camera([240., 66.]);
+        let start = camera.project(47.616, -122.352, 240., 66.).unwrap();
+        let end = camera.project(47.617, -122.351, 240., 66.).unwrap();
+        assert!((end[1] - start[1]).abs() > 20.);
+    }
 
     #[test]
     fn harbor_frame_includes_seattle_and_track() {

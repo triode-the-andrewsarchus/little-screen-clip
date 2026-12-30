@@ -103,15 +103,10 @@ fn metadata_text(metadata: &backend::Metadata) -> String {
             properties,
             dimensions: [x, y, z],
             units,
-            colored,
+            color,
             z_up,
         } => format!(
-            "{summary} · {}\nSize {x:.3} × {y:.3} × {z:.3} {units}\nPreview {preview_count} · {}\n{properties}",
-            if *colored {
-                "Material colors"
-            } else {
-                "Single color"
-            },
+            "{summary} · {color}\nSize {x:.3} × {y:.3} × {z:.3} {units}\nPreview {preview_count} · {}\n{properties}",
             if *z_up { "Z up" } else { "Y up" }
         ),
     }

@@ -274,12 +274,12 @@ impl AudioPreviewState {
     ) {
         self.spectrogram_texture = Some(ctx.load_texture(
             format!("spectrogram:{}", self.path.display()),
-            spectrum,
+            clip_ui::fit_texture(ctx, spectrum),
             egui::TextureOptions::LINEAR,
         ));
         self.note_strip_texture = Some(ctx.load_texture(
             format!("note_strip:{}", self.path.display()),
-            notes,
+            clip_ui::fit_texture(ctx, notes),
             egui::TextureOptions::NEAREST,
         ));
         self.inspect_viewport_cache.clear();

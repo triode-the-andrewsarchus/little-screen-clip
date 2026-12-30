@@ -175,6 +175,8 @@ impl Previews {
 pub(in crate::file_manager) struct Viewer {
     source: FileSource,
     inventory: Inventory,
+    native: Option<Box<crate::file_manager::canvas::PackageViewer>>,
+    contents: bool,
     selected: Option<usize>,
     folder: String,
     previews: Previews,
@@ -184,7 +186,16 @@ impl Viewer {
     pub fn load(path: &std::path::Path, cancel: &AtomicBool) -> Result<Self, String> {
         let source = FileSource::capture(path)?;
         let inventory = inventory::read_archive(&source, None, cancel)?;
+        let native = inventory
+            .package
+            .and_then(|label| {
+                crate::file_manager::canvas::PackageViewer::load(&source, label, cancel)
+            })
+            .map(Box::new);
+        source.check()?;
         Ok(Self {
+            native,
+            contents: false,
             source,
             inventory,
             selected: None,
@@ -207,6 +218,7 @@ impl Viewer {
         self.previews.clear();
     }
     pub fn select(&mut self, ordinal: usize) {
+        self.contents = true;
         if let Some(Child::Member {
             name, directory, ..
         }) = self
@@ -228,6 +240,53 @@ impl Viewer {
         self.previews.tick(ctx);
     }
     pub fn ui(&mut self, ui: &mut egui::Ui, close: &mut bool, palette: &AppPalette) {
+        if let Some(reader) = &mut self.native {
+            ui.horizontal(|ui| {
+                ui.selectable_value(
+                    &mut self.contents,
+                    false,
+                    self.inventory.package.unwrap_or("Document"),
+                );
+                ui.selectable_value(&mut self.contents, true, "Archive contents");
+                if !self.contents && reader.needs_close_button() && ui.button("Close").clicked() {
+                    *close = true;
+                }
+            });
+            if !self.contents {
+                reader.show(ui, close, palette);
+                return;
+            }
+        }
+        self.show_members(ui, close, palette);
+    }
+    fn member_navigation(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
+        if ui
+            .add_enabled(
+                !self.folder.is_empty(),
+                clip_ui::buttons::ButtonRole::Secondary.button("Up", palette),
+            )
+            .clicked()
+        {
+            self.folder = self
+                .folder
+                .rsplit_once('/')
+                .map_or(String::new(), |(parent, _)| parent.into());
+            self.selected = None;
+        }
+        if ui
+            .add(clip_ui::buttons::ButtonRole::Secondary.button("Archive root", palette))
+            .clicked()
+        {
+            self.folder.clear();
+            self.selected = None;
+        }
+        ui.label(if self.folder.is_empty() {
+            "/"
+        } else {
+            &self.folder
+        });
+    }
+    fn show_members(&mut self, ui: &mut egui::Ui, close: &mut bool, palette: &AppPalette) {
         let nav_in_header = ui.available_width() >= 640.0;
         let members_badge = format!(
             "{}{} members · read-only",
@@ -239,64 +298,12 @@ impl Viewer {
             .with_badge(members_badge, None)
             .render_header(ui, |ui| {
                 if nav_in_header {
-                    if ui
-                        .add_enabled(
-                            !self.folder.is_empty(),
-                            clip_ui::buttons::ButtonRole::Secondary.button("Up", palette),
-                        )
-                        .clicked()
-                    {
-                        self.folder = self
-                            .folder
-                            .rsplit_once('/')
-                            .map_or(String::new(), |(parent, _)| parent.into());
-                        self.selected = None;
-                    }
-                    if ui
-                        .add(
-                            clip_ui::buttons::ButtonRole::Secondary.button("Archive root", palette),
-                        )
-                        .clicked()
-                    {
-                        self.folder.clear();
-                        self.selected = None;
-                    }
-                    ui.label(if self.folder.is_empty() {
-                        "/"
-                    } else {
-                        &self.folder
-                    });
+                    self.member_navigation(ui, palette);
                 }
             });
         self.previews.keep.clear();
         if !nav_in_header {
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add(clip_ui::buttons::ButtonRole::Secondary.button("Archive root", palette))
-                    .clicked()
-                {
-                    self.folder.clear();
-                    self.selected = None;
-                }
-                if ui
-                    .add_enabled(
-                        !self.folder.is_empty(),
-                        clip_ui::buttons::ButtonRole::Secondary.button("Up", palette),
-                    )
-                    .clicked()
-                {
-                    self.folder = self
-                        .folder
-                        .rsplit_once('/')
-                        .map_or(String::new(), |(parent, _)| parent.into());
-                    self.selected = None;
-                }
-                ui.label(if self.folder.is_empty() {
-                    "/"
-                } else {
-                    &self.folder
-                });
-            });
+            ui.horizontal_wrapped(|ui| self.member_navigation(ui, palette));
         }
         if !self.inventory.verified {
             ui.label(
@@ -456,6 +463,33 @@ mod tests {
         }
         writer.finish().unwrap();
     }
+    #[test]
+    fn renamed_mind_map_has_a_native_view_and_can_still_browse_members() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("map.zip");
+        let token = AtomicBool::new(false);
+        for (content, expected) in [
+            (
+                br#"[{"title":"Plan","rootTopic":{"title":"Trip"}}]"#.as_slice(),
+                true,
+            ),
+            (b"invalid".as_slice(), false),
+        ] {
+            zip(
+                &path,
+                &[
+                    ("content.json", content),
+                    ("metadata.json", b"{}"),
+                    ("manifest.json", b"{}"),
+                ],
+            );
+            let mut viewer = Viewer::load(&path, &token).unwrap();
+            assert_eq!(viewer.native.is_some(), expected);
+            viewer.select(0);
+            assert!(viewer.contents);
+            assert_eq!(viewer.selected, Some(0));
+        }
+    }
     fn source(path: &std::path::Path) -> FileSource {
         FileSource::capture(path).unwrap()
     }
@@ -467,6 +501,44 @@ mod tests {
             check: ReadCheck::default(),
         }
     }
+
+    #[test]
+    #[ignore = "requires bubblewrap and libarchive"]
+    fn windows_packages_open_native_first_and_browse_bounded_member_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let token = AtomicBool::new(false);
+        let script = concat!(
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../scripts/doc_windows_packages.py"
+            )),
+            "\nimport sys\next = sys.argv[1]\n",
+            "sys.stdout.buffer.write(cabinet_sample() if ext == 'cab' else windows_package(ext, b''))",
+        );
+        for (ext, ordinal, expected) in [
+            ("cab", 1, "Height in metres"),
+            ("appx", 2, "Atlas Pocket Guide"),
+            ("msix", 2, "Atlas Tide Log"),
+        ] {
+            let output = little_clip_core::CommandRequest::new("python3")
+                .args(["-I", "-B", "-c", script, ext])
+                .timeout(Duration::from_secs(5))
+                .max_output_bytes(32 * 1024)
+                .run()
+                .unwrap();
+            assert!(output.status.success(), "{}", output.stderr_lossy());
+            let path = dir.path().join(format!("sample.{ext}"));
+            std::fs::write(&path, output.stdout).unwrap();
+            let mut viewer = Viewer::load(&path, &token).unwrap();
+            assert!(viewer.native.is_some() && !viewer.contents, "{ext}");
+            viewer.select(ordinal);
+            assert!(viewer.contents && viewer.selected == Some(ordinal));
+            let data = preview(&request(viewer.file_source(), ordinal), &token);
+            assert!(data.text.contains(expected), "{ext}: {}", data.detail);
+            assert!(!dir.path().join("Guide").exists());
+        }
+    }
+
     #[test]
     fn archive_member_ordinals_survive_sorting_and_full_inventory_exceeds_inline_cards() {
         let root = tempfile::tempdir().unwrap();

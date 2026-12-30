@@ -76,7 +76,7 @@ fn parse_artwork(path: &Path, bytes: &[u8], cancel: &AtomicBool) -> Result<Gerbe
         .map(str::to_ascii_lowercase)
         .as_deref()
     {
-        Some("gbr" | "ger") if !crate::brushes::is_gimp_gbr_header(bytes) => {
+        Some("gbr" | "ger" | "pho") if !crate::brushes::is_gimp_gbr_header(bytes) => {
             GerberDocument::parse_gerber_with_tolerance(path, bytes, CHORD_MM, cancel)
         }
         Some("drl" | "xln") => {

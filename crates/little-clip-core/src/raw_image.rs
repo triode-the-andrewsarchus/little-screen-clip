@@ -1,5 +1,7 @@
 //! Camera RAW detection, embedded previews, and explicit sensor development.
 
+mod external;
+pub use external::develop_file;
 mod optical_metadata;
 pub use optical_metadata::focal_length_35mm;
 mod radiometry;
@@ -25,7 +27,8 @@ const EMBEDDED_MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DIMENSION: u32 = 16_384;
 const MAX_DEVELOP_SAMPLES: u64 = 256 * 1024 * 1024;
 
-/// Returns whether the path has a known camera RAW extension.
+/// A cheap suffix hint only. For shared .cap names, content workers must
+/// confirm a Phase One header before choosing a camera over another reader.
 pub fn is_raw_image_path(path: &Path) -> bool {
     let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
         return false;
@@ -60,7 +63,56 @@ pub fn is_raw_image_path(path: &Path) -> bool {
             | "mef"
             | "mdc"
             | "ari"
+            | "bay"
+            | "cap"
+            | "drf"
+            | "k25"
+            | "gpr"
+            | "rwl"
     )
+}
+
+/// Phase One camera captures share a suffix with packet traces. Only their
+/// endian-specific RAW header is positive evidence for a camera file.
+pub fn phase_one_capture(path: &Path, cancelled: &AtomicBool) -> bool {
+    use std::io::Read;
+    if !path
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("cap"))
+    {
+        return false;
+    }
+    let Ok((mut file, source)) =
+        crate::file_source::ReadCheck::default().open(path, None, cancelled)
+    else {
+        return false;
+    };
+    let mut signature = [0; 8];
+    file.read_exact(&mut signature).is_ok()
+        && matches!(&signature, b"MMMMRawT" | b"IIIITwaR")
+        && source.check_file(&file).is_ok()
+}
+
+pub(crate) fn fallback_dimensions(path: &Path, cancel: &AtomicBool) -> Option<(u32, u32, u8)> {
+    let (mut file, source) = crate::file_source::ReadCheck::default()
+        .open(path, None, cancel)
+        .ok()?;
+    if let Some((w, h)) = external::dimensions(&file, cancel) {
+        return Some((w, h, 1));
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    let (bytes, _) =
+        crate::file_source::read_held_snapshot(&mut file, PREVIEW_SOURCE_MAX_BYTES).ok()?;
+    let raw = FlashRaw::open_with(&bytes, raw_limits()).ok()?;
+    let info = raw.frame_info();
+    source.check_file(&file).ok()?;
+    Some((
+        info.width,
+        info.height,
+        raw.metadata().orientation.exif() as u8,
+    ))
 }
 
 /// Recognizes camera RAW signatures that distinguish RAW from ordinary raster images.
@@ -83,6 +135,8 @@ pub struct DevelopedImage {
     pub pixels: RgbaImage,
     /// Camera and capture details parsed from the same input.
     pub metadata: flashraw::RawMetadata,
+    /// LibRaw used a half-size development for a sensor above the pixel budget.
+    pub half_size: bool,
 }
 
 /// Develops sensor pixels from a bounded snapshot of a camera RAW file.
@@ -97,6 +151,7 @@ pub fn develop(bytes: &[u8]) -> Result<DevelopedImage, String> {
     let pixels = RgbaImage::from_raw(frame.width, frame.height, pixels)
         .ok_or("RAW decoder returned an invalid RGBA buffer")?;
     Ok(DevelopedImage {
+        half_size: false,
         pixels,
         metadata: frame.metadata,
     })
@@ -274,7 +329,9 @@ pub fn decode_embedded_preview(
     let native = crate::file_source::read_held_snapshot(file, PREVIEW_SOURCE_MAX_BYTES)
         .ok()
         .and_then(|(bytes, _)| select_embedded_preview(&bytes, edge, cancelled, oriented_preview));
-    native.or_else(|| exiftool_raster(file, edge, fallback_orientation, true, cancelled))
+    native
+        .or_else(|| external::embedded(file, fallback_orientation, cancelled))
+        .or_else(|| exiftool_raster(file, edge, fallback_orientation, true, cancelled))
 }
 
 fn oriented_preview(preview: EmbeddedPreview) -> Option<DynamicImage> {

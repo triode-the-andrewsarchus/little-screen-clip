@@ -1,0 +1,63 @@
+{
+  "name": "Harbor status",
+  "active": false,
+  "nodes": [
+    {
+      "id": "inspect",
+      "name": "Inspect",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        50,
+        100
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "check",
+      "name": "Check",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        230,
+        100
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "record",
+      "name": "Record",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        410,
+        100
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Inspect": {
+      "main": [
+        [
+          {
+            "node": "Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check": {
+      "main": [
+        [
+          {
+            "node": "Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

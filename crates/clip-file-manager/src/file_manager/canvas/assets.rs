@@ -69,7 +69,7 @@ impl Kind {
             .to_ascii_lowercase()
             .as_str()
         {
-            "jpg" | "jpeg" | "png" | "apng" | "gif" | "webp" => Some(Self::Image),
+            "jpg" | "jpeg" | "insp" | "png" | "apng" | "gif" | "webp" => Some(Self::Image),
             _ if little_clip_core::animation::is_video_path(path) => Some(Self::Video),
             "md" | "markdown" | "mdown" => Some(Self::Note),
             "" if matches!(
@@ -132,6 +132,29 @@ enum Preview {
     Card(cards::Card),
 }
 
+// Both board tiles and focused models resolve meshes relative to the robot,
+// never the process working directory. The board also charges its byte budget.
+pub(super) fn spatial_model(
+    path: &Path,
+    file: &mut File,
+    preview: bool,
+    cancel: &AtomicBool,
+    mut open: impl FnMut(&str) -> Option<File>,
+) -> Result<little_clip_core::model3d::Model3d, String> {
+    little_clip_core::model3d::Model3d::load_spatial_input(
+        path,
+        file,
+        preview,
+        cancel,
+        |relative| {
+            let name = path.parent()?.join(relative);
+            let name = name.to_str()?;
+            Kind::of(name)?;
+            open(name)
+        },
+    )
+}
+
 impl Sources {
     fn note_image(&self, note: &Path, dir: &Path, asset: &Path) -> Result<ReadCheck, String> {
         let tail = asset.strip_prefix(dir).map_err(|e| e.to_string())?;
@@ -171,6 +194,35 @@ impl Sources {
             Kind::Video => size.min(8 * 1024 * 1024),
             // A compressed or tiny document can still retain sizeable geometry
             // or syntax runs. Bound their total count independently of input size.
+            // These inventories use bounded random-access readers on the held
+            // file. A volume or dataset may be much larger than its preview.
+            Kind::Card
+                if matches!(
+                    little_clip_core::file_format::lowercase_extension(Path::new(name)).as_deref(),
+                    Some(
+                        "iso"
+                            | "squashfs"
+                            | "sqfs"
+                            | "vpk"
+                            | "hdf"
+                            | "h5"
+                            | "hdf5"
+                            | "nc"
+                            | "nc4"
+                            | "mat"
+                            | "zarr"
+                            | "grib"
+                            | "grb"
+                            | "grib2"
+                            | "grb2"
+                    )
+                ) =>
+            {
+                size.clamp(512 * 1024, 32 << 20)
+            }
+            Kind::Card if little_clip_core::model3d::is_survey(Path::new(name)) => {
+                size.clamp(512 * 1024, 32 << 20)
+            }
             Kind::Card | Kind::Folder => size.max(512 * 1024),
             Kind::Note => size.max(4096),
             Kind::Image => size,
@@ -200,6 +252,12 @@ impl Sources {
             Some(file) => (file, name),
             None => {
                 let directory = self.root.directory_reference(name).ok()?;
+                for marker in little_clip_core::file_format::package_markers(Path::new(name)) {
+                    let marker = format!("{name}/{marker}");
+                    if let Some(file) = self.admit(&marker, Kind::Card) {
+                        return self.card(file, &marker, cancel);
+                    }
+                }
                 let marker = format!("{name}/level.dat");
                 if let Some(file) = self.admit(&marker, Kind::Card) {
                     return self.card(file, &marker, cancel);
@@ -234,17 +292,45 @@ impl Sources {
         }
     }
 
-    fn card(&self, mut file: File, name: &str, cancel: &AtomicBool) -> Option<Preview> {
-        if little_clip_core::model3d::materials::is_material_file(Path::new(name)) {
-            let image = cards::specimens(&mut file, Path::new(name), self.edge, cancel, |name| {
+    fn scene_tile(&self, mut file: File, path: &Path, cancel: &AtomicBool) -> Option<Preview> {
+        let image = if !little_clip_core::model3d::materials::is_material_file(path) {
+            let model = spatial_model(path, &mut file, true, cancel, |name| {
+                self.admit(name, Kind::Card)
+            })
+            .ok()?;
+            crate::file_manager::scene_strip::spatial_thumbnail(&model, self.edge, cancel).ok()?
+        } else {
+            cards::specimens(&mut file, path, self.edge, cancel, |name| {
                 Kind::of(name)?;
                 self.admit(name, Kind::Image)
-            })?;
-            return Some(Preview::Image(image, None));
+            })?
+        };
+        Some(Preview::Image(image, None))
+    }
+
+    fn card(&self, mut file: File, name: &str, cancel: &AtomicBool) -> Option<Preview> {
+        let path = Path::new(name);
+        if little_clip_core::model3d::is_spatial(path)
+            || little_clip_core::model3d::colmap_input(path, &file)
+            || little_clip_core::model3d::materials::is_material_file(path)
+        {
+            return self.scene_tile(file, path, cancel);
+        }
+        if little_clip_core::file_format::Format::for_path(Path::new(name))
+            == Some(little_clip_core::file_format::Format::Geography)
+        {
+            let doc = little_clip_core::geography::Document::from_map_source(
+                Path::new(name),
+                &mut file,
+                cancel,
+                |relative| self.admit(relative.to_str()?, Kind::Card),
+            )
+            .ok()?;
+            let (_, preview) = clip_studios::geography::Preview::from_document(doc);
+            return Some(Preview::Card(cards::Card::Map(Box::new(preview))));
         }
         // Only the matching SigMF pair may share a private working directory.
         // Both members must independently pass the board's path and byte limits.
-        let path = Path::new(name);
         let companion = if little_clip_core::engineering::iq::is_sigmf_path(path) {
             let meta = path.extension()?.eq_ignore_ascii_case("sigmf-meta");
             let other = path.with_extension(if meta { "sigmf-data" } else { "sigmf-meta" });
@@ -253,7 +339,14 @@ impl Sources {
         } else {
             None
         };
-        match cards::load(&mut file, name, self.edge, cancel, companion)? {
+        match cards::load_scoped(
+            &mut file,
+            name,
+            self.edge,
+            cancel,
+            companion,
+            Some(&self.root),
+        )? {
             cards::Output::Card(card) => Some(Preview::Card(card)),
             cards::Output::Pixels(pixels) => Some(Preview::Image(pixels, None)),
         }
@@ -645,5 +738,168 @@ impl Assets {
             self.active.push((request, task));
         }
         ctx.request_repaint_after(Duration::from_millis(16));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn pinned_model_tiles_resolve_meshes_relative_to_the_robot() {
+    let folder = tempfile::tempdir().unwrap();
+    let sub = folder.path().join("parts");
+    std::fs::create_dir(&sub).unwrap();
+    std::fs::write(sub.join("arm.urdf"),br#"<robot><link name="arm"><visual><geometry><mesh filename="part.ply"/></geometry></visual></link></robot>"#).unwrap();
+    std::fs::write(
+        sub.join("part.ply"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../little-clip-core/tests/fixtures/models/face.ply"
+        )),
+    )
+    .unwrap();
+    let sources = example_sources(folder.path());
+    let Some(Preview::Image(tile, _)) =
+        sources.load("parts/arm.urdf", Kind::Card, &AtomicBool::new(false))
+    else {
+        panic!("Missing robot tile")
+    };
+    let pixels = tile.pixels();
+    // The origin alone paints a two-pixel square. A held mesh adds edges.
+    assert!(pixels.iter().filter(|c| **c != pixels[0]).count() > 20);
+}
+
+#[cfg(test)]
+fn example_sources(dir: &Path) -> Arc<Sources> {
+    Arc::new(Sources {
+        root: Arc::new(DocumentResources::in_directory(dir).unwrap()),
+        remaining: AtomicU64::new(INPUT_BYTES),
+        remaining_notes: AtomicU64::new(NOTE_BYTES),
+        note_images: Default::default(),
+        edge: 120,
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn colmap_reconstruction_shares_guarded_companions_in_files_and_canvas() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../little-clip-core/tests/fixtures/models")
+        .canonicalize()
+        .unwrap();
+    let sources = example_sources(&folder);
+    let token = AtomicBool::new(false);
+    let dir =
+        crate::file_manager::filesystem::read_directory(&folder.join("colmap"), &token).unwrap();
+    for entry in &dir.entries {
+        assert!(entry.is_scene());
+        let frame = crate::file_manager::scene_strip::test_first_frame(entry).unwrap();
+        assert!(frame.pixels().any(|p| p != frame.get_pixel(0, 0)));
+        let name = format!("colmap/{}", entry.name);
+        let Some(Preview::Image(tile, _)) = sources.load(&name, Kind::Card, &token) else {
+            panic!("{name}")
+        };
+        assert!(tile.pixels().iter().any(|p| *p != tile.pixels()[0]));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn materials_load_only_the_companion_inside_their_own_folder() {
+    use clip_file_formats::{inspection::Visual, reference::Content};
+    let folder = tempfile::tempdir().unwrap();
+    let sub = folder.path().join("materials");
+    std::fs::create_dir(&sub).unwrap();
+    let texture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../clip-file-formats/tests/fixtures/harbor.vtf");
+    std::fs::copy(&texture, sub.join("local.vtf")).unwrap();
+    std::fs::copy(texture, folder.path().join("outside.vtf")).unwrap();
+    let sources = example_sources(folder.path());
+    for (name, permitted) in [("local", true), ("../outside", false)] {
+        std::fs::write(
+            sub.join("paint.vmt"),
+            format!(r#"LightmappedGeneric {{ "$basetexture" "{name}" }}"#),
+        )
+        .unwrap();
+        let Some(Preview::Card(cards::Card::Record(card))) =
+            sources.load("materials/paint.vmt", Kind::Card, &AtomicBool::new(false))
+        else {
+            panic!("Missing material")
+        };
+        let Some(Content::Inspection(report)) = card.reference() else {
+            panic!()
+        };
+        assert_eq!(matches!(report.visual, Visual::Asset(_)), permitted);
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires bubblewrap and Zarr"]
+fn zarr_directory_strip_and_canvas_resolve_the_same_marker_and_chunk() {
+    use clip_file_formats::{inspection::Visual, reference::Content};
+    let tmp = tempfile::tempdir().unwrap();
+    let folder = tmp.path().join("dataset.zarr");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join(".zarray"),r#"{"zarr_format":2,"filters":null,"compressor":null,"order":"C","dtype":"|u1","shape":[2,2],"chunks":[2,2],"fill_value":0}"#).unwrap();
+    std::fs::write(folder.join("0.0"), [4, 3, 2, 1]).unwrap();
+    let token = AtomicBool::new(false);
+    let strip = crate::file_manager::reference::load(&folder, &token);
+    let sources = example_sources(tmp.path());
+    let Some(Preview::Card(cards::Card::Record(card))) =
+        sources.load("dataset.zarr", Kind::Card, &token)
+    else {
+        panic!("Missing Zarr card")
+    };
+    for data in [strip.reference().map(AsRef::as_ref), card.reference()] {
+        let Some(Content::Inspection(report)) = data else {
+            panic!("Missing Zarr data")
+        };
+        let Visual::Arrays(arrays) = &report.visual else {
+            panic!()
+        };
+        assert_eq!(
+            arrays.first.as_ref().unwrap().values,
+            [Some(4.), Some(3.), Some(2.), Some(1.)]
+        );
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires bubblewrap and Python with Pillow"]
+fn pixelmator_packages_share_the_preview_across_files_and_canvas() {
+    use crate::file_manager::reference;
+    use clip_file_formats::{inspection::Visual, reference::Content};
+    use little_clip_core::eda::CompanionScope;
+    let tmp = tempfile::tempdir().unwrap();
+    let token = AtomicBool::new(false);
+    let sources = example_sources(tmp.path());
+    for ext in ["pxm", "pxd"] {
+        let name = format!("harbor.{ext}");
+        let folder = tmp.path().join(&name);
+        let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../clip-file-formats/tests/fixtures")
+            .join(&name);
+        zip::ZipArchive::new(File::open(sample).unwrap())
+            .unwrap()
+            .extract(&folder)
+            .unwrap();
+        let strip = reference::load(&folder, &token);
+        let marker = reference::package_metadata(&folder).unwrap();
+        reference::Viewer::load(&marker, &token, CompanionScope::Local).unwrap();
+        let Some(Preview::Card(cards::Card::Record(card))) =
+            sources.load(&name, Kind::Card, &token)
+        else {
+            panic!("Missing package on Canvas: {name}");
+        };
+        for data in [strip.reference().map(AsRef::as_ref), card.reference()] {
+            let Some(Content::Inspection(report)) = data else {
+                panic!("Missing artwork in {name}")
+            };
+            let Visual::Artwork(art) = &report.visual else {
+                panic!("Missing artwork for {name}")
+            };
+            assert!(!art.previews.is_empty());
+            assert_eq!(report.summary, "520 × 320 px · 4 layers");
+        }
     }
 }

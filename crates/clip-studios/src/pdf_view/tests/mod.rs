@@ -206,3 +206,20 @@ pub(super) fn blocked_decode(
     });
     (release, ticket)
 }
+
+#[test]
+fn temporary_office_pages_allow_reading_but_reject_edits() {
+    let workspace = little_clip_core::staging::ArtifactStore::new()
+        .unwrap()
+        .create_temporary_workspace("office_preview", "readonly-test")
+        .unwrap();
+    let path = workspace.path().join("sample.pdf");
+    let mut state = PdfEditorState::without_jobs(path).with_office_workspace(workspace);
+    state.page_count = 2;
+    state.selected_page = Some(1);
+    assert!(!state.can_edit());
+    assert!(!state.source.read_only()); // PDF navigation and search stay enabled.
+    state.rotate_current_page(90, 0.);
+    state.delete_current_page(0.);
+    assert!(!state.file_write_pending());
+}

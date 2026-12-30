@@ -1,8 +1,10 @@
-//! ASCII DXF entities in world coordinates. Block references, dimensions,
+//! Text and binary DXF entities in world coordinates. Block references, dimensions,
 //! raster attachments and script records never resolve external files.
+mod binary;
+mod blocks;
 use super::{
     Mark, Vec3,
-    import::{Geometry, number},
+    import::{Geometry, Transform, number},
 };
 use std::{
     collections::BTreeSet,
@@ -14,18 +16,31 @@ const MAX_EDGES: usize = 250_000;
 type Entity<'a> = [(i16, &'a str)];
 
 pub(super) fn parse(bytes: &[u8]) -> Result<Geometry, String> {
-    if bytes.len() > MAX_INPUT || bytes.starts_with(b"AutoCAD Binary DXF") {
-        return Err("Expected an ASCII DXF under 32 MiB".into());
+    if bytes.len() > MAX_INPUT {
+        return Err("Expected a DXF under 32 MiB".into());
     }
-    let text = String::from_utf8_lossy(bytes);
+    let text = if bytes.starts_with(b"AutoCAD Binary DXF") {
+        std::borrow::Cow::Owned(binary::decode(bytes)?)
+    } else {
+        String::from_utf8_lossy(bytes)
+    };
     let mut lines = text.trim_start_matches('\u{feff}').lines().map(str::trim);
-    let mut drawing = Drawing::default();
+    let mut drawing = Drawing {
+        model: Geometry::default(),
+        layers: BTreeSet::new(),
+        skipped: 0,
+        polyline: None,
+        transform: Transform::IDENTITY,
+        instances: 0,
+        work: 0,
+    };
+    let mut blocks = blocks::Library::default();
     let mut record = Vec::new();
     while let Some(code) = lines.next() {
         let code = code.parse::<i16>().map_err(|_| "Invalid DXF group code")?;
         let value = lines.next().ok_or("Incomplete DXF record")?;
         if code == 0 {
-            drawing.entity(&record)?;
+            blocks.push(&mut record, &mut drawing)?;
             record.clear();
             if value == "EOF" {
                 break;
@@ -39,32 +54,40 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Geometry, String> {
     drawing.finish()
 }
 
+#[derive(Clone, Copy)]
+struct Vertex {
+    pos: Vec3,
+    bulge: f32,
+}
 struct Polyline {
-    vertices: Vec<Vec3>,
+    vertices: Vec<Vertex>,
     closed: bool,
     color: Option<[u8; 3]>,
 }
 
-#[derive(Default)]
 struct Drawing {
     model: Geometry,
-    active: bool,
+    transform: Transform,
+    instances: usize,
+    work: usize,
     layers: BTreeSet<String>,
     skipped: usize,
     polyline: Option<Polyline>,
 }
 
 impl Drawing {
-    fn entity(&mut self, row: &Entity<'_>) -> Result<(), String> {
+    fn entity(
+        &mut self,
+        row: &Entity<'_>,
+        library: &blocks::Library<'_>,
+        depth: usize,
+    ) -> Result<(), String> {
         let Some((0, kind)) = row.first().copied() else {
             return Ok(());
         };
-        if matches!(kind, "SECTION" | "ENDSEC") {
-            self.active = kind == "SECTION" && value(row, 2) == Some("ENTITIES");
-            return Ok(());
-        }
-        if !self.active {
-            return Ok(());
+        self.work += row.len();
+        if self.work > 3_000_000 {
+            return Err("DXF expansion exceeds preview budget".into());
         }
         if let Some(layer) = value(row, 8)
             && self.layers.len() < 256
@@ -78,6 +101,9 @@ impl Drawing {
             self.skipped += 1;
             return Ok(());
         }
+        if matches!(kind, "INSERT" | "DIMENSION") {
+            return library.place(self, row, depth);
+        }
         self.geometry(kind, row)
     }
 
@@ -86,7 +112,7 @@ impl Drawing {
         match kind {
             "LINE" => self.mark(point(row, 0)?, Some(point(row, 1)?), color)?,
             "POINT" => self.mark(point(row, 0)?, None, color)?,
-            "ARC" | "CIRCLE" => self.arc(row, color)?,
+            "ELLIPSE" | "ARC" | "CIRCLE" => self.arc(row, color)?,
             "LWPOLYLINE" => self.poly(&light_vertices(row)?, closed(row), color)?,
             "POLYLINE" | "VERTEX" | "SEQEND" => self.polyline_record(kind, row)?,
             "3DFACE" | "SOLID" | "TRACE" => self.surface(row, kind, color)?,
@@ -109,7 +135,10 @@ impl Drawing {
                     if vertices.len() >= MAX_EDGES {
                         return Err("Oversized polyline".into());
                     }
-                    vertices.push(point(row, 0)?);
+                    vertices.push(Vertex {
+                        pos: point(row, 0)?,
+                        bulge: number(value(row, 42).unwrap_or("0"))?,
+                    });
                 }
             }
             "SEQEND" => {
@@ -133,11 +162,12 @@ impl Drawing {
         kind: &str,
         color: Option<[u8; 3]>,
     ) -> Result<(), String> {
-        let (a, b, c) = (point(row, 0)?, point(row, 1)?, point(row, 2)?);
+        let at = |i| point(row, i).map(|p| self.transform.point(p));
+        let (a, b, c) = (at(0)?, at(1)?, at(2)?);
         let tint = color.map(|[r, g, b]| [r as f32 / 255., g as f32 / 255., b as f32 / 255., 1.]);
         self.model.face([a, b, c], tint)?;
         if value(row, 13).is_some() {
-            let d = point(row, 3)?;
+            let d = at(3)?;
             if c != d {
                 let second = if kind == "3DFACE" {
                     [a, c, d]
@@ -158,39 +188,83 @@ impl Drawing {
         if self.model.details.marks.len() >= MAX_EDGES {
             return Err("Too many DXF segments".into());
         }
-        self.model.details.marks.push(Mark { start, end, color });
+        self.model.details.marks.push(Mark {
+            start: self.transform.point(start),
+            end: end.map(|v| self.transform.point(v)),
+            color,
+        });
         Ok(())
     }
     fn poly(
         &mut self,
-        vertices: &[Vec3],
+        vertices: &[Vertex],
         closed: bool,
         color: Option<[u8; 3]>,
     ) -> Result<(), String> {
         for pair in vertices.windows(2) {
-            self.mark(pair[0], Some(pair[1]), color)?;
+            self.bulge(pair[0], pair[1].pos, color)?;
         }
-        if closed && vertices.len() > 2 {
-            self.mark(vertices[vertices.len() - 1], Some(vertices[0]), color)?;
+        if closed && vertices.len() > 1 {
+            self.bulge(vertices[vertices.len() - 1], vertices[0].pos, color)?;
+        }
+        Ok(())
+    }
+    fn bulge(&mut self, from: Vertex, to: Vec3, color: Option<[u8; 3]>) -> Result<(), String> {
+        let b = from.bulge;
+        let d = to - from.pos;
+        if b.abs() < 1e-6 || d.x.hypot(d.y) < 1e-6 {
+            return self.mark(from.pos, Some(to), color);
+        }
+        let center = from.pos + d.scale(0.5) + Vec3::new(-d.y, d.x, 0.).scale((1. / b - b) * 0.25);
+        let start = from.pos - center;
+        self.curve(
+            4. * b.atan(),
+            |t, angle| {
+                if t == 0. {
+                    return from.pos;
+                }
+                if t == 1. {
+                    return to;
+                }
+                let (s, c) = angle.sin_cos();
+                Vec3::new(
+                    center.x + c * start.x - s * start.y,
+                    center.y + s * start.x + c * start.y,
+                    from.pos.z + t * d.z,
+                )
+            },
+            color,
+        )
+    }
+    fn curve(
+        &mut self,
+        span: f32,
+        at: impl Fn(f32, f32) -> Vec3,
+        color: Option<[u8; 3]>,
+    ) -> Result<(), String> {
+        let count = (span.abs() / (PI / 36.)).ceil().max(1.) as usize;
+        let mut last = at(0., 0.);
+        for i in 1..=count {
+            let t = i as f32 / count as f32;
+            let p = at(t, span * t);
+            self.mark(last, Some(p), color)?;
+            last = p;
         }
         Ok(())
     }
     fn arc(&mut self, row: &Entity<'_>, color: Option<[u8; 3]>) -> Result<(), String> {
         let origin = point(row, 0)?;
-        let radius = number(value(row, 40).ok_or("Missing DXF radius")?)?;
-        let from = number(value(row, 50).unwrap_or("0"))?.to_radians();
-        let to = number(value(row, 51).unwrap_or("360"))?.to_radians();
+        let (major, ratio, from, to) = curve_axes(row)?;
+        let minor = Vec3::new(-major.y, major.x, 0.).scale(ratio);
         let span = (to - from).rem_euclid(TAU);
-        let span = if span < 1e-6 { TAU } else { span };
-        let count = (span / (PI / 36.)).ceil() as usize;
-        let at = |i: usize| {
-            let angle = from + span * (i as f32) / (count as f32);
-            origin + Vec3::new(radius * angle.cos(), radius * angle.sin(), 0.)
-        };
-        for i in 0..count {
-            self.mark(at(i), Some(at(i + 1)), color)?;
-        }
-        Ok(())
+        self.curve(
+            if span < 1e-6 { TAU } else { span },
+            |_, angle| {
+                let (s, c) = (from + angle).sin_cos();
+                origin + major.scale(c) + minor.scale(s)
+            },
+            color,
+        )
     }
 
     fn finish(mut self) -> Result<Geometry, String> {
@@ -206,9 +280,33 @@ impl Drawing {
             .add("Skipped records", self.skipped.to_string());
         self.model.details.add(
             "Curves",
-            "Arcs sampled every 5°. Polyline bulges shown as chords.",
+            "Arcs, ellipses and polyline bulges sampled at up to 5°.",
         );
+        self.model
+            .details
+            .add("Block instances", self.instances.to_string());
         Ok(self.model)
+    }
+}
+
+// DXF ellipse parameters are radians, unlike ARC angles supplied in degrees.
+fn curve_axes(row: &Entity<'_>) -> Result<(Vec3, f32, f32, f32), String> {
+    let extent = number(value(row, 40).ok_or("Missing DXF radius or axis ratio")?)?;
+    let read = |code, default| {
+        value(row, code)
+            .map(number)
+            .transpose()
+            .map(|v| v.unwrap_or(default))
+    };
+    if value(row, 0) == Some("ELLIPSE") {
+        Ok((point(row, 1)?, extent, read(41, 0.)?, read(42, TAU)?))
+    } else {
+        Ok((
+            Vec3::new(extent, 0., 0.),
+            1.,
+            read(50, 0.)?.to_radians(),
+            read(51, 360.)?.to_radians(),
+        ))
     }
 }
 
@@ -242,16 +340,51 @@ fn color(row: &Entity<'_>) -> Option<[u8; 3]> {
         _ => None,
     }
 }
-fn light_vertices(row: &Entity<'_>) -> Result<Vec<Vec3>, String> {
+fn light_vertices(row: &Entity<'_>) -> Result<Vec<Vertex>, String> {
     let mut vertices = Vec::new();
     let mut x = None;
     let z = number(value(row, 38).unwrap_or("0"))?;
     for &(key, v) in row {
         match key {
             10 => x = Some(number(v)?),
-            20 => vertices.push(Vec3::new(x.take().ok_or("Missing DXF X")?, number(v)?, z)),
+            20 => vertices.push(Vertex {
+                pos: Vec3::new(x.take().ok_or("Missing DXF X")?, number(v)?, z),
+                bulge: 0.,
+            }),
+            42 => {
+                vertices
+                    .last_mut()
+                    .ok_or("Missing DXF vertex for bulge")?
+                    .bulge = number(v)?
+            }
             _ => (),
         }
     }
     Ok(vertices)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn blocks_apply_base_point_scale_rotation_and_array_spacing() {
+        let data=b"0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\nArm\n10\n1\n20\n0\n0\nLINE\n10\n1\n20\n0\n11\n3\n21\n0\n0\nENDBLK\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nINSERT\n2\nARM\n10\n10\n20\n7\n41\n2\n50\n90\n70\n2\n44\n6\n0\nENDSEC\n0\nEOF";
+        let m = parse(data).unwrap().details.marks;
+        assert_eq!(m.len(), 2);
+        assert!((m[0].start - Vec3::new(10., 7., 0.)).length() < 0.001);
+        assert!((m[1].end.unwrap() - Vec3::new(10., 17., 0.)).length() < 0.001);
+    }
+    #[test]
+    fn rejects_recursive_blocks() {
+        let data=b"0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\nA\n0\nINSERT\n2\nA\n10\n0\n20\n0\n0\nENDBLK\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nINSERT\n2\nA\n10\n0\n20\n0\n0\nENDSEC\n0\nEOF";
+        assert!(parse(data).err().unwrap().contains("Recursive"));
+    }
+    #[test]
+    fn bulges_preserve_direction_and_end_points() {
+        let data=b"0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n10\n0\n20\n0\n42\n-1\n10\n10\n20\n0\n0\nENDSEC\n0\nEOF";
+        let m = parse(data).unwrap().details.marks;
+        assert_eq!(m.len(), 36);
+        assert!((m[18].start.y - 5.).abs() < 0.001);
+        assert_eq!(m[35].end, Some(Vec3::new(10., 0., 0.)));
+    }
 }

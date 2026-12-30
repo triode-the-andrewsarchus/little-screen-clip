@@ -1,6 +1,26 @@
 //! Best-effort display metadata from the existing bounded FFprobe request.
 use serde_json::Value;
 
+pub(super) fn camera_description(
+    description: &mut String,
+    value: &Value,
+    trailer: Option<super::timing::CameraTrailer>,
+) {
+    let tracks = value["streams"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|s| s["codec_type"] == "video" && s["disposition"]["attached_pic"] != 1)
+        .count();
+    description.push_str(&format!(" · Insta360 · Video 1 of {tracks}"));
+    if let Some(info) = trailer {
+        description.push_str(&format!(
+            " · Metadata v{} ({} bytes)",
+            info.version, info.bytes
+        ));
+    }
+}
+
 pub(super) fn describe(
     value: &Value,
     video: &Value,
@@ -36,6 +56,9 @@ pub(super) fn describe(
 }
 
 fn duration(milliseconds: u64) -> String {
+    if (1..1000).contains(&milliseconds) {
+        return format!("0:00.{milliseconds:03}");
+    }
     let seconds = milliseconds / 1000;
     let minutes = seconds / 60;
     let hours = minutes / 60;

@@ -82,15 +82,151 @@ pub enum Format {
     IqCapture,
     Eda,
 }
+/// Markers are relative to the package root, never absolute desktop paths.
+pub fn package_markers(path: &Path) -> &'static [&'static str] {
+    match lowercase_extension(path).as_deref() {
+        Some("zarr") => &["zarr.json", ".zarray", ".zgroup"],
+        Some("pxd") => &["metadata.info"],
+        Some("pxm") => &["document/info"],
+        _ => &[],
+    }
+}
+
+/// Ambiguous artwork and CAD names must be probed on a worker. Normalize
+/// numbered Creo revisions here so hosts retain the original file identity.
+pub fn artwork_probe_extension(path: &Path) -> Option<&'static str> {
+    let suffix = path.extension()?;
+    ["wfm", "pxd", "dupx", "par", "psm", "dft", "pla", "pln"]
+        .into_iter()
+        .find(|s| suffix.eq_ignore_ascii_case(s))
+        .or_else(|| crate::model3d::saved::creo_extension(path))
+}
+/// A worker can identify these artwork names without overriding a Cython
+/// declaration, an oscilloscope trace or an unrelated project file.
+pub fn artwork_signature(ext: &str, bytes: &[u8]) -> Option<&'static str> {
+    if let Some(name) = ["prt", "drw", "asm", "par", "psm", "dft", "pla", "pln"]
+        .into_iter()
+        .find(|name| *name == ext)
+    {
+        return crate::model3d::saved::detect(Path::new(&format!("part.{name}")), bytes)
+            .map(|_| name);
+    }
+    match ext {
+        "wfm"
+            if bytes.starts_with(b"\xd7\xcd\xc6\x9a")
+                || matches!(bytes.get(..6), Some([1 | 2, 0, 9, 0, 0, 1 | 3])) =>
+        {
+            Some("wmf")
+        }
+        "dupx" if matches!(bytes.get(..4), Some(b"SDPX" | b"XPDS")) => Some("dpx"),
+        "pxd"
+            if bytes.starts_with(b"PK\x03\x04")
+                || matches!(bytes.get(..2), Some([0x78, 0x01 | 0x5e | 0x9c | 0xda])) =>
+        {
+            Some("pxd")
+        }
+        _ => None,
+    }
+}
+
 /// Formats whose readers can inspect one already-open file, including large
 /// weights and packages that should not be copied to a Canvas workspace.
 pub fn inspection_extension(path: &Path) -> Option<Cow<'_, str>> {
+    if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+        if matches!(name, "zarr.json" | ".zarray" | ".zgroup") {
+            return Some(Cow::Borrowed("zarr-directory"));
+        }
+        let parent = path.parent();
+        if name == "metadata.info"
+            && parent.is_some_and(|p| package_markers(p).contains(&"metadata.info"))
+        {
+            return Some(Cow::Borrowed("pxd-directory"));
+        }
+        if path.ends_with("document/info")
+            && parent
+                .and_then(Path::parent)
+                .is_some_and(|p| package_markers(p).contains(&"document/info"))
+        {
+            return Some(Cow::Borrowed("pxm-directory"));
+        }
+        for ext in ["pkg.tar.zst", "pkg.tar.xz", "psf.gz", "psfu.gz", "pcf.gz"] {
+            if name
+                .get(name.len().saturating_sub(ext.len() + 1)..)
+                .is_some_and(|s| {
+                    s.strip_prefix('.')
+                        .is_some_and(|tail| tail.eq_ignore_ascii_case(ext))
+                })
+            {
+                return Some(Cow::Borrowed(ext));
+            }
+        }
+    }
     lowercase_extension(path).filter(|ext| is_inspection(ext))
 }
 fn is_inspection(ext: &str) -> bool {
     matches!(
         ext,
-        "dbc"
+        "ktx"
+            | "ktx2"
+            | "vtf"
+            | "icc"
+            | "icm"
+            | "psf"
+            | "psfu"
+            | "bdf"
+            | "pcf"
+            | "afm"
+            | "fon"
+            | "lottie"
+            | "djvu"
+            | "djv"
+            | "xps"
+            | "oxps"
+            | "bib"
+            | "ris"
+            | "vstpreset"
+            | "vcvs"
+            | "vcvm"
+            | "sysx"
+            | "wt"
+            | "wad"
+            | "pk3"
+            | "pk4"
+            | "xmind"
+            | "pd"
+            | "tscn"
+            | "tres"
+            | "godot"
+            | "deb"
+            | "rpm"
+            | "appimage"
+            | "msi"
+            | "appx"
+            | "msix"
+            | "cab"
+            | "ova"
+            | "ovf"
+            | "vbox"
+            | "vdi"
+            | "vmdk"
+            | "qcow2"
+            | "chd"
+            | "torrent"
+            | "srec"
+            | "s19"
+            | "s28"
+            | "s37"
+            | "uf2"
+            | "dtb"
+            | "dtsi"
+            | "svd"
+            | "dmg"
+            | "wpd"
+            | "pages"
+            | "m4s"
+            | "pkg.tar.zst"
+            | "pkg.tar.xz"
+            | "dbc"
             | "har"
             | "mbox"
             | "mht"
@@ -113,19 +249,97 @@ fn is_inspection(ext: &str) -> bool {
             | "parquet"
             | "duckdb"
             | "ddb"
+            | "apk"
+            | "jar"
+            | "war"
+            | "ear"
+            | "crx"
+            | "xpi"
+            | "iso"
+            | "squashfs"
+            | "sqfs"
+            | "clip"
+            | "sketch"
+            | "ai"
+            | "cdr"
+            | "eps"
+            | "emf"
+            | "wmf"
+            | "cgm"
+            | "sat"
+            | "sab"
+            | "rvt"
+            | "rfa"
+            | "ipt"
+            | "iam"
+            | "idw"
+            | "slddrw"
+            | "skp"
+            | "f3d"
+            | "f3z"
+            | "dwf"
+            | "dwfx"
+            | "3dxml"
+            | "catpart"
+            | "catdrawing"
+            | "catproduct"
+            | "afphoto"
+            | "afdesign"
+            | "afpub"
+            | "pxm"
+            | "dpx"
+            | "drm"
+            | "heics"
+            | "heifs"
+            | "idml"
+            | "vmf"
+            | "vpk"
+            | "vmt"
+            | "bsp"
+            | "ctb"
+            | "photon"
+            | "pws"
+            | "pwma"
+            | "maxpat"
+            | "sb3"
+            | "blocks"
+            | "hdf"
+            | "h4"
+            | "hdf4"
+            | "h5"
+            | "hdf5"
+            | "nc4"
+            | "zarr"
+            | "grib"
+            | "grib2"
+            | "grb"
+            | "grb2"
+            | "nbt"
+            | "mcr"
+            | "schematic"
+            | "schem"
+            | "litematic"
+            | "mcworld"
+            | "mctemplate"
+            | "mcpack"
+            | "mcaddon"
     )
 }
 
 impl Format {
     /// Returns the shared filename hint without reading or admitting the source.
     pub fn for_path(path: &Path) -> Option<Self> {
+        if inspection_extension(path).is_some() {
+            return Some(Self::Reference);
+        }
         match lowercase_extension(path)?.as_ref() {
-            "ttf" | "ttc" | "otf" | "otc" | "woff" | "woff2" => Some(Self::Font),
+            "ttf" | "ttc" | "otf" | "otc" | "woff" | "woff2" | "eot" | "pfa" | "pfb" | "sfd" => {
+                Some(Self::Font)
+            }
             "ipynb" => Some(Self::Notebook),
             "epub" | "cbz" | "cbt" | "cb7" | "cbr" | "fb2" => Some(Self::Book),
             "eml" => Some(Self::Mail),
             "ics" => Some(Self::Calendar),
-            ext if is_inspection(ext) => Some(Self::Reference),
             "musicxml" | "mxl" | "abc" | "ly" | "ily" | "gpl" | "ase" | "act" | "pal" | "cube"
             | "aseprite" | "vcf" | "vcard" | "url" | "webloc" | "m3u" | "m3u8" | "pls" | "xspf"
             | "asx" | "cue" | "gdoc" | "gsheet" | "gslides" | "gdraw" | "gform" | "html"
@@ -134,9 +348,8 @@ impl Format {
             "base" => Some(Self::ObsidianBase),
             ext if CartridgeKind::for_extension(ext).is_some() => Some(Self::Cartridge),
             "sqlite" | "sqlite3" | "db" | "db3" => Some(Self::Database),
-            "gpx" | "geojson" | "kml" | "kmz" | "tcx" | "fit" | "rctrk" | "poi" => {
-                Some(Self::Geography)
-            }
+            "gpx" | "geojson" | "kml" | "kmz" | "tcx" | "fit" | "shp" | "shx" | "dbf" | "prj"
+            | "gpkg" | "osm" | "rctrk" | "poi" => Some(Self::Geography),
             "gcode" | "gco" => Some(Self::Toolpath),
             "wfm" => Some(Self::Oscilloscope),
             "clip-analysis" => Some(Self::AnalysisSession),
@@ -183,7 +396,7 @@ impl Format {
     }
 }
 
-fn lowercase_extension(path: &Path) -> Option<Cow<'_, str>> {
+pub fn lowercase_extension(path: &Path) -> Option<Cow<'_, str>> {
     let extension = path.extension()?.to_str()?;
     Some(if extension.bytes().any(|byte| byte.is_ascii_uppercase()) {
         Cow::Owned(extension.to_ascii_lowercase())
@@ -224,6 +437,7 @@ pub fn recognize_engineering(path: &Path, cancel: &AtomicBool) -> Option<Format>
 }
 
 enum EngineeringProbe {
+    Artwork,
     Csv,
     Binary,
     Touchstone,
@@ -242,6 +456,7 @@ impl EngineeringProbe {
         use crate::engineering::{packets, tags};
 
         Some(match lowercase_extension(path)?.as_ref() {
+            _ if artwork_probe_extension(path).is_some() => Self::Artwork,
             "csv" => Self::Csv,
             "bin" => Self::Binary,
             "ts" => Self::Touchstone,
@@ -266,6 +481,7 @@ impl EngineeringProbe {
         match self {
             Self::Csv | Self::Binary => scope::HEADER_BYTES,
             Self::Touchstone | Self::NetworkCapture => 64 * 1024,
+            Self::Artwork => 8192,
             Self::DsView => 4,
             Self::FlipperRadio => pulses::HEADER_BYTES,
             Self::Icom | Self::Can => can::HEADER_BYTES,
@@ -283,6 +499,9 @@ impl EngineeringProbe {
         let tag_format =
             |format| tags::recognizes_with_length(bytes, path, length).then_some(format);
         match self {
+            Self::Artwork => {
+                artwork_signature(artwork_probe_extension(path)?, bytes).map(|_| Format::Reference)
+            }
             Self::Csv => radio::is_chirp_csv(bytes)
                 .then_some(Format::RadioProgramming)
                 .or_else(scope_format),
@@ -340,6 +559,35 @@ pub fn is_midi(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn art_suffix_collisions_need_positive_evidence() {
+        assert_eq!(artwork_signature("pxd", b"cdef int i"), None);
+        assert_eq!(artwork_signature("pxd", b"PK\x03\x04"), Some("pxd"));
+        assert_eq!(artwork_signature("wfm", b":WFM#003"), None);
+        assert_eq!(artwork_signature("wfm", b"\xd7\xcd\xc6\x9a"), Some("wmf"));
+        assert_eq!(artwork_signature("dupx", b"XPDS"), Some("dpx"));
+        assert_eq!(artwork_signature("dupx", b"<?xml"), None);
+        for ext in [
+            "ai", "eps", "cdr", "emf", "wmf", "cgm", "afdesign", "afphoto", "afpub", "pxm", "dpx",
+            "drm", "heics", "heifs",
+        ] {
+            assert_eq!(
+                Format::for_path(Path::new(&format!("harbor.{ext}"))),
+                Some(Format::Reference)
+            );
+        }
+        for (marker, ext) in [
+            ("a.PXD/metadata.info", "pxd-directory"),
+            ("b.pxm/document/info", "pxm-directory"),
+        ] {
+            assert_eq!(
+                inspection_extension(Path::new(marker)).as_deref(),
+                Some(ext)
+            );
+        }
+        assert_eq!(inspection_extension(Path::new("a.txt/metadata.info")), None);
+    }
+
     #[test]
     fn snort_capture_names_require_a_valid_packet_header() {
         let directory = tempfile::tempdir().unwrap();
@@ -479,6 +727,13 @@ mod tests {
             ("Space.GBC", Format::Cartridge),
             ("Adventure.z64", Format::Cartridge),
             ("a.DB3", Format::Database),
+            ("disk.ISO", Format::Reference),
+            ("map.bsp", Format::Reference),
+            ("art.clip", Format::Reference),
+            ("archive.JAR", Format::Reference),
+            ("store.zarr", Format::Reference),
+            ("zarr.json", Format::Reference),
+            ("shader.vmt", Format::Reference),
             ("a.GPX", Format::Geography),
             ("a.GEOJSON", Format::Geography),
             ("a.KML", Format::Geography),
@@ -500,6 +755,7 @@ mod tests {
             ("a.VCV", Format::VcvPatch),
             ("a.VCVSS", Format::VcvPatch),
             ("layer.GER", Format::Eda),
+            ("layer.PHO", Format::Eda),
             ("drill.DRL", Format::Eda),
             ("drill.XLN", Format::Eda),
             ("pick.POS", Format::Eda),
@@ -535,7 +791,9 @@ mod tests {
             "ordinary.exs",
             "ordinary.xpm",
             "ordinary.preset",
-            "ordinary.iso",
+            "ordinary.json",
+            "ordinary.nc",
+            "ordinary.mat",
         ] {
             assert_eq!(Format::for_path(Path::new(path)), None);
         }

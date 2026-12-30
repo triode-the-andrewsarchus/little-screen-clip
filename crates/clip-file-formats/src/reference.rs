@@ -177,7 +177,7 @@ fn contact(text: &str) -> Result<Preview, String> {
         let label = match key.as_str() {
             "FN" => {
                 name = value.chars().take(192).collect();
-                continue;
+                "Formatted name"
             }
             "PHOTO" => {
                 if image.is_none() {
@@ -249,6 +249,14 @@ fn html(text: &str) -> Result<Preview, String> {
     Ok(Preview::new("HTML · offline", Content::Html(rows, source)))
 }
 fn playlist(ext: &str, text: &str) -> Result<Preview, String> {
+    if matches!(ext, "m3u" | "m3u8")
+        && let Some(report) = crate::inspection::streaming::hls(text)?
+    {
+        return Ok(Preview::new(
+            report.title.clone(),
+            Content::Inspection(Box::new(report)),
+        ));
+    }
     let tracks = match ext {
         "xspf" => xspf(text)?,
         "asx" => asx(text)?,
@@ -378,6 +386,15 @@ fn xspf(text: &str) -> Result<Vec<Track>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn contact_name_is_present_even_when_the_host_uses_the_filename() {
+        let preview = contact("BEGIN:VCARD\nFN:Harbor Office\nEND:VCARD").unwrap();
+        let Content::Lines(fields) = preview.content else {
+            panic!()
+        };
+        assert_eq!(fields[0].1, "Harbor Office");
+    }
+
     #[test]
     fn asx_entries_use_first_reference_and_never_expand_redirects() {
         let xml = r#"<ASX version="3.0"><ENTRY><Title>A &amp; B</Title><REF HREF="audio/a%20b.wav"/><ref href="alternate.wav"/></ENTRY><entryref href="more.asx"/></ASX>"#;

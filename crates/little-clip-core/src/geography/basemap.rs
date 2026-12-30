@@ -10,6 +10,7 @@ mod profile;
 mod rasters;
 mod river_masks;
 mod rivers;
+pub(super) use rivers::dbf;
 mod shading;
 mod spatial_grid;
 pub mod storage;

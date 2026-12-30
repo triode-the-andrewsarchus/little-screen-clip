@@ -1,0 +1,2 @@
+# Camera list with one line of data per camera:
+1 PINHOLE 1366 768 1000 1000 683 384

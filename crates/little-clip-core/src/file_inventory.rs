@@ -14,9 +14,12 @@ use std::{
 
 /// Runtime-only resolved content and any separately observed companion.
 #[derive(Clone, Copy, Debug)]
-pub struct FormatHint {
-    format: file_format::Format,
-    sigmf_pair_revision: Option<u64>,
+pub enum FormatHint {
+    Document(file_format::Format),
+    PhaseOneCapture,
+    NxPart,
+    IqCapture { pair_revision: Option<u64> },
+    Colmap { group_revision: u64 },
 }
 
 /// One enumeration snapshot, including metadata failures and source revision.
@@ -68,16 +71,25 @@ impl Entry {
     }
 
     pub fn document_format(&self) -> Option<file_format::Format> {
+        if self.is_document_package() {
+            return Some(file_format::Format::Reference);
+        }
         self.regular_file
-            .then(|| {
-                self.recognized_format
-                    .map(|hint| hint.format)
-                    .or_else(|| file_format::Format::for_path(&self.path))
+            .then(|| match self.recognized_format {
+                Some(FormatHint::Document(format)) => Some(format),
+                Some(FormatHint::IqCapture { .. }) => Some(file_format::Format::IqCapture),
+                Some(
+                    FormatHint::Colmap { .. } | FormatHint::NxPart | FormatHint::PhaseOneCapture,
+                ) => None,
+                None => file_format::Format::for_path(&self.path),
             })
             .flatten()
     }
     pub fn sigmf_pair_revision(&self) -> Option<u64> {
-        self.recognized_format?.sigmf_pair_revision
+        match self.recognized_format? {
+            FormatHint::IqCapture { pair_revision } => pair_revision,
+            _ => None,
+        }
     }
 
     pub fn is_subtitles(&self) -> bool {
@@ -97,6 +109,12 @@ impl Entry {
     }
     pub fn is_eda(&self) -> bool {
         self.document_format() == Some(file_format::Format::Eda)
+    }
+    pub fn is_document_package(&self) -> bool {
+        self.directory
+            && self.system.is_none()
+            && !self.symlink
+            && !file_format::package_markers(&self.path).is_empty()
     }
     pub fn is_minecraft(&self) -> bool {
         self.minecraft_world.is_some()
@@ -156,12 +174,31 @@ impl Entry {
                 || file_format::is_midi(&self.path)
                 || crate::audio::is_audio_path(&self.path))
     }
+    /// Key for preview reuse. Source identity checks still use `revision`.
+    pub fn scene_revision(&self) -> u64 {
+        match self.recognized_format {
+            Some(FormatHint::Colmap { group_revision }) => group_revision,
+            _ => self.revision,
+        }
+    }
     pub fn is_scene(&self) -> bool {
         self.regular_file
             && (file_format::is_splat_file(&self.path)
-                || crate::presentation::model3d::is_3d_model_file(&self.path))
+                || crate::presentation::model3d::is_3d_model_file(&self.path)
+                || matches!(
+                    self.recognized_format,
+                    Some(FormatHint::Colmap { .. } | FormatHint::NxPart)
+                ))
     }
     pub fn is_photo(&self) -> bool {
+        if self
+            .path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("cap"))
+        {
+            return self.regular_file
+                && matches!(self.recognized_format, Some(FormatHint::PhaseOneCapture));
+        }
         self.regular_file
             && (crate::item::is_image_path(&self.path)
                 || crate::raw_image::is_raw_image_path(&self.path))
@@ -258,6 +295,7 @@ fn collect_directory(
             .cmp(&a.directory)
             .then_with(|| a.path.file_name().cmp(&b.path.file_name()))
     });
+    colmap_revisions(&mut entries);
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for entry in &entries {
         entry.path.hash(&mut hasher);
@@ -299,21 +337,51 @@ fn collect_directory(
     })
 }
 
+// A change to any camera, pose or point file invalidates all three previews.
+// Use only this enumeration's observations, with separate text and binary sets.
+fn colmap_revisions(entries: &mut [Entry]) {
+    let mut members = [Vec::new(), Vec::new()];
+    for (index, entry) in entries.iter().enumerate() {
+        if matches!(entry.recognized_format, Some(FormatHint::Colmap { .. })) {
+            members[usize::from(entry.path.extension().is_some_and(|s| s == "bin"))].push(index);
+        }
+    }
+    for group in members {
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        for &index in &group {
+            entries[index].path.hash(&mut hash);
+            entries[index].revision.hash(&mut hash);
+        }
+        for index in group {
+            entries[index].recognized_format = Some(FormatHint::Colmap {
+                group_revision: hash.finish(),
+            });
+        }
+    }
+}
 fn format_hint(path: &Path, cancelled: &AtomicBool) -> Option<FormatHint> {
     use crate::file_format::Format;
 
+    if crate::model3d::recognize_colmap(path) {
+        return Some(FormatHint::Colmap { group_revision: 0 });
+    }
+    if crate::model3d::recognize_nx(path) {
+        return Some(FormatHint::NxPart);
+    }
     if Format::for_path(path) == Some(Format::IqCapture) {
-        return Some(FormatHint {
-            format: Format::IqCapture,
-            sigmf_pair_revision: crate::engineering::iq::pair_revision(path, cancelled).ok(),
+        return Some(FormatHint::IqCapture {
+            pair_revision: crate::engineering::iq::pair_revision(path, cancelled).ok(),
         });
     }
-    let format = file_format::recognize_engineering(path, cancelled)
-        .or_else(|| crate::eda::ltspice::is_schematic_path(path).then_some(Format::Eda))?;
-    Some(FormatHint {
-        format,
-        sigmf_pair_revision: None,
-    })
+    if crate::raw_image::phase_one_capture(path, cancelled) {
+        return Some(FormatHint::PhaseOneCapture);
+    }
+    let format = file_format::recognize_engineering(path, cancelled).or_else(|| {
+        (crate::eda::ltspice::is_schematic_path(path)
+            || crate::eda::is_import_path(path, cancelled))
+        .then_some(Format::Eda)
+    })?;
+    Some(FormatHint::Document(format))
 }
 
 /// Adapts one worker-side observation to the logical directory address.
@@ -517,6 +585,37 @@ pub(crate) fn current_revision(path: &Path) -> Result<u64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phase_one_cap_is_a_photo_only_with_a_camera_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path();
+        let token = AtomicBool::new(false);
+        for (name, header) in [("big.cap", b"MMMMRawT"), ("little.CAP", b"IIIITwaR")] {
+            std::fs::write(folder.join(name), header).unwrap();
+        }
+        std::fs::write(folder.join("unknown.cap"), b"not a raw camera").unwrap();
+        std::fs::write(
+            folder.join("wire.cap"),
+            [
+                0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 1, 0,
+                0, 0,
+            ],
+        )
+        .unwrap();
+        let snapshot = read_directory(folder, &token).unwrap();
+        assert_eq!(snapshot.entries.len(), 4);
+        for entry in snapshot.entries {
+            assert_eq!(
+                entry.is_photo(),
+                matches!(entry.name.as_str(), "big.cap" | "little.CAP")
+            );
+            assert_eq!(
+                entry.document_format(),
+                (entry.name == "wire.cap").then_some(file_format::Format::PacketCapture)
+            );
+        }
+    }
 
     #[test]
     fn pinned_directory_classification_uses_its_original_mount() {

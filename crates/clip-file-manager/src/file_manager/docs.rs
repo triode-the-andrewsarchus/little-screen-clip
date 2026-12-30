@@ -82,6 +82,14 @@ fn screen(id: &str, path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
         let mut viewer = Viewers::default();
         let mut copies = super::preview_copy::Copies::default();
         match id {
+            "viewer-firmware-compare" => viewer.open_engineering(
+                vec![
+                    path.clone(),
+                    path.with_file_name("Revised.uf2"),
+                    path.with_file_name("Same data.uf2"),
+                ],
+                super::EngineeringAction::Compare,
+            ),
             "viewer-compare" => viewer.open_engineering(
                 vec![path.with_file_name("revised.ger"), path],
                 super::EngineeringAction::Compare,

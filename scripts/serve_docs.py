@@ -16,6 +16,55 @@ from threading import Lock, Timer
 from time import monotonic
 
 
+ARTWORK_READERS = {
+    'illustrator': ('pdfinfo', 'pdftocairo', 'gs'),
+    'eps': ('gs',),
+    **dict.fromkeys(('appx', 'msix', 'cab'), ()),
+    **dict.fromkeys(('installer', 'disk-image', 'apple-disk'), ('7zz',)),
+    **dict.fromkeys(('coreldraw', 'emf', 'wmf', 'cgm'), ('inkscape', 'rsvg-convert')),
+    **dict.fromkeys(('affinity', 'pixelmator-pro', 'pixelmator', 'dreams'), ()),
+    'film': ('ffmpeg',),
+    **dict.fromkeys(('heics', 'heifs'), ('ffmpeg', 'ffprobe')),
+}
+
+
+def isolated_readers(command, target, name):
+    # Isolated package and artwork workers inherit only /usr from this sandbox. Keep executables
+    # scoped to the active sample, even inside the nested sandbox.
+    readers = ARTWORK_READERS.get(name.removeprefix('viewer-'))
+    if readers is not None:
+        command.extend(['--ro-bind', '/usr/bin/bwrap', '/bin/bwrap'])
+        for helper in ('python3', *readers):
+            location = '/usr/bin/' + helper
+            command.extend(['--ro-bind-try', location, location])
+        for helper, data in [('gs', 'ghostscript'), ('inkscape', 'inkscape')]:
+            if helper in readers:
+                location = '/usr/share/' + data
+                command.extend(['--ro-bind-try', location, location])
+        return
+    if name not in {'viewer-openscad', 'viewer-ifc', 'viewer-usdz'}:
+        return
+    # These readers start a second, isolated conversion process. Expose only
+    # the executables and trusted runtime used by the selected example.
+    command.extend(['--ro-bind', '/usr/bin/bwrap', '/usr/bin/bwrap'])
+    if name == 'viewer-openscad':
+        default = '/usr' if Path('/usr/bin/openscad').is_file() else target / 'openscad/usr'
+        prefix = Path(os.environ.get('LITTLE_CLIP_OPENSCAD_ROOT', default))
+        command.extend(['--ro-bind', '/usr/bin/sh', '/usr/bin/sh',
+                        '--ro-bind', '/usr/bin/cat', '/usr/bin/cat',
+                        '--ro-bind-try', prefix / 'bin/openscad', '/cad/bin/openscad',
+                        '--setenv', 'LITTLE_CLIP_OPENSCAD_ROOT', '/cad'])
+        if prefix != Path('/usr'):
+            command.extend(['--ro-bind-try', prefix / 'lib', '/cad/lib'])
+        return
+    packages = Path(os.environ.get('LITTLE_CLIP_TABLE_PACKAGES', target / 'table-packages'))
+    command.extend(['--ro-bind', '/usr/bin/python3', '/usr/bin/python3',
+                    '--ro-bind-try', '/usr/bin/assimp', '/usr/bin/assimp'])
+    if packages.is_dir():
+        command.extend(['--ro-bind', packages, '/packages',
+                        '--setenv', 'LITTLE_CLIP_TABLE_PACKAGES', '/packages'])
+
+
 def screen_command(target, key, path):
     """Keep native controls away from the desktop, network and personal files."""
     name = key.removeprefix('screen-')
@@ -42,6 +91,14 @@ def screen_command(target, key, path):
         folder = path if path.is_dir() else path.parent
         command.extend(['--ro-bind', folder, '/Examples'])
         command.extend(['--setenv', 'PATH', '/bin'])
+        isolated_readers(command, target, name)
+        if name == 'viewer-raw' and (exiftool := shutil.which('exiftool')):
+            command.extend(['--ro-bind', exiftool, '/bin/exiftool',
+                            '--ro-bind', '/usr/bin/perl', '/bin/perl',
+                            '--ro-bind', '/usr/bin/perl', '/usr/bin/perl',
+                            '--ro-bind', '/usr/bin/env', '/usr/bin/env',
+                            '--ro-bind-try', '/usr/share/perl', '/usr/share/perl',
+                            '--ro-bind-try', '/usr/share/perl5', '/usr/share/perl5'])
         if name == 'viewer-video':
             worker = '/bin/clip-media-worker'
             command.extend(['--ro-bind', target / 'debug/clip-media-worker', worker,

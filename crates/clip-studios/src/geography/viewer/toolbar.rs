@@ -399,6 +399,32 @@ impl Viewer {
         });
     }
 
+    fn layer_picker(&mut self, ui: &mut egui::Ui) {
+        if self.document.layers.len() < 2 {
+            return;
+        }
+        let mut selected = self.layer;
+        let label = selected
+            .map(|i| self.document.layers[i].0.as_str())
+            .unwrap_or("All layers");
+        egui::ComboBox::from_id_salt("geography-layer")
+            .width(ui.available_width())
+            .selected_text(label)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut selected, None, "All layers");
+                for (i, (name, indices)) in self.document.layers.iter().enumerate() {
+                    ui.selectable_value(
+                        &mut selected,
+                        Some(i),
+                        format!("{name} · {}", indices.len()),
+                    );
+                }
+            });
+        if selected != self.layer {
+            self.select_layer(selected)
+        }
+    }
+
     pub(super) fn details(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
         if !self.document.title.is_empty() {
             ui.heading(&self.document.title);
@@ -409,17 +435,23 @@ impl Viewer {
             self.document.points
         ));
         self.zoom_controls(ui, palette);
+        self.layer_picker(ui);
+        let indices = self.layer_indices();
+        let count = indices.map_or(self.document.features.len(), <[usize]>::len);
         let height = crate::ui_ext::selectable_text_row_height(ui, 28.0);
         let mut chosen = None;
         egui::ScrollArea::vertical()
             .id_salt("geography-features")
             .max_height((ui.available_height() * 0.3).max(height))
             .min_scrolled_height(0.0)
-            .show_rows(ui, height, self.document.features.len(), |ui, rows| {
-                for index in rows {
+            .show_rows(ui, height, count, |ui, rows| {
+                for row in rows {
+                    let index = indices.map_or(row, |v| v[row]);
+                    let feature = &self.document.features[index];
+                    let label = format!("{} · {}", index + 1, feature.name);
                     if crate::ui_ext::selectable_text_row(
                         ui,
-                        &self.document.features[index].name,
+                        &label,
                         index == self.selected,
                         height,
                     )

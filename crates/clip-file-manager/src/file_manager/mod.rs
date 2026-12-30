@@ -163,6 +163,7 @@ pub(super) enum DocumentPosition {
     DatabaseTable(usize),
     GeographicFeature(usize),
     MinecraftMap,
+    DocumentPackage,
     ToolpathLine(usize),
     SampleRegion(usize, usize),
     SubtitleCue(usize),
@@ -1397,7 +1398,11 @@ impl FileManager {
             .document_start
             .as_ref()
             .is_some_and(|(source, position)| {
-                source == &path && *position == DocumentPosition::MinecraftMap
+                source == &path
+                    && matches!(
+                        position,
+                        DocumentPosition::MinecraftMap | DocumentPosition::DocumentPackage
+                    )
             })
         {
             self.archives.cancel();
@@ -1408,7 +1413,7 @@ impl FileManager {
             && self
                 .displayed_entries()
                 .iter()
-                .any(|entry| entry.path == path && entry.regular_file)
+                .any(|entry| entry.path == path && entry.regular_file && !entry.is_eda())
         {
             self.open_archive(path);
             return;

@@ -19,6 +19,7 @@ impl ImagePreviewState {
                     || meta.focal_length.is_some()
                     || meta.has_gps()
                     || meta.gps_altitude.is_some()
+                    || !meta.groups.is_empty()
             })
     }
 
@@ -39,7 +40,8 @@ impl ImagePreviewState {
         let accent = hex_to_c32(&palette.harmonies.base);
         ui.label(egui::RichText::new("Metadata").strong().color(accent));
         let entries = [
-            ("Camera", meta.camera_summary()),
+            ("Make", meta.make.clone()),
+            ("Camera", meta.model.clone()),
             ("Lens", meta.lens_model.clone()),
             ("Date / Time", meta.date_time.clone()),
             ("ISO", meta.iso.map(|value| value.to_string())),
@@ -105,6 +107,19 @@ impl ImagePreviewState {
                 }
             });
         }
+        for group in meta.groups.iter() {
+            ui.separator();
+            ui.add(
+                egui::Label::new(egui::RichText::new(&group.title).strong().color(accent)).wrap(),
+            );
+            if group.fields.is_empty() {
+                ui.label("No supported fields");
+            }
+            for (key, value) in &group.fields {
+                ui.label(egui::RichText::new(*key).strong().color(text));
+                ui.add(egui::Label::new(value).wrap().selectable(true));
+            }
+        }
     }
 }
 
@@ -134,6 +149,11 @@ mod tests {
             model: Some("Fixture 1".to_owned()),
             gps_latitude: Some(47.25),
             gps_longitude: Some(-122.5),
+            groups: vec![little_clip_ops::metadata::MetadataGroup {
+                title: "XMP sidecar · photo.NEF.xmp".into(),
+                fields: vec![("Title", "Lakeside morning".into())],
+            }]
+            .into(),
             ..Default::default()
         });
 
@@ -169,6 +189,13 @@ mod tests {
                 });
             },
         );
+        for label in ["XMP sidecar · photo.NEF.xmp", "Lakeside morning"] {
+            assert!(
+                initial.shapes.iter().any(|shape| matches!(&shape.shape,
+                    egui::Shape::Text(text) if text.galley.text() == label)),
+                "missing {label}"
+            );
+        }
         let copy_position = initial
             .shapes
             .iter()

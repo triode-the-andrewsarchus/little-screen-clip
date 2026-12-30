@@ -20,7 +20,11 @@ pub(super) struct View {
 
 impl View {
     pub fn new(memory: Memory) -> Self {
-        let selected = (!memory.rows.is_empty()).then_some(0);
+        let selected = memory
+            .rows
+            .iter()
+            .position(|row| row.known_bytes() > 0)
+            .or_else(|| (!memory.rows.is_empty()).then_some(0));
         let coverage = memory.coverage();
         let ndef = ndef::inspect(&memory);
         let show_records = ndef
@@ -36,7 +40,7 @@ impl View {
             memory,
             coverage,
             selected,
-            scroll_to: None,
+            scroll_to: selected,
             byte: None,
             field: None,
             reveal_field: false,
@@ -436,4 +440,21 @@ fn row_detail(ui: &mut Ui, row: &MemoryRow, selected: &mut Option<usize>, colors
         );
         ui.weak(format!("Byte {index}   {value}"));
     }
+}
+
+#[test]
+fn sparse_memory_opens_on_the_first_known_block() {
+    use little_clip_core::engineering::tags::{Document, preview};
+    let input = b"Filetype: Flipper NFC device\nVersion: 4\nDevice type: Mifare Classic\nUID: 00 12 34 56\nMifare Classic type: 4K\nATQA: 00 04\nBlock 143: 00 01 02 03 04 05 ?? XX 08 09 0A 0B 0C 0D 0E 0F\n";
+    let Document::Memory(memory) = preview(
+        std::path::Path::new("label.nfc"),
+        std::io::Cursor::new(input),
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .unwrap() else {
+        panic!()
+    };
+    let view = View::new(memory);
+    assert_eq!(view.selected, Some(143));
+    assert_eq!(view.scroll_to, Some(143));
 }

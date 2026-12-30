@@ -43,6 +43,10 @@ pub(super) fn load(path: &Path, format: Format, edge: u32, token: &AtomicBool) -
 }
 
 pub(super) fn binary(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
+    if files::binary_strip::raw(path) {
+        let data = files::binary_strip::inspection(path, token).ok()?;
+        return record(None, Some(Format::Reference), data, edge);
+    }
     let mut data = files::binary_strip::load(path, token);
     let doc = data.binary()?;
     data.text = doc.section_list();
@@ -59,8 +63,14 @@ fn snapshot(path: &Path) -> Option<Entry> {
     Some(files::filesystem::read_entry(child, false))
 }
 
-pub(super) fn inspect(file: &mut File, ext: &str, edge: u32, token: &AtomicBool) -> Option<Output> {
-    let data = files::reference::inspect(file, ext, token, None).ok()?;
+pub(super) fn inspect(
+    file: &mut File,
+    ext: &str,
+    edge: u32,
+    token: &AtomicBool,
+    root: Option<&DocumentResources>,
+) -> Option<Output> {
+    let data = files::reference::inspect(file, ext, token, root).ok()?;
     record(None, Some(Format::Reference), data, edge)
 }
 
@@ -142,6 +152,9 @@ impl Record {
     }
 
     pub(super) fn paint(&self, parent: &mut Ui, rect: Rect, colors: WorkbenchColors) {
+        if files::reference::canvas_image(parent, rect, &self.ready) {
+            return;
+        }
         if rect.width() < 105. || rect.height() < 48. {
             parent.painter_at(rect).text(
                 rect.min,

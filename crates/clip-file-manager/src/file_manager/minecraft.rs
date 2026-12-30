@@ -1,4 +1,4 @@
-//! Clickable Anvil terrain strips and a tiled Minecraft map studio.
+//! Clickable Anvil terrain strips, tiled maps and world metadata.
 use super::{filesystem::Entry, media::PreviewData, shelf::preview::Ready, ui};
 use crate::{icons::Icon, ui_appearance::WorkbenchColors};
 use egui::{
@@ -9,11 +9,14 @@ use little_clip_core::{
     BackgroundJobs, ImageThumbnail, JobError,
     file_source::ReadCheck,
     jobs::task::Task,
+    kernel_interface::{open_content, pin},
     minecraft::{Dimension, Position, REGION_SIZE, World},
     palette::AppPalette,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fs::File,
+    os::fd::AsRawFd,
     path::Path,
     sync::{Arc, LazyLock, atomic::AtomicBool},
     time::Duration,
@@ -34,14 +37,34 @@ pub(super) fn preview(path: &Path, revision: u64, cancel: &AtomicBool) -> Previe
     let mut data = PreviewData::new(super::display_path(path), "Minecraft map".into(), Icon::Map);
     match (|| {
         super::filesystem::check_revision(path, revision)?;
-        let terrain = World::open(path, cancel)?.preview_terrain(cancel)?;
+        let pinned = pin(path, true).map_err(|e| e.to_string())?;
+        let source = pinned.try_clone().map_err(|e| e.to_string())?;
+        let terrain = World::open_pinned(path, source, cancel)
+            .and_then(|world| world.preview_terrain(cancel));
+        match terrain {
+            Ok(terrain) => data.minecraft_terrain = Some(ImageThumbnail::from_rgba(terrain)),
+            Err(error) => data = metadata(path, &pinned, cancel).ok_or(error)?,
+        }
         super::filesystem::check_revision(path, revision)?;
-        Ok::<_, String>(terrain)
+        Ok::<_, String>(())
     })() {
-        Ok(terrain) => data.minecraft_terrain = Some(ImageThumbnail::from_rgba(terrain)),
-        Err(error) => data.detail = error,
+        Ok(()) => data,
+        Err(error) => PreviewData::new(super::display_path(path), error, Icon::Map),
     }
-    data
+}
+
+fn metadata(path: &Path, pinned: &File, cancel: &AtomicBool) -> Option<PreviewData> {
+    let held = std::path::PathBuf::from(format!("/proc/self/fd/{}", pinned.as_raw_fd()));
+    let mut file = if pinned.metadata().ok()?.is_dir() {
+        ["level.dat", "level.dat_old"]
+            .into_iter()
+            .find_map(|name| open_content(&held.join(name), false).ok())?
+    } else if matches!(path.file_name()?.to_str()?, "level.dat" | "level.dat_old") {
+        open_content(&held, true).ok()?
+    } else {
+        return None;
+    };
+    super::reference::inspect(&mut file, "nbt", cancel, None).ok()
 }
 
 pub(super) fn show_strip(
@@ -78,6 +101,8 @@ pub(super) fn show_strip(
         let image = Rect::from_center_size(body.center(), size * scale);
         painter.image(texture.id(), image, MAP_UV, Color32::WHITE);
         show_map_hover(ui, response.id.with("terrain-hover"), image, texture);
+    } else if let Some(ready) = ready.filter(|r| r.data.reference().is_some()) {
+        super::reference::paint(ui, body, ready, colors);
     } else {
         let label = ready.map_or("Loading terrain…", |_| "Terrain preview unavailable");
         painter.text(
@@ -139,6 +164,23 @@ mod hover_tests {
     use super::*;
 
     #[test]
+    fn level_metadata_opens_alone_and_beside_terrain() {
+        let level = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../little-clip-core/tests/fixtures/minecraft/level.dat");
+        let cancel = AtomicBool::new(false);
+        let viewer = Viewer::load(&level, &cancel).unwrap();
+        assert!(viewer.terrain.is_some() && viewer.tags.is_some());
+        assert!(!viewer.show_tags);
+
+        let folder = tempfile::tempdir().unwrap();
+        let standalone = folder.path().join("level.dat");
+        std::fs::copy(level, &standalone).unwrap();
+        let viewer = Viewer::load(&standalone, &cancel).unwrap();
+        assert!(viewer.terrain.is_none() && viewer.tags.is_some());
+        assert!(viewer.show_tags);
+    }
+
+    #[test]
     fn magnification_centers_the_hovered_terrain_even_at_map_edges() {
         let image = Rect::from_min_size(pos2(100.0, 20.0), vec2(165.0, 55.0));
         let viewport = Rect::from_min_size(pos2(250.0, 120.0), vec2(400.0, 260.0));
@@ -195,6 +237,12 @@ impl Overview {
 }
 
 pub(super) struct Viewer {
+    terrain: Option<Terrain>,
+    tags: Option<Box<(Ready, super::reference::Inspector)>>,
+    show_tags: bool,
+}
+
+struct Terrain {
     world: Arc<World>,
     overviews: Vec<Overview>,
     check: ReadCheck,
@@ -206,10 +254,59 @@ pub(super) struct Viewer {
 
 impl Viewer {
     pub(super) fn load(path: &Path, cancel: &AtomicBool) -> Result<Self, String> {
-        World::open(path, cancel).map(Self::from_world)
+        let source = pin(path, true).map_err(|e| e.to_string())?;
+        Self::load_pinned(path, source, cancel)
     }
 
-    pub(super) fn from_world(world: World) -> Self {
+    pub(super) fn load_pinned(
+        path: &Path,
+        source: File,
+        cancel: &AtomicBool,
+    ) -> Result<Self, String> {
+        let tags = metadata(path, &source, cancel)
+            .map(|data| Box::new((Ready::new(data), super::reference::Inspector::default())));
+        let terrain = match World::open_pinned(path, source, cancel) {
+            Ok(world) => Some(Terrain::from_world(world)),
+            Err(_) if tags.is_some() && !cancel.load(std::sync::atomic::Ordering::Relaxed) => None,
+            Err(error) => return Err(error),
+        };
+        Ok(Self {
+            show_tags: terrain.is_none(),
+            terrain,
+            tags,
+        })
+    }
+
+    pub(super) fn set_check(&mut self, check: ReadCheck) {
+        if let Some(terrain) = &mut self.terrain {
+            terrain.check = check;
+        }
+    }
+
+    pub(super) fn ui(&mut self, ui: &mut Ui, palette: &AppPalette) {
+        if self.tags.is_some() && self.terrain.is_some() {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.show_tags, false, "Terrain");
+                ui.selectable_value(&mut self.show_tags, true, "Level metadata");
+            });
+        }
+        if self.show_tags
+            && let Some(tags) = &mut self.tags
+        {
+            let (ready, inspector) = tags.as_mut();
+            if let Some(clip_file_formats::reference::Content::Inspection(report)) =
+                ready.data.reference().map(AsRef::as_ref)
+            {
+                inspector.show(ui, ready, report, palette);
+            }
+        } else if let Some(terrain) = &mut self.terrain {
+            terrain.ui(ui, palette);
+        }
+    }
+}
+
+impl Terrain {
+    fn from_world(world: World) -> Self {
         let world = Arc::new(world);
         let overviews = world.dimensions.iter().map(Overview::new).collect();
         Self {
@@ -223,11 +320,7 @@ impl Viewer {
         }
     }
 
-    pub(super) fn set_check(&mut self, check: ReadCheck) {
-        self.check = check;
-    }
-
-    pub(super) fn ui(&mut self, ui: &mut Ui, palette: &AppPalette) {
+    fn ui(&mut self, ui: &mut Ui, palette: &AppPalette) {
         let colors = WorkbenchColors::from_palette(palette);
         let previous = self.dimension;
         let mut fit = false;

@@ -326,7 +326,16 @@ impl Viewers {
                     super::system::collect(source, cancel)
                         .map(|document| (Loaded::System(Box::new(document)), None))
                 } else {
-                    load_file_session(source, &config, position, scope, cancel)
+                    let marker = matches!(position, Some(super::DocumentPosition::DocumentPackage))
+                        .then(|| super::reference::package_metadata(source))
+                        .transpose()?;
+                    load_file_session(
+                        marker.as_deref().unwrap_or(source),
+                        &config,
+                        position,
+                        scope,
+                        cancel,
+                    )
                 }
             })
         });
@@ -1269,6 +1278,7 @@ enum Kind {
     Model,
     Text,
     Video,
+    Binary,
     External,
 }
 fn image_kind(path: &Path) -> Option<Kind> {
@@ -1297,7 +1307,15 @@ fn kind(path: &Path) -> Kind {
         Kind::Text
     } else if let Some(format) = Format::for_path(path) {
         Kind::Document(format)
-    } else if super::midi_strip::is_midi(path) {
+    } else {
+        media_or_fallback(path)
+    }
+}
+
+// Resolve media and container signatures before falling back to the generic
+// text and byte viewers. Ambiguous captures are handled by checked_file_kind.
+fn media_or_fallback(path: &Path) -> Kind {
+    if super::midi_strip::is_midi(path) {
         Kind::Midi
     } else if let Some(image) = image_kind(path) {
         image
@@ -1317,6 +1335,8 @@ fn kind(path: &Path) -> Kind {
         || little_clip_ops::is_text_file(path)
     {
         Kind::Text
+    } else if super::binary_strip::raw(path) {
+        Kind::Binary
     } else {
         Kind::External
     }
@@ -1327,12 +1347,26 @@ fn checked_file_kind(
     length: u64,
     cancelled: &std::sync::atomic::AtomicBool,
 ) -> Result<Kind, String> {
-    let format = little_clip_core::file_format::recognize_engineering(path, cancelled);
+    let format = little_clip_core::file_format::recognize_engineering(path, cancelled)
+        .or_else(|| little_clip_core::eda::is_import_path(path, cancelled).then_some(Format::Eda));
     // A cancelled probe also returns None. Do not open a fallback decoder in that case.
     if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
         return Err("Viewer opening cancelled".into());
     }
-    let kind = format.map_or_else(|| kind(path), Kind::Document);
+    let kind = if format.is_none()
+        && path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("cap"))
+        && !little_clip_core::raw_image::phase_one_capture(path, cancelled)
+    {
+        Kind::External
+    } else if little_clip_core::model3d::recognize_colmap(path)
+        || little_clip_core::model3d::recognize_nx(path)
+    {
+        Kind::Model
+    } else {
+        format.map_or_else(|| kind(path), Kind::Document)
+    };
     let limit = match kind {
         Kind::Image { max_bytes } => max_bytes as u64,
         Kind::Midi | Kind::Document(Format::Spreadsheet | Format::Notebook) => 32 * 1024 * 1024,
@@ -1359,15 +1393,12 @@ fn load_pinned_map(
 
     if file.metadata().map_err(|error| error.to_string())?.is_dir() || minecraft::is_map_file(name)
     {
-        let world = minecraft::World::open_pinned(name, file, cancelled)?;
-        return Ok((
-            Loaded::Minecraft(Box::new(super::minecraft::Viewer::from_world(world))),
-            None,
-        ));
+        let viewer = super::minecraft::Viewer::load_pinned(name, file, cancelled)?;
+        return Ok((Loaded::Minecraft(Box::new(viewer)), None));
     }
     let identity = FileSource::capture_file(&file)?;
     let viewer = if Format::for_path(name) == Some(Format::Geography) {
-        let document = Document::from_open_file(name, &mut file)?;
+        let document = Document::from_desktop_handoff(name, &mut file, cancelled)?;
         super::geography::Viewer::from_named_document(name, document)
     } else {
         let trajectory = Trajectory::read_open_file(name, &mut file, cancelled)?
@@ -1468,7 +1499,7 @@ fn load_image(
     cancelled: &std::sync::atomic::AtomicBool,
 ) -> Result<Loaded, String> {
     let source = FileSource::capture(path)?;
-    let decoded = DecodedImageData::from_path_bounded(path, max_bytes)?;
+    let decoded = DecodedImageData::from_path_cancellable(path, max_bytes, cancelled)?;
     if FileSource::capture(path)? != source {
         return Err("Source changed while opening; open it again.".into());
     }
@@ -1576,9 +1607,7 @@ fn load_scoped(
         Kind::Document(Format::Calendar) => {
             super::calendar::Viewer::load(path, cancelled).map(Loaded::Calendar)
         }
-        Kind::Document(Format::Reference) => super::reference::Viewer::load(path, cancelled, scope)
-            .map(Box::new)
-            .map(Loaded::Reference),
+        Kind::Document(Format::Reference) => load_reference(path, scope, cancelled),
         Kind::Document(Format::JsonCanvas) => super::canvas::Viewer::load(path, cancelled, scope)
             .map(Box::new)
             .map(Loaded::Canvas),
@@ -1635,16 +1664,64 @@ fn load_scoped(
                 Loaded::Text(Box::new(state), graph)
             })
         }
-        Kind::Video => video::prepare(path).map(Loaded::Video),
+        Kind::Video => load_video(path, cancelled),
+        Kind::Binary => super::binary_strip::inspection(path, cancelled)
+            .map(super::reference::Viewer::from_inspection)
+            .map(Box::new)
+            .map(Loaded::Reference),
         Kind::External => Ok(Loaded::External),
         Kind::Pdf | Kind::Scene | Kind::Model => FileSource::capture(path).map(|_| Loaded::Path),
     }
+}
+fn load_reference(
+    path: &Path,
+    scope: little_clip_core::eda::CompanionScope,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<Loaded, String> {
+    // Windows packages open on their manifest or inventory. The archive reader
+    // adds a member browser when the source fits its stricter browsing limits.
+    if matches!(
+        little_clip_core::file_format::inspection_extension(path).as_deref(),
+        Some("cab" | "appx" | "msix")
+    ) && let Ok(viewer) = super::container_preview::archive::Viewer::load(path, cancelled)
+    {
+        return Ok(Loaded::Archive(Box::new(viewer)));
+    }
+    super::reference::Viewer::load(path, cancelled, scope)
+        .map(Box::new)
+        .map(Loaded::Reference)
+}
+
+fn load_video(path: &Path, cancelled: &std::sync::atomic::AtomicBool) -> Result<Loaded, String> {
+    video::prepare(path).map(Loaded::Video).or_else(|error| {
+        // 5.7K and 8K camera tracks can exceed the playback pixel budget.
+        if !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("insv"))
+        {
+            return Err(error);
+        }
+        let (mut file, source) =
+            crate::file_source::ReadCheck::default().open(path, None, cancelled)?;
+        let mut data =
+            super::reference::inspect(&mut file, "insv", cancelled, None).map_err(|_| error)?;
+        data.detail.push_str(" · Playback unavailable");
+        source.check()?;
+        Ok(Loaded::Reference(Box::new(
+            super::reference::Viewer::from_inspection(data),
+        )))
+    })
 }
 fn identify_special_file(
     path: &Path,
     scope: little_clip_core::eda::CompanionScope,
     cancelled: &std::sync::atomic::AtomicBool,
 ) -> Result<Option<Loaded>, String> {
+    if let Some(result) = super::reference::identified(path, cancelled) {
+        return Ok(Some(Loaded::Reference(Box::new(
+            super::reference::Viewer::from_inspection(result?),
+        ))));
+    }
     if let Some(document) = super::multisample::read_if_identified(path, cancelled) {
         return Ok(Some(Loaded::Multisample(Box::new(
             super::multisample::Viewer::from_identified(path, document),
@@ -1662,7 +1739,7 @@ fn identify_special_file(
         return super::geography::Viewer::from_trajectory(trajectory)
             .map(|viewer| Some(Loaded::Geography(Box::new(viewer))));
     }
-    if super::eda::identified(path) {
+    if super::eda::identified(path, cancelled) {
         return super::eda::Viewer::load_scoped(path, scope, cancelled)
             .map(Box::new)
             .map(Loaded::Eda)

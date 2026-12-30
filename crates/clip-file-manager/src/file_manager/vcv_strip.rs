@@ -728,7 +728,40 @@ impl Viewer {
                 self.panel_controls(ui, palette);
             }
         });
+        if !self.analysis.document.cables.is_empty() {
+            ui.collapsing("Connections", |ui| self.show_connections(ui));
+        }
         self.show_rack(ui, palette);
+    }
+
+    fn show_connections(&self, ui: &mut Ui) {
+        ui.small("Schematic ports · outputs on the right, inputs on the left · saved port numbers");
+        let name = |id| {
+            self.analysis
+                .module(id)
+                .map_or("Module", |m| m.title.as_str())
+        };
+        let cables = &self.analysis.document.cables;
+        let row_height = ui.text_style_height(&egui::TextStyle::Body);
+        egui::ScrollArea::both().max_height(144.).show_rows(
+            ui,
+            row_height,
+            cables.len(),
+            |ui, rows| {
+                for cable in &cables[rows] {
+                    let (a, b) = (cable.from, cable.to);
+                    ui.label(format!(
+                        "{} #{}  out {} → {} #{}  in {}",
+                        name(a.module_id),
+                        a.module_id,
+                        a.port_id,
+                        name(b.module_id),
+                        b.module_id,
+                        b.port_id,
+                    ));
+                }
+            },
+        );
     }
 
     fn show_rack(&mut self, ui: &mut Ui, palette: &AppPalette) {
@@ -816,6 +849,13 @@ impl Viewer {
             }
         }
 
+        paint_cables(
+            &painter,
+            rack,
+            origin,
+            self.zoom,
+            hovered.map(|(m, _)| m.id),
+        );
         if let Some((m, rect)) = hovered {
             painter.rect_stroke(
                 rect,
@@ -831,8 +871,8 @@ impl Viewer {
             )
             .show(|ui| {
                 ui.label(format!(
-                    "{} ({}/{}) · {} HP",
-                    m.title, m.plugin, m.model, m.hp
+                    "{} #{} ({}/{}) · {} HP",
+                    m.title, m.id, m.plugin, m.model, m.hp
                 ));
                 ui.small(format!(
                     "{} · {} · row {}, col {}",
@@ -842,6 +882,68 @@ impl Viewer {
                     m.column_hp
                 ));
             });
+        }
+    }
+}
+
+fn paint_cables(
+    painter: &egui::Painter,
+    rack: &RackRailLayout,
+    origin: Pos2,
+    zoom: f32,
+    hovered: Option<i64>,
+) {
+    let width = (5. * zoom).clamp(1., 10.);
+    let radius = 1.7 * width;
+    for cable in &rack.cables {
+        let points = cable.points.map(|[x, y]| origin + vec2(x, y) * zoom);
+        if !Rect::from_points(&points)
+            .expand(radius)
+            .intersects(painter.clip_rect())
+        {
+            continue;
+        }
+        let [r, g, b] = cable.color;
+        let alpha =
+            if hovered.is_some_and(|id| id != cable.from.module_id && id != cable.to.module_id) {
+                58
+            } else {
+                255
+            };
+        let color = Color32::from_rgba_unmultiplied(r, g, b, alpha);
+        let border = Color32::from_black_alpha(alpha);
+        for (size, ink) in [(width * 1.6, border), (width, color)] {
+            painter.add(egui::epaint::QuadraticBezierShape::from_points_stroke(
+                points,
+                false,
+                Color32::TRANSPARENT,
+                egui::Stroke::new(size, ink),
+            ));
+        }
+        for (point, port, ring) in [
+            (points[0], cable.from, color),
+            (points[2], cable.to, border),
+        ] {
+            painter.circle(
+                point,
+                radius,
+                ring,
+                egui::Stroke::new(width * 0.55, if ring == color { border } else { color }),
+            );
+            if radius >= 8. && alpha == 255 && (0..100).contains(&port.port_id) {
+                let ink = if ring.to_opaque().intensity() < 0.5 {
+                    Color32::WHITE
+                } else {
+                    Color32::BLACK
+                };
+                painter.text(
+                    point,
+                    egui::Align2::CENTER_CENTER,
+                    port.port_id,
+                    egui::FontId::monospace(radius),
+                    ink,
+                );
+            }
         }
     }
 }
@@ -1013,8 +1115,10 @@ mod tests {
 
         let mut viewer = Viewer::load(&path, &token).expect("viewer load");
         assert_eq!(viewer.artwork.rack.modules.len(), 6);
+        assert_eq!(viewer.artwork.rack.cables.len(), 5);
+        assert_eq!(doc.summary.full_strip.as_ref().unwrap().cables.len(), 5);
         let mut close = false;
-        let _ = clip_ui::test_support::run_frame(&ctx, egui::RawInput::default(), |ctx| {
+        let output = clip_ui::test_support::run_frame(&ctx, egui::RawInput::default(), |ctx| {
             ctx.root_ui(|ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     viewer.ui(ui, &mut close, &AppPalette::default());
@@ -1022,6 +1126,14 @@ mod tests {
             });
         });
         assert!(!close);
+        assert!(
+            output
+                .shapes
+                .iter()
+                .filter(|s| matches!(&s.shape, egui::Shape::QuadraticBezier(_)))
+                .count()
+                >= 5
+        );
         assert!(viewer.fitted_once);
         assert!(viewer.zoom <= VIEWER_MAX_ZOOM);
         token.store(true, Ordering::Relaxed);

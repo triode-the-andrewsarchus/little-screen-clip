@@ -135,6 +135,7 @@ pub struct ImagePreviewState {
 
     // Committed revisions are shared until an in-place edit calls Arc::make_mut.
     pub original_rgba: Arc<RgbaImage>,
+    svg_preview: Option<Arc<RgbaImage>>,
     pub current_rgba: Arc<RgbaImage>,
     /// Increases whenever the committed pixel buffer changes.
     pub(crate) pixel_revision: u64,
@@ -296,6 +297,7 @@ pub struct DecodedImageData {
     mime: String,
     encoded_bytes: Arc<Vec<u8>>,
     original_rgba: Arc<RgbaImage>,
+    svg_preview: Option<Arc<RgbaImage>>,
     is_svg: bool,
     metadata: Option<ImageMetadataSummary>,
     layer_document: Option<Arc<layers::Document>>,
@@ -324,6 +326,7 @@ impl DecodedImageData {
             mime: "image/png".into(),
             encoded_bytes: Arc::new(bytes),
             original_rgba: image,
+            svg_preview: None,
             is_svg: false,
             metadata: None,
             layer_document: None,
@@ -340,17 +343,48 @@ impl DecodedImageData {
     /// `max_bytes` are rejected before decoding; raster decoding retains the
     /// image library's default allocation limits.
     pub fn from_path_bounded(path: &Path, max_bytes: usize) -> Result<Self, String> {
+        Self::from_path_cancellable(path, max_bytes, &std::sync::atomic::AtomicBool::new(false))
+    }
+
+    /// Open a pinned file on a loading worker, including its camera metadata.
+    pub fn from_path_cancellable(
+        path: &Path,
+        max_bytes: usize,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<Self, String> {
         use little_clip_core::raw_image;
-        let bytes = if raw_image::is_raw_image_path(path) {
-            crate::file_source::read_file_snapshot_with_source(
+        if raw_image::is_raw_image_path(path) {
+            let (bytes, source) = crate::file_source::read_file_snapshot_with_source(
                 path,
                 max_bytes.min(raw_image::DEVELOP_MAX_BYTES),
             )
-            .map(|(bytes, _)| bytes)
-        } else {
-            crate::file_source::read_file_bytes(path, max_bytes, true, true)
+            .map_err(|e| format!("Failed to read camera file: {e}"))?;
+            let frame = raw_image::develop_file(path, &source, &bytes, cancel)?;
+            let reduced = frame.half_size;
+            let mut data = Self::from_raw_frame(bytes, frame)?;
+            little_clip_ops::metadata::enrich_raw_metadata(
+                path,
+                &source,
+                Some(cancel),
+                data.metadata.get_or_insert_default(),
+            )?;
+            if reduced {
+                let meta = data.metadata.get_or_insert_default();
+                let mut groups = meta.groups.to_vec();
+                groups.push(little_clip_ops::metadata::MetadataGroup {
+                    title: "RAW development".into(),
+                    fields: vec![(
+                        "Resolution",
+                        "Half size · sensor exceeds the full-resolution pixel limit".into(),
+                    )],
+                });
+                meta.groups = groups.into();
+            }
+            source.check()?;
+            return Ok(data);
         }
-        .map_err(|error| format!("Failed to read file {}: {error}", path.display()))?;
+        let bytes = crate::file_source::read_file_bytes(path, max_bytes, true, true)
+            .map_err(|error| format!("Failed to read file {}: {error}", path.display()))?;
         Self::from_bytes(
             bytes,
             little_clip_core::item::guess_image_mime(path),
@@ -376,13 +410,21 @@ impl DecodedImageData {
             || path.as_ref().is_some_and(|path| {
                 little_clip_core::item::guess_image_mime(path) == "image/svg+xml"
             });
+        let mut svg_preview = None;
         let rgba = if is_svg {
             let source = svg.as_deref().map_err(|error| error.to_string())?;
-            little_clip_core::svg_image::render_rgba(
-                source,
-                None,
-                &std::sync::atomic::AtomicBool::new(false),
-            )?
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            let intrinsic = little_clip_core::svg_image::render_rgba(source, None, &cancel)?;
+            // Decode on the same worker as the original. The display raster
+            // costs at most 9 MiB, and a failed second render is non-fatal.
+            const EDGE: u32 = 1536;
+            if intrinsic.width().max(intrinsic.height()) < EDGE {
+                svg_preview =
+                    little_clip_core::svg_image::render_rgba(source, Some((EDGE, EDGE)), &cancel)
+                        .ok()
+                        .map(Arc::new);
+            }
+            intrinsic
         } else {
             use image::ImageDecoder;
             let mut decoder = little_clip_core::item::image_reader(&bytes, Some(&mime))
@@ -406,20 +448,46 @@ impl DecodedImageData {
         };
 
         drop(svg);
-        let metadata = extract_image_metadata(&bytes);
+        let metadata = Self::image_metadata(&bytes);
         let layer_document = layers::Document::from_bytes(&bytes, &rgba)?;
         Ok(Self {
             mime,
             encoded_bytes: Arc::new(bytes),
             original_rgba: Arc::new(rgba),
+            svg_preview,
             is_svg,
             metadata: metadata.has_any_metadata().then_some(metadata),
             layer_document,
         })
     }
 
+    fn image_metadata(bytes: &[u8]) -> ImageMetadataSummary {
+        let mut metadata = extract_image_metadata(bytes);
+        if let Some(info) =
+            little_clip_core::media_stream::CameraTrailer::parse(bytes, bytes.len() as u64)
+        {
+            let mut groups = metadata.groups.to_vec();
+            groups.push(little_clip_ops::metadata::MetadataGroup {
+                title: "Insta360".into(),
+                fields: vec![
+                    ("Trailer version", info.version.to_string()),
+                    ("Trailer bytes", info.bytes.to_string()),
+                ],
+            });
+            metadata.groups = groups.into();
+        }
+        metadata
+    }
+
     fn from_raw_bytes(bytes: Vec<u8>) -> Result<Self, String> {
         let decoded = little_clip_core::raw_image::develop(&bytes)?;
+        Self::from_raw_frame(bytes, decoded)
+    }
+
+    fn from_raw_frame(
+        bytes: Vec<u8>,
+        decoded: little_clip_core::raw_image::DevelopedImage,
+    ) -> Result<Self, String> {
         let raw = decoded.metadata;
         let present = |text: String| (!text.trim().is_empty()).then(|| text.trim().to_owned());
         let metadata = ImageMetadataSummary {
@@ -446,12 +514,14 @@ impl DecodedImageData {
             gps_longitude: raw.gps.as_ref().and_then(|gps| gps.longitude),
             gps_altitude: raw.gps.as_ref().and_then(|gps| gps.altitude),
             has_exif: false,
+            ..Default::default()
         };
         let layer_document = layers::Document::from_bytes(&bytes, &decoded.pixels)?;
         Ok(Self {
             mime: CAMERA_RAW_MIME.into(),
             encoded_bytes: Arc::new(bytes),
             original_rgba: Arc::new(decoded.pixels),
+            svg_preview: None,
             is_svg: false,
             metadata: Some(metadata),
             layer_document,
@@ -490,15 +560,12 @@ impl InlineImagePreview {
         }
 
         if self.texture.is_none() {
-            let pixels = self.source.original_rgba.as_ref();
-            let color_image = egui::ColorImage::from_rgba_unmultiplied(
-                [pixels.width() as usize, pixels.height() as usize],
-                pixels.as_raw(),
-            );
-            self.texture = Some(ui.ctx().load_texture(
+            self.texture = Some(display_texture(
+                ui.ctx(),
                 "inline_image_preview",
-                color_image,
-                image_texture_options(pixels),
+                &self.source.original_rgba,
+                self.source.svg_preview.as_deref(),
+                self.source.is_svg,
             ));
         }
 
@@ -676,6 +743,7 @@ impl ImagePreviewState {
             mime,
             encoded_bytes,
             original_rgba,
+            svg_preview,
             is_svg,
             metadata,
             layer_document,
@@ -695,6 +763,7 @@ impl ImagePreviewState {
             is_svg,
             raw_bytes: encoded_bytes,
             original_rgba: original_rgba.clone(),
+            svg_preview,
             current_rgba: original_rgba,
             pixel_revision: 0,
             texture: None,

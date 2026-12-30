@@ -1,5 +1,7 @@
 //! The parent board retains its camera while a single attachment owns input.
 mod documents;
+mod package;
+pub(in crate::file_manager) use package::PackageViewer;
 mod paper;
 use super::*;
 use crate::file_manager as files;
@@ -17,9 +19,10 @@ static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(2, 
 
 enum View {
     Opening(Task<Result<Box<View>, String>>),
-    Session(Box<StudioSession>, TempDir),
+    Session(Box<StudioSession>, Option<TempDir>),
     Midi(Box<crate::midi_view::MidiViewerState>),
     Score(Box<files::reference::Viewer>),
+    Font(Box<files::font_strip::viewer::Viewer>),
     Book(Box<files::ebook::Viewer>, TempDir),
     Archive(Box<files::container_preview::archive::Viewer>, TempDir),
     Analysis(Box<files::signal_view::Viewer>),
@@ -30,6 +33,12 @@ enum View {
     Rack(Box<files::vcv_strip::Viewer>),
     Office(Box<clip_studios::text_preview::InlineTextPreview>),
     Map(Box<files::geography::Viewer>),
+    Toolpath(Box<files::gcode::Viewer>),
+    Subtitles(Box<clip_studios::text_preview::TextPreviewState>),
+    Raster(
+        Option<little_clip_core::ImageThumbnail>,
+        Option<TextureHandle>,
+    ),
     Board(Box<Viewer>),
     Paper(paper::Paper),
     Vector(Arc<clip_ui::vectors::svg::Scene>),
@@ -112,9 +121,19 @@ impl Interaction {
             ui.weak("Esc");
             ui.separator();
             ui.add(egui::Label::new(&self.name).truncate());
-            if matches!(self.view, View::Paper(_) | View::Vector(_) | View::Preview)
-                && ui.button("Fit").clicked()
-            {
+            let uses_plane = match &self.view {
+                View::Paper(_) | View::Vector(_) | View::Raster(..) => true,
+                View::Preview => {
+                    parent.assets.texture(&self.name).is_some()
+                        || match parent.assets.cards.get(&self.name) {
+                            Some(cards::Card::Record(record)) => record.reference().is_none(),
+                            Some(_) => true,
+                            None => false,
+                        }
+                }
+                _ => false,
+            };
+            if uses_plane && ui.button("Fit").clicked() {
                 self.plane = Plane::default()
             }
         });
@@ -136,6 +155,10 @@ impl Interaction {
                     score.tick(ui.ctx());
                     score.render_playback(ui, palette, &mut back);
                 }
+                View::Font(view) => {
+                    view.poll(ui.ctx());
+                    view.ui(ui, &mut back, palette);
+                }
                 View::Score(view) => view.ui(ui, &mut back, palette),
                 View::Book(view, _dir) => {
                     view.poll(ui.ctx());
@@ -155,6 +178,26 @@ impl Interaction {
                     ui.weak("Text view · page rendering unavailable");
                     text.resize(ui.available_size().max(Vec2::splat(1.)));
                     text.show(ui, palette);
+                }
+                View::Toolpath(view) => view.ui(ui, &mut back, palette),
+                View::Subtitles(view) => {
+                    let ctx = ui.ctx().clone();
+                    view.tick(&ctx);
+                    view.render_ui(ui, &ctx, palette, &mut back);
+                }
+                View::Raster(image, texture) => {
+                    if let Some(pixels) = image.take() {
+                        *texture = Some(files::shelf::preview::upload_texture(
+                            ui.ctx(),
+                            "canvas-diagram",
+                            &pixels,
+                            egui::TextureOptions::LINEAR,
+                        ));
+                    }
+                    if let Some(tex) = texture {
+                        let (clip, rect) = self.plane.region(ui, tex.resolution_vec2());
+                        display(ui, tex, clip, rect);
+                    }
                 }
                 View::Map(map) => {
                     map.poll_background(ui.ctx());
@@ -342,7 +385,7 @@ fn open(
             token,
         )?)),
         b"base" => documents::base(&file, path, &root, token)?,
-        _ => media(&mut file, name, sub, token)?,
+        _ => media(&mut file, name, sub, token, &root)?,
     };
     source.check_file(&file)?;
     if token.load(Ordering::Relaxed) {
@@ -351,8 +394,59 @@ fn open(
     Ok(result)
 }
 
-fn media(file: &mut File, name: &str, sub: &str, token: &AtomicBool) -> Result<View, String> {
+fn map_view(
+    path: &Path,
+    file: &mut File,
+    token: &AtomicBool,
+    root: &DocumentResources,
+) -> Result<Option<Box<files::geography::Viewer>>, String> {
+    use little_clip_core::geography::trajectory::Trajectory;
+    if Trajectory::is_candidate(path) {
+        use std::io::Seek;
+        if let Some(trajectory) = Trajectory::read_open_file(path, file, token)? {
+            return Ok(Some(Box::new(files::geography::Viewer::from_trajectory(
+                trajectory,
+            )?)));
+        }
+        // A plain spreadsheet or drawing still needs its original header.
+        file.rewind().map_err(|e| e.to_string())?;
+    }
+    if Format::for_path(path) == Some(Format::Geography) {
+        let document = little_clip_core::geography::Document::from_map_source(
+            path,
+            file,
+            token,
+            |relative| root.open_reference(relative.to_str()?).ok(),
+        )?;
+        return Ok(Some(Box::new(
+            files::geography::Viewer::from_named_document(path, document),
+        )));
+    }
+    Ok(None)
+}
+
+fn media(
+    file: &mut File,
+    name: &str,
+    sub: &str,
+    token: &AtomicBool,
+    root: &DocumentResources,
+) -> Result<View, String> {
     let path = Path::new(name);
+    if let Some(viewer) = map_view(path, file, token, root)? {
+        return Ok(View::Map(viewer));
+    }
+    if little_clip_core::model3d::is_spatial(path)
+        || little_clip_core::model3d::colmap_input(path, file)
+    {
+        let model = assets::spatial_model(path, file, false, token, |name| {
+            root.open_reference(name).ok()
+        })?;
+        let mut viewer =
+            crate::model3d_view::Model3dViewerState::from_shared_model(Arc::new(model), None);
+        viewer.title = name.to_owned();
+        return Ok(View::Session(Box::new(StudioSession::Model(viewer)), None));
+    }
     if file_format::is_midi(path) {
         let score = little_clip_core::presentation::midi::MidiData::parse_file(held(file))?;
         return Ok(View::Midi(Box::new(
@@ -381,21 +475,18 @@ fn drawing(file: &File) -> Result<View, String> {
 
 fn studio(file: &mut File, name: &Path, sub: &str, token: &AtomicBool) -> Result<View, String> {
     let format = Format::for_path(name);
-    let model = little_clip_core::presentation::model3d::is_3d_model_file(name);
+    let model = little_clip_core::presentation::model3d::is_3d_model_file(name)
+        || little_clip_core::model3d::nx_input(name, file);
     let splat = file_format::is_splat_file(name);
-    let local = documents::candidate(name, format);
-    if !local && !model && !splat && little_clip_core::diagram::Format::from_path(name).is_none() {
-        return Ok(View::Preview);
+    let local = documents::candidate(name, format)
+        || little_clip_core::eda::identify_file(name, file, token);
+    if !local && !model && !splat {
+        return diagram(file, name, token);
     }
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let path = dir.path().join(name.file_name().ok_or("Missing filename")?);
     cards::copy_source(file, &path, token).ok_or("Document exceeds the viewer budget")?;
     let session = match format {
-        Some(Format::Geography) => {
-            return Ok(View::Map(Box::new(files::geography::Viewer::load(
-                &path, token,
-            )?)));
-        }
         Some(Format::Spreadsheet) => {
             let data = little_clip_core::spreadsheet::load_spreadsheet(&path)?;
             StudioSession::Sheet(crate::spreadsheet_view::SpreadsheetViewerState::new(
@@ -409,18 +500,35 @@ fn studio(file: &mut File, name: &Path, sub: &str, token: &AtomicBool) -> Result
         _ if model => {
             StudioSession::Model(crate::model3d_view::Model3dViewerState::from_file(path))
         }
-        _ => {
-            let text = files::text_strip::load(&path, token)?;
-            let Some(diagram) = &text.diagram else {
-                return Ok(View::Preview);
-            };
-            let mut data = PreviewData::new(String::new(), String::new(), Icon::Text);
-            diagram.render(&mut data, token);
-            return Ok(data.diagram_vector.map_or(View::Preview, View::Vector));
-        }
+        _ => return Ok(View::Preview),
     };
-    Ok(View::Session(Box::new(session), dir))
+    Ok(View::Session(Box::new(session), Some(dir)))
 }
+fn diagram(file: &mut File, name: &Path, token: &AtomicBool) -> Result<View, String> {
+    let source = FileSource::capture_file(file)?;
+    let size = file.metadata().map_err(|e| e.to_string())?.len();
+    // Classify ambiguous extensions with the same bounded source probe as Files.
+    let Some(doc) = files::diagram_strip::Document::read(
+        name,
+        file,
+        size,
+        token,
+        &source,
+        false,
+        &mut String::new(),
+    )?
+    else {
+        return Ok(View::Preview);
+    };
+    let mut data = PreviewData::new(String::new(), String::new(), Icon::Text);
+    doc.render(&mut data, token);
+    Ok(match (data.diagram_vector, data.image) {
+        (Some(scene), _) => View::Vector(scene),
+        (None, Some(pixels)) => View::Raster(Some(pixels), None),
+        _ => View::Preview,
+    })
+}
+
 fn nested(
     file: &File,
     root: Arc<DocumentResources>,

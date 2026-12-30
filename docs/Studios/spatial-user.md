@@ -22,6 +22,42 @@ Drag to orbit, right- or middle-drag to pan and scroll to zoom. Turn off **Auto-
 
 ![3D meshes in Files](screen:viewer-mesh)
 
+## OpenSCAD
+
+Try a wider flange. Drag **diameter**, choose a different pattern under **holes**, then turn **collar** off. The previous mesh stays visible while OpenSCAD rebuilds the preview. **Reset values** restores the supplied dimensions without moving the camera. Changes stay in this viewer.
+
+![OpenSCAD flange with adjustable parameters](screen:viewer-openscad)
+
+**Outline** lists definitions and local files. Choose a definition to jump to its line in **Source**. The source tab always shows the original script. A missing renderer or a script error can leave only this source view. Keep referenced files beneath the script folder. Network resources and system-wide libraries are unavailable in the preview.
+
+## Published drawings
+
+Open a DWF or DWFx package and choose an available sheet or model preview. Search the records to find its section and declared resources. A sheet can have geometry without a saved image. Zoom enlarges the stored image.
+
+![Published drawing with two sheets](screen:viewer-dwf)
+
+## Buildings and scenes
+
+Choose a **Storey** to isolate one floor. Select **Whole building** to see where it fits. Use the details to check which project and schema the model came from.
+
+![An IFC building with two storeys](screen:viewer-ifc)
+
+For a USD package, use **Part** to isolate geometry. The preview shows static surfaces. Animated motion, subdivision and complex materials can look different in the authoring tool.
+
+![A packaged USD scene](screen:viewer-usdz)
+
+## Survey scans
+
+Choose a scan and switch between **RGB**, **Elevation** and **Intensity** when available. Compare the overlap between scans by returning to the full set. The dots are a sample. Zooming into an empty patch cannot establish that nothing was measured there.
+
+![E57 scan selection](screen:viewer-e57)
+
+## Camera reconstruction
+
+The wireframes show approximate camera positions and viewing directions. Select a camera, then toggle **Hide cameras** to see the sparse points alone. Keep the matching **cameras**, **images** and **points3D** files together in either text or binary form. The viewer uses the saved poses without opening the photographs.
+
+![COLMAP camera positions around the sparse point cloud](screen:viewer-colmap)
+
 ## Material definitions
 
 The material library opens as text. Each **newmtl** line starts another material. Compare the three **Kd** values for Jade and Amber to see how the red, green and blue components differ. A material file describes surfaces. You need the companion model to see where they are used.
@@ -39,6 +75,16 @@ Drag the map to pan and scroll to zoom. Read the X and Z coordinates as you move
 Move **Progress** to step through the path. Choose a segment to locate its program line and read the position and feed rate. Compare rapid travel, feed and extrusion. The viewer draws program coordinates from an assumed starting position. It does not run machine commands or check physical clearances.
 
 ![G-code toolpaths in Files](screen:viewer-toolpath)
+
+## Print settings and layers
+
+Compare this 3MF with the [OpenSCAD flange](#openscad). The saved mesh keeps its shape when you change the script preview. Expand **3MF details** to see the example printer, material, layer height and time estimate.
+
+![3MF assembly and plate details](screen:viewer-print-package)
+
+For a sliced resin job, drag **Layer** to see the mask at that height. Return to the overview to compare it with the saved thumbnail. The reader uses one exposure plane for Photon files. Protected CTB layers may only have an overview.
+
+![Resin layer masks and exposure settings](screen:viewer-resin)
 
 ## Embroidery
 

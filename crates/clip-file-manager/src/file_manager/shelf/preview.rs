@@ -989,9 +989,12 @@ pub(in crate::file_manager) fn upload_texture(
 ) -> egui::TextureHandle {
     ctx.load_texture(
         name,
-        egui::ColorImage::from_rgba_premultiplied(
-            [image.width as usize, image.height as usize],
-            &image.premultiplied_rgba,
+        clip_ui::fit_texture(
+            ctx,
+            egui::ColorImage::from_rgba_premultiplied(
+                [image.width as usize, image.height as usize],
+                &image.premultiplied_rgba,
+            ),
         ),
         options,
     )
@@ -1242,11 +1245,7 @@ fn preview_regular_file(path: &Path, scope: CompanionScope, data: &mut Data) {
         data.icon = loaded.icon;
         data.detail = loaded.detail;
         data.image = loaded.image;
-    } else if super::super::document_format::Format::for_path(path)
-        == Some(super::super::document_format::Format::Eda)
-        || super::super::eda::is_spice_raw_file(path)
-        || little_clip_core::eda::ltspice::is_schematic_path(path)
-    {
+    } else if super::super::eda::identified(path, &AtomicBool::new(false)) {
         let loaded = super::super::eda::load_scoped(path, scope, &AtomicBool::new(false));
         data.icon = loaded.icon;
         data.detail = loaded.detail;
@@ -1351,7 +1350,7 @@ fn gallery_preview(
         data.detail = format!("{orig_w} × {orig_h}");
     } else {
         let orientation = orientation.unwrap_or_else(|| {
-            super::super::gallery::metadata::probe(path, revision)
+            super::super::gallery::metadata::probe_cancellable(path, revision, cancelled)
                 .map_or(1, |metadata| metadata.orientation)
         });
         data.image = super::super::gallery::thumbnail::load(path, edge, orientation, cancelled);
@@ -1370,9 +1369,11 @@ fn gallery_preview(
         }
     }
     // Header metadata stays independent of full image/Hilbert analysis.
-    data.photo_metadata = crate::file_source::read_file_bytes(path, 256 * 1024, false, true)
-        .ok()
-        .map(|bytes| little_clip_ops::metadata::extract_image_metadata(&bytes));
+    data.photo_metadata =
+        super::super::image_strip::photo_metadata(path, &source, 256 * 1024, cancelled);
+    if data.image.is_none() {
+        super::super::image_strip::describe_missing_preview(&mut data, path, revision, cancelled);
+    }
     if source.check().is_err()
         || super::super::filesystem::check_revision(path, revision).is_err()
         || crate::file_source::FileSource::capture(path).ok().as_ref() != Some(&source)
@@ -1765,6 +1766,9 @@ fn trajectory_preview(path: &Path, token: &AtomicBool) -> Option<Data> {
 }
 
 fn document_preview(path: &Path, token: &AtomicBool) -> Data {
+    if let Some(result) = super::super::reference::identified(path, token) {
+        return result.unwrap_or_else(|e| Data::new(display_path(path), e, Icon::Alert));
+    }
     if let Some(document) = super::super::multisample::read_if_identified(path, token) {
         return super::super::multisample::preview(document);
     }

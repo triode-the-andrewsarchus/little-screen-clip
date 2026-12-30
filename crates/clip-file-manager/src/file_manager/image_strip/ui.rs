@@ -67,12 +67,8 @@ pub(in crate::file_manager) fn show(
     }
     let texture = fitted.map(|(texture, _)| texture);
     let Some(analysis) = analysis else {
-        text(
-            ui,
-            Rect::from_min_max(pos2(thumb.right() + 8.0, body.top()), body.max),
-            ready.map_or("Loading image preview…", |ready| &ready.data.detail),
-            colors.text_secondary,
-        );
+        let detail = Rect::from_min_max(pos2(thumb.right() + 8.0, body.top()), body.max);
+        preview_status(ui, detail, entry, ready, colors);
         return;
     };
     let palette = palette_rect(body, thumb);
@@ -111,7 +107,7 @@ pub(in crate::file_manager) fn show(
         pos2(barcode.right() + 10.0, body.top()),
         pos2(rest.right() - tags, body.bottom()),
     );
-    metadata_ui(ui, exif, entry, analysis, colors);
+    metadata_ui(ui, exif, entry, &analysis.metadata, colors);
     if tags > 0.0 {
         let tag = Rect::from_min_max(pos2(rest.right() - tags + 8.0, body.top()), body.max);
         // Intentionally empty: this column reserves space for future image tags.
@@ -129,6 +125,34 @@ pub(in crate::file_manager) fn show(
             .on_hover_text("Image tags");
         }
     }
+}
+
+fn preview_status(
+    ui: &Ui,
+    mut rect: Rect,
+    entry: &Entry,
+    ready: Option<&Ready>,
+    colors: WorkbenchColors,
+) {
+    if let Some(meta) = ready.and_then(|ready| ready.data.photo_metadata.as_ref())
+        && rect.width() > 100.0
+    {
+        let max = rect.max;
+        rect.set_height(22.0);
+        metadata_ui(
+            ui,
+            Rect::from_min_max(rect.left_bottom(), max),
+            entry,
+            meta,
+            colors,
+        );
+    }
+    text(
+        ui,
+        rect,
+        ready.map_or("Loading image preview…", |ready| &ready.data.detail),
+        colors.text_secondary,
+    );
 }
 
 fn text(ui: &Ui, rect: Rect, value: &str, color: Color32) {
@@ -347,12 +371,24 @@ fn hash_ui(
     }
 }
 
-fn metadata_ui(ui: &Ui, rect: Rect, entry: &Entry, analysis: &Analysis, colors: WorkbenchColors) {
-    let meta = &analysis.metadata;
+fn metadata_ui(
+    ui: &Ui,
+    rect: Rect,
+    entry: &Entry,
+    meta: &little_clip_ops::metadata::ImageMetadataSummary,
+    colors: WorkbenchColors,
+) {
+    if !rect.is_positive() {
+        return;
+    }
     let fields = [
         (
             Icon::Camera,
             meta.model.clone().or_else(|| meta.make.clone()),
+        ),
+        (
+            Icon::Tag,
+            meta.groups.last().map(|group| group.title.clone()),
         ),
         (
             Icon::Contrast,
@@ -372,7 +408,11 @@ fn metadata_ui(ui: &Ui, rect: Rect, entry: &Entry, analysis: &Analysis, colors: 
         .collect();
     let columns = if rect.width() >= 230.0 { 2 } else { 1 };
     let width = rect.width() / columns as f32;
-    for (index, (icon, value)) in populated.iter().enumerate().take(columns * 3) {
+    for (index, (icon, value)) in populated
+        .iter()
+        .enumerate()
+        .take(columns * ((rect.height() / 22.0) as usize).clamp(1, 3))
+    {
         let cell = Rect::from_min_size(
             rect.min
                 + vec2(
@@ -394,15 +434,35 @@ fn metadata_ui(ui: &Ui, rect: Rect, entry: &Entry, analysis: &Analysis, colors: 
         );
     }
     if !populated.is_empty() && !super::super::ui::popup_open(ui.ctx()) {
-        let mut details: Vec<_> = populated.iter().map(|(_, value)| value.clone()).collect();
-        details.extend(meta.lens_model.iter().cloned());
-        details.extend(meta.software.iter().cloned());
         ui.interact(
             rect,
             Id::unique(("image_strip_exif", &entry.path)),
             Sense::hover(),
         )
-        .on_hover_text(details.join("\n"));
+        .on_hover_ui(|ui| {
+            ui.set_max_width(360.0);
+            for line in [
+                meta.camera_summary(),
+                meta.exposure_summary(),
+                meta.date_time.clone(),
+                meta.software.clone(),
+                meta.gps_display(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                ui.label(line);
+            }
+            for group in meta.groups.iter() {
+                ui.strong(&group.title);
+                for (label, value) in group.fields.iter().take(5) {
+                    ui.add(egui::Label::new(format!("{label}  {value}")).truncate());
+                }
+                if group.fields.len() > 5 {
+                    ui.weak("More in Picture Studio");
+                }
+            }
+        });
     }
 }
 

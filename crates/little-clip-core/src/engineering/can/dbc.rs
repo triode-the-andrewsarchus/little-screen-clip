@@ -127,6 +127,7 @@ fn identifier(id: MessageId) -> Option<Identifier> {
 pub struct Message {
     pub id: Identifier,
     pub name: String,
+    pub payload_bytes: u64,
     pub signals: Vec<Field>,
 }
 
@@ -169,6 +170,7 @@ impl Message {
         Ok(Self {
             id,
             name: message.name().clone(),
+            payload_bytes: *message.size(),
             signals,
         })
     }

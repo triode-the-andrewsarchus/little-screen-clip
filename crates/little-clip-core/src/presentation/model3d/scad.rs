@@ -1,0 +1,173 @@
+//! Inspect OpenSCAD source independently of the optional, isolated renderer.
+//! Re-renders use the same immutable snapshots as the initial preview.
+mod render;
+mod source;
+use super::{Model3d, ModelFormat, import::Geometry, inputs};
+use serde_json::Value;
+pub use source::{Parameter, Symbol, TokenKind};
+use std::{
+    fs::File,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+pub(super) const LIMIT: usize = 1 << 20;
+const MAX_RESOURCES: usize = 32;
+const MAX_TOTAL: usize = 16 << 20;
+
+#[derive(Debug)]
+pub struct Script {
+    pub source: String,
+    pub symbols: Vec<Symbol>,
+    pub parameters: Vec<Parameter>,
+    pub tokens: Vec<(std::ops::Range<usize>, TokenKind)>,
+    resources: Vec<(String, Vec<u8>)>,
+    pub missing: Vec<String>,
+    resource_error: Option<String>,
+}
+
+impl Script {
+    pub fn references(&self) -> impl Iterator<Item = &str> {
+        self.resources.iter().map(|(name, _)| name.as_str())
+    }
+
+    pub(super) fn retained_bytes(&self) -> usize {
+        self.source.capacity()
+            + self
+                .missing
+                .iter()
+                .map(|s| size_of::<String>() + s.capacity())
+                .sum::<usize>()
+            + self.tokens.capacity() * size_of::<(std::ops::Range<usize>, TokenKind)>()
+            + self
+                .resources
+                .iter()
+                .map(|(k, v)| k.capacity() + v.capacity())
+                .sum::<usize>()
+            + self
+                .symbols
+                .iter()
+                .map(Symbol::retained_bytes)
+                .sum::<usize>()
+            + self
+                .parameters
+                .iter()
+                .map(Parameter::retained_bytes)
+                .sum::<usize>()
+    }
+
+    fn collect(
+        &mut self,
+        mut open: impl FnMut(&str) -> Option<File>,
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
+        let mut remaining = MAX_TOTAL;
+        let mut queue = source::references(&self.source, Path::new(""))?;
+        while let Some(key) = queue.pop() {
+            if self.resources.iter().any(|(n, _)| n == &key) || self.missing.contains(&key) {
+                continue;
+            }
+            if cancel.load(Ordering::Relaxed)
+                || self.resources.len() + self.missing.len() >= MAX_RESOURCES
+            {
+                return Err("OpenSCAD cancelled or too many local resources".into());
+            }
+            let Some(mut file) = open(&key) else {
+                self.missing.push(key);
+                continue;
+            };
+            let revision = super::pinned_revision(&file).ok_or("Missing OpenSCAD companion")?;
+            let is_script = key.to_ascii_lowercase().ends_with(".scad");
+            let bytes = inputs::bounded(
+                &mut file,
+                if is_script {
+                    LIMIT.min(remaining)
+                } else {
+                    remaining
+                },
+            )?;
+            if super::pinned_revision(&file).as_ref() != Some(&revision) {
+                return Err(format!("OpenSCAD companion changed during import: {key}"));
+            }
+            remaining -= bytes.len();
+            if is_script {
+                let text =
+                    std::str::from_utf8(&bytes).map_err(|_| "Invalid UTF-8 in included script")?;
+                queue.extend(source::references(
+                    text,
+                    Path::new(&key).parent().unwrap_or(Path::new("")),
+                )?);
+            }
+            self.resources.push((key, bytes));
+        }
+        Ok(())
+    }
+
+    /// Render a private variation without looking up the original files again.
+    pub fn regenerate(
+        self: &Arc<Self>,
+        name: String,
+        values: &[Value],
+        token: &AtomicBool,
+    ) -> Result<Model3d, String> {
+        if let Some(reason) = &self.resource_error {
+            return Err(reason.clone());
+        }
+        let source = self.variation(values)?;
+        self.finish(render::geometry(self, source, token)?, None)
+            .mesh(name, ModelFormat::Scad)
+    }
+
+    fn finish(self: &Arc<Self>, mut data: Geometry, error: Option<String>) -> Geometry {
+        let info = &mut data.details;
+        info.scad = Some(Arc::clone(self));
+        info.scad_error = error;
+        if !self.missing.is_empty() {
+            info.add("Missing files", self.missing.join(", "));
+            info.properties.rotate_right(1);
+        }
+        info.add("Parameters", self.parameters.len().to_string());
+        info.add(
+            "Modules",
+            self.symbols
+                .iter()
+                .filter(|s| !s.function)
+                .count()
+                .to_string(),
+        );
+        info.add("Source files", (self.resources.len() + 1).to_string());
+        data
+    }
+}
+
+pub(super) fn read(
+    bytes: &[u8],
+    open: impl FnMut(&str) -> Option<File>,
+    cancel: &AtomicBool,
+) -> Result<Geometry, String> {
+    if bytes.len() > LIMIT || bytes.contains(&0) {
+        return Err("Expected an OpenSCAD text file up to 1 MiB".into());
+    }
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| "Expected UTF-8 OpenSCAD source")?
+        .trim_start_matches('\u{feff}');
+    let mut script = Script::parse(text)?;
+    let collected = script.collect(open, cancel);
+    script.resource_error = collected.as_ref().err().cloned();
+    let script = Arc::new(script);
+    let result =
+        collected.and_then(|_| render::geometry(&script, text.as_bytes().to_vec(), cancel));
+    if cancel.load(Ordering::Relaxed) {
+        return Err("OpenSCAD preview cancelled".into());
+    }
+    Ok(match result {
+        Ok(data) => script.finish(data, None),
+        Err(error) => script.finish(Geometry::default(), Some(error)),
+    })
+}
+
+#[cfg(test)]
+mod tests;

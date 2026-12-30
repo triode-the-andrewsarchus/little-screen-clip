@@ -3,6 +3,7 @@ pub mod basemap;
 mod fit;
 pub use fit::{ActivityMetric, ActivityPlot};
 mod geojson;
+mod gis;
 mod kml;
 pub mod places;
 mod poi;
@@ -112,6 +113,8 @@ pub struct Document {
     pub capture_time: Option<DateTime<Utc>>,
     /// Features in source order.
     pub features: Vec<Feature>,
+    /// Source layer name and ordered feature indices for multi-layer datasets.
+    pub layers: Vec<(String, Vec<usize>)>,
     /// Sensor plots in recording order, including readings without a GPS fix.
     pub activity_plots: Vec<ActivityPlot>,
     /// Projected bounds [minimum x, minimum y, maximum x, maximum y].
@@ -148,7 +151,7 @@ impl Document {
         Self::from_path_cancellable(path, &AtomicBool::new(false))
     }
 
-    /// Opens a bounded snapshot and checks for cancellation during FIT decoding.
+    /// Opens a bounded snapshot and checks for cancellation during import.
     ///
     /// # Errors
     /// Returns an error for unreadable, invalid or cancelled imports.
@@ -156,6 +159,15 @@ impl Document {
         path: &std::path::Path,
         cancelled: &AtomicBool,
     ) -> Result<Self, String> {
+        if gis::shape_path(path) {
+            let root =
+                crate::kernel_interface::DocumentResources::new(path).map_err(|e| e.to_string())?;
+            let name = std::path::Path::new(path.file_name().ok_or("Missing shape filename")?);
+            let mut file = root.open(name).map_err(|e| e.to_string())?;
+            return Self::from_map_source(name, &mut file, cancelled, |relative| {
+                root.open(relative).ok()
+            });
+        }
         let bytes = crate::file_source::read_file_snapshot(path, MAX_BYTES)?;
         Self::parse_named(path, &bytes, cancelled)
     }
@@ -165,9 +177,51 @@ impl Document {
         path: &std::path::Path,
         file: &mut std::fs::File,
     ) -> Result<Self, String> {
-        let (bytes, _) = crate::file_source::read_held_snapshot(file, MAX_BYTES)
+        Self::from_map_source(path, file, &AtomicBool::new(false), |_| None)
+    }
+
+    /// Imports a desktop map handoff, allowing shapefile companions only when
+    /// the named member in the pinned directory still matches the handed-off file.
+    ///
+    /// # Errors
+    /// Rejects a changed shapefile member or an invalid or cancelled map.
+    pub fn from_desktop_handoff(
+        path: &std::path::Path,
+        file: &mut std::fs::File,
+        cancelled: &AtomicBool,
+    ) -> Result<Self, String> {
+        if !gis::shape_path(path) {
+            return Self::from_map_source(path, file, cancelled, |_| None);
+        }
+        let root =
+            crate::kernel_interface::DocumentResources::new(path).map_err(|e| e.to_string())?;
+        let name = std::path::Path::new(path.file_name().ok_or("Missing shape filename")?);
+        let named = root.open(name).map_err(|e| e.to_string())?;
+        crate::file_source::FileSource::capture_file(file)?.check_file(&named)?;
+        Self::from_map_source(name, file, cancelled, |relative| root.open(relative).ok())
+    }
+
+    /// Loads a retained map. The caller confines and admits each requested sibling.
+    ///
+    /// # Errors
+    /// Rejects invalid, changed, oversized or cancelled snapshots.
+    pub fn from_map_source(
+        path: &std::path::Path,
+        file: &mut std::fs::File,
+        cancelled: &AtomicBool,
+        companion: impl FnMut(&std::path::Path) -> Option<std::fs::File>,
+    ) -> Result<Self, String> {
+        gis::check(cancelled)?;
+        let (bytes, source) = crate::file_source::read_held_snapshot(file, MAX_BYTES)
             .map_err(|error| error.to_string())?;
-        Self::parse_named(path, &bytes, &AtomicBool::new(false))
+        let document = if gis::shape_path(path) {
+            gis::shape(path, bytes, cancelled, companion)?
+        } else {
+            Self::parse_named(path, &bytes, cancelled)?
+        };
+        source.check_file(file)?;
+        gis::check(cancelled)?;
+        Ok(document)
     }
 
     fn parse_named(
@@ -182,6 +236,8 @@ impl Document {
             .to_str()
         {
             Some("geojson") => Self::geojson(bytes),
+            Some("gpkg") => gis::geopackage(bytes, cancelled),
+            Some("osm") => gis::osm(bytes, cancelled),
             Some("rctrk") => Self::radiacode(bytes),
             Some("gpx") => Self::gpx(bytes),
             Some("kml") => kml::parse(bytes),
@@ -477,6 +533,7 @@ fn prepare(
         notes.push("No supplied positions; source attributes remain available.".into());
         return Ok(Document {
             title,
+            layers: Vec::new(),
             activity_plots: Vec::new(),
             capture_time: None,
             features: raw
@@ -530,6 +587,7 @@ fn prepare(
     }
     Ok(Document {
         title,
+        layers: Vec::new(),
         activity_plots: Vec::new(),
         capture_time: None,
         features,

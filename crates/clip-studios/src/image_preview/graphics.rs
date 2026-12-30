@@ -1,5 +1,29 @@
 use super::*;
 
+pub(super) fn display_texture(
+    ctx: &egui::Context,
+    label: &str,
+    intrinsic: &RgbaImage,
+    preview: Option<&RgbaImage>,
+    is_svg: bool,
+) -> egui::TextureHandle {
+    let pixels = preview.unwrap_or(intrinsic);
+    let image = egui::ColorImage::from_rgba_unmultiplied(
+        [pixels.width() as usize, pixels.height() as usize],
+        pixels.as_raw(),
+    )
+    .with_source_size(Vec2::new(
+        intrinsic.width() as f32,
+        intrinsic.height() as f32,
+    ));
+    let options = if is_svg {
+        egui::TextureOptions::LINEAR
+    } else {
+        image_texture_options(intrinsic)
+    };
+    ctx.load_texture(label, clip_ui::fit_texture(ctx, image), options)
+}
+
 pub(super) fn image_texture_options(pixels: &RgbaImage) -> egui::TextureOptions {
     if pixels.width() < 500 && pixels.height() < 500 {
         egui::TextureOptions::NEAREST
