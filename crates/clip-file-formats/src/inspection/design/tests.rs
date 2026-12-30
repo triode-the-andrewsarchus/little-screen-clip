@@ -20,7 +20,6 @@ fn inspect(data: &[u8], ext: &str) -> Result<Inspection, String> {
 }
 
 #[test]
-#[ignore = "requires bubblewrap and Python"]
 fn affinity_uses_the_current_thumbnail_instead_of_carving_unrelated_pngs() {
     let mut png = Cursor::new(Vec::new());
     image::RgbaImage::from_pixel(4, 2, image::Rgba([0, 128, 255, 255]))
@@ -41,6 +40,10 @@ fn affinity_uses_the_current_thumbnail_instead_of_carving_unrelated_pngs() {
     }
     data.push(1);
     data.extend_from_slice(png.get_ref());
+    let mut bad = data.clone();
+    bad[24..32].copy_from_slice(&u64::MAX.to_le_bytes());
+    let stale = inspect(&bad, "afphoto").unwrap();
+    assert!(stale.image.is_none() && stale.report.limited);
     for ext in ["afdesign", "afphoto", "afpub"] {
         let preview = inspect(&data, ext).unwrap();
         let image = preview.image.unwrap();
@@ -50,7 +53,6 @@ fn affinity_uses_the_current_thumbnail_instead_of_carving_unrelated_pngs() {
 }
 
 #[test]
-#[ignore = "requires bubblewrap, Python and Pillow"]
 fn pixlr_composite_uses_big_endian_argb_and_preserves_layer_names() {
     let mut compressed = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
     let mut raw = Vec::new();
@@ -65,7 +67,11 @@ fn pixlr_composite_uses_big_endian_argb_and_preserves_layer_names() {
     raw.extend([0; 20]);
     raw.extend([255, 1, 2, 210]);
     compressed.write_all(&raw).unwrap();
-    let doc = inspect(&compressed.finish().unwrap(), "pxd").unwrap();
+    let mut stream = compressed.finish().unwrap();
+    let doc = inspect(&stream, "pxd").unwrap();
+    assert!(inspect(&stream[..stream.len() - 1], "pxd").is_err());
+    stream.push(42);
+    assert!(inspect(&stream, "pxd").is_err());
     assert_eq!(doc.report.rows[1].name, "Blue");
     assert_eq!(
         &doc.image.unwrap().premultiplied_rgba[..],

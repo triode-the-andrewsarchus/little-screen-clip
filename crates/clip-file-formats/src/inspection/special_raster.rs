@@ -17,7 +17,7 @@ pub(super) fn read(file: &File, ext: &str, token: &AtomicBool) -> Result<Inspect
     }
 }
 
-fn thumbnail(image: image::RgbaImage, premultiplied: bool) -> ImageThumbnail {
+pub(super) fn thumbnail(image: image::RgbaImage, premultiplied: bool) -> ImageThumbnail {
     let (width, height) = image.dimensions();
     let thumb = if premultiplied {
         ImageThumbnail {

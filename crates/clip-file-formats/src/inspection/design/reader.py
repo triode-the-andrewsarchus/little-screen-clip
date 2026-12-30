@@ -1,101 +1,5 @@
 # Appended to artwork_packet.py. The only input is a single pinned document.
 import io
-import zlib
-from datetime import datetime, timezone
-
-
-def affinity(d, f, ext):
-    # The #Inf thumbnail pointer belongs to the current save. A signature scan
-    # can accidentally select a placed picture or an older undo revision.
-    magic, version, flags, kind, info, fat, thumb, _, _, date, revision, _ = struct.unpack(
-        "<4sHH4s4s5QII", f.read(64))
-    if (magic != b"\0\xffKA" or info != b"#Inf" or kind != b"nsrP"
-            or not 7 <= version <= 12 or flags & 3):
-        raise ValueError("Unsupported Affinity document header")
-    d.title = "Affinity " + {"afphoto": "Photo", "afdesign": "Designer", "afpub": "Publisher"}[ext]
-    d.summary = f"Container v{version} · revision {revision}"
-    d.row("Document", d.title, d.summary, 0)
-    if 0 < date < 253402300800:
-        d.row("Document timestamp", datetime.fromtimestamp(date, timezone.utc).isoformat(), sheet=0)
-    f.seek(fat)
-    tag, previous, _, _, _, _, files, _, _, dirs, _ = struct.unpack("<4s5Q3IHB", f.read(59))
-    if tag not in (b"#FAT", b"#FT2", b"#FT3", b"#FT4"):
-        raise ValueError("Missing Affinity document index")
-    d.row("Current index", f"{files} entries · {dirs} folders",
-          f"{tag.decode()} at byte {fat}\nEarlier save available: {'yes' if previous else 'no'}", 0)
-    if thumb:
-        affinity_preview(d, f, thumb)
-
-
-def affinity_preview(d, f, thumb):
-    if thumb > os.fstat(f.fileno()).st_size - 29:
-        d.limited = True
-        return
-    f.seek(thumb)
-    tag, count, block, offset, _, length, _ = struct.unpack("<8s5IB", f.read(29))
-    if (tag != b"\xff" * 4 + b"Thmb" or not count or offset < 29 or length > 16 << 20
-            or offset + length > 16 + block):
-        d.limited = True
-        return
-    f.seek(thumb + offset)
-    png = f.read(length)
-    if len(png) != length or length < 24 or not png.startswith(b"\x89PNG\r\n\x1a\n"):
-        d.limited = True
-        return
-    width, height = struct.unpack_from(">II", png, 16)
-    d.preview(0, png)
-    d.row("Saved thumbnail", f"{width} × {height} px", "Dimensions of the embedded PNG preview", 0)
-
-
-def pixlr(d, f):
-    # Legacy Pixlr uses a single zlib stream with big-endian layer records.
-    decoder = zlib.decompressobj()
-    raw = decoder.decompress(f.read((64 << 20) + 1), 128 << 20)
-    if not decoder.eof or decoder.unused_data:
-        raise ValueError("Incomplete or oversized Pixlr stream")
-    version, mode, width, height, count = struct.unpack_from(">HHIIH", raw)
-    if version not in (1, 2, 3) or mode > 2 or not (0 < width <= 32768 and 0 < height <= 32768 and 0 < count <= 8192):
-        raise ValueError("Unsupported Pixlr header")
-    d.title = "Pixlr"
-    d.summary = f"{width} × {height} px · {count} layer{'s' if count != 1 else ''}"
-    d.row("Canvas", d.summary, f"PXD v{version} · color mode {mode}", 0)
-    cursor = pixlr_layers(d, raw, count, 18 if version == 3 else 14)
-    if cursor < len(raw):
-        pixlr_composite(d, raw, cursor, version, mode, width, height)
-
-
-def pixlr_layers(d, raw, count, cursor):
-    for i in range(count):
-        size, chars = struct.unpack_from(">IH", raw, cursor)
-        end = cursor + 4 + size
-        start = cursor + 6 + chars
-        if end > len(raw) or start + 20 > end:
-            raise ValueError("Truncated Pixlr layer")
-        name = raw[cursor+6:start].decode("utf-8", "replace")
-        kind, x, y, w, h, opacity, visible, blend = struct.unpack_from(">BiiIIBBB", raw, start)
-        label = {0: "Bitmap", 1: "Text", 2: "Shape"}.get(kind, "Layer")
-        if not visible:
-            label += " · hidden"
-        detail = f"Position {x}, {y} · {w} × {h} px\nOpacity {opacity}% · blend mode {blend}"
-        d.row(name or f"Layer {i+1}", label, detail, 0)
-        cursor = end
-    return cursor
-
-
-def pixlr_composite(d, raw, cursor, version, mode, width, height):
-    if version == 3:
-        offset, = struct.unpack_from(">I", raw, 14)
-    else:
-        length, = struct.unpack_from(">I", raw, cursor)
-        offset = cursor + 4
-        if length != len(raw) - offset:
-            raise ValueError("Incorrect Pixlr composite size")
-    if offset < cursor or len(raw) - offset != 4 * width * height or mode != 0:
-        d.limited = True
-        return
-    from PIL import Image
-    image = Image.frombytes("RGBA", (width, height), raw[offset:], "raw", "ARGB")
-    scaled_preview(d, image)
 
 
 def scaled_preview(d, image):
@@ -236,18 +140,8 @@ def pixelmator(d, f):
 def design():
     d = Drawing()
     d.page("Canvas")
-    ext = sys.argv[1]
     with open("/input", "rb") as f:
-        prefix = f.read(8)
-        f.seek(0)
-        if ext in ("afdesign", "afphoto", "afpub"):
-            affinity(d, f, ext)
-        elif prefix.startswith((b"PK\x03\x04", b"PXMDMETA")):
-            pixelmator(d, f)
-        elif ext == "pxd" and prefix.startswith(b"\x78"):
-            pixlr(d, f)
-        else:
-            raise ValueError("Unrecognized image document")
+        pixelmator(d, f)
     d.emit()
 
 

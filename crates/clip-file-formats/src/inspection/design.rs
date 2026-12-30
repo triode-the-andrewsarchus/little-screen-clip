@@ -1,8 +1,12 @@
 //! Saved document previews. Only a Pixelmator bundle's database and named
 //! Quick Look pictures may cross the sandbox boundary. Never read layer files.
+mod affinity;
+mod pixlr;
+
 use super::{AtomicBool, File, FileSource, Inspection, Ordering, Visual, artwork, sandbox};
 use little_clip_core::kernel_interface::DocumentResources;
 use std::io::{self, Read};
+use std::os::unix::fs::FileExt;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 const SCRIPT: &str = concat!(
@@ -11,7 +15,18 @@ const SCRIPT: &str = concat!(
 );
 
 pub(super) fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
-    let packet = sandbox::run(file, SCRIPT, &[ext.into()], true, cancel)?;
+    if matches!(ext, "afdesign" | "afphoto" | "afpub") {
+        return affinity::read(file, ext, cancel);
+    }
+    let mut prefix = [0; 8];
+    file.read_at(&mut prefix, 0).map_err(|e| e.to_string())?;
+    if ext == "pxd" && prefix[0] == 0x78 {
+        return pixlr::read(file, cancel);
+    }
+    if !prefix.starts_with(b"PK\x03\x04") && &prefix != b"PXMDMETA" {
+        return Err("Unrecognized image document".into());
+    }
+    let packet = sandbox::run(file, SCRIPT, &[], true, cancel)?;
     let mut result = artwork::decode(&packet, cancel)?;
     if result.image.is_none() {
         result.report.visual = Visual::List;
