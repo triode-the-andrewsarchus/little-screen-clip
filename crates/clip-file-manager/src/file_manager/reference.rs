@@ -178,12 +178,21 @@ fn read(
         return Err("Preview cancelled".into());
     }
     source.check()?;
+    Ok((document_data(doc), engraving))
+}
+
+fn document_data(doc: reference::Preview) -> PreviewData {
     let mut data = PreviewData::new(String::new(), doc.title, Icon::Text);
     data.payload = PreviewPayload::Reference(Arc::new(doc.content));
     data.image = doc.image;
-    Ok((data, engraving))
+    data
 }
 pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
+    if let Some(kind) = super::optical_view::media(path) {
+        return super::optical_view::strip(path, kind, token)
+            .map(document_data)
+            .unwrap_or_else(|e| PreviewData::new(String::new(), e, Icon::Text));
+    }
     let marker;
     let path = if !little_clip_core::file_format::package_markers(path).is_empty() && path.is_dir()
     {

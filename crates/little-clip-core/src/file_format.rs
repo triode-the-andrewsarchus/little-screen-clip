@@ -347,7 +347,8 @@ impl Format {
             "musicxml" | "mxl" | "abc" | "ly" | "ily" | "gpl" | "ase" | "act" | "pal" | "cube"
             | "aseprite" | "vcf" | "vcard" | "url" | "webloc" | "m3u" | "m3u8" | "pls" | "xspf"
             | "asx" | "cue" | "gdoc" | "gsheet" | "gslides" | "gdraw" | "gform" | "html"
-            | "htm" | "xhtml" => Some(Self::Reference),
+            | "htm" | "xhtml" | "lscfield" | "lscstokes" | "lsclight" | "lscmask"
+            | "lsccapture" | "lscbench" => Some(Self::Reference),
             "canvas" => Some(Self::JsonCanvas),
             "base" => Some(Self::ObsidianBase),
             ext if CartridgeKind::for_extension(ext).is_some() => Some(Self::Cartridge),

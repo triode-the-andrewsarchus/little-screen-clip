@@ -616,16 +616,18 @@ Each minimap shows the sample source as text. Files never executes these samples
 | [YAML](strip:source-yaml) | .yaml .yml | `pier: 4` |
 | [Zig](strip:source-zig) | .zig | `fn twice(n: i32) i32 { return n * 2; }` |
 
-## Other formats you can open
+## Optical experiments
 
 ### Inspecting optical files
 
-These formats open in the optical viewer from desktop Files. Their list rows have no dedicated strip. The extension tells you which part of an optical experiment the file preserves.
+The strip shows what was saved and which measurements are available. Open the [optical viewer](../optical-wave-lab-user.md) to inspect individual samples or switch display planes.
 
-- **Project and mask** A `.lscbench` file holds a layout and its inputs. The workbench recomputes the result when you open the project. A `.lscmask` file holds a reusable filter, including its drawings and settings.
-- **Field and polarization** A `.lscfield` contains a complex optical field. A `.lscstokes` file holds a polarization map. Where the viewer offers several views, **Copy image** copies just the displayed picture. Use the native copy control to keep the underlying values.
-- **Views and exposures** A `.lsclight` file stores a set of registered views. Files shows a central view. A `.lsccapture` file can store the original analyzer exposures and instrument settings, allowing you to revisit a measurement.
+- **Project and mask** A `.lscbench` strip uses the saved preview, when present, and lists the inputs. The workbench recomputes the result when you open the project. Fixed `.lscmask` filters use reference light at 550 nm. Adaptive filters need an input spectrum, so their strips show settings alone.
+- **Field and polarization** A `.lscfield` strip pairs intensity with phase. Hue tracks the phase through a full turn. Black marks zero amplitude. A polarized field shows separate S and P phase maps. A `.lscstokes` strip pairs intensity with linear polarization orientation. Saturation increases with the degree of linear polarization.
+- **Views and exposures** A `.lsclight` strip samples the central view. A `.lsccapture` strip shows the first available analyzer exposure and how many were saved. A settings-only capture has no picture.
+
+Field and polarization strips sample a bounded grid and scale brightness to the preview peak. Use **Copy image** for the displayed picture or the native copy control to keep the underlying values.
 
 | Format | File names | Preview |
 | --- | --- | --- |
-| Optical workbench | .lscfield .lscmask .lscstokes .lsclight .lsccapture .lscbench | Open these in the [optical viewer](../optical-wave-lab-user.md). They have no dedicated list strip. |
+| [Optical workbench](strip:optical) | .lscfield .lscmask .lscstokes .lsclight .lsccapture .lscbench | Compare the dark center of the beam with the changing phase around it. |

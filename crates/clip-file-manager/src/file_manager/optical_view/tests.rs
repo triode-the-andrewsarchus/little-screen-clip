@@ -21,7 +21,44 @@ fn sample(name: &str, bytes: &[u8]) -> Result<Viewer, String> {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(name);
     std::fs::write(&path, bytes).unwrap();
-    Viewer::load(&path, media(&path).unwrap(), &false.into())
+    let kind = media(&path).unwrap();
+    let viewer = Viewer::load(&path, kind, &false.into())?;
+    use little_clip_core::file_format::Format;
+    assert_eq!(Format::for_path(&path), Some(Format::Reference));
+    let preview = strip(&path, kind, &false.into()).unwrap();
+    let mut file = std::fs::File::open(&path).unwrap();
+    let (description, first) = cover(&mut file, kind, 768, &false.into()).unwrap();
+    assert_eq!(viewer.description, description);
+    assert_eq!(first.is_some(), preview.image.is_some());
+    if let Preview::Field(raster) = &viewer.preview {
+        assert_eq!(first.unwrap(), raster.pages[0].image);
+    }
+    Ok(viewer)
+}
+
+#[test]
+fn strip_pairs_intensity_with_phase_in_display_order() {
+    let g = Grid::new(32, 0.012, 610.).unwrap();
+    let x = Field::generate(g, |u, v| C::new(u + 0.1, v));
+    let bytes = archive::encode_field(&x, None, "Test plate").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("plate.lscfield");
+    std::fs::write(&path, &bytes).unwrap();
+    let data = crate::file_manager::reference::load(&path, &false.into());
+    let image = data.image.unwrap();
+    assert_eq!((image.width, image.height), (64, 32));
+    let viewer = sample("plate.lscfield", &bytes).unwrap();
+    for (plane, start) in [(0, 0), (2, 32)] {
+        let expected = &viewer.raster().pages[plane].image;
+        for (i, pixel) in expected.pixels().iter().enumerate() {
+            let offset = (i / 32 * 64 + start + i % 32) * 4;
+            assert_eq!(
+                &image.premultiplied_rgba[offset..offset + 4],
+                &pixel.to_array()
+            );
+        }
+    }
+    assert!(strip(&path, Media::Field, &true.into()).is_err());
 }
 
 #[test]
@@ -147,6 +184,14 @@ fn large_stokes_map_reads_only_a_bounded_grid_and_never_copies_a_partial_map() {
     assert_eq!(r.size, [66, 768]);
     assert_eq!(r.position(0), [3, 3]);
     assert_eq!(r.position(r.samples.len() - 1), [508, 5996]);
+    let image = strip(&path, Media::Stokes, &false.into())
+        .unwrap()
+        .image
+        .unwrap();
+    assert_eq!((image.width, image.height), (34, 192));
+    let mut file = std::fs::File::open(&path).unwrap();
+    let (_, cover) = cover(&mut file, Media::Stokes, 80, &false.into()).unwrap();
+    assert_eq!(cover.unwrap().resolution(), [7, 80]);
     assert!(Viewer::load(&path, Media::Stokes, &true.into()).is_err());
 }
 

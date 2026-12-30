@@ -1,6 +1,6 @@
 //! Analyzer frames are instrument readings. Show them before registration
 //! with a common display transfer so exposure differences stay visible.
-use super::{Thumb, raster::SampleGrid};
+use super::{Target, Thumb, raster::SampleGrid};
 use clip_optics::polarimetry::capture::{self, Encoding, Exposure, Manifest};
 use egui::{Color32, ColorImage, Rect, Sense, Ui, vec2};
 use std::{
@@ -31,13 +31,15 @@ fn pixel(encoding: Encoding, linear: bool, raw: &[u8]) -> Result<Color32, String
     Ok(Color32::from_rgb(r, g, b))
 }
 
-fn sampling(frame: &Exposure, offset: u64, count: usize) -> SampleGrid {
+fn sampling(frame: &Exposure, offset: u64, count: usize, target: Target) -> SampleGrid {
     // A wide float image can need 192 KiB per sampled row. Limit total
     // I/O across the sheet as well as the size of each thumbnail.
     let [w, h] = frame.size.map(|v| v as usize);
     let stride = frame.encoding.stride();
     let rows = (128 << 20) / (count * w * stride);
-    let scale = (320. / w.max(h) as f64).min(rows as f64 / h as f64).min(1.);
+    let scale = (target.edge(320) as f64 / w.max(h) as f64)
+        .min(rows as f64 / h as f64)
+        .min(1.);
     SampleGrid {
         original: frame.size,
         shown: [w, h].map(|v| ((v as f64 * scale).floor() as usize).max(1)),
@@ -56,6 +58,7 @@ impl Contact {
     pub fn read(
         input: &mut (impl Read + Seek),
         length: u64,
+        target: Target,
         cancel: &AtomicBool,
     ) -> Result<Self, String> {
         let (manifest, mut offset) = Manifest::inspect(input, length)?;
@@ -65,7 +68,7 @@ impl Contact {
                 frames.push(None);
                 continue;
             };
-            let grid = sampling(f, offset, manifest.options.count);
+            let grid = sampling(f, offset, manifest.options.count, target);
             let colors = grid.read(input, cancel, |raw| {
                 pixel(f.encoding, manifest.options.linear, raw)
             })?;
@@ -73,6 +76,9 @@ impl Contact {
                 image: ColorImage::new(grid.shown, colors),
                 texture: None,
             }));
+            if target != Target::Viewer {
+                break;
+            }
             offset += f.bytes()? as u64;
         }
         let selected = frames.iter().position(Option::is_some).unwrap_or(0);
@@ -85,7 +91,7 @@ impl Contact {
 
     pub fn description(&self) -> String {
         let o = &self.manifest.options;
-        let present = self.frames.iter().flatten().count();
+        let present = self.manifest.exposures.iter().flatten().count();
         let kind = if present == 0 {
             "Settings only".into()
         } else {
@@ -252,9 +258,25 @@ mod tests {
             })
         })
         .unwrap();
-        let sheet =
-            Contact::read(&mut Cursor::new(&bytes), bytes.len() as u64, &false.into()).unwrap();
+        let sheet = Contact::read(
+            &mut Cursor::new(&bytes),
+            bytes.len() as u64,
+            Target::Viewer,
+            &false.into(),
+        )
+        .unwrap();
         assert!(sheet.frames[1].is_none());
+        let mut source = Cursor::new(&bytes);
+        let preview = Contact::read(
+            &mut source,
+            bytes.len() as u64,
+            Target::Strip,
+            &false.into(),
+        )
+        .unwrap();
+        assert_eq!(preview.frames.len(), 1);
+        assert_eq!(preview.description(), sheet.description());
+        assert!(source.position() < bytes.len() as u64);
         assert_eq!(sheet.manifest, m);
         for (i, rgb) in [(0, [0, 170, 255]), (2, [255, 0, 128]), (3, [188, 0, 255])] {
             let [r, g, b] = rgb;
@@ -266,7 +288,15 @@ mod tests {
         validate_copy(&bytes, &false.into()).unwrap();
         *bytes.last_mut().unwrap() ^= 1;
         assert!(validate_copy(&bytes, &false.into()).is_err());
-        assert!(Contact::read(&mut Cursor::new(&bytes), bytes.len() as u64, &true.into()).is_err());
+        assert!(
+            Contact::read(
+                &mut Cursor::new(&bytes),
+                bytes.len() as u64,
+                Target::Viewer,
+                &true.into()
+            )
+            .is_err()
+        );
     }
     #[test]
     fn twelve_large_exposures_keep_sheet_io_within_the_row_budget() {
@@ -278,6 +308,7 @@ mod tests {
                 },
                 0,
                 12,
+                Target::Viewer,
             );
             assert!(g.shown.iter().all(|n| (1..=320).contains(n)));
             assert!(12 * g.shown[1] * size[0] as usize * g.stride <= 128 << 20);

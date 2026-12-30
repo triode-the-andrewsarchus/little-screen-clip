@@ -1,5 +1,6 @@
 //! A bounded set of exact samples for interactive readout. Overview pixels
 //! use nearest-center decimation, so averaging cannot create a false phase.
+use super::Target;
 use clip_optics::{
     C,
     archive::{self, Header, MaskFile, Media, Origin, Samples},
@@ -104,6 +105,19 @@ enum View {
     Circular,
 }
 
+impl View {
+    fn visible(self, target: Target, samples: Samples) -> bool {
+        match target {
+            Target::Viewer => true,
+            Target::Canvas(_) => self == Self::Light,
+            Target::Strip => {
+                matches!(self, Self::Light | Self::Phase(_))
+                    || self == Self::Linear && samples == Samples::StokesRgb32
+            }
+        }
+    }
+}
+
 pub(super) struct Page {
     pub name: &'static str,
     pub hint: &'static str,
@@ -117,9 +131,9 @@ pub(super) struct Raster {
     pub samples: Vec<Pixel>,
 }
 
-fn dimensions(h: &Header) -> [usize; 2] {
+fn dimensions(h: &Header, target: Target) -> [usize; 2] {
     let side = h.width.max(h.height) as usize;
-    [h.width, h.height].map(|v| (v as usize * SIDE.min(side)).div_ceil(side))
+    [h.width, h.height].map(|v| (v as usize * target.edge(SIDE).min(side)).div_ceil(side))
 }
 
 fn source(i: usize, shown: usize, original: u32) -> usize {
@@ -193,6 +207,7 @@ impl Raster {
         input: &mut (impl Read + Seek),
         length: u64,
         media: Media,
+        target: Target,
         cancel: &AtomicBool,
     ) -> Result<Self, String> {
         let mut prefix = vec![0; length.min(archive::MAX_PREFIX as u64) as usize];
@@ -209,12 +224,12 @@ impl Raster {
         };
         let grid = SampleGrid {
             original: [header.width, header.height],
-            shown: dimensions(&header),
+            shown: dimensions(&header, target),
             stride: header.samples.stride(),
             offset: offset as u64,
         };
         let samples = grid.read(input, cancel, |bytes| Pixel::read(&header, bytes))?;
-        Self::new(header, samples, cancel)
+        Self::new(header, grid.shown, samples, target, cancel)
     }
 
     /// Aperture drawings have physical coordinates but no prescribed
@@ -258,7 +273,12 @@ impl Raster {
         Grid::new(256, pitch, 550.)
     }
 
-    pub fn mask(file: &MaskFile, rgba: &[u8], cancel: &AtomicBool) -> Result<Self, String> {
+    pub fn mask(
+        file: &MaskFile,
+        rgba: &[u8],
+        target: Target,
+        cancel: &AtomicBool,
+    ) -> Result<Self, String> {
         let grid = Self::reference_grid(file)?;
         let doc = &file.drawing;
         let plate = file
@@ -296,14 +316,22 @@ impl Raster {
             convention: archive::CONVENTION.into(),
             simulation: None,
         };
-        Self::new(header, samples, cancel)
+        Self::new(header, [256; 2], samples, target, cancel)
     }
 
-    fn new(header: Header, samples: Vec<Pixel>, cancel: &AtomicBool) -> Result<Self, String> {
-        let size = dimensions(&header);
+    fn new(
+        header: Header,
+        size: [usize; 2],
+        samples: Vec<Pixel>,
+        target: Target,
+        cancel: &AtomicBool,
+    ) -> Result<Self, String> {
         let peak = samples.iter().flat_map(|p| p.rgb()).fold(1e-30, f64::max);
         let mut pages = vec![];
         let mut push = |view: View, name, hint| -> Result<(), String> {
+            if !view.visible(target, header.samples) {
+                return Ok(());
+            }
             cancelled(cancel)?;
             let pixels = samples.iter().map(|p| p.color(view, peak)).collect();
             pages.push(Page {

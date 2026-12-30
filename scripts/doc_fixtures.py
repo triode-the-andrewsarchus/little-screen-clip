@@ -311,6 +311,18 @@ def activity_recording():
 
 
 def scientific_examples(sample):
+    # A scalar vortex beam with a dark core and a full turn of phase.
+    header = json.dumps({
+        'width': 128, 'height': 128, 'pitch_mm': .012, 'wavelength_nm': 532.,
+        'samples': 'Scalar64', 'origin': 'Generated', 'plane': 'Vortex beam',
+        'convention': 'x right, y down, S/P, exp(-i omega t), V=2 Im(P conj(S))',
+    }).encode()
+    field = bytearray(struct.pack('<8sI', b'LSCOPT01', len(header)) + header)
+    for y in range(-64, 64):
+        for x in range(-64, 64):
+            amplitude = math.exp(-(x*x + y*y) / 900) / 12
+            field.extend(struct.pack('<dd', x * amplitude, y * amplitude))
+    sample('optical', 'Vortex.lscfield').write_bytes(field)
     cards = [('SIMPLE', 'T'), ('BITPIX', '8'), ('NAXIS', '2'), ('NAXIS1', '64'),
              ('NAXIS2', '48'), ('OBJECT', "'Synthetic sky'"), ('EXPTIME', '3.0')]
     header = (''.join(f'{name:<8}= {value:>20}{"":50}' for name, value in cards)
@@ -668,7 +680,7 @@ def screen_inputs(root, paths, keys):
         folders[view] = paths['folders']
     # All system examples use the same empty file. The sandbox renders only
     # the synthetic observation named by the screen, never a host kernel path.
-    viewers = {**paths, 'compare': paths['gerber'], 'rf': paths['touchstone'], 'optical': photos,
+    viewers = {**paths, 'compare': paths['gerber'], 'rf': paths['touchstone'],
                'system-memory': paths['system'], 'system-sensors': paths['system']}
     viewers['profile-compare'] = paths['pprof']
     viewers['kernel-compare'] = paths['vmlinux']

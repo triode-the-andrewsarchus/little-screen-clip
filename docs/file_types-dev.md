@@ -954,7 +954,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
 - [ ] Screenwriting
   - [ ] `.fdx` — Final Draft
 - [ ] Astronomy and scientific imaging
-  - [x] `.lscfield`, `.lscmask`, `.lscstokes`, `.lsclight`, `.lsccapture`, `.lscbench` — Files and Canvas previews for optical fields, masks, polarization, light fields, captures and bench snapshots.
+  - [x] `.lscfield`, `.lscmask`, `.lscstokes`, `.lsclight`, `.lsccapture`, `.lscbench` — Files strips pair intensity with phase or orientation, sample central views, show the first saved exposure or read the bench cover. Canvas uses a single display plane. Adaptive masks and settings-only captures identify the missing input. Full native copy and interactive sample readout stay in the viewer.
   - [x] `.fits` — sampled first image plane and header cards with an adjustable shadow stretch.
     - [x] Header Data Unit (HDU) 80-column FITS header cards (WCS coordinates, telescope, instrument, exposure metadata)
   - [x] `.xisf` — monolithic first-plane image preview and metadata, including supported zlib, zstd and LZ4 blocks.

@@ -115,18 +115,6 @@ fn screen(id: &str, path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
                 vec![path.with_file_name("revised.s1p"), path],
                 super::EngineeringAction::CompareRf,
             ),
-            "viewer-optical" => {
-                use clip_optics::{
-                    archive,
-                    field::{Field, Grid},
-                };
-                let grid = Grid::new(128, 0.025, 550.)?;
-                let wave = Field::generate(grid, |x, y| (-3. * (x * x + y * y)).exp().into());
-                let beam = std::env::temp_dir().join("beam.lscfield");
-                std::fs::File::create_new(&beam)?
-                    .write_all(&archive::encode_field(&wave, None, "Beam")?)?;
-                viewer.open(beam);
-            }
             _ => viewer.open(path),
         }
         return serve_screen(&ctx, id, |root| {

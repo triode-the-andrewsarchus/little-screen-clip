@@ -77,7 +77,6 @@ pub(super) fn accepts(path: &Path) -> bool {
     little_clip_core::eda::import_candidate(path)
         || files::reference::probe::candidate(path)
         || Format::for_path(path).is_some()
-        || files::optical_view::media(path).is_some()
         || little_clip_core::diagram::Format::from_path(path).is_some()
         || path
             .extension()
@@ -120,8 +119,8 @@ pub(super) fn load_scoped(
     } else if little_clip_core::minecraft::is_map_file(path) {
         terrain(file, path, &source, edge, token)?
     } else if let Some(kind) = files::optical_view::media(path) {
-        let viewer = files::optical_view::Viewer::load(&held, kind, token).ok()?;
-        optical(viewer, edge)?
+        let (description, image) = files::optical_view::cover(file, kind, edge, token).ok()?;
+        optical(description, image, edge)?
     } else {
         load_named(file, path, &held, edge, token, companion)?
     };
@@ -174,8 +173,7 @@ fn terrain(
     }
 }
 
-fn optical(viewer: files::optical_view::Viewer, edge: u32) -> Option<Output> {
-    let (description, image) = viewer.into_preview();
+fn optical(description: String, image: Option<ColorImage>, edge: u32) -> Option<Output> {
     let Some(image) = image else {
         return Some(Output::Card(Card::Label(description)));
     };

@@ -4,6 +4,7 @@
 mod capture;
 mod project;
 mod raster;
+mod strip;
 use super::preview_copy::Copies;
 use crate::{file_source::ReadCheck, shell::StudioShell};
 use clip_optics::archive::{MaskFile, Media, Samples};
@@ -18,6 +19,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+pub(super) use strip::{cover, strip};
 
 pub(super) fn media(path: &Path) -> Option<Media> {
     Media::for_extension(path.extension()?.to_str()?)
@@ -50,6 +52,25 @@ enum Preview {
     Capture(Box<capture::Contact>),
     Input(Thumb),
     Description,
+}
+
+/// The inspector needs every plane and all present capture slots. A strip
+/// pairs intensity with a diagnostic plane. Canvas uses only the cover.
+#[derive(Clone, Copy, PartialEq)]
+enum Target {
+    Viewer,
+    Strip,
+    Canvas(usize),
+}
+
+impl Target {
+    fn edge(self, limit: usize) -> usize {
+        match self {
+            Self::Viewer => limit,
+            Self::Strip => 192,
+            Self::Canvas(edge) => edge.clamp(1, limit),
+        }
+    }
 }
 
 pub(super) struct Viewer {
@@ -107,31 +128,20 @@ fn copy_native(kind: Media, bytes: &[u8], cancel: &AtomicBool) -> Result<String,
 }
 
 impl Viewer {
-    /// Keep only the first display plane or exposure for document previews.
-    pub(super) fn into_preview(self) -> (String, Option<egui::ColorImage>) {
-        let image = match self.preview {
-            Preview::Field(raster) => raster.pages.into_iter().next().map(|p| p.image),
-            Preview::Capture(capture) => {
-                capture.frames.into_iter().flatten().next().map(|t| t.image)
-            }
-            Preview::Input(thumb) => Some(thumb.image),
-            Preview::Description => None,
-        };
-        (self.description, image)
-    }
     pub fn load(path: &Path, kind: Media, cancel: &AtomicBool) -> Result<Self, String> {
         let (mut file, identity) = ReadCheck::default().open(path, None, cancel)?;
         let length = file.metadata().map_err(|e| e.to_string())?.len();
         let raw = snapshot(&mut file, length, kind, cancel)?;
-        let (description, preview) = match (kind, &raw) {
-            (Media::Mask, bytes) => Self::drawing(
-                bytes.as_deref().ok_or("Optical mask exceeds 66 MiB.")?,
+        let (description, preview) = match raw.as_deref() {
+            Some(bytes) if kind == Media::Mask => Self::drawing(bytes, Target::Viewer, cancel)?,
+            Some(bytes) => Self::read(
+                &mut Cursor::new(bytes.as_slice()),
+                length,
+                kind,
+                Target::Viewer,
                 cancel,
             )?,
-            (_, Some(bytes)) => {
-                Self::read(&mut Cursor::new(bytes.as_slice()), length, kind, cancel)?
-            }
-            (_, None) => Self::read(&mut file, length, kind, cancel)?,
+            None => Self::read(&mut file, length, kind, Target::Viewer, cancel)?,
         };
         identity.check_file(&file)?;
         let title = path
@@ -156,20 +166,32 @@ impl Viewer {
         input: &mut (impl Read + Seek),
         length: u64,
         kind: Media,
+        target: Target,
         cancel: &AtomicBool,
     ) -> Result<(String, Preview), String> {
-        if kind == Media::Bench {
-            project::view(input, length)
-        } else if kind == Media::Capture {
-            let contact = capture::Contact::read(input, length, cancel)?;
-            Ok((contact.description(), Preview::Capture(Box::new(contact))))
-        } else {
-            let raster = Raster::read(input, length, kind, cancel)?;
-            Ok((Self::describe(&raster), Preview::Field(Box::new(raster))))
+        match kind {
+            Media::Mask => {
+                let bytes =
+                    snapshot(input, length, kind, cancel)?.ok_or("Optical mask exceeds 66 MiB.")?;
+                Self::drawing(&bytes, target, cancel)
+            }
+            Media::Bench => project::view(input, length),
+            Media::Capture => {
+                let contact = capture::Contact::read(input, length, target, cancel)?;
+                Ok((contact.description(), Preview::Capture(Box::new(contact))))
+            }
+            Media::Field | Media::LightField | Media::Stokes => {
+                let raster = Raster::read(input, length, kind, target, cancel)?;
+                Ok((Self::describe(&raster), Preview::Field(Box::new(raster))))
+            }
         }
     }
 
-    fn drawing(bytes: &[u8], cancel: &AtomicBool) -> Result<(String, Preview), String> {
+    fn drawing(
+        bytes: &[u8],
+        target: Target,
+        cancel: &AtomicBool,
+    ) -> Result<(String, Preview), String> {
         let (file, rgba) = MaskFile::read(bytes, cancel)?;
         let doc = &file.drawing;
         let mask = &doc.mask;
@@ -214,7 +236,7 @@ impl Viewer {
         }
         Ok((
             description,
-            Preview::Field(Box::new(Raster::mask(&file, rgba, cancel)?)),
+            Preview::Field(Box::new(Raster::mask(&file, rgba, target, cancel)?)),
         ))
     }
 
