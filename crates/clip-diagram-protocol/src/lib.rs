@@ -26,6 +26,9 @@ pub struct Request {
     pub foreground: Option<[u8; 3]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chart_frame: Option<ChartFrame>,
+    /// Only passive rows opt in to layout shortcuts. Omitted by older hosts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub strip: bool,
 }
 
 /// One reproducible point on the chart's private timer. Older workers
@@ -176,7 +179,20 @@ pub fn render_request(
     foreground: Option<[u8; 3]>,
     cancelled: &AtomicBool,
 ) -> Result<Rendered, String> {
-    request_frame(format, source, foreground, None, cancelled)
+    request_frame(format, source, foreground, None, false, cancelled)
+}
+
+/// Render a passive file preview. Editors and exports use [`render`] for
+/// canonical layout even when a positioned preview can skip an external tool.
+///
+/// # Errors
+/// Returns the same validation, cancellation and worker errors as [`render`].
+pub fn render_strip(
+    format: Format,
+    source: &str,
+    cancelled: &AtomicBool,
+) -> Result<Rendered, String> {
+    request_frame(format, source, None, None, true, cancelled)
 }
 
 /// Render a selected timer step on an existing chart preview worker.
@@ -190,7 +206,7 @@ pub fn render_chart_frame(
     if !frame.valid(format) {
         return Err("Invalid chart playback request".into());
     }
-    request_frame(format, source, None, Some(frame), cancelled)
+    request_frame(format, source, None, Some(frame), false, cancelled)
 }
 
 // A separate renderer avoids loading the entire GUI and its dynamic libraries
@@ -217,6 +233,7 @@ fn request_frame(
     source: &str,
     foreground: Option<[u8; 3]>,
     chart_frame: Option<ChartFrame>,
+    strip: bool,
     cancelled: &AtomicBool,
 ) -> Result<Rendered, String> {
     validate_source(format, source)?;
@@ -228,6 +245,7 @@ fn request_frame(
         source: source.to_owned(),
         foreground,
         chart_frame,
+        strip,
     })
     .map_err(|error| error.to_string())?;
     let worker = std::env::current_exe()
@@ -330,8 +348,11 @@ mod tests {
             source: "{}".into(),
             foreground: None,
             chart_frame: None,
+            strip: false,
         };
         let text = serde_json::to_string(&old).unwrap();
+        assert!(!text.contains("strip"));
+        assert!(!serde_json::from_str::<Request>(&text).unwrap().strip);
         assert!(!text.contains("chart_frame"));
         assert!(
             serde_json::from_str::<Request>(&text)

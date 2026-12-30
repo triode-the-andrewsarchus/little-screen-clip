@@ -1,4 +1,6 @@
-//! Canonical, data-only UMLet rendering in the separate local companion.
+//! Passive positioned previews and canonical, data-only UMLet rendering.
+pub(super) mod preview;
+
 pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
     let svg = super::companion::svg(
         "UMLet",

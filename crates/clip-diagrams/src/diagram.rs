@@ -184,6 +184,12 @@ pub fn run_worker_cli() -> bool {
         if let Some(frame) = request.chart_frame {
             return render_chart_frame(request.format, &request.source, frame);
         }
+        if request.strip && request.format == Format::Umlet {
+            validate_source(request.format, &request.source)?;
+            if let Some(rendered) = umlet::preview::render(&request.source) {
+                return Ok(rendered);
+            }
+        }
         render_inline(request.format, &request.source, request.foreground)
     })();
     if let Err(error) = serde_json::to_writer(std::io::stdout().lock(), &response)

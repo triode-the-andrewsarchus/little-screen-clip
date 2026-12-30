@@ -116,8 +116,11 @@ impl Document {
         static CACHE: little_clip_core::preview_cache::Cache<Format, Drawing> =
             little_clip_core::preview_cache::Cache::new(48 << 20);
         CACHE.load(&self.guard, self.format, cancel, || {
-            let rendered =
-                little_clip_render::diagram::render(self.format, &self.preview_source()?, cancel)?;
+            let rendered = little_clip_render::diagram::render_strip(
+                self.format,
+                &self.preview_source()?,
+                cancel,
+            )?;
             let mut limits = image::Limits::default();
             limits.max_image_width = Some(1536);
             limits.max_image_height = Some(1024);
