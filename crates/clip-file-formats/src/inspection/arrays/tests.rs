@@ -10,6 +10,71 @@ fn arrays(preview: Inspection) -> Box<Arrays> {
 }
 
 #[test]
+fn native_dense_slices_come_from_the_selected_field_and_leave_the_handle_position_unchanged() {
+    use std::io::{Seek, SeekFrom};
+    let token = AtomicBool::new(false);
+    let mut input = fixture("tide.mat");
+    input.seek(SeekFrom::Start(32)).unwrap();
+    let mut first = native::read(&input, "mat", 0, &[], "read", &token).unwrap();
+    first.validate().unwrap();
+    assert_eq!(first.items[0].shape, [3, 18, 32]);
+    assert_eq!(first.items[3].shape, [1]);
+    assert!(!first.items[3].numeric);
+    let plane = first.plane.unwrap();
+    assert_eq!(
+        (plane.width, plane.height, plane.values[0]),
+        (32, 18, Some(0.))
+    );
+    let next = native::read(&input, "mat", 0, &[1], "read", &token)
+        .unwrap()
+        .plane
+        .unwrap();
+    assert!((next.values[0].unwrap() - 1_f64.sin()).abs() < 0.00001);
+    assert!(native::read(&input, "mat", 0, &[3], "read", &token).is_none());
+    assert!(native::read(&fixture("tide73.mat"), "mat", 0, &[], "read", &token).is_none());
+    assert_eq!(input.stream_position().unwrap(), 32);
+}
+
+#[test]
+#[ignore = "compare native output to isolated scientific Python readers"]
+fn native_packets_match_the_specialist_reader_across_slices() {
+    let cancel = AtomicBool::new(false);
+    for (name, ext) in [("tide.mat", "mat")] {
+        let file = fixture(name);
+        for (row, fixed) in [(0, &[][..]), (0, &[2][..]), (1, &[][..])] {
+            let native = native::read(&file, ext, row, fixed, "read", &cancel).unwrap();
+            let reference = sandboxed(&file, ext, row, fixed, "read", &cancel).unwrap();
+            assert_eq!(native.title, reference.title, "{name}");
+            assert_eq!(native.items.len(), reference.items.len(), "{name}");
+            for (a, b) in native.items.iter().zip(&reference.items) {
+                assert_eq!(
+                    (&a.name, &a.shape, &a.dtype, &a.axes, &a.units, a.numeric),
+                    (&b.name, &b.shape, &b.dtype, &b.axes, &b.units, b.numeric),
+                    "{name}"
+                );
+            }
+            let mut a = native.plane.unwrap();
+            let mut b = reference.plane.unwrap();
+            a.prepare().unwrap();
+            b.prepare().unwrap();
+            assert_eq!(
+                (a.width, a.height, a.magnitude),
+                (b.width, b.height, b.magnitude)
+            );
+            assert_eq!(a.histogram, b.histogram, "{name}");
+            assert_eq!(a.rgba, b.rgba, "{name}");
+            assert!(
+                a.values.iter().zip(&b.values).all(|(a, b)| match (a, b) {
+                    (Some(x), Some(y)) => (x - y).abs() < 1e-10,
+                    _ => a == b,
+                }),
+                "{name} row {row} {fixed:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn missing_samples_stay_transparent_and_out_of_histograms() {
     let mut p: Plane =
         serde_json::from_str(r#"{"width":2,"height":2,"values":[null,1,2,3]}"#).unwrap();

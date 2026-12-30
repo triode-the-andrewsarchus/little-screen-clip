@@ -1,0 +1,207 @@
+//! Small dense arrays on a pinned regular file. Decline the entire packet on
+//! unsupported types, layouts or metadata so row indices, units and slice
+//! semantics always come from one reader. The specialist reader handles the rest.
+mod matlab;
+
+use super::{AtomicBool, Dataset, EDGE, File, Ordering, Packet, Plane};
+use std::os::unix::fs::FileExt;
+
+const MAX_INPUT: usize = 16 << 20;
+const MAX_DECODED: usize = 32 << 20;
+
+pub(super) fn read(
+    file: &File,
+    ext: &str,
+    row: usize,
+    fixed: &[usize],
+    _mode: &str,
+    cancel: &AtomicBool,
+) -> Option<Packet> {
+    if ext != "mat" || cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    let n = usize::try_from(file.metadata().ok()?.len()).ok()?;
+    let mut magic = [0; 8];
+    file.read_exact_at(&mut magic, 0).ok()?;
+    if n > MAX_INPUT || magic == *b"\x89HDF\r\n\x1a\n" {
+        return None;
+    }
+    // Positional reads leave the shared descriptor untouched for concurrent
+    // slice requests and for a fallback after a partially understood header.
+    let mut bytes = vec![0; n];
+    for (i, block) in bytes.chunks_mut(1 << 20).enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        file.read_exact_at(block, (i as u64) << 20).ok()?;
+    }
+    matlab::read(&bytes, row, fixed, cancel)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Kind {
+    I8,
+    U8,
+    I16,
+    U16,
+    I32,
+    U32,
+    I64,
+    U64,
+    F32,
+    F64,
+}
+
+impl Kind {
+    fn size(self) -> usize {
+        match self {
+            Self::I8 | Self::U8 => 1,
+            Self::I16 | Self::U16 => 2,
+            Self::I32 | Self::U32 | Self::F32 => 4,
+            Self::I64 | Self::U64 | Self::F64 => 8,
+        }
+    }
+
+    fn value(self, data: &[u8], index: usize, little: bool) -> Option<f64> {
+        let size = self.size();
+        let bytes = data.get(index.checked_mul(size)?..)?.get(..size)?;
+        let mut buf = [0; 8];
+        buf[..size].copy_from_slice(bytes);
+        if !little {
+            buf[..size].reverse();
+        }
+        let raw = u64::from_le_bytes(buf);
+        Some(match self {
+            Self::I8 => raw as i8 as f64,
+            Self::I16 => raw as i16 as f64,
+            Self::I32 => raw as i32 as f64,
+            Self::I64 => raw as i64 as f64,
+            Self::U8 | Self::U16 | Self::U32 | Self::U64 => raw as f64,
+            Self::F32 => f32::from_bits(raw as u32) as f64,
+            Self::F64 => f64::from_bits(raw),
+        })
+    }
+}
+
+fn count(shape: &[usize]) -> Option<usize> {
+    shape.iter().copied().try_fold(1usize, usize::checked_mul)
+}
+
+// Match the helper's stable ordering, preferring plottable fields over axes.
+fn select<T>(
+    mut entries: Vec<(Dataset, T)>,
+    row: usize,
+    fixed: &[usize],
+) -> Option<(Packet, T, Slice)> {
+    entries.sort_by_key(|(d, _)| (!d.numeric, d.shape.len() < 2));
+    let (items, sources): (Vec<_>, Vec<_>) = entries.into_iter().unzip();
+    let dataset = items.get(row).filter(|d| d.numeric)?;
+    let slice = Slice::new(&dataset.shape, fixed)?;
+    let source = sources.into_iter().nth(row)?;
+    Some((
+        Packet {
+            items,
+            ..Default::default()
+        },
+        source,
+        slice,
+    ))
+}
+
+struct Slice {
+    origin: Vec<usize>,
+    width: usize,
+    height: usize,
+    dx: usize,
+    dy: usize,
+}
+
+impl Slice {
+    fn new(shape: &[usize], fixed: &[usize]) -> Option<Self> {
+        let axes = shape.len().saturating_sub(2);
+        if shape.len() > 32
+            || shape.contains(&0)
+            || (!fixed.is_empty() && fixed.len() != axes)
+            || fixed.iter().zip(shape).any(|(i, n)| i >= n)
+        {
+            return None;
+        }
+        let mut origin = fixed.to_vec();
+        origin.resize(shape.len(), 0);
+        let mut last = shape.iter().copied().rev();
+        let axis = |n: usize| {
+            let step = n.div_ceil(EDGE);
+            (n.div_ceil(step), step)
+        };
+        let (width, dx) = axis(last.next().unwrap_or(1));
+        let (height, dy) = axis(last.next().unwrap_or(1));
+        Some(Self {
+            origin,
+            width,
+            height,
+            dx,
+            dy,
+        })
+    }
+
+    fn plane(
+        &self,
+        cancel: &AtomicBool,
+        mut value: impl FnMut(&[usize]) -> Option<f64>,
+    ) -> Option<Plane> {
+        let mut index = self.origin.clone();
+        let mut values = Vec::with_capacity(self.width * self.height);
+        for y in 0..self.height {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            if let [.., row, _] = &mut index[..] {
+                *row = y * self.dy;
+            }
+            for x in 0..self.width {
+                if let Some(col) = index.last_mut() {
+                    *col = x * self.dx;
+                }
+                let sample = value(&index)?;
+                values.push(sample.is_finite().then_some(sample));
+            }
+        }
+        Some(Plane {
+            width: self.width,
+            height: self.height,
+            values,
+            ..Default::default()
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scalar_vector_and_strided_slices_preserve_missing_samples() {
+        let cancel = AtomicBool::new(false);
+        let scalar = Slice::new(&[], &[])
+            .unwrap()
+            .plane(&cancel, |_| Some(f64::INFINITY))
+            .unwrap();
+        assert_eq!(
+            (scalar.width, scalar.height, scalar.values),
+            (1, 1, vec![None])
+        );
+        let v = Slice::new(&[400], &[])
+            .unwrap()
+            .plane(&cancel, |i| Some(i[0] as f64))
+            .unwrap();
+        assert_eq!((v.width, v.height, v.values[133]), (134, 1, Some(399.)));
+        let s = Slice::new(&[3, 400, 2], &[2]).unwrap();
+        let p = s
+            .plane(&cancel, |i| Some((i[0] * 1000 + i[1] + i[2]) as f64))
+            .unwrap();
+        assert_eq!((p.width, p.height, p.values[267]), (2, 134, Some(2400.)));
+        assert!(Slice::new(&[2, 3, 4], &[2]).is_none());
+        assert!(Slice::new(&[0], &[]).is_none());
+        assert!(s.plane(&AtomicBool::new(true), |_| Some(0.)).is_none());
+    }
+}

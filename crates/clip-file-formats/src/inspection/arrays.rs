@@ -2,6 +2,7 @@
 //! plane of the last two axes, retaining the original handle across selections.
 mod atlas;
 mod directory;
+mod native;
 #[cfg(test)]
 mod tests;
 
@@ -19,7 +20,7 @@ pub struct Weather {
     pub variable: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct Dataset {
     pub name: String,
     pub shape: Vec<usize>,
@@ -68,7 +69,7 @@ impl Dataset {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct Plane {
     #[serde(default)]
     pub magnitude: bool,
@@ -191,7 +192,7 @@ pub struct Reader {
     store: Option<directory::Store>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 struct Packet {
     title: String,
     info: String,
@@ -226,15 +227,10 @@ impl Reader {
         }
         self.source.check_file(&self.file)?;
         let decode = |file: &File, mode: &str| -> Result<Packet, String> {
-            let args = [
-                self.ext.clone(),
-                row.to_string(),
-                serde_json::to_string(fixed).map_err(|e| e.to_string())?,
-                mode.to_string(),
-                EDGE.to_string(),
-            ];
-            let data = sandbox::run(file, include_str!("arrays/read.py"), &args, false, token)?;
-            serde_json::from_slice(&data).map_err(|e| format!("Invalid scientific preview: {e}"))
+            if let Some(packet) = native::read(file, &self.ext, row, fixed, mode, token) {
+                return Ok(packet);
+            }
+            sandboxed(file, &self.ext, row, fixed, mode, token)
         };
         let mut packet = if let Some(store) = &self.store {
             store.decode(token, decode)?
@@ -262,6 +258,28 @@ impl Reader {
                 .unwrap_or_else(|| "No numeric samples for this field".into())
         })
     }
+}
+
+fn sandboxed(
+    file: &File,
+    ext: &str,
+    row: usize,
+    fixed: &[usize],
+    mode: &str,
+    token: &AtomicBool,
+) -> Result<Packet, String> {
+    if token.load(Ordering::Relaxed) {
+        return Err("Cancelled slice".into());
+    }
+    let args = [
+        ext.to_owned(),
+        row.to_string(),
+        serde_json::to_string(fixed).map_err(|e| e.to_string())?,
+        mode.to_string(),
+        EDGE.to_string(),
+    ];
+    let data = sandbox::run(file, include_str!("arrays/read.py"), &args, false, token)?;
+    serde_json::from_slice(&data).map_err(|e| format!("Invalid scientific preview: {e}"))
 }
 
 pub(super) fn read(file: &File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
