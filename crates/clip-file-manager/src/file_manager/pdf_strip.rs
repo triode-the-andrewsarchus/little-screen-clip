@@ -1,5 +1,6 @@
 //! Bounded previews and page selection for visible PDF rows.
 mod groups;
+pub(super) mod render;
 mod selection;
 use super::{
     filesystem::Entry,
@@ -305,15 +306,13 @@ pub(super) fn load_page(
         if cancelled.load(Ordering::Relaxed) {
             return Err("Preview cancelled".into());
         }
+        if !little_clip_core::notebook::is_candidate_path(path) {
+            return render::pages(path, page, 1, edge, cancelled)?
+                .pop()
+                .ok_or_else(|| "Missing document thumbnail".into());
+        }
         let source = FileSource::capture(path)?;
-        let (png, _, _) = if little_clip_core::document::is_office_document(path) {
-            let pdf_path = little_clip_core::document::ensure_rendered_pdf(path)?;
-            little_clip_core::pdf::render_pdf_page_thumbnail(&pdf_path, page, edge)?
-        } else if little_clip_core::notebook::is_candidate_path(path) {
-            little_clip_core::notebook::render_page(path, page, edge, cancelled)?
-        } else {
-            little_clip_core::pdf::render_pdf_page_thumbnail(path, page, edge)?
-        };
+        let (png, _, _) = little_clip_core::notebook::render_page(path, page, edge, cancelled)?;
         source.check()?;
         if cancelled.load(Ordering::Relaxed) {
             return Err("Preview cancelled".into());

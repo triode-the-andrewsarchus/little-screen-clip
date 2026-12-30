@@ -1307,26 +1307,16 @@ fn preview_regular_file(path: &Path, scope: CompanionScope, data: &mut Data, tok
         data.icon = Icon::Film;
         data.detail = "Video".into();
         data.image = super::super::media::video_preview(path, token);
-    } else if path
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+    } else if little_clip_core::pdf::is_pdf_path(path)
+        || little_clip_core::document::is_office_document(path)
     {
         data.icon = Icon::Pdf;
-        if let Ok(info) = little_clip_core::pdf::get_pdf_info(path) {
+        if let Ok(info) = super::super::pdf_strip::render::info(path, token) {
             data.detail = format!("{} pages", info.page_count);
             data.text = info.title.clone().unwrap_or_default();
-            data.payload = crate::file_manager::media::PreviewPayload::PdfInfo(Arc::new(info));
-        }
-    } else if little_clip_core::document::is_office_document(path) {
-        data.icon = Icon::Pdf;
-        if let Ok(pdf_path) = little_clip_core::document::ensure_rendered_pdf(path)
-            && let Ok(info) = little_clip_core::pdf::get_pdf_info(&pdf_path)
-        {
-            data.detail = format!("{} pages", info.page_count);
-            data.text = info.title.clone().unwrap_or_default();
-            data.payload = crate::file_manager::media::PreviewPayload::PdfInfo(Arc::new(info));
-        }
-        if data.pdf_info().is_none()
+            data.payload = crate::file_manager::media::PreviewPayload::PdfInfo(info);
+        } else if !token.load(Ordering::Relaxed)
+            && little_clip_core::document::is_office_document(path)
             && let Ok(md) = little_clip_core::document::render_to_markdown(path)
         {
             data.icon = Icon::Text;

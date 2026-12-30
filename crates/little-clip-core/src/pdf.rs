@@ -197,7 +197,20 @@ pub fn render_pdf_page_thumbnail(
     page: usize,
     max_dim: u32,
 ) -> Result<(Vec<u8>, u32, u32), String> {
-    render_pdf_page_png(path, page, max_dim.clamp(1, 1024), true)
+    render_pdf_page_thumbnail_cancellable(path, page, max_dim, &AtomicBool::new(false))
+}
+
+/// Renders one square-bounded page, terminating the Poppler child on cancellation.
+///
+/// # Errors
+/// Returns guarded input, page, process, cancellation or PNG validation errors.
+pub fn render_pdf_page_thumbnail_cancellable(
+    path: &Path,
+    page: usize,
+    max_dim: u32,
+    cancel: &AtomicBool,
+) -> Result<(Vec<u8>, u32, u32), String> {
+    render_pdf_png(path, page, max_dim.clamp(1, 1024), true, cancel)
 }
 
 pub(crate) fn render_pdf_page_png(

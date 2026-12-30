@@ -1,6 +1,6 @@
 //! Open each PDF once per run of visible pages. A file owns at most one
 //! group. Dropping its record cancels the worker and retires its page IDs.
-use super::{BTreeMap, FileSource, Icon, Path, PreviewData, Previews};
+use super::{BTreeMap, Icon, Path, PreviewData, Previews};
 use crate::file_manager::{search::PreviewContext, shelf::preview::gallery_preview_jobs};
 use little_clip_core::{ImageThumbnail, JobError, jobs::task::Task};
 use std::time::Duration;
@@ -73,7 +73,10 @@ impl File {
         if self.pending() {
             return true;
         }
-        if self.single_only || !little_clip_core::pdf::is_pdf_path(path) {
+        if self.single_only
+            || !(little_clip_core::pdf::is_pdf_path(path)
+                || little_clip_core::document::is_office_document(path))
+        {
             return false;
         }
         let Some((first, count)) = self.next_run(cache) else {
@@ -88,12 +91,7 @@ impl File {
                 Duration::from_secs(15),
                 move |cancel| {
                     context.read(&path, cancel, || {
-                        let source = FileSource::capture(&path)?;
-                        let images = little_clip_core::pdf::thumbnail_group(
-                            &path, first, count, edge, cancel,
-                        )?;
-                        source.check()?;
-                        Ok(images)
+                        super::render::pages(&path, first, count, edge, cancel)
                     })
                 },
             );
