@@ -371,13 +371,7 @@ pub(super) fn read_prepared_audio_metadata(
     let info = probe(&file, container, cancelled)?;
     let duration_ms = match info.duration {
         Some(duration) if container != "mpc8" => (duration * 1000.0) as u64,
-        _ => {
-            // The Musepack SV8 demuxer counts only full blocks. Use the
-            // playable PCM length, including the final partial block.
-            let pcm = prepared_snapshot(file, container, cancelled)?;
-            let frames = (pcm.len() - PCM_WAV_HEADER_LEN) as u64 / (u64::from(info.channels) * 4);
-            frames * 1000 / u64::from(info.rate)
-        }
+        _ => measured_duration(file, container, &info, cancelled)?,
     };
     let format = match container {
         "asf" => "WMA".into(),
@@ -393,6 +387,33 @@ pub(super) fn read_prepared_audio_metadata(
         format,
     })
 }
+
+// The Musepack SV8 demuxer counts only full blocks. Keep the measured
+// duration including the final partial block after the PCM has been evicted.
+fn measured_duration(
+    file: File,
+    container: &'static str,
+    info: &Probe,
+    cancelled: &AtomicBool,
+) -> Result<u64, String> {
+    use crate::{file_source::FileSource, preview_cache::Cache};
+    static DURATIONS: Cache<(&'static str, u32, u16), u64> = Cache::new(1024);
+    let source = FileSource::capture_file(&file)?;
+    let measure = || {
+        let pcm = prepared_snapshot(file, container, cancelled)?;
+        let frames = (pcm.len() - PCM_WAV_HEADER_LEN) as u64 / (u64::from(info.channels) * 4);
+        Ok(frames * 1000 / u64::from(info.rate))
+    };
+    if source.check().is_err() {
+        return measure(); // An unlinked input can still be read through its handle.
+    }
+    let key = (container, info.rate, info.channels);
+    let duration = DURATIONS.load(&source, key, cancelled, || {
+        Ok((measure()?, size_of::<u64>()))
+    })?;
+    Ok(*duration)
+}
+
 fn prepare(
     file: &File,
     container: &'static str,
@@ -618,6 +639,24 @@ mod tests {
         assert_eq!(peaks.len(), 100);
         assert_eq!(colors.len(), 100);
         assert!(peaks.iter().any(|p| *p > 0.2));
+    }
+
+    #[test]
+    fn measured_duration_survives_pcm_eviction_but_not_source_replacement() {
+        let _cache = TEST_CACHE.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let clip = dir.path().join("preview.mpc");
+        std::fs::copy(path("tones.mpc"), &clip).unwrap();
+        let token = AtomicBool::new(false);
+        let first = read_prepared_audio_metadata(&clip, &token).unwrap();
+        let key = revision(&File::open(&clip).unwrap()).unwrap();
+        cache().lock().unwrap().retain(|e| e.revision != key);
+        let second = read_prepared_audio_metadata(&clip, &token).unwrap();
+        assert_eq!(first.duration_ms, second.duration_ms);
+        assert!(cached(key).is_none());
+        assert!(read_prepared_audio_metadata(&clip, &true.into()).is_err());
+        std::fs::write(&clip, b"MPCK").unwrap();
+        assert!(read_prepared_audio_metadata(&clip, &token).is_err());
     }
 
     #[test]
