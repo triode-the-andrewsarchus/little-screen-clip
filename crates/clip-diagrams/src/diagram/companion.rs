@@ -6,16 +6,18 @@ use std::{path::PathBuf, time::Duration};
 // always stdin, never a command, path, JVM option or class name.
 pub(super) enum Launcher {
     Native(&'static [&'static str]),
-    Java(&'static [&'static str]),
+    Java,
 }
 
 impl Launcher {
     fn command(self, helper: PathBuf) -> CommandRequest {
         match self {
             Self::Native(args) => CommandRequest::new(helper).args(args),
-            Self::Java(vm_options) => CommandRequest::new("java")
-                .args(vm_options)
+            // These short-lived exports exit before higher JIT tiers can
+            // recover their compilation cost. Keep class verification enabled.
+            Self::Java => CommandRequest::new("java")
                 .args([
+                    "-XX:TieredStopAtLevel=1",
                     "-Xms16m",
                     "-Xmx128m",
                     "-Xss512k",
