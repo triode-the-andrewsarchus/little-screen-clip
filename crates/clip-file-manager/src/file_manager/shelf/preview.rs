@@ -662,6 +662,7 @@ struct Pending {
     executor: &'static BackgroundJobs,
     ticket: JobTicket,
     receiver: mpsc::Receiver<Result<Data, JobError>>,
+    waveform: Option<mpsc::Receiver<Data>>,
     cancelled: Arc<AtomicBool>,
 }
 impl Drop for Pending {
@@ -776,8 +777,10 @@ impl Previews {
         visible: &BTreeSet<uuid::Uuid>,
         keep_ready: impl Fn(uuid::Uuid) -> bool,
     ) {
-        self.ready
-            .retain(|id, _| visible.contains(id) || keep_ready(*id));
+        self.ready.retain(|id, _| {
+            visible.contains(id)
+                || keep_ready(*id) && !self.pending.get(id).is_some_and(|p| p.waveform.is_some())
+        });
         self.last_used.retain(|id, _| self.ready.contains_key(id));
         self.pending.retain(|id, _| visible.contains(id));
         self.drop_cpu_images
@@ -838,8 +841,20 @@ impl Previews {
         let response_deadline = source
             .response_timeout(deadline)
             .map(|timeout| std::time::Instant::now() + timeout);
-        let (ticket, receiver) =
-            executor.submit(Duration::from_secs(deadline), move || source.load(&token));
+        // A search context must validate the complete read before exposing
+        // any content. Refreshes keep their previous complete result.
+        let mut waveform = None;
+        let deadline = Duration::from_secs(deadline);
+        let (ticket, receiver) = match source {
+            Source::Music(path, false) if !refresh => {
+                let (tx, rx) = mpsc::sync_channel(1);
+                waveform = Some(rx);
+                executor.submit(deadline, move || {
+                    super::super::music::preview::load_waveform(&path, &token, tx)
+                })
+            }
+            source => executor.submit(deadline, move || source.load(&token)),
+        };
         self.pending.insert(
             id,
             Pending {
@@ -847,6 +862,7 @@ impl Previews {
                 executor,
                 ticket,
                 receiver,
+                waveform,
                 cancelled,
             },
         );
@@ -868,7 +884,14 @@ impl Previews {
                         return false;
                     }
                     Some(result) => result,
-                    None => return true,
+                    None => {
+                        if let Some(rx) = &pending.waveform
+                            && let Ok(waveform) = rx.try_recv()
+                        {
+                            completed.push((*id, Ok(waveform)));
+                        }
+                        return true;
+                    }
                 };
             completed.push((*id, result));
             false
@@ -1794,6 +1817,52 @@ mod gallery_completion_tests {
     }
 
     #[test]
+    fn provisional_waveform_never_replaces_tags_or_survives_retirement() {
+        let ctx = egui::Context::default();
+        let mut previews = Previews::default();
+        let executor = BackgroundJobs::new(1, 4);
+        let id = uuid::Uuid::new_v4();
+        for retire in [true, false] {
+            let (ticket, _) = executor.submit(Duration::from_secs(1), || ());
+            let (final_tx, receiver) = mpsc::channel();
+            let (tx, rx) = mpsc::sync_channel(1);
+            previews.pending.insert(
+                id,
+                Pending {
+                    response_deadline: None,
+                    ticket,
+                    receiver,
+                    waveform: Some(rx),
+                    cancelled: Arc::new(AtomicBool::new(false)),
+                    executor: BackgroundJobs::global(),
+                },
+            );
+            let mut wave = Data::new("track".into(), String::new(), Icon::Audio);
+            wave.waveform = vec![0.5, 0.8];
+            tx.send(wave).unwrap();
+            assert!(previews.poll(&ctx));
+            assert!(previews.is_pending(id));
+            assert_eq!(previews.get(id).unwrap().data.waveform, [0.5, 0.8]);
+            if retire {
+                previews.retain_with_ready(&BTreeSet::new(), |_| true);
+                assert!(previews.needs(id));
+                assert!(
+                    final_tx
+                        .send(Ok(Data::new("old".into(), String::new(), Icon::Audio)))
+                        .is_err()
+                );
+            } else {
+                final_tx
+                    .send(Ok(Data::new("tagged".into(), String::new(), Icon::Audio)))
+                    .unwrap();
+                assert!(previews.poll(&ctx));
+                assert!(!previews.is_pending(id));
+                assert_eq!(previews.get(id).unwrap().data.title, "tagged");
+            }
+        }
+    }
+
+    #[test]
     fn parallel_thumbnail_completions_keep_identity_and_retirement_changes_priority() {
         let ctx = egui::Context::default();
         let executor = BackgroundJobs::new(1, 8);
@@ -1813,6 +1882,7 @@ mod gallery_completion_tests {
                     response_deadline: None,
                     ticket,
                     receiver,
+                    waveform: None,
                     cancelled: Arc::new(AtomicBool::new(false)),
                     executor: BackgroundJobs::global(),
                 },

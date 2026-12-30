@@ -1,27 +1,57 @@
 //! Visible music cards retain small summaries, never a per-row Audio Studio or PCM buffer.
 use super::super::media::PreviewData as Data;
-use crate::icons::Icon;
+use crate::{
+    file_source::{FileSource, ReadCheck},
+    icons::Icon,
+};
 use little_clip_core::audio::{AudioHeader, AudioMetadata};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::SyncSender;
 
 pub(in crate::file_manager) use super::super::media::MusicMetadata as Metadata;
 
 pub(in crate::file_manager) fn load(path: &Path, spectrum: bool, cancelled: &AtomicBool) -> Data {
-    load_visualization(path, spectrum, None, cancelled)
+    load_visualization(path, spectrum, None, cancelled, None)
+}
+
+pub(in crate::file_manager) fn load_waveform(
+    path: &Path,
+    cancelled: &AtomicBool,
+    progress: SyncSender<Data>,
+) -> Data {
+    load_visualization(path, false, None, cancelled, Some(progress))
 }
 pub(in crate::file_manager) fn load_dadaspec(
     path: &Path,
     width: u32,
     cancelled: &AtomicBool,
 ) -> Data {
-    load_visualization(path, false, Some(width), cancelled)
+    load_visualization(path, false, Some(width), cancelled, None)
 }
+
+fn verify_source(
+    input: &std::fs::File,
+    path: &Path,
+    source: &FileSource,
+    cancelled: &AtomicBool,
+) -> Result<(), String> {
+    if cancelled.load(Ordering::Relaxed) {
+        return Err("Music preview cancelled".into());
+    }
+    source.check_file(input)?;
+    if FileSource::capture(path)? != *source {
+        return Err("Music path changed while preparing its preview".into());
+    }
+    Ok(())
+}
+
 fn load_visualization(
     path: &Path,
     spectrum: bool,
     dadaspec: Option<u32>,
     cancelled: &AtomicBool,
+    progress: Option<SyncSender<Data>>,
 ) -> Data {
     let mut data = Data::new(
         super::super::display_path(path),
@@ -29,15 +59,10 @@ fn load_visualization(
         Icon::Audio,
     );
     let result: Result<(), String> = (|| {
-        let (input, source) =
-            crate::file_source::ReadCheck::default().open(path, None, cancelled)?;
-        if cancelled.load(Ordering::Relaxed) {
-            return Err("Music preview cancelled".into());
-        }
-        // Header probing is inexpensive; tag and cover extraction run
-        // alongside audio decoding instead of delaying the waveform's start.
+        let (input, source) = ReadCheck::default().open(path, None, cancelled)?;
         let header = AudioHeader::read(path, cancelled)?;
         let metadata = basic_metadata(path, header.metadata());
+        let interim = progress.map(|tx| (tx, header.metadata().cloned()));
         let duration = metadata.duration;
         let ((mut metadata, image), result) = std::thread::scope(|scope| {
             let details = scope.spawn(move || {
@@ -49,25 +74,26 @@ fn load_visualization(
                 (metadata, cover)
             });
             let result = visualization(path, &source, duration, spectrum, dadaspec, cancelled);
+            if let (Some((tx, basic)), Ok(visual)) = (interim, &result)
+                && !visual.peaks.is_empty()
+                && !details.is_finished()
+            {
+                verify_source(&input, path, &source, cancelled)?;
+                let _ = tx.try_send(visual.waveform(path, basic.as_ref()));
+            }
             details
                 .join()
                 .map(|details| (details, result))
                 .map_err(|_| "Music details worker failed".to_owned())
         })?;
         let detail = technical_details(path, &metadata, cancelled);
-        source.check_file(&input)?;
-        if crate::file_source::FileSource::capture(path)? != source {
-            return Err("Music path changed while preparing its preview".into());
-        }
+        verify_source(&input, path, &source, cancelled)?;
         metadata.source = Some(source);
         data.title = metadata.title.clone();
         data.detail = detail;
         data.image = image;
         data.music = Some(metadata);
-        let visual = result?;
-        data.spectrum = visual.image.clone();
-        data.waveform = visual.peaks.clone();
-        data.waveform_colors = visual.colors.clone();
+        result?.apply(&mut data);
         Ok(())
     })();
     if let Err(error) = result {
@@ -83,9 +109,26 @@ struct Visual {
     image: Option<little_clip_core::ImageThumbnail>,
 }
 
+impl Visual {
+    // Only the final checked duration and source enable range interaction.
+    fn waveform(&self, path: &Path, audio: Option<&AudioMetadata>) -> Data {
+        let metadata = basic_metadata(path, audio);
+        let mut wave = Data::new(metadata.title.clone(), "Music".into(), Icon::Audio);
+        wave.music = Some(metadata);
+        self.apply(&mut wave);
+        wave
+    }
+
+    fn apply(&self, data: &mut Data) {
+        data.spectrum = self.image.clone();
+        data.waveform = self.peaks.clone();
+        data.waveform_colors = self.colors.clone();
+    }
+}
+
 fn visualization(
     path: &Path,
-    source: &crate::file_source::FileSource,
+    source: &FileSource,
     duration: f32,
     spectrum: bool,
     dadaspec: Option<u32>,
