@@ -11,8 +11,33 @@ use std::sync::mpsc::SyncSender;
 
 pub(in crate::file_manager) use super::super::media::MusicMetadata as Metadata;
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum View {
+    Waveform,
+    Spectrum,
+    Dadaspec(u32),
+}
+
+impl View {
+    fn read_header(
+        self,
+        path: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<(AudioHeader, Option<PreparedWaveform>), String> {
+        match self {
+            Self::Waveform => AudioHeader::for_waveform(path, cancel),
+            _ => Ok((AudioHeader::read(path, cancel)?, None)),
+        }
+    }
+}
+
 pub(in crate::file_manager) fn load(path: &Path, spectrum: bool, cancelled: &AtomicBool) -> Data {
-    load_visualization(path, spectrum, None, cancelled, None)
+    let view = if spectrum {
+        View::Spectrum
+    } else {
+        View::Waveform
+    };
+    load_visualization(path, view, cancelled, None)
 }
 
 pub(in crate::file_manager) fn load_waveform(
@@ -20,14 +45,29 @@ pub(in crate::file_manager) fn load_waveform(
     cancelled: &AtomicBool,
     progress: SyncSender<Data>,
 ) -> Data {
-    load_visualization(path, false, None, cancelled, Some(progress))
+    load_visualization(path, View::Waveform, cancelled, Some(progress))
+}
+
+// A short initial pass for native tracks when the visible queue fills.
+// The later details pass picks up the same revision-keyed visualization.
+pub(in crate::file_manager) fn load_peaks(path: &Path, cancel: &AtomicBool) -> Data {
+    let attempt = || {
+        let (input, source) = ReadCheck::default().open(path, None, cancel)?;
+        let header = AudioHeader::read(path, cancel)?;
+        let audio = header.metadata();
+        let duration = basic_metadata(path, audio).duration;
+        let visual = visualization(path, &source, duration, View::Waveform, None, cancel)?;
+        verify_source(&input, path, &source, cancel)?;
+        Ok::<_, String>(visual.waveform(path, audio))
+    };
+    attempt().unwrap_or_else(|_| load(path, false, cancel))
 }
 pub(in crate::file_manager) fn load_dadaspec(
     path: &Path,
     width: u32,
     cancelled: &AtomicBool,
 ) -> Data {
-    load_visualization(path, false, Some(width), cancelled, None)
+    load_visualization(path, View::Dadaspec(width), cancelled, None)
 }
 
 fn verify_source(
@@ -46,10 +86,24 @@ fn verify_source(
     Ok(())
 }
 
+fn track_details(
+    path: &Path,
+    header: AudioHeader,
+    metadata: Metadata,
+    cancelled: &AtomicBool,
+) -> (Metadata, Option<little_clip_core::ImageThumbnail>) {
+    let (metadata, attached) = probe_metadata(path, metadata, cancelled);
+    let cover = header
+        .into_cover(cancelled)
+        .ok()
+        .flatten()
+        .or_else(|| super::super::media::media_frame(path, attached?, 0, cancelled));
+    (metadata, cover)
+}
+
 fn load_visualization(
     path: &Path,
-    spectrum: bool,
-    dadaspec: Option<u32>,
+    view: View,
     cancelled: &AtomicBool,
     progress: Option<SyncSender<Data>>,
 ) -> Data {
@@ -60,26 +114,13 @@ fn load_visualization(
     );
     let result: Result<(), String> = (|| {
         let (input, source) = ReadCheck::default().open(path, None, cancelled)?;
-        let (header, prepared) = if !spectrum && dadaspec.is_none() {
-            AudioHeader::for_waveform(path, cancelled)?
-        } else {
-            (AudioHeader::read(path, cancelled)?, None)
-        };
+        let (header, prepared) = view.read_header(path, cancelled)?;
         let metadata = basic_metadata(path, header.metadata());
         let interim = progress.map(|tx| (tx, header.metadata().cloned()));
         let duration = metadata.duration;
         let ((mut metadata, image), result) = std::thread::scope(|scope| {
-            let details = scope.spawn(move || {
-                let (metadata, attached) = probe_metadata(path, metadata, cancelled);
-                let cover =
-                    header.into_cover(cancelled).ok().flatten().or_else(|| {
-                        super::super::media::media_frame(path, attached?, 0, cancelled)
-                    });
-                (metadata, cover)
-            });
-            let result = visualization(
-                path, &source, duration, spectrum, dadaspec, prepared, cancelled,
-            );
+            let details = scope.spawn(move || track_details(path, header, metadata, cancelled));
+            let result = visualization(path, &source, duration, view, prepared, cancelled);
             if let (Some((tx, basic)), Ok(visual)) = (interim, &result)
                 && !visual.peaks.is_empty()
                 && !details.is_finished()
@@ -136,20 +177,16 @@ fn visualization(
     path: &Path,
     source: &FileSource,
     duration: f32,
-    spectrum: bool,
-    dadaspec: Option<u32>,
+    view: View,
     prepared: Option<PreparedWaveform>,
     cancel: &AtomicBool,
 ) -> Result<std::sync::Arc<Visual>, String> {
     use little_clip_core::preview_cache::Cache;
-    static VISUALS: Cache<(u32, bool, Option<u32>), Visual> = Cache::new(12 << 20);
-    VISUALS.load(
-        source,
-        (duration.to_bits(), spectrum, dadaspec),
-        cancel,
-        || {
-            let mut visual = Visual::default();
-            if let Some(width) = dadaspec {
+    static VISUALS: Cache<(u32, View), Visual> = Cache::new(12 << 20);
+    VISUALS.load(source, (duration.to_bits(), view), cancel, || {
+        let mut visual = Visual::default();
+        match view {
+            View::Dadaspec(width) => {
                 visual.image = Some(little_clip_core::audio::dadaspec::render_file(
                     super::audio_file(path)?,
                     path,
@@ -159,22 +196,25 @@ fn visualization(
                     60,
                     cancel,
                 )?);
-            } else if spectrum {
-                visual.image = Some(super::spectrum::render(path, duration, cancel)?);
-            } else if let Some(samples) = prepared {
-                (visual.peaks, visual.colors) = samples.summarize(duration, 512, cancel)?;
-            } else {
-                (visual.peaks, visual.colors) = waveform(path, duration, 512, None, cancel)?;
             }
-            let bytes = visual.peaks.capacity() * size_of::<f32>()
-                + visual.colors.capacity() * size_of::<[u8; 3]>()
-                + visual
-                    .image
-                    .as_ref()
-                    .map_or(0, |img| img.premultiplied_rgba.capacity());
-            Ok((visual, bytes))
-        },
-    )
+            View::Spectrum => {
+                visual.image = Some(super::spectrum::render(path, duration, cancel)?);
+            }
+            View::Waveform => {
+                (visual.peaks, visual.colors) = match prepared {
+                    Some(samples) => samples.summarize(duration, 512, cancel)?,
+                    None => waveform(path, duration, 512, None, cancel)?,
+                };
+            }
+        }
+        let bytes = visual.peaks.capacity() * size_of::<f32>()
+            + visual.colors.capacity() * size_of::<[u8; 3]>()
+            + visual
+                .image
+                .as_ref()
+                .map_or(0, |img| img.premultiplied_rgba.capacity());
+        Ok((visual, bytes))
+    })
 }
 
 pub(in crate::file_manager) fn metadata(path: &Path, cancelled: &AtomicBool) -> Metadata {
@@ -648,8 +688,9 @@ mod tests {
         let (_dir, path) = crate::audio_preview::test_support::generate_fixture_wav("reuse", 1.0);
         let source = crate::file_source::FileSource::capture(&path).unwrap();
         let active = AtomicBool::new(false);
-        let load =
-            |duration| super::visualization(&path, &source, duration, false, None, None, &active);
+        let load = |duration| {
+            super::visualization(&path, &source, duration, View::Waveform, None, &active)
+        };
         let first = load(1.0).unwrap();
         assert!(std::sync::Arc::ptr_eq(&first, &load(1.0).unwrap()));
         assert!(!std::sync::Arc::ptr_eq(&first, &load(0.5).unwrap()));

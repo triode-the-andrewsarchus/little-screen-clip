@@ -43,6 +43,7 @@ pub(in crate::file_manager) enum Source {
         revision: u64,
     },
     Music(PathBuf, bool),
+    Waveform(PathBuf),
     Dadaspec {
         path: PathBuf,
         width: u32,
@@ -209,7 +210,7 @@ impl Source {
             Self::ArchiveMember(_) => (&super::super::container_preview::archive::JOBS, 2, 10),
             Self::Minecraft(..) => (&super::super::minecraft::PREVIEW_JOBS, 2, 30),
             Self::System(_) => (super::super::system::jobs(), 2, 3),
-            Self::Music(..) | Self::Dadaspec { .. } => {
+            Self::Music(..) | Self::Waveform(_) | Self::Dadaspec { .. } => {
                 (music_preview_jobs(), music_preview_workers(), 30)
             }
             Self::VcvPatch(_) | Self::VcvRaster(_) => {
@@ -356,6 +357,7 @@ impl Source {
             Source::Music(path, spectrum) => {
                 super::super::music::preview::load(&path, spectrum, token)
             }
+            Source::Waveform(path) => super::super::music::preview::load_peaks(&path, token),
             Source::Blend(path) => super::super::blend_preview::load(&path, token),
             Source::Brush { path, revision } => {
                 super::super::brush_strip::load_listing(&path, revision, token)
@@ -794,6 +796,20 @@ impl Previews {
     pub fn request(&mut self, id: uuid::Uuid, source: Source) -> bool {
         self.start(id, source, false)
     }
+
+    // Leave the last quarter of a busy music pool available for quick
+    // waveform passes. All passes still share the same admission limit.
+    pub fn music_busy(&self) -> bool {
+        let workers = music_preview_workers();
+        workers > 1 && self.pending_on(music_preview_jobs()) >= workers * 3 / 4
+    }
+
+    fn pending_on(&self, executor: &BackgroundJobs) -> usize {
+        self.pending
+            .values()
+            .filter(|pending| std::ptr::eq(pending.executor, executor))
+            .count()
+    }
     pub fn refresh(&mut self, id: uuid::Uuid, source: Source) -> bool {
         self.start(id, source, true)
     }
@@ -822,12 +838,7 @@ impl Previews {
         let (executor, limit, deadline) = source.execution();
         if self.pending.contains_key(&id)
             || (!refresh && self.ready.contains_key(&id))
-            || self
-                .pending
-                .values()
-                .filter(|pending| std::ptr::eq(pending.executor, executor))
-                .count()
-                >= limit
+            || self.pending_on(executor) >= limit
         {
             return false;
         }

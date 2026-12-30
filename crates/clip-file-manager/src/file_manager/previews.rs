@@ -143,6 +143,21 @@ impl EntryPreviews {
     ) -> Option<&super::shelf::preview::Ready> {
         self.cache.poll(ctx);
         if !self.audio_dadaspec {
+            if !self.audio_spectrum
+                && !self.context.active()
+                && self.cache.music_busy()
+                && !little_clip_core::audio::needs_audio_preparation(&entry.path)
+                && entry
+                    .catalog_status
+                    .and_then(CatalogEntryStatus::special_kind)
+                    .is_none()
+            {
+                let id = self.identity(entry);
+                if self.cache.needs(id) {
+                    self.cache.request(id, Source::Waveform(entry.path.clone()));
+                }
+                return self.cache.get(id);
+            }
             return self.listing(entry);
         }
         let id = self.identity(entry);
@@ -170,6 +185,24 @@ impl EntryPreviews {
             _ => {}
         }
         self.cache.get(id)
+    }
+
+    /// Fill spare slots with details only after every visible waveform has
+    /// had a chance to request work. Hidden rows lose their partial results.
+    pub fn finish_music(&mut self, visible: &BTreeSet<std::path::PathBuf>) {
+        self.retain(visible);
+        for (path, (_, id, _)) in &self.identities {
+            if !self.cache.is_pending(*id)
+                && let Some(row) = self.cache.get(*id)
+                && row.data.music.as_ref().is_some_and(|m| m.source.is_none())
+                && !row.data.waveform.is_empty()
+            {
+                let source = Source::Music(path.clone(), false).checked(path, &self.context);
+                if !self.cache.refresh(*id, source) {
+                    break;
+                }
+            }
+        }
     }
 
     fn identity(&mut self, entry: &Entry) -> uuid::Uuid {
@@ -1965,6 +1998,43 @@ mod tests {
         );
         previews.retain(&BTreeSet::new());
         assert!(previews.cached(&entry).is_none());
+    }
+
+    #[test]
+    fn deferred_music_details_keep_peaks_and_retire_with_the_visible_row() {
+        let (directory, _) =
+            crate::audio_preview::test_support::generate_fixture_wav("staged", 0.2);
+        let entry = single_entry(directory.path());
+        let ctx = egui::Context::default();
+        let mut previews = EntryPreviews::default();
+        let id = previews.identity(&entry);
+        assert!(
+            previews
+                .cache
+                .request(id, Source::Waveform(entry.path.clone()))
+        );
+        wait_for_preview(|| {
+            previews.poll(&ctx);
+            !previews.cache.is_pending(id)
+        });
+        let first = &previews.cached(&entry).unwrap().data;
+        assert!(first.music.as_ref().unwrap().source.is_none());
+        let peaks = first.waveform.clone();
+        assert_eq!(peaks.len(), 512);
+        let visible = BTreeSet::from([entry.path.clone()]);
+        previews.finish_music(&visible);
+        assert!(previews.cache.is_pending(id));
+        assert_eq!(previews.cached(&entry).unwrap().data.waveform, peaks);
+        wait_for_preview(|| {
+            previews.poll(&ctx);
+            previews.finish_music(&visible);
+            !previews.cache.is_pending(id)
+        });
+        let ready = &previews.cached(&entry).unwrap().data;
+        assert!(ready.music.as_ref().unwrap().source.is_some());
+        assert_eq!(ready.waveform, peaks);
+        previews.finish_music(&BTreeSet::new());
+        assert!(previews.cached(&entry).is_none() && !previews.has_pending());
     }
 
     #[test]

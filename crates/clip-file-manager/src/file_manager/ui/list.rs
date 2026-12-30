@@ -1036,7 +1036,7 @@ impl FileManager {
         } else {
             previews.files.retain(&previews.paths);
         }
-        previews.music.retain(&previews.music_paths);
+        previews.music.finish_music(&previews.music_paths);
         previews
             .videos
             .retain(&previews.visible_videos, previews.hovered_video, ui.ctx());
