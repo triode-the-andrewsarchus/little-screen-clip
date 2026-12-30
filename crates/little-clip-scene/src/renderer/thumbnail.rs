@@ -10,7 +10,7 @@ const MAX_PIXELS: usize = 12_000_000;
 struct Projection {
     view: Mat4,
     focal: f32,
-    half: f32,
+    half: Vec2,
     radius_limit: f32,
 }
 
@@ -25,12 +25,48 @@ impl SplatScene {
         edge: u32,
         cancel: &AtomicBool,
     ) -> Result<RgbaImage, SceneError> {
-        if !(1..=1024).contains(&edge) {
+        self.project_thumbnail(orbit, [edge; 2], MAX_POINTS, MAX_PIXELS, cancel)
+    }
+
+    /// Render an interim orbit view at the strip's aspect ratio before the GPU
+    /// renderer is ready. Bound both the depth sort and the covered pixels by
+    /// the displayed area, even for scenes with millions of points.
+    ///
+    /// # Errors
+    /// Returns an error on cancellation, invalid camera or a side outside 1..=1024.
+    pub fn strip_thumbnail(
+        &self,
+        orbit: OrbitCamera,
+        size: [u32; 2],
+        cancel: &AtomicBool,
+    ) -> Result<RgbaImage, SceneError> {
+        let area = size[0].saturating_mul(size[1]) as usize;
+        self.project_thumbnail(
+            orbit,
+            size,
+            area.clamp(1024, MAX_POINTS),
+            area.saturating_mul(48).min(MAX_PIXELS),
+            cancel,
+        )
+    }
+
+    fn project_thumbnail(
+        &self,
+        orbit: OrbitCamera,
+        [width, height]: [u32; 2],
+        max_points: usize,
+        max_pixels: usize,
+        cancel: &AtomicBool,
+    ) -> Result<RgbaImage, SceneError> {
+        if !(1..=1024).contains(&width) || !(1..=1024).contains(&height) {
             return Err(SceneError::Invalid("Invalid thumbnail edge".into()));
         }
-        let camera = orbit.camera(self, 1.)?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err(SceneError::Invalid("Thumbnail cancelled".into()));
+        }
+        let camera = orbit.camera(self, width as f32 / height as f32)?;
         let view = camera.view();
-        let step = self.len().div_ceil(MAX_POINTS).max(1);
+        let step = self.len().div_ceil(max_points).max(1);
         let mut points: Vec<_> = self
             .gaussians
             .iter()
@@ -39,14 +75,14 @@ impl SplatScene {
             .collect();
         // Right-handed view space has negative z in front of the camera.
         points.sort_unstable_by(|a, b| a.0.z.total_cmp(&b.0.z));
-        let half = edge as f32 * 0.5;
+        let half = Vec2::new(width as f32, height as f32) * 0.5;
         let projection = Projection {
             view,
             half,
-            focal: half / (camera.vertical_fov * 0.5).tan(),
-            radius_limit: 0.5 * (MAX_PIXELS as f32 / points.len().max(1) as f32).sqrt(),
+            focal: half.y / (camera.vertical_fov * 0.5).tan(),
+            radius_limit: 0.5 * (max_pixels as f32 / points.len().max(1) as f32).sqrt(),
         };
-        let mut image = RgbaImage::from_pixel(edge, edge, image::Rgba([18, 20, 24, 255]));
+        let mut image = RgbaImage::from_pixel(width, height, image::Rgba([18, 20, 24, 255]));
         for (pos, g) in points {
             if cancel.load(Ordering::Relaxed) {
                 return Err(SceneError::Invalid("Thumbnail cancelled".into()));
@@ -65,7 +101,7 @@ impl SplatScene {
 impl Projection {
     fn blend(&self, image: &mut RgbaImage, pos: Vec3, g: &Gaussian) {
         let factor = self.focal / -pos.z;
-        let center = Vec2::splat(self.half) + Vec2::new(pos.x, -pos.y) * factor;
+        let center = self.half + Vec2::new(pos.x, -pos.y) * factor;
         // Project the three rotated scale axes with the perspective Jacobian.
         // A small subpixel footprint keeps distant points visible.
         let mut xx = 0.3;
@@ -82,12 +118,12 @@ impl Projection {
         if !det.is_finite() || det <= 0. || !center.is_finite() {
             return;
         }
-        let span = |c: f32, variance: f32| {
+        let span = |c: f32, variance: f32, extent: u32| {
             let r = (3. * variance.sqrt()).min(self.radius_limit);
-            (c - r).floor() as u32..((c + r).ceil() as u32).min(image.width())
+            (c - r).floor() as u32..((c + r).ceil() as u32).min(extent)
         };
-        let xs = span(center.x, xx);
-        let ys = span(center.y, yy);
+        let xs = span(center.x, xx, image.width());
+        let ys = span(center.y, yy, image.height());
         let rgba = g.color.to_array();
         for y in ys {
             let dy = y as f32 + 0.5 - center.y;
@@ -124,4 +160,15 @@ fn thumbnail_projects_visible_color_and_honors_cancellation() {
     assert!(image.get_pixel(40, 40)[0] > 200);
     assert_eq!(image.get_pixel(0, 0)[0], 18);
     assert!(render(true).is_err());
+    let strip = |size| scene.strip_thumbnail(OrbitCamera::default(), size, &AtomicBool::new(false));
+    for [w, h] in [[192, 108], [48, 120]] {
+        let image = strip([w, h]).unwrap();
+        assert_eq!(image.dimensions(), (w, h));
+        assert!(image.get_pixel(w / 2, h / 2)[0] > 170);
+    }
+    // At two pixels tall even the center of the footprint is subpixel.
+    let thin = strip([192, 2]).unwrap();
+    assert!(thin.get_pixel(96, 1)[0] > 18);
+    assert!(strip([0, 40]).is_err());
+    assert!(strip([16, 1025]).is_err());
 }
