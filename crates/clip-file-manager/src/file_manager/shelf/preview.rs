@@ -847,7 +847,7 @@ impl Previews {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
         #[cfg(test)]
-        completed.extend(self.test_completed.drain(..));
+        completed.append(&mut self.test_completed);
         let changed = !completed.is_empty();
         for (id, result) in completed {
             self.complete(ctx, id, result);

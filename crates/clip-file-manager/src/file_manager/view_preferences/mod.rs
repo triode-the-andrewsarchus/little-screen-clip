@@ -10,7 +10,10 @@ use super::BrowserView;
 // through actual completion without consuming browser/navigation workers.
 pub(super) static IO: LazyLock<BackgroundJobs> =
     LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Storage, 1, 2));
-use little_clip_core::{BackgroundJobs, JobError, jobs::task::Task};
+use little_clip_core::{
+    AppConfig, BackgroundJobs, JobError,
+    jobs::task::{AcceptedWrite, Task},
+};
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
@@ -97,6 +100,7 @@ pub(super) struct Preferences {
     reload: bool,
     queued: Option<Change>,
     pending: Option<Pending>,
+    masonry_write: Option<AcceptedWrite<Result<(), String>>>,
     error: Option<String>,
     pub report: Option<String>,
 }
@@ -123,11 +127,21 @@ impl Preferences {
     pub fn reload(&mut self) {
         self.reload = self.path.is_some();
     }
+    pub fn saving_masonry(&self) -> bool {
+        self.masonry_write.is_some()
+    }
+    pub fn save_masonry(&mut self, enabled: bool) {
+        self.masonry_write = Some(AcceptedWrite::start(&IO, move || {
+            AppConfig::save_file_manager_inline_image_masonry_to_file(enabled)
+                .map_err(|error| error.to_string())
+        }));
+    }
     pub fn active(&self) -> bool {
-        self.pending.is_some() || self.queued.is_some() || self.reload
+        self.saving_masonry() || self.pending.is_some() || self.queued.is_some() || self.reload
     }
     pub fn writing(&self) -> bool {
-        self.queued.is_some()
+        self.saving_masonry()
+            || self.queued.is_some()
             || self
                 .pending
                 .as_ref()

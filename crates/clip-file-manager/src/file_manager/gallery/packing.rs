@@ -330,19 +330,22 @@ fn prune(rows: Vec<Row>) -> Vec<Row> {
     rows
 }
 
+pub(super) fn square_tile(item: usize, width: usize) -> Tile {
+    let columns = width.max(2) / 2;
+    Tile {
+        item,
+        x: item % columns * 2,
+        y: item / columns * 2,
+        width: 2,
+        height: 2,
+    }
+}
+
 pub(super) fn square_placeholder(count: usize, width: usize) -> Layout {
     let columns = width.max(2) / 2;
     Layout {
         height: count.div_ceil(columns) * 2,
-        tiles: (0..count)
-            .map(|item| Tile {
-                item,
-                x: item % columns * 2,
-                y: item / columns * 2,
-                width: 2,
-                height: 2,
-            })
-            .collect(),
+        tiles: (0..count).map(|item| square_tile(item, width)).collect(),
     }
 }
 

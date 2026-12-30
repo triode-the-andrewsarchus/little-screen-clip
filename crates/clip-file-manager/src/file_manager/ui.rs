@@ -28,16 +28,50 @@ pub(super) struct ListAnchor {
     paths: Vec<PathBuf>,
     fallbacks: Vec<PathBuf>,
     within: f32,
-    heading: f32,
+    content_offset: f32,
     height: f32,
+    masonry: bool,
+}
+
+impl ListAnchor {
+    fn restored_within(
+        &self,
+        primary: bool,
+        content_offset: f32,
+        tile_y: Option<f32>,
+        height: f32,
+    ) -> f32 {
+        if self.masonry || tile_y.is_some() {
+            // Keep a partially visible header in place. An exact tile boundary
+            // belongs to the image below it, including when toggling the grid.
+            if primary && self.within < self.content_offset {
+                return self.within.min(content_offset);
+            }
+            let delta = if primary {
+                self.within - self.content_offset
+            } else {
+                0.0
+            };
+            return (content_offset + tile_y.unwrap_or_default() + delta).min(height);
+        }
+        if !primary {
+            return 0.0;
+        }
+        if self.within > self.content_offset && (height - self.height).abs() > 0.5 {
+            let remaining = (self.height - self.within).max(0.0);
+            return (height - remaining).clamp(0.0, height);
+        }
+        self.within.min(height)
+    }
 }
 
 impl PartialEq for ListAnchor {
     fn eq(&self, other: &Self) -> bool {
         self.paths == other.paths
             && self.within == other.within
-            && self.heading == other.heading
+            && self.content_offset == other.content_offset
             && self.height == other.height
+            && self.masonry == other.masonry
     }
 }
 
@@ -1123,25 +1157,22 @@ impl FileManager {
                                 .selection_offset(entry, selected, self.show_hidden)
                         });
                     let row_ref = self.list_rows.get(visual_row);
-                    let heading = row_ref
-                        .and_then(|row| row.group)
-                        .map_or(0.0, |_| GROUP_HEADER_HEIGHT);
+                    let content_top = base + row_ref.map_or(0.0, |row| row.content_offset());
                     let row_bottom = self
                         .list_offsets
                         .get(visual_row + 1)
                         .copied()
-                        .unwrap_or(base + heading + row_height);
+                        .unwrap_or(content_top + row_height);
                     let (top, bottom) = if let Some(row) = row_ref.filter(|row| row.masonry) {
                         let local_idx = index.saturating_sub(row.entries.start);
-                        let tile_top = base
-                            + heading
-                            + super::strip_height::INLINE_MASONRY_PAD
-                            + self.inline_masonry.item_offset(local_idx) * self.inline_masonry_unit;
-                        let tile_bottom =
-                            (tile_top + self.inline_masonry_unit * 2.0).min(row_bottom);
-                        (tile_top, tile_bottom)
+                        let tile = self.inline_masonry.item_rect(local_idx);
+                        (
+                            content_top + tile.top() * self.inline_masonry_unit,
+                            (content_top + tile.bottom() * self.inline_masonry_unit)
+                                .min(row_bottom),
+                        )
                     } else {
-                        (base + heading + nested, row_bottom)
+                        (content_top + nested, row_bottom)
                     };
                     let pinned = if self.grouped_by_type() {
                         GROUP_HEADER_HEIGHT
@@ -1185,48 +1216,31 @@ impl FileManager {
             .min(self.list_rows.len() - 1);
         let row = self.list_rows.get(visual_row)?;
         let directory = self.directory.as_ref()?;
-        let heading = row.group.map_or(0.0, |_| GROUP_HEADER_HEIGHT);
+        let content_offset = row.content_offset();
         let height =
             (self.list_offsets.get(visual_row + 1)? - self.list_offsets[visual_row]).max(0.0);
         if row.masonry {
-            let content_top =
-                self.list_offsets[visual_row] + heading + super::strip_height::INLINE_MASONRY_PAD;
+            let content_top = self.list_offsets[visual_row] + content_offset;
             let unit = self.inline_masonry_unit.max(1.0);
             let local_y = (scroll - content_top).max(0.0) / unit;
-            let tiles = self.inline_masonry.placements(local_y, local_y + 4.0);
-            let local_idx = tiles.first().map_or(0, |tile| tile.index);
-            let primary_vis = (row.entries.start + local_idx).min(row.entries.end - 1);
-            let paths = self
-                .visible
-                .get(primary_vis)
-                .map(|&idx| directory.entries[idx].path.clone())
-                .into_iter()
-                .collect::<Vec<_>>();
-            if paths.is_empty() {
-                return None;
-            }
-            let fallbacks = (primary_vis + 1..row.entries.end)
-                .take(3)
-                .filter_map(|vis_idx| self.visible.get(vis_idx))
-                .map(|&idx| directory.entries[idx].path.clone())
-                .collect();
-            let within = if scroll < self.list_offsets[visual_row] + heading {
+            let tile = self.inline_masonry.anchor(local_y);
+            let primary = row.entries.start + tile.item?;
+            let within = if scroll < content_top {
                 scroll - self.list_offsets[visual_row]
             } else {
-                let tile_y = self
-                    .inline_masonry
-                    .item_offset(primary_vis - row.entries.start)
-                    * unit;
-                heading
-                    + super::strip_height::INLINE_MASONRY_PAD
-                    + (scroll - (content_top + tile_y)).max(0.0)
+                content_offset + tile.delta * unit
             };
             return Some(ListAnchor {
-                paths,
-                fallbacks,
+                paths: vec![directory.entries[*self.visible.get(primary)?].path.clone()],
+                fallbacks: self.visible[primary + 1..row.entries.end]
+                    .iter()
+                    .take(3)
+                    .map(|&idx| directory.entries[idx].path.clone())
+                    .collect(),
                 within,
-                heading,
+                content_offset,
                 height,
+                masonry: true,
             });
         }
         let paths = row
@@ -1253,8 +1267,9 @@ impl FileManager {
             paths,
             fallbacks,
             within: scroll - self.list_offsets[visual_row],
-            heading,
+            content_offset,
             height,
+            masonry: false,
         })
     }
     pub(super) fn restore_list_anchor(&mut self, anchor: Option<ListAnchor>) {
@@ -1305,26 +1320,14 @@ impl FileManager {
         }
         let start = self.list_offsets[visual_row];
         let new_height = (self.list_offsets[visual_row + 1] - start).max(0.0);
-        let within = if let Some(row) = self.list_rows.get(visual_row).filter(|r| r.masonry)
-            && matched_primary
-            && anchor.within > anchor.heading
-        {
-            let heading = row.group.map_or(0.0, |_| GROUP_HEADER_HEIGHT);
-            let tile_y = self
-                .inline_masonry
-                .item_offset(visible_idx.saturating_sub(row.entries.start))
-                * self.inline_masonry_unit.max(1.0);
-            let delta =
-                (anchor.within - heading - super::strip_height::INLINE_MASONRY_PAD).max(0.0);
-            (heading + super::strip_height::INLINE_MASONRY_PAD + tile_y + delta).min(new_height)
-        } else if !matched_primary {
-            0.0
-        } else if anchor.within > anchor.heading && (new_height - anchor.height).abs() > 0.5 {
-            let remaining = (anchor.height - anchor.within).max(0.0);
-            (new_height - remaining).clamp(0.0, new_height)
-        } else {
-            anchor.within.min(new_height)
-        };
+        let row = &self.list_rows[visual_row];
+        let tile_y = row.masonry.then(|| {
+            self.inline_masonry
+                .item_offset(visible_idx - row.entries.start)
+                * self.inline_masonry_unit
+        });
+        let within =
+            anchor.restored_within(matched_primary, row.content_offset(), tile_y, new_height);
         let offset = start + within;
         if let Some(location) = self.location_mut()
             && location.scroll != offset

@@ -260,6 +260,19 @@ pub(super) struct ListRow {
     pub(super) masonry: bool,
 }
 
+impl ListRow {
+    /// Distance from the start of this row to its first entry.
+    pub(super) fn content_offset(&self) -> f32 {
+        let heading = self.group.map_or(0.0, |_| super::ui::GROUP_HEADER_HEIGHT);
+        heading
+            + if self.masonry {
+                INLINE_MASONRY_PAD
+            } else {
+                0.0
+            }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

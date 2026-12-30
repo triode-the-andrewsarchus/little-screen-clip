@@ -407,7 +407,6 @@ pub(crate) struct FileManager {
     inline_masonry: gallery::Gallery,
     inline_masonry_width: f32,
     inline_masonry_unit: f32,
-    inline_masonry_columns: usize,
     gallery_selecting: bool,
     gallery_last_scroll_y: f32,
     gallery_last_scroll_time: f64,
@@ -512,7 +511,6 @@ impl FileManager {
             inline_masonry: Default::default(),
             inline_masonry_width: 0.0,
             inline_masonry_unit: 80.0,
-            inline_masonry_columns: 1,
             gallery_selecting: false,
             gallery_last_scroll_y: 0.0,
             gallery_last_scroll_time: 0.0,
@@ -974,6 +972,7 @@ impl FileManager {
     fn rebuild_visible(&mut self) {
         self.photo_globe.locations.invalidate_visibility();
         self.single_family = None;
+        let previous = std::mem::take(&mut self.visible);
         self.visible = self
             .directory
             .as_ref()
@@ -1011,6 +1010,12 @@ impl FileManager {
                 self.metadata.order(directory, &mut self.visible);
             }
             self.search.paginate(&mut self.visible);
+        }
+        // Metadata completions and filters can reorder equal-length results
+        // without changing the directory signature or going through finish_sort.
+        if previous != self.visible {
+            self.gallery_layout.invalidate_order();
+            self.inline_masonry.invalidate_order();
         }
         self.reconcile_selection();
         self.audio_entries.clear();
@@ -1131,7 +1136,6 @@ impl FileManager {
                         .floor()
                         .clamp(1.0, 62.0) as usize;
                     let unit = ((width + 2.0) / (columns * 2) as f32).max(1.0);
-                    self.inline_masonry_columns = columns;
                     self.inline_masonry_unit = unit;
                     self.inline_masonry.sync(
                         directory,
@@ -1275,19 +1279,12 @@ impl FileManager {
                     Some((vis_idx, row_idx)) => {
                         let cur_row = &self.list_rows[row_idx];
                         if cur_row.masonry {
-                            let stride = self.inline_masonry_columns.max(1);
-                            let local = vis_idx.saturating_sub(cur_row.entries.start);
-                            if down {
-                                if vis_idx + stride < cur_row.entries.end {
-                                    vis_idx + stride
-                                } else if row_idx + 1 < self.list_rows.len() {
-                                    self.list_rows[row_idx + 1].entries.start
-                                } else {
-                                    return;
-                                }
-                            } else if local >= stride {
-                                vis_idx - stride
-                            } else if row_idx > 0 {
+                            let local = vis_idx - cur_row.entries.start;
+                            if let Some(next) = self.inline_masonry.vertical_neighbor(local, down) {
+                                cur_row.entries.start + next
+                            } else if down && row_idx + 1 < self.list_rows.len() {
+                                self.list_rows[row_idx + 1].entries.start
+                            } else if !down && row_idx > 0 {
                                 self.list_rows[row_idx - 1].entries.end - 1
                             } else {
                                 return;

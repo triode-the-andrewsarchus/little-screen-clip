@@ -476,17 +476,17 @@ impl FileManagerApp {
                                     }
                                     let mut inline_masonry = self.browser.inline_image_masonry();
                                     if ui
-                                        .checkbox(
-                                            &mut inline_masonry,
-                                            "Use masonry in type-sorted list view",
+                                        .add_enabled(
+                                            !self.browser.view_preferences.saving_masonry(),
+                                            egui::Checkbox::new(
+                                                &mut inline_masonry,
+                                                "Use masonry in type-sorted list view",
+                                            ),
                                         )
-                                        .clicked()
+                                        .changed()
                                     {
                                         self.browser.set_inline_image_masonry(inline_masonry);
-                                        let _ =
-                                            AppConfig::save_file_manager_inline_image_masonry_to_file(
-                                                inline_masonry,
-                                            );
+                                        self.browser.view_preferences.save_masonry(inline_masonry);
                                     }
                                 });
                                 ui.menu_button("Audio", |ui| self.audio_menu(ui));

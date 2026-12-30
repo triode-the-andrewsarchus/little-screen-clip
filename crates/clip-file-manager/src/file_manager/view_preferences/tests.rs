@@ -161,6 +161,22 @@ fn cooperating_writer_lock_is_nonblocking_and_does_not_lose_existing_settings() 
     assert_eq!(store::read(&path).unwrap().0.folders.len(), 2);
 }
 #[test]
+fn masonry_write_keeps_close_guard_until_failure_is_reported() {
+    let jobs = BackgroundJobs::new(1, 2);
+    let mut browser = super::super::FileManager::default();
+    browser.view_preferences.masonry_write = Some(AcceptedWrite::start(&jobs, || {
+        Err("read-only configuration".to_string())
+    }));
+    assert!(browser.view_preferences.writing());
+    settle_browser(&mut browser, &jobs);
+    assert!(!browser.view_preferences.writing());
+    assert_eq!(
+        browser.error.as_deref(),
+        Some("Cannot save masonry preference: read-only configuration")
+    );
+}
+
+#[test]
 fn accepted_preference_write_survives_queue_saturation_until_publication() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("views.json");

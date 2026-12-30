@@ -181,10 +181,6 @@ impl<'a> ListPreviews<'a> {
         }
         (response, engaged)
     }
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Side-by-side cards share list state and row actions"
-    )]
     fn side_by_side_row(
         &mut self,
         ui: &mut Ui,
@@ -637,20 +633,17 @@ impl FileManager {
                 .enumerate()
                 .find(|(_, row)| row.masonry)
             {
-                let heading = row.group.map_or(0.0, |_| GROUP_HEADER_HEIGHT);
-                let content_top = self.list_offsets[row_idx]
-                    + heading
-                    + super::super::strip_height::INLINE_MASONRY_PAD;
+                let content_top = self.list_offsets[row_idx] + row.content_offset();
                 let scroll_y = self.location().map_or(0.0, |location| location.scroll);
                 let unit = self.inline_masonry_unit.max(1.0);
                 let local_offset = (scroll_y - content_top).max(0.0) / unit;
                 let local_extent = ui.available_height().max(1.0) / unit;
                 let prev_h = self.inline_masonry.height();
-                self.inline_masonry
+                let corrected = self
+                    .inline_masonry
                     .prepare(ui.ctx(), local_offset, local_extent);
-                if (self.inline_masonry.height() - prev_h).abs() > 0.01 {
-                    layout_changed = true;
-                }
+                layout_changed |=
+                    corrected.is_some() || (self.inline_masonry.height() - prev_h).abs() > 0.01;
             }
         }
         if self.containers.poll(ui.ctx()) | self.previews.poll(ui.ctx()) | layout_changed {
@@ -1119,15 +1112,14 @@ impl GroupSort {
             Self::Metadata(family, field) => {
                 manager.group_sorts.remove(&family);
                 manager.metadata.toggle_sort(family, field);
-                if manager.single_family.is_some()
-                    && field == super::super::metadata::Field::Filename
-                {
-                    // This menu action resets ordering; unlike a Name header
-                    // click, repeating it must never reverse the direction.
-                    manager.sort = super::super::sorting::Sort {
-                        column: super::super::sorting::Column::Name,
-                        descending: false,
-                    };
+                if field == super::super::metadata::Field::Filename {
+                    // The menu always selects ascending Name, even when the
+                    // group's default is extension order.
+                    if manager.single_family.is_some() {
+                        manager.sort = Default::default();
+                    } else {
+                        manager.group_sorts.insert(family, Default::default());
+                    }
                 }
                 manager.finish_sort();
             }
@@ -2876,27 +2868,12 @@ mod tests {
 
     #[test]
     fn inline_masonry_keyboard_navigation_and_subgroup_sort_reorder_cleanly() {
-        let root = tempfile::tempdir().unwrap();
-        for name in [
+        let (_root, mut manager) = masonry_listing(&[
             "a.png", "b.jpg", "c.png", "d.jpg", "e.png", "f.jpg", "note.txt",
-        ] {
-            std::fs::write(root.path().join(name), "fixture").unwrap();
-        }
-        let mut manager = FileManager {
-            pending: None,
-            ..Default::default()
-        };
-        manager.commit(
-            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
-                .unwrap(),
-            Navigation::New,
-        );
-        manager.sort_by(Column::Type);
-        manager.inline_masonry_width = 500.0;
-        manager.set_inline_image_masonry(true);
+        ]);
         assert!(manager.list_rows[0].masonry);
-        let cols = manager.inline_masonry_columns.max(1);
-        assert!(cols >= 2, "expected multiple masonry columns at width 500");
+        // Before packing completes, the 500px viewport fits three square tiles.
+        assert_eq!(manager.inline_masonry.item_offset(3), 2.0);
 
         let selected_name = |m: &FileManager| {
             m.location()
@@ -2918,9 +2895,7 @@ mod tests {
         manager.move_side_by_side_selection(1, false);
         assert_eq!(selected_name(&manager), Some(vis_name(&manager, 1)));
         manager.move_selection(true, false);
-        if 1 + cols < 6 {
-            assert_eq!(selected_name(&manager), Some(vis_name(&manager, 1 + cols)));
-        }
+        assert_eq!(selected_name(&manager), Some(vis_name(&manager, 4)));
         // Keep stepping down until we exit the masonry block into `note.txt`.
         for _ in 0..8 {
             manager.move_selection(true, false);
@@ -2936,5 +2911,138 @@ mod tests {
         assert_eq!(vis_name(&manager, 0), "a.png");
         assert_eq!(vis_name(&manager, 1), "b.jpg");
         assert_eq!(vis_name(&manager, 5), "f.jpg");
+    }
+
+    fn masonry_listing(names: &[&str]) -> (tempfile::TempDir, FileManager) {
+        let root = tempfile::tempdir().unwrap();
+        for name in names {
+            if name.ends_with(".png") || name.ends_with(".jpg") {
+                let width = if name.starts_with('a') { 200 } else { 100 };
+                ::image::RgbImage::new(width, 100)
+                    .save(root.path().join(name))
+                    .unwrap();
+            } else {
+                std::fs::write(root.path().join(name), "input").unwrap();
+            }
+        }
+        let mut m = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        m.commit(
+            filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                .unwrap(),
+            Navigation::New,
+        );
+        m.set_view(BrowserView::List);
+        m.sort_by(Column::Type);
+        m.inline_masonry_width = 500.0;
+        m.set_inline_image_masonry(true);
+        (root, m)
+    }
+
+    #[test]
+    fn filename_order_overrides_extension_order_in_a_mixed_folder() {
+        let (_root, mut m) = masonry_listing(&["z.jpg", "a.png", "b.txt"]);
+        GroupSort::Metadata(Category::Image, Field::Width).apply(&mut m);
+        GroupSort::Metadata(Category::Image, Field::Filename).apply(&mut m);
+        let d = m.directory.as_ref().unwrap();
+        let names: Vec<_> = m
+            .visible
+            .iter()
+            .map(|&i| d.entries[i].name.as_str())
+            .collect();
+        assert_eq!(&names[..2], ["a.png", "z.jpg"]);
+    }
+
+    #[test]
+    fn columns_and_list_rebuild_image_rows_even_at_the_same_width() {
+        let (_root, mut m) = masonry_listing(&["a.png", "b.png", "b.txt"]);
+        let ctx = egui::Context::default();
+        list_frame(&mut m, &ctx, vec![]);
+        assert!(m.list_rows[0].masonry);
+        m.set_view(BrowserView::Columns);
+        list_frame(&mut m, &ctx, vec![]);
+        assert!(!m.inline_image_masonry_active());
+        assert!(!m.list_rows[0].masonry, "Columns kept the masonry block");
+        m.set_view(BrowserView::List);
+        list_frame(&mut m, &ctx, vec![]);
+        assert!(m.list_rows[0].masonry);
+    }
+
+    #[test]
+    fn async_width_sort_rebinds_masonry_aspects_to_the_sorted_paths() {
+        let (_root, mut m) = masonry_listing(&["a.png", "b.png", "b.txt"]);
+        let ctx = egui::Context::default();
+        GroupSort::Metadata(Category::Image, Field::Width).apply(&mut m);
+        for _ in 0..300 {
+            m.tick_metadata(&ctx);
+            let _ = m.inline_masonry.prepare(&ctx, 0., 6.);
+            let ts = m.inline_masonry.placements(0., 10.);
+            let e = &m.directory.as_ref().unwrap().entries[m.visible[0]];
+            if e.name == "b.png" && ts.len() == 2 && ts[0].ready {
+                assert_eq!(
+                    (ts[0].aspect, ts[1].aspect),
+                    (1., 2.),
+                    "visible order b.png then a.png"
+                );
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("metadata or packing did not settle");
+    }
+
+    #[test]
+    fn settled_visible_thumbnail_keeps_its_quality_upgrade() {
+        let (_root, mut m) = masonry_listing(&["a.png", "b.png", "b.txt"]);
+        let ctx = egui::Context::default();
+        let e = &m.directory.as_ref().unwrap().entries[m.visible[0]];
+        let requests = [super::super::gallery::thumbnails::Request {
+            entry: e,
+            edge: 192,
+            orientation: 1,
+        }];
+        let p = &mut m.gallery_previews;
+        let mut observed = vec![];
+        for _ in 0..200 {
+            p.poll(&ctx);
+            super::super::gallery::thumbnails::schedule(p, &ctx, &requests, &[], 10.);
+            let edge = p.gallery_size(&e.path);
+            if observed.last() != Some(&edge) {
+                observed.push(edge);
+            }
+            if observed.len() >= 8 || (p.is_ready(e) && !p.has_pending()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            !p.has_pending(),
+            "idle thumbnail never settled, requested sizes {observed:?}"
+        );
+        assert_eq!(observed, [192, 1024]);
+    }
+
+    #[test]
+    fn masonry_toggle_preserves_the_top_image_at_a_row_boundary() {
+        let names: Vec<_> = (0..40).map(|i| format!("b{i:02}.png")).collect();
+        let mut list: Vec<_> = names.iter().map(String::as_str).collect();
+        list.push("z.txt");
+        let (_root, mut m) = masonry_listing(&list);
+        m.set_inline_image_masonry(false);
+        m.location_mut().unwrap().scroll = m.list_offsets[24];
+        let before = m.list_anchor().unwrap();
+        m.set_inline_image_masonry(true);
+        let after = m.list_anchor().unwrap();
+        assert_eq!(
+            before.paths[0],
+            after.paths[0],
+            "toggle jumped to {:?}",
+            m.location().unwrap().scroll
+        );
+        m.location_mut().unwrap().scroll += 12.0;
+        m.set_inline_image_masonry(false);
+        assert_eq!(m.location().unwrap().scroll, m.list_offsets[24] + 12.0);
     }
 }

@@ -30,8 +30,14 @@ pub(in crate::file_manager::ui) fn schedule(
     neighbors: &[Request<'_>],
     seconds_since_scroll: f64,
 ) {
+    // A settled visible tile may already have its full-size upgrade. Only
+    // allow downsizing once it leaves the viewport and becomes a neighbor.
     for request in visible {
-        previews.request_gallery(request.entry, request.edge, Some(request.orientation));
+        if previews.gallery_size(&request.entry.path) < request.edge
+            || !previews.is_ready(request.entry)
+        {
+            previews.request_gallery(request.entry, request.edge, Some(request.orientation));
+        }
     }
     if !visible
         .iter()

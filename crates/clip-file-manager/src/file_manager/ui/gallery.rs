@@ -36,7 +36,11 @@ impl FileManager {
             self.constellation.check_and_load_folder(&path);
         }
         self.view_epoch = self.view_epoch.wrapping_add(1);
+        let was_masonry = self.inline_image_masonry_active();
         self.view = view;
+        if was_masonry != self.inline_image_masonry_active() {
+            self.rebuild_list_offsets();
+        }
         if self.is_photo_globe() {
             self.reconcile_selection();
         }

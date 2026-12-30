@@ -163,6 +163,26 @@ fn seed_chunk(gallery: &mut Gallery, index: usize, aspect: f32) {
     )));
 }
 #[test]
+fn vertical_navigation_follows_packed_rows_across_chunk_boundaries() {
+    let directory = synthetic_directory(60);
+    let mut gallery = Gallery::default();
+    gallery.sync(&directory, &(0..60).collect::<Vec<_>>(), false, 8);
+    seed_chunk(&mut gallery, 0, 2.0);
+    seed_chunk(&mut gallery, 1, 2.0 / 3.0);
+    gallery.reindex();
+
+    // Four square placeholders become two landscape photos per row.
+    assert_eq!(gallery.vertical_neighbor(0, true), Some(2));
+    assert_eq!(gallery.vertical_neighbor(3, false), Some(1));
+    assert_eq!(gallery.vertical_neighbor(0, false), None);
+    let portrait = gallery.vertical_neighbor(46, true).unwrap();
+    assert_eq!(portrait, 48);
+    assert_eq!(gallery.item_rect(portrait).height(), 3.0);
+    assert_eq!(gallery.vertical_neighbor(portrait, false), Some(46));
+    assert_eq!(gallery.vertical_neighbor(59, true), None);
+}
+
+#[test]
 fn middle_of_ten_thousand_images_is_local_and_preserves_chunk_order() {
     let directory = synthetic_directory(10_000);
     let visible: Vec<_> = (0..10_000).collect();
