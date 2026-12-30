@@ -107,6 +107,7 @@ pub(in crate::file_manager) enum Source {
         colors: Vec<[u8; 3]>,
     },
     Handwritten(PathBuf),
+    OfficeSummary(PathBuf, u64),
     PdfPage {
         path: PathBuf,
         page: usize,
@@ -225,6 +226,13 @@ impl Source {
             Self::Payload(Payload::Files { paths, .. }) if matches!(paths.as_slice(), [path] if little_clip_core::pdf::is_pdf_path(path)) => {
                 (text_preview_jobs(), VISIBLE_BURST, 15)
             }
+            Self::Payload(Payload::Files { paths, .. }) if matches!(paths.as_slice(), [path] if little_clip_core::document::is_office_document(path)) =>
+            {
+                // Keep isolated converters off both the summary and global pools.
+                static DOCUMENTS: std::sync::LazyLock<BackgroundJobs> =
+                    std::sync::LazyLock::new(|| BackgroundJobs::new(2, 2));
+                (&DOCUMENTS, 4, 30)
+            }
             Self::Gallery { .. }
             | Self::Handwritten(_)
             | Self::PdfPage { .. }
@@ -234,6 +242,7 @@ impl Source {
             | Self::BrushStroke(_) => (gallery_preview_jobs(), 4, 15),
             Self::Photo { .. } => (gallery_preview_jobs(), VISIBLE_BURST, 15),
             Self::Text(_)
+            | Self::OfficeSummary(..)
             | Self::Markdown { .. }
             | Self::Font(_)
             | Self::Subtitle(_)
@@ -374,6 +383,9 @@ impl Source {
                 } else {
                     document_preview(&path, token)
                 }
+            }
+            Source::OfficeSummary(path, revision) => {
+                super::super::pdf_strip::summary::load(&path, revision, token)
             }
             Source::PdfPage { path, page, edge } => {
                 super::super::pdf_strip::load_page(&path, page, edge, token)

@@ -150,18 +150,18 @@ impl Format {
             Package::Existing | Package::LegacySlideshow => Ok(()),
             Package::Opc(_) | Package::OpenDocument => {
                 let file = file.try_clone().map_err(|error| error.to_string())?;
-                self.check_archive(zip_content::archive_file(file, 64 * 1024 * 1024)?)
+                self.check_archive(&mut zip_content::archive_file(file, 64 * 1024 * 1024)?)
             }
         }
     }
 
     pub(super) fn check_archive<R: Read + Seek>(
         self,
-        mut archive: zip::ZipArchive<R>,
+        archive: &mut zip::ZipArchive<R>,
     ) -> Result<(), String> {
         let valid = match self.package {
             Package::Opc(content_type) => {
-                let bytes = zip_content::entry(&mut archive, "[Content_Types].xml", 256 * 1024)?;
+                let bytes = zip_content::entry(archive, "[Content_Types].xml", 256 * 1024)?;
                 let xml = std::str::from_utf8(&bytes).map_err(|error| error.to_string())?;
                 let document =
                     roxmltree::Document::parse(xml).map_err(|error| error.to_string())?;
@@ -179,7 +179,7 @@ impl Format {
                 })
             }
             Package::OpenDocument => {
-                zip_content::entry(&mut archive, "mimetype", 128)? == self.mime.as_bytes()
+                zip_content::entry(archive, "mimetype", 128)? == self.mime.as_bytes()
                     && archive
                         .by_name("content.xml")
                         .is_ok_and(|part| part.is_file())

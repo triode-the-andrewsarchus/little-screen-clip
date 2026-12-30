@@ -201,7 +201,7 @@ fn render_with_rdocx(input: &Path, output_pdf: &Path) -> Result<(), String> {
             let bytes = crate::file_source::read_file_snapshot(input, 64 * 1024 * 1024)?;
             let format = formats::identify(input).ok_or("Unsupported Word document format")?;
             if matches!(format.package, formats::Package::Opc(_)) {
-                format.check_archive(crate::zip_content::archive(&bytes)?)?;
+                format.check_archive(&mut crate::zip_content::archive(&bytes)?)?;
             }
             let doc = rdocx::Document::from_bytes_with_limits(
                 &bytes,
@@ -252,7 +252,7 @@ pub fn render_to_markdown(input: &Path) -> Result<String, String> {
     if let Some(document) = formats::identify(input) {
         match document.package {
             formats::Package::Opc(_) | formats::Package::OpenDocument => {
-                document.check_archive(crate::zip_content::archive(&bytes)?)?;
+                document.check_archive(&mut crate::zip_content::archive(&bytes)?)?;
             }
             formats::Package::LegacySlideshow if format != Some(anydoc::Format::Ppt) => {
                 return Err("Expected a binary PowerPoint slideshow".into());

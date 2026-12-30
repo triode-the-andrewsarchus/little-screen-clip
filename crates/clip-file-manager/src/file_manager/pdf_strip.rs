@@ -2,6 +2,7 @@
 mod groups;
 pub(super) mod render;
 mod selection;
+pub(super) mod summary;
 use super::{
     filesystem::Entry,
     media::PreviewData,
@@ -23,6 +24,7 @@ pub(super) struct Pages {
     pub(super) selection: selection::Selection,
     hover: HoverRaster,
     files: BTreeMap<PathBuf, groups::File>,
+    summaries: BTreeMap<PathBuf, uuid::Uuid>,
 }
 impl Pages {
     #[cfg(feature = "docs")]
@@ -56,10 +58,12 @@ impl Pages {
         self.cache.clear();
         self.hover.clear();
         self.files.clear();
+        self.summaries.clear();
         self.selection = Default::default();
     }
     pub fn retain(&mut self, paths: &BTreeSet<PathBuf>) {
         self.files.retain(|path, _| paths.contains(path));
+        self.summaries.retain(|path, _| paths.contains(path));
         self.hover
             .retain(|source| self.files.values().any(|file| file.identity == source));
         self.cache.retain(
@@ -67,6 +71,7 @@ impl Pages {
                 .files
                 .values()
                 .flat_map(|file| file.pages.values().copied())
+                .chain(self.summaries.values().copied())
                 .collect(),
         );
     }
@@ -91,6 +96,11 @@ impl Pages {
         ui.painter().rect_filled(strip, 3.0, colors.recessed);
         let Some(page_count) = page_count else {
             let label = if little_clip_core::document::is_office_document(&entry.path) {
+                self.request_summary(entry, identity);
+                if let Some(ready) = self.summary(&entry.path) {
+                    summary::paint(ui, strip, ready, colors);
+                    return (None, false);
+                }
                 "Document preview unavailable or loading…"
             } else {
                 "PDF preview unavailable or loading…"
@@ -153,18 +163,14 @@ impl Pages {
         body
     }
 
-    fn paint_pages(
+    fn request_pages(
         &mut self,
-        ui: &mut egui::Ui,
-        strip: egui::Rect,
+        ctx: &egui::Context,
         entry: &Entry,
-        (identity, slots, width): (uuid::Uuid, Vec<Option<usize>>, f32),
-        colors: WorkbenchColors,
-        engaged: bool,
-    ) -> Option<usize> {
-        let edge = (128.0 * ui.ctx().pixels_per_point())
-            .ceil()
-            .clamp(64.0, 256.0) as u32;
+        identity: uuid::Uuid,
+        slots: &[Option<usize>],
+    ) {
+        let edge = (128.0 * ctx.pixels_per_point()).ceil().clamp(64.0, 256.0) as u32;
         let available = self.files.values().filter(|file| file.pending()).count() < 4;
         let record = self
             .files
@@ -176,16 +182,13 @@ impl Pages {
             }
             *record = groups::File::new(identity, edge);
         }
-        record.sync(&slots, &mut self.cache);
-        let grouped = record.grouped(&entry.path, &self.context, &self.cache, available);
-        if grouped {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(16));
+        record.sync(slots, &mut self.cache);
+        if record.grouped(&entry.path, &self.context, &self.cache, available) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+            return;
         }
-        let mut clicked = None;
-        for (page, cell) in super::ui::strip_cells(ui, strip, slots, width, colors) {
-            let id = record.pages[&page];
-            if !grouped && self.cache.needs(id) {
+        for (&page, &id) in &record.pages {
+            if self.cache.needs(id) {
                 self.cache.request(
                     id,
                     Source::PdfPage {
@@ -196,6 +199,27 @@ impl Pages {
                     .checked(&entry.path, &self.context),
                 );
             }
+        }
+    }
+
+    fn paint_pages(
+        &mut self,
+        ui: &mut egui::Ui,
+        strip: egui::Rect,
+        entry: &Entry,
+        (identity, slots, width): (uuid::Uuid, Vec<Option<usize>>, f32),
+        colors: WorkbenchColors,
+        engaged: bool,
+    ) -> Option<usize> {
+        self.request_pages(ui.ctx(), entry, identity, &slots);
+        if let Some(ready) = self.waiting_summary(&entry.path, identity) {
+            summary::paint(ui, strip, ready, colors);
+            return None;
+        }
+        let record = &self.files[&entry.path];
+        let mut clicked = None;
+        for (page, cell) in super::ui::strip_cells(ui, strip, slots, width, colors) {
+            let id = record.pages[&page];
             let image_box = egui::Rect::from_min_max(
                 cell.min + egui::vec2(2.0, 2.0),
                 cell.max - egui::vec2(2.0, 14.0),

@@ -200,6 +200,9 @@ fn draw(
 // Count a useful result, never a pending indicator or just a page count.
 fn has_content(browser: &FileManager, entry: &super::super::filesystem::Entry) -> bool {
     let previews = &browser.previews;
+    if previews.pdf_pages.summary(&entry.path).is_some() {
+        return true;
+    }
     if let Some((_, views, _)) = previews.benchmark_scene(&entry.path) {
         return views > 0;
     }

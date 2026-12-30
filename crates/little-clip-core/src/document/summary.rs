@@ -14,11 +14,11 @@ use std::{
 
 /// Content saved in the source document, independent of rendered page numbers.
 pub struct OfficeSummary {
-    /// A saved raster thumbnail when the package contains one.
+    /// A saved raster thumbnail or clearly labelled presentation theme colors.
     pub thumbnail: Option<ImageThumbnail>,
     /// Bounded text from the body or saved properties.
     pub excerpt: String,
-    /// Describes the origin of the text.
+    /// Describes the source of the displayed content.
     pub label: &'static str,
 }
 
@@ -39,16 +39,9 @@ pub fn office_summary(path: &Path, cancel: &AtomicBool) -> Option<OfficeSummary>
         },
         "doc" | "ppt" | "pps" => {
             let (bytes, _) = read_held_snapshot(&mut input, 16 << 20).ok()?;
-            OfficeSummary {
-                thumbnail: None,
-                excerpt: saved_properties(&bytes, format.extension == "doc")?,
-                label: "Saved properties",
-            }
+            legacy(&bytes, format.extension == "doc")?
         }
-        ext => {
-            format.check_file(&input).ok()?;
-            package(input.try_clone().ok()?, ext, cancel)?
-        }
+        _ => package(input.try_clone().ok()?, format, cancel)?,
     };
     source.check_file(&input).ok()?;
     (!cancel.load(Ordering::Relaxed)
@@ -56,9 +49,16 @@ pub fn office_summary(path: &Path, cancel: &AtomicBool) -> Option<OfficeSummary>
     .then_some(summary)
 }
 
-fn package(input: File, ext: &str, cancel: &AtomicBool) -> Option<OfficeSummary> {
+fn package(
+    input: File,
+    format: super::formats::Format,
+    cancel: &AtomicBool,
+) -> Option<OfficeSummary> {
     let mut archive = zip_content::archive_file(input, 64 << 20).ok()?;
-    let (body, label) = match ext {
+    if !matches!(format.package, super::formats::Package::Existing) {
+        format.check_archive(&mut archive).ok()?;
+    }
+    let (body, label) = match format.extension {
         "odt" | "ott" | "odg" | "otg" | "odp" | "otp" => ("content.xml", "Document excerpt"),
         "docx" | "docm" | "dotx" | "dotm" => ("word/document.xml", "Document excerpt"),
         _ => ("ppt/slides/slide1.xml", "Slide excerpt"),
@@ -84,11 +84,58 @@ fn package(input: File, ext: &str, cancel: &AtomicBool) -> Option<OfficeSummary>
         .ok()
         .and_then(|bytes| xml_excerpt(&bytes))
         .unwrap_or_default();
+    if thumbnail.is_none() && excerpt.is_empty() && body.starts_with("ppt/") {
+        return presentation_theme(&mut archive);
+    }
     Some(OfficeSummary {
+        label: if excerpt.is_empty() {
+            "Saved thumbnail"
+        } else {
+            label
+        },
         thumbnail,
         excerpt,
-        label,
     })
+}
+
+// Template slides often contain only placeholder boxes. Show the actual saved
+// palette in that case, without treating it as a rendering of the slide.
+fn presentation_theme(archive: &mut zip::ZipArchive<File>) -> Option<OfficeSummary> {
+    let theme = zip_content::entry(archive, "ppt/theme/theme1.xml", 256 << 10).ok()?;
+    let thumbnail = theme_accents(&theme)?;
+    let excerpt = zip_content::entry(archive, "docProps/core.xml", 64 << 10)
+        .ok()
+        .and_then(|bytes| {
+            let doc = xml(&bytes)?;
+            let title = doc.descendants().find(|node| node.has_tag_name("title"))?;
+            Some(compact(title.text()?))
+        })
+        .unwrap_or_default();
+    Some(OfficeSummary {
+        thumbnail: Some(thumbnail),
+        excerpt,
+        label: "Theme accents",
+    })
+}
+
+fn theme_accents(bytes: &[u8]) -> Option<ImageThumbnail> {
+    let doc = xml(bytes)?;
+    let scheme = doc.descendants().find(|n| n.has_tag_name("clrScheme"))?;
+    let mut colors = Vec::with_capacity(6);
+    for tag in [
+        "accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
+    ] {
+        let node = scheme.children().find(|n| n.has_tag_name(tag))?;
+        let rgb = node.children().find(|n| n.has_tag_name("srgbClr"))?;
+        let hex = rgb.attribute("val").filter(|s| s.len() == 6)?;
+        let (r, g, b, _) = crate::color::parse_hex_color_rgba_strict(hex)?;
+        colors.push(image::Rgba([r, g, b, 255]));
+    }
+    Some(ImageThumbnail::from_rgba(image::RgbaImage::from_fn(
+        144,
+        32,
+        |x, _| colors[x as usize / 24],
+    )))
 }
 
 fn saved_thumbnail(bytes: &[u8]) -> Option<ImageThumbnail> {
@@ -106,15 +153,19 @@ fn saved_thumbnail(bytes: &[u8]) -> Option<ImageThumbnail> {
     Some(ImageThumbnail::from_rgba(image.to_rgba8()))
 }
 
-fn xml_excerpt(bytes: &[u8]) -> Option<String> {
-    let doc = roxmltree::Document::parse_with_options(
+fn xml(bytes: &[u8]) -> Option<roxmltree::Document<'_>> {
+    roxmltree::Document::parse_with_options(
         std::str::from_utf8(bytes).ok()?,
         roxmltree::ParsingOptions {
             nodes_limit: 32_768,
             ..Default::default()
         },
     )
-    .ok()?;
+    .ok()
+}
+
+fn xml_excerpt(bytes: &[u8]) -> Option<String> {
+    let doc = xml(bytes)?;
     let mut text = String::new();
     for node in doc.descendants() {
         if matches!(node.tag_name().name(), "p" | "h" | "br" | "tab" | "s") {
@@ -167,7 +218,7 @@ fn flat_rtf(bytes: &[u8]) -> Option<String> {
     Some(compact(&text))
 }
 
-fn saved_properties(bytes: &[u8], word: bool) -> Option<String> {
+fn legacy(bytes: &[u8], word: bool) -> Option<OfficeSummary> {
     let mut doc = compound::Ole::open(Cursor::new(bytes)).ok()?;
     let name = if word {
         "WordDocument"
@@ -176,6 +227,18 @@ fn saved_properties(bytes: &[u8], word: bool) -> Option<String> {
     };
     if !doc.is_stream(name) {
         return None;
+    }
+    #[cfg(any(test, feature = "office-preview"))]
+    if word
+        && bytes.len() <= 256 << 10
+        && let Ok(body) = anydoc::to_markdown_bytes(bytes, Some(anydoc::Format::Doc))
+        && !body.trim().is_empty()
+    {
+        return Some(OfficeSummary {
+            thumbnail: None,
+            excerpt: compact(&body),
+            label: "Document excerpt",
+        });
     }
     let properties = compound::stream(&mut doc, compound::SUMMARY, 256 << 10)?;
     let mut parts = Vec::new();
@@ -190,7 +253,11 @@ fn saved_properties(bytes: &[u8], word: bool) -> Option<String> {
             _ => {}
         }
     }
-    Some(compact(&parts.join(" · ")))
+    Some(OfficeSummary {
+        thumbnail: None,
+        excerpt: compact(&parts.join(" · ")),
+        label: "Saved properties",
+    })
 }
 
 #[cfg(test)]
@@ -216,6 +283,22 @@ mod tests {
             xml_excerpt(br#"<!DOCTYPE x [<!ENTITY e SYSTEM "file:///tmp/private">]><p>&e;</p>"#)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn template_colors_require_six_direct_rgb_accents_in_theme_order() {
+        let mut scheme = String::from("<clrScheme>");
+        for i in (1..=6).rev() {
+            scheme.push_str(&format!(
+                r#"<accent{i}><srgbClr val="A0F00{i}"/></accent{i}>"#
+            ));
+        }
+        scheme.push_str("</clrScheme>");
+        let image = theme_accents(scheme.as_bytes()).unwrap();
+        assert_eq!(&image.premultiplied_rgba[..4], &[160, 240, 1, 255]);
+        assert_eq!(&image.premultiplied_rgba[480..484], &[160, 240, 6, 255]);
+        assert!(theme_accents(scheme.replace("A0F003", "auto").as_bytes()).is_none());
+        assert!(theme_accents(b"<clrScheme/>").is_none());
     }
 
     #[test]
