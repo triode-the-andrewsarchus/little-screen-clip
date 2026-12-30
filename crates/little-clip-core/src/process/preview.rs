@@ -43,18 +43,26 @@ impl CommandRequest {
     /// Only retry a normal nonzero exit or spawn failure. A timeout, signal,
     /// cancellation or oversized reply must not start another decoder.
     pub(crate) fn run_preferred_preview(
-        mut self,
+        self,
         preferred: Option<PathBuf>,
         cancel: &AtomicBool,
     ) -> Result<CommandOutput, CommandError> {
+        self.run_preferred_with(preferred, |request| request.run_cancellable(cancel))
+    }
+
+    pub(crate) fn run_preferred_with(
+        mut self,
+        preferred: Option<PathBuf>,
+        mut run: impl FnMut(&Self) -> Result<CommandOutput, CommandError>,
+    ) -> Result<CommandOutput, CommandError> {
         self.preview = true;
         let Some(preferred) = preferred else {
-            return self.run_cancellable(cancel);
+            return run(&self);
         };
         let mut fast = self.clone();
         fast.program = preferred.into_os_string();
         let start = Instant::now();
-        let result = fast.run_cancellable(cancel);
+        let result = run(&fast);
         match &result {
             Err(CommandError::Spawn { .. }) => {}
             Ok(output)
@@ -67,7 +75,7 @@ impl CommandRequest {
             return result;
         }
         drop(result);
-        self.run_cancellable(cancel)
+        run(&self)
     }
 
     pub(super) fn supervised_command(&self, cancellable: bool) -> Command {

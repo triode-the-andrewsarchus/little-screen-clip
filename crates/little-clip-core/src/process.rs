@@ -32,7 +32,13 @@ mod preview;
 pub(crate) use preview::bundled_companion;
 pub use preview::bundled_worker;
 
-type StderrObserver = Box<dyn FnMut(&[u8]) + Send>;
+type ObserveBytes = Box<dyn FnMut(&[u8]) + Send>;
+type PipeReader = Option<thread::JoinHandle<(Vec<u8>, bool)>>;
+
+enum Observer {
+    StdoutPrefix(ObserveBytes),
+    StderrChunk(ObserveBytes),
+}
 
 /// Optional Python module directory mounted by isolated preview helpers.
 pub fn python_packages() -> Option<PathBuf> {
@@ -450,7 +456,27 @@ impl CommandRequest {
         cancelled: &AtomicBool,
         observe: impl FnMut(&[u8]) + Send + 'static,
     ) -> Result<CommandOutput, CommandError> {
-        self.run_inner(Some(cancelled), None, Some(Box::new(observe)))
+        self.run_inner(
+            Some(cancelled),
+            None,
+            Some(Observer::StderrChunk(Box::new(observe))),
+        )
+    }
+
+    /// Inspect the bounded stdout prefix on the pipe reader and poll the
+    /// latest complete record on the worker. Never block the reader on a
+    /// consumer or treat a pipe read boundary as a record boundary.
+    pub(crate) fn run_streaming_preview(
+        &self,
+        cancelled: &AtomicBool,
+        observe: impl FnMut(&[u8]) + Send + 'static,
+        mut poll: impl FnMut(),
+    ) -> Result<CommandOutput, CommandError> {
+        self.run_inner(
+            Some(cancelled),
+            Some(&mut poll),
+            Some(Observer::StdoutPrefix(Box::new(observe))),
+        )
     }
 
     fn prepare_child(&self, command: &mut Command) {
@@ -518,11 +544,33 @@ impl CommandRequest {
         }
     }
 
+    fn capture_outputs(
+        &self,
+        child: &mut std::process::Child,
+        observer: Option<Observer>,
+    ) -> (PipeReader, PipeReader) {
+        let limit = self.max_output_bytes;
+        let stderr_limit = self.max_stderr_bytes.unwrap_or(limit);
+        let (out, err) = match observer {
+            Some(Observer::StdoutPrefix(_)) => (observer, None),
+            _ => (None, observer),
+        };
+        let stdout = child
+            .stdout
+            .take()
+            .map(|pipe| thread::spawn(move || read_capped(pipe, limit, out)));
+        let stderr = child
+            .stderr
+            .take()
+            .map(|pipe| thread::spawn(move || read_capped(pipe, stderr_limit, err)));
+        (stdout, stderr)
+    }
+
     fn run_inner(
         &self,
         cancelled: Option<&AtomicBool>,
         progress: Option<&mut dyn FnMut()>,
-        stderr_observer: Option<StderrObserver>,
+        observer: Option<Observer>,
     ) -> Result<CommandOutput, CommandError> {
         if cancelled.is_some_and(|token| token.load(Ordering::Relaxed)) {
             return Err(CommandError::Cancelled);
@@ -544,16 +592,7 @@ impl CommandRequest {
             source,
         })?;
 
-        let limit = self.max_output_bytes;
-        let stderr_limit = self.max_stderr_bytes.unwrap_or(limit);
-        let stdout_reader = child
-            .stdout
-            .take()
-            .map(|stdout| thread::spawn(move || read_capped(stdout, limit, None)));
-        let stderr_reader = child.stderr.take().map(|stderr| {
-            thread::spawn(move || read_capped(stderr, stderr_limit, stderr_observer))
-        });
-
+        let (stdout_reader, stderr_reader) = self.capture_outputs(&mut child, observer);
         let stdin_writer = self.stdin.clone().map(|bytes| {
             let mut stdin = child.stdin.take().expect("stdin was piped");
             thread::spawn(move || stdin.write_all(&bytes))
@@ -830,7 +869,7 @@ fn kill_owned_group(child: &std::process::Child) {
 fn read_capped(
     mut reader: impl Read,
     limit: usize,
-    mut observe: Option<StderrObserver>,
+    mut observer: Option<Observer>,
 ) -> (Vec<u8>, bool) {
     let mut retained = Vec::with_capacity(limit.min(8 * 1024));
     let mut buffer = [0_u8; 8 * 1024];
@@ -842,20 +881,22 @@ fn read_capped(
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => break,
         };
-        if let Some(observe) = &mut observe {
-            observe(&buffer[..read]);
-        }
         let remaining = limit.saturating_sub(retained.len());
         let copied = read.min(remaining);
         retained.extend_from_slice(&buffer[..copied]);
+        match &mut observer {
+            Some(Observer::StderrChunk(observe)) => observe(&buffer[..read]),
+            Some(Observer::StdoutPrefix(observe)) if copied != 0 => observe(&retained),
+            _ => {}
+        }
         truncated |= copied < read;
     }
     (retained, truncated)
 }
 
 fn drain_threads(
-    stdout: Option<thread::JoinHandle<(Vec<u8>, bool)>>,
-    stderr: Option<thread::JoinHandle<(Vec<u8>, bool)>>,
+    stdout: PipeReader,
+    stderr: PipeReader,
     stdin: Option<thread::JoinHandle<std::io::Result<()>>>,
 ) {
     if let Some(stdout) = stdout {
@@ -959,6 +1000,25 @@ mod tests {
         assert_eq!(output.stderr, b"abcd");
         assert!(output.stdout_truncated);
         assert!(output.stderr_truncated);
+    }
+
+    #[test]
+    fn observes_only_growing_stdout_prefixes_and_drains_past_the_limit() {
+        let bytes = (0..=255u8).cycle().take(64 * 1024).collect::<Vec<_>>();
+        let expected = bytes.clone();
+        let sizes = Arc::new(parking_lot::Mutex::new(vec![]));
+        let observed = sizes.clone();
+        let observer = Observer::StdoutPrefix(Box::new(move |prefix| {
+            assert!(expected.starts_with(prefix));
+            observed.lock().push(prefix.len());
+        }));
+        let mut input = bytes.as_slice();
+        let (output, truncated) = read_capped(&mut input, 10_000, Some(observer));
+        assert!(input.is_empty() && truncated);
+        assert_eq!(output, bytes[..10_000]);
+        let sizes = sizes.lock();
+        assert!(sizes.len() >= 2 && sizes.windows(2).all(|w| w[0] < w[1]));
+        assert_eq!(sizes.last(), Some(&10_000));
     }
 
     #[test]

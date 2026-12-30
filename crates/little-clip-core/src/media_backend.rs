@@ -1,12 +1,14 @@
 //! Requests to the separately linked FFmpeg library worker.
 
-use crate::process::{CommandOutput, CommandRequest, bundled_companion};
+use crate::process::{CommandError, CommandOutput, CommandRequest, bundled_companion};
 pub use clip_media_protocol::playback;
 pub use clip_media_protocol::{
     AUDIO_FORMATS, AudioFilter, AudioInput, AudioRender, EncodedVideoFrame, VIDEO_FORMATS,
     VideoFrame, VideoPreview, VideoStream, VideoTimeline, playback_dimensions,
 };
-use clip_media_protocol::{MAX_PCM_BYTES, MAX_POSTER_BYTES, MAX_PROBE_BYTES, POSTER_EDGE};
+use clip_media_protocol::{
+    MAX_PCM_BYTES, MAX_POSTER_BYTES, MAX_PROBE_BYTES, POSTER_EDGE, timeline,
+};
 use std::{
     fs::File,
     path::PathBuf,
@@ -147,8 +149,8 @@ fn cached_probe(
     })
 }
 
-fn run_preview(request: CommandRequest, cancel: &AtomicBool) -> Result<CommandOutput, String> {
-    let preferred = if std::env::var_os("LITTLE_CLIP_MEDIA_WORKER").is_some()
+fn preferred_preview() -> Option<PathBuf> {
+    if std::env::var_os("LITTLE_CLIP_MEDIA_WORKER").is_some()
         || std::env::var_os("LITTLE_CLIP_MEDIA_PREVIEW").is_some_and(|v| v == "0")
     {
         None
@@ -156,9 +158,12 @@ fn run_preview(request: CommandRequest, cancel: &AtomicBool) -> Result<CommandOu
         std::env::current_exe()
             .ok()
             .and_then(|host| bundled_companion(&host, "media-helper", "clip-media-preview"))
-    };
+    }
+}
+
+fn run_preview(request: CommandRequest, cancel: &AtomicBool) -> Result<CommandOutput, String> {
     request
-        .run_preferred_preview(preferred, cancel)
+        .run_preferred_preview(preferred_preview(), cancel)
         .map_err(|e| e.to_string())
 }
 
@@ -278,7 +283,73 @@ pub fn video_preview_request(settings: &VideoPreview) -> Result<CommandRequest, 
 /// # Errors
 /// Returns settings serialization or request-budget errors.
 pub fn video_timeline_request(settings: &VideoTimeline) -> Result<CommandRequest, String> {
-    Ok(settings_request("video-timeline", settings)?.max_output_bytes(4 * 1024 * 1024))
+    Ok(settings_request("video-timeline", settings)?.max_output_bytes(timeline::MAX_IMAGE))
+}
+
+/// Decode a whole timeline and show the latest complete intermediate JPEG
+/// on the calling worker. Only the returned JPEG may populate a cache.
+///
+/// # Errors
+/// Rejects failed, truncated, malformed or cancelled responses.
+pub fn streaming_timeline(
+    input: File,
+    settings: &VideoTimeline,
+    timeout: Duration,
+    cancel: &AtomicBool,
+    mut show: impl FnMut(&[u8]),
+) -> Result<Vec<u8>, String> {
+    let request = settings_request("video-timeline-stream", settings)?
+        .arg_owned_content_file(input)
+        .map_err(|e| e.to_string())?
+        .max_output_bytes(timeline::MAX_STREAM)
+        .max_stderr_bytes(64 << 10)
+        .timeout(timeout);
+    let output = request
+        .run_preferred_with(preferred_preview(), |attempt| {
+            timeline_attempt(attempt, cancel, &mut show)
+        })
+        .map_err(|e| e.to_string())?;
+    completed_stream(output)
+}
+
+fn completed_stream(output: CommandOutput) -> Result<Vec<u8>, String> {
+    let bytes = timeline_bytes(output)?;
+    timeline::parse(&bytes)?
+        .result
+        .filter(|bytes| bytes.starts_with(&[0xff, 0xd8]) && bytes.ends_with(&[0xff, 0xd9]))
+        .map(<[u8]>::to_vec)
+        .ok_or_else(|| "Missing completed timeline".into())
+}
+
+fn timeline_attempt(
+    attempt: &CommandRequest,
+    cancel: &AtomicBool,
+    mut show: impl FnMut(&[u8]),
+) -> Result<CommandOutput, CommandError> {
+    // Each decoder attempt has its own sequence and coalescing slot. Keep
+    // JPEG decoding and source verification off the stdout reader thread.
+    let pending = Arc::new(parking_lot::Mutex::new(None));
+    let latest = pending.clone();
+    let mut seen = 0;
+    attempt.run_streaming_preview(
+        cancel,
+        move |bytes| {
+            if let Ok(reply) = timeline::parse(bytes)
+                && reply.sequence > seen
+                && let Some(image) = reply.snapshot
+            {
+                let snapshot = image.to_vec();
+                *latest.lock() = Some(snapshot);
+                seen = reply.sequence;
+            }
+        },
+        || {
+            let snapshot = pending.lock().take();
+            if let Some(image) = snapshot {
+                show(&image);
+            }
+        },
+    )
 }
 
 /// Decode timeline columns from a retained file within one read-only deadline.
@@ -295,7 +366,10 @@ pub fn video_timeline(
         .arg_owned_content_file(input)
         .map_err(|e| e.to_string())?
         .timeout(timeout);
-    let result = run_preview(request, cancel)?;
+    timeline_bytes(run_preview(request, cancel)?)
+}
+
+fn timeline_bytes(result: CommandOutput) -> Result<Vec<u8>, String> {
     if !result.status.success() || result.stdout_truncated || result.stdout.is_empty() {
         return Err(format!(
             "Video timeline decode failed: {}",
@@ -382,6 +456,46 @@ fn worker_path() -> PathBuf {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn a_snapshot_cannot_complete_a_timeline_without_an_intact_successful_final_record() {
+        use std::os::unix::process::ExitStatusExt;
+        let reply = |tail: &[u8], status, truncated| {
+            completed_stream(CommandOutput {
+                status: std::process::ExitStatus::from_raw(status),
+                stdout: [[5, 0, 0, 0, 255, 216, 7, 255, 217].as_slice(), tail].concat(),
+                stderr: vec![],
+                stdout_truncated: truncated,
+                stderr_truncated: false,
+            })
+        };
+        let end = [0, 0, 0, 0, 255, 216, 9, 255, 217];
+        for n in 0..end.len() {
+            assert!(reply(&end[..n], 0, false).is_err());
+        }
+        assert!(reply(&end, 1 << 8, false).is_err());
+        assert!(reply(&end, 0, true).is_err());
+        assert_eq!(reply(&end, 0, false).unwrap(), end[4..]);
+    }
+
+    #[test]
+    fn progress_is_visible_before_exit_and_can_cancel_a_running_decoder() {
+        let command = CommandRequest::new("sh")
+            .args([
+                "-c",
+                r"printf '\005\000\000\000\377\330\007\377\331'; exec sleep 10",
+            ])
+            .own_process_group()
+            .timeout(Duration::from_secs(3));
+        let cancel = AtomicBool::new(false);
+        let mut seen = vec![];
+        let result = timeline_attempt(&command, &cancel, |image| {
+            seen.push(image.to_vec());
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        assert!(matches!(result, Err(CommandError::Cancelled)));
+        assert_eq!(seen, [[255, 216, 7, 255, 217]]);
+    }
 
     #[test]
     fn video_posters_share_only_the_verified_stream_probe_and_revision() {
