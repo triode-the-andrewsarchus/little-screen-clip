@@ -12,6 +12,58 @@ const LAYERS: &[&str] = &["MAINLAYER", "LAYER1", "LAYER2", "LAYER3", "BGLAYER"];
 const MAX_BITMAP: usize = 32 * 1024 * 1024;
 const MAX_TOTALPATH: usize = 32 * 1024 * 1024;
 
+// RATTA_RLE stores a single ink value per pixel. Keep that representation
+// through composition and sampling unless a color template needs RGB.
+enum Bitmap {
+    Gray(GrayImage),
+    Color(RgbImage),
+}
+
+impl Bitmap {
+    fn into_rgb(self) -> RgbImage {
+        match self {
+            Self::Color(rgb) => rgb,
+            Self::Gray(gray) => RgbImage::from_fn(gray.width(), gray.height(), |x, y| {
+                Rgb([gray.get_pixel(x, y)[0]; 3])
+            }),
+        }
+    }
+
+    fn overlay(self, layer: Self) -> Self {
+        match (self, layer) {
+            (Self::Gray(mut base), Self::Gray(gray)) => {
+                for (target, &ink) in base.iter_mut().zip(gray.iter()) {
+                    if ink != 255 {
+                        *target = ink;
+                    }
+                }
+                Self::Gray(base)
+            }
+            (base, layer) => {
+                let mut base = base.into_rgb();
+                for (target, source) in base.pixels_mut().zip(layer.into_rgb().pixels()) {
+                    if source.0 != [255; 3] {
+                        *target = *source;
+                    }
+                }
+                Self::Color(base)
+            }
+        }
+    }
+
+    fn preview(self, edge: u32) -> image::DynamicImage {
+        let image = match self {
+            Self::Gray(gray) => image::DynamicImage::ImageLuma8(gray),
+            Self::Color(rgb) => image::DynamicImage::ImageRgb8(rgb),
+        };
+        if image.width().max(image.height()) <= edge {
+            image
+        } else {
+            image.thumbnail(edge, edge)
+        }
+    }
+}
+
 /// Renders one 1-based page, decoding only its referenced layers.
 ///
 /// Both output dimensions are bounded by `max_dim` (1–4096); requests beyond
@@ -37,10 +89,7 @@ pub fn render(
         compose(&mut reader, &doc, sheet, cancel)?
     };
     check_cancel(cancel)?;
-    let max_dim = max_dim
-        .clamp(1, 4096)
-        .min(canvas.width().max(canvas.height()));
-    let image = image::DynamicImage::ImageRgb8(canvas).thumbnail(max_dim, max_dim);
+    let image = canvas.preview(max_dim.clamp(1, 4096));
     let (width, height) = (image.width(), image.height());
     let mut png = Cursor::new(Vec::new());
     image
@@ -59,7 +108,10 @@ pub(in crate::notebook) fn retain_page(
     let mut reader = Reader::new(input)?;
     let mut svg = vector::page_svg(sheet.width, sheet.height);
     if let Some(data) = scalar(&sheet.properties, "DATA")? {
-        append_bitmap(&mut svg, single_bitmap(&mut reader, sheet, data, cancel)?)?;
+        append_bitmap(
+            &mut svg,
+            single_bitmap(&mut reader, sheet, data, cancel)?.into_rgb(),
+        )?;
     } else {
         let mut contours = page_contours(&mut reader, &doc, sheet);
         visit_layers(&mut reader, &doc, sheet, cancel, |layer, bitmap| {
@@ -67,7 +119,7 @@ pub(in crate::notebook) fn retain_page(
             let outline = slot
                 .and_then(|index| contours.get_mut(index))
                 .and_then(Option::take);
-            append_layer(&mut svg, bitmap, outline, cancel)?;
+            append_layer(&mut svg, bitmap.into_rgb(), outline, cancel)?;
             check_scene_size(&svg)
         })?;
     }
@@ -112,7 +164,7 @@ fn single_bitmap<R: Read + Seek>(
     page: &Page,
     data: &str,
     cancel: &AtomicBool,
-) -> Result<RgbImage, String> {
+) -> Result<Bitmap, String> {
     let data = reader.block(address(data, "bitmap")?, MAX_BITMAP)?;
     decode_layer(
         &data,
@@ -162,17 +214,22 @@ fn compose<R: Read + Seek>(
     doc: &Document,
     page: &Page,
     cancel: &AtomicBool,
-) -> Result<RgbImage, String> {
-    let mut canvas = RgbImage::from_pixel(page.width, page.height, Rgb([255; 3]));
+) -> Result<Bitmap, String> {
+    let mut canvas: Option<Bitmap> = None;
     visit_layers(reader, doc, page, cancel, |_, layer| {
-        for (target, source) in canvas.pixels_mut().zip(layer.pixels()) {
-            if source.0 != [255; 3] {
-                *target = *source;
-            }
-        }
+        canvas = Some(match canvas.take() {
+            Some(base) => base.overlay(layer),
+            None => layer,
+        });
         Ok(())
     })?;
-    Ok(canvas)
+    Ok(canvas.unwrap_or_else(|| {
+        Bitmap::Gray(GrayImage::from_pixel(
+            page.width,
+            page.height,
+            image::Luma([255]),
+        ))
+    }))
 }
 
 fn visit_layers<R: Read + Seek>(
@@ -180,7 +237,7 @@ fn visit_layers<R: Read + Seek>(
     doc: &Document,
     page: &Page,
     cancel: &AtomicBool,
-    mut visit: impl FnMut(&str, RgbImage) -> Result<(), String>,
+    mut visit: impl FnMut(&str, Bitmap) -> Result<(), String>,
 ) -> Result<(), String> {
     let order = required(&page.properties, "LAYERSEQ")?
         .split(',')
@@ -213,7 +270,7 @@ fn load_layer<R: Read + Seek>(
     name: &str,
     highres: bool,
     cancel: &AtomicBool,
-) -> Result<Option<RgbImage>, String> {
+) -> Result<Option<Bitmap>, String> {
     let Some(pointer) = scalar(&page.properties, name)? else {
         return Ok(None);
     };
@@ -289,7 +346,7 @@ fn decode_layer(
     highres: bool,
     blank: bool,
     cancel: &AtomicBool,
-) -> Result<RgbImage, String> {
+) -> Result<Bitmap, String> {
     match protocol {
         "RATTA_RLE" => {
             let pixels = rle(
@@ -301,9 +358,9 @@ fn decode_layer(
             )?;
             let gray = GrayImage::from_raw(page.width, page.height, pixels)
                 .ok_or("Invalid Supernote bitmap dimensions")?;
-            Ok(image::DynamicImage::ImageLuma8(gray).to_rgb8())
+            Ok(Bitmap::Gray(gray))
         }
-        "SN_ASA_COMPRESS" => asa(data, page),
+        "SN_ASA_COMPRESS" => asa(data, page).map(Bitmap::Color),
         "PNG" => {
             let mut input =
                 image::ImageReader::with_format(Cursor::new(data), image::ImageFormat::Png);
@@ -327,7 +384,7 @@ fn decode_layer(
                         / 255) as u8;
                 }
             }
-            Ok(result)
+            Ok(Bitmap::Color(result))
         }
         _ => Err(format!("Unsupported Supernote bitmap protocol: {protocol}")),
     }
@@ -455,6 +512,43 @@ fn asa(data: &[u8], page: &Page) -> Result<RgbImage, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grayscale_composition_and_thumbnails_match_rgb_including_white_knockouts() {
+        use image::Luma;
+        let base = GrayImage::from_fn(256, 24, |x, _| Luma([x as u8]));
+        let ink = GrayImage::from_fn(256, 24, |x, y| {
+            Luma([if y % 2 == 0 { 255 } else { 255 - x as u8 }])
+        });
+        let rgb = |gray: &GrayImage| image::DynamicImage::ImageLuma8(gray.clone()).to_rgb8();
+        let mut reference = rgb(&base);
+        for (target, source) in reference.pixels_mut().zip(rgb(&ink).pixels()) {
+            if source.0 != [255; 3] {
+                *target = *source;
+            }
+        }
+        for mask in 0..4 {
+            let layer = |image: &GrayImage, bit| {
+                if mask & bit == 0 {
+                    Bitmap::Gray(image.clone())
+                } else {
+                    Bitmap::Color(rgb(image))
+                }
+            };
+            let compose = || layer(&base, 1).overlay(layer(&ink, 2));
+            assert_eq!(compose().into_rgb(), reference);
+            let expected = image::DynamicImage::ImageRgb8(reference.clone()).thumbnail(117, 117);
+            assert_eq!(compose().preview(117).to_rgb8(), expected.to_rgb8());
+        }
+    }
+
+    #[test]
+    fn gray_ink_keeps_the_color_template_where_the_ink_is_white() {
+        let paper = RgbImage::from_pixel(2, 1, Rgb([54, 83, 130]));
+        let ink = GrayImage::from_vec(2, 1, vec![255, 10]).unwrap();
+        let result = Bitmap::Color(paper).overlay(Bitmap::Gray(ink)).into_rgb();
+        assert_eq!(result.into_raw(), [54, 83, 130, 10, 10, 10]);
+    }
 
     #[test]
     fn retained_geometry_and_raster_fallback_on_real_pages() {
