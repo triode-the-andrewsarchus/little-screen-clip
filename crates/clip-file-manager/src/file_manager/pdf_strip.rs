@@ -9,7 +9,7 @@ use super::{
     preview_copy,
     shelf::preview::{HoverRaster, Previews, Source},
 };
-use crate::{file_source::FileSource, icons::Icon, ui_appearance::WorkbenchColors};
+use crate::{icons::Icon, ui_appearance::WorkbenchColors};
 pub(super) use selection::focus_id;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -330,19 +330,9 @@ pub(super) fn load_page(
         if cancelled.load(Ordering::Relaxed) {
             return Err("Preview cancelled".into());
         }
-        if !little_clip_core::notebook::is_candidate_path(path) {
-            return render::pages(path, page, 1, edge, cancelled)?
-                .pop()
-                .ok_or_else(|| "Missing document thumbnail".into());
-        }
-        let source = FileSource::capture(path)?;
-        let (png, _, _) = little_clip_core::notebook::render_page(path, page, edge, cancelled)?;
-        source.check()?;
-        if cancelled.load(Ordering::Relaxed) {
-            return Err("Preview cancelled".into());
-        }
-        little_clip_core::ImageThumbnail::generate_with_mime(&png, Some("image/png"), edge, edge)
-            .ok_or_else(|| "Could not decode document page thumbnail".to_string())
+        render::pages(path, page, 1, edge, cancelled)?
+            .pop()
+            .ok_or_else(|| "Missing document thumbnail".into())
     })();
     match result {
         Ok(image) => data.image = Some(image),

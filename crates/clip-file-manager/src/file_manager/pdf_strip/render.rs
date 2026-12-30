@@ -59,6 +59,9 @@ pub(super) fn pages(
     edge: u32,
     cancel: &AtomicBool,
 ) -> Result<Vec<ImageThumbnail>, String> {
+    if little_clip_core::notebook::is_candidate_path(path) {
+        return little_clip_core::notebook::thumbnails(path, first, count, edge, cancel);
+    }
     static PAGES: Cache<SourceKey<(usize, usize, u32)>, Vec<ImageThumbnail>> = Cache::new(24 << 20);
     let images = read(path, cancel, &PAGES, (first, count, edge), |pdf| {
         let images = if count > 1 {

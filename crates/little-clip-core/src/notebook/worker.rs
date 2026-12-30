@@ -1,13 +1,23 @@
 //! Disposable notebook readers sharing the ordinary-file and command boundaries.
 use super::{Info, PageSize, RetainedPage};
-use crate::{CommandRequest, file_source::ReadCheck};
+use crate::{
+    CommandRequest,
+    file_source::{FileSource, ReadCheck},
+    preview_cache::Cache,
+};
 use std::{
     fs::File,
     io::{Read, Seek, SeekFrom, Write},
     path::Path,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
+
+mod strip;
+pub use strip::thumbnails;
 
 const FLAG: &str = "--internal-notebook-worker";
 const MAX_OUTPUT: usize = 64 * 1024 * 1024;
@@ -17,17 +27,59 @@ const MAX_OUTPUT: usize = 64 * 1024 * 1024;
 /// # Errors
 /// Returns source, cancellation, compatibility or worker-protocol failures.
 pub fn inspect(path: &Path, cancel: &AtomicBool) -> Result<Info, String> {
-    let bytes = request(path, "info", 0, 0, cancel)?;
-    let info: Info = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-    if info.pages.is_empty()
-        || info.pages.len() > 4096
-        || info.pages.iter().any(|page| {
-            page.width == 0 || page.height == 0 || page.width > 65536 || page.height > 65536
-        })
-    {
-        return Err("Invalid notebook page dimensions or count".into());
-    }
-    Ok(info)
+    inspect_candidate(path, cancel)?.ok_or_else(|| "Unrecognized notebook header".into())
+}
+
+/// Qualifies a potential notebook and reads its page index in the same worker.
+/// An ordinary text note returns `None` so the browser can use its text strip.
+///
+/// # Errors
+/// Returns source, cancellation, parsing or worker-protocol failures.
+pub fn inspect_candidate(path: &Path, cancel: &AtomicBool) -> Result<Option<Info>, String> {
+    let (file, source) = ReadCheck::default().open(path, None, cancel)?;
+    let entry = index(&source, &file, cancel)?;
+    source.check_file(&file)?;
+    Ok(entry.as_ref().as_ref().map(|book| book.info.clone()))
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct Index {
+    #[serde(flatten)]
+    info: Info,
+    // A helper from an earlier build cannot attest to page independence.
+    #[serde(default)]
+    self_contained: bool,
+}
+
+fn index(
+    source: &FileSource,
+    file: &File,
+    cancel: &AtomicBool,
+) -> Result<Arc<Option<Index>>, String> {
+    static INDEX: Cache<(), Option<Index>> = Cache::new(2 << 20);
+    INDEX.load(source, (), cancel, || {
+        let bytes = invoke(file, "info", 0, 0, cancel)?;
+        source.check_file(file)?;
+        let Some(book): Option<Index> =
+            serde_json::from_slice(&bytes).map_err(|error| error.to_string())?
+        else {
+            return Ok((None, 0));
+        };
+        let info = &book.info;
+        if info.pages.is_empty()
+            || info.pages.len() > 4096
+            || info.pages.iter().any(|page| {
+                page.width == 0 || page.height == 0 || page.width > 65536 || page.height > 65536
+            })
+        {
+            return Err("Invalid notebook page dimensions or count".into());
+        }
+        let cost = info.pages.capacity() * size_of::<PageSize>()
+            + info.format.capacity()
+            + info.warnings.capacity() * size_of::<String>()
+            + info.warnings.iter().map(String::capacity).sum::<usize>();
+        Ok((Some(book), cost))
+    })
 }
 
 /// Renders one 1-based notebook page with both dimensions bounded by `edge`.
@@ -44,7 +96,12 @@ pub fn render_page(
         return Err("Notebook page or preview size is outside the supported range".into());
     }
     let png = request(path, "page", page, edge, cancel)?;
-    let size = imagesize::blob_size(&png).map_err(|error| error.to_string())?;
+    let (width, height) = page_dimensions(&png, edge)?;
+    Ok((png, width, height))
+}
+
+fn page_dimensions(png: &[u8], edge: u32) -> Result<(u32, u32), String> {
+    let size = imagesize::blob_size(png).map_err(|error| error.to_string())?;
     if !png.starts_with(b"\x89PNG\r\n\x1a\n")
         || size.width == 0
         || size.height == 0
@@ -53,7 +110,7 @@ pub fn render_page(
     {
         return Err("Invalid notebook page worker response".into());
     }
-    Ok((png, size.width as u32, size.height as u32))
+    Ok((size.width as u32, size.height as u32))
 }
 
 /// Prepares one notebook page's paths and raster assets for bounded viewport rendering.
@@ -90,6 +147,18 @@ fn request(
         return Err("Notebook preview cancelled".into());
     }
     let (input, source) = ReadCheck::default().open(path, None, cancel)?;
+    let bytes = invoke(&input, mode, page, edge, cancel)?;
+    source.check_file(&input)?;
+    Ok(bytes)
+}
+
+fn invoke(
+    input: &File,
+    mode: &str,
+    page: usize,
+    edge: u32,
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, String> {
     // A small sibling runs this same CLI without loading the desktop stack.
     // Preserve self-dispatch for standalone binaries and developer builds.
     let program = std::env::current_exe()
@@ -103,7 +172,7 @@ fn request(
         .arg(page.to_string())
         .arg(edge.to_string());
     let (request, descriptor) = request
-        .inherit_handle(&input)
+        .inherit_handle(input)
         .map_err(|error| error.to_string())?;
     let output = request
         .arg(descriptor.to_string())
@@ -111,16 +180,17 @@ fn request(
         .resource_limit(rustix::process::Resource::As, 768 * 1024 * 1024)
         .resource_limit(rustix::process::Resource::Cpu, 15)
         .resource_limit(rustix::process::Resource::Fsize, MAX_OUTPUT as u64)
-        .max_output_bytes(if matches!(mode, "page" | "detail") {
-            MAX_OUTPUT
-        } else {
-            256 * 1024
-        })
+        .max_output_bytes(
+            if matches!(mode, "page" | "detail") || mode.starts_with("strip-") {
+                MAX_OUTPUT
+            } else {
+                256 * 1024
+            },
+        )
         .own_process_group()
         .die_with_parent()
         .run_cancellable(cancel)
         .map_err(|error| error.to_string())?;
-    source.check_file(&input)?;
     if cancel.load(Ordering::Acquire) {
         return Err("Notebook preview cancelled".into());
     }
@@ -197,15 +267,22 @@ fn prepare(input: &mut File, mode: &str, page: usize, edge: u32) -> Result<Vec<u
         ("identify", 0, 0, kind) => {
             serde_json::to_vec(&kind.is_some()).map_err(|error| error.to_string())
         }
-        (_, _, _, None) => Err("Unrecognized notebook header".into()),
-        ("info", 0, 0, Some(kind)) => {
-            serde_json::to_vec(&prepare_info(input, kind)?).map_err(|error| error.to_string())
+        ("info", 0, 0, kind) => {
+            let book = kind.map(|kind| prepare_info(input, kind)).transpose()?;
+            serde_json::to_vec(&book).map_err(|error| error.to_string())
         }
+        (_, _, _, None) => Err("Unrecognized notebook header".into()),
         ("page", 1..=4096, 1..=4096, Some(kind)) => {
             prepare_page(input, kind, page, edge).map(|result| result.0)
         }
         ("detail", 1..=4096, 1..=4096, Some(kind)) => {
             prepare_detail(input, kind, page, edge).map(String::into_bytes)
+        }
+        (mode, _, _, Some(kind)) if mode.starts_with("strip-") => {
+            let count = mode[6..]
+                .parse()
+                .map_err(|_| "Invalid notebook page count")?;
+            strip::render(input, kind, page, count, edge)
         }
         _ => Err("Invalid notebook helper operation".into()),
     }
@@ -270,11 +347,12 @@ fn remarkable_package(input: &mut File) -> Result<Option<SourceKind>, String> {
         .map(|recognized| recognized.then_some(SourceKind::Remarkable))
 }
 
-fn prepare_info(input: &mut File, kind: SourceKind) -> Result<Info, String> {
-    match kind {
+fn prepare_info(input: &mut File, kind: SourceKind) -> Result<Index, String> {
+    let mut self_contained = true;
+    let info = match kind {
         SourceKind::Supernote => {
             let document = super::supernote::inspect(input)?;
-            Ok(Info {
+            Info {
                 format: "Supernote".into(),
                 warnings: Vec::new(),
                 pages: document
@@ -285,11 +363,12 @@ fn prepare_info(input: &mut File, kind: SourceKind) -> Result<Info, String> {
                         height: page.height,
                     })
                     .collect(),
-            })
+            }
         }
         SourceKind::Xournal => {
             let document = super::xournal::inspect(input, &AtomicBool::new(false))?;
-            Ok(Info {
+            self_contained = !document.external_background;
+            Info {
                 format: "Xournal".into(),
                 warnings: Vec::new(),
                 pages: document
@@ -300,12 +379,16 @@ fn prepare_info(input: &mut File, kind: SourceKind) -> Result<Info, String> {
                         height: page.height.ceil() as u32,
                     })
                     .collect(),
-            })
+            }
         }
         SourceKind::Remarkable => {
-            super::remarkable::preview::inspect(input, &AtomicBool::new(false))
+            super::remarkable::preview::inspect(input, &AtomicBool::new(false))?
         }
-    }
+    };
+    Ok(Index {
+        info,
+        self_contained,
+    })
 }
 
 fn prepare_page(

@@ -1,4 +1,4 @@
-//! Open each PDF once per run of visible pages. A file owns at most one
+//! Open each document once per run of visible pages. A file owns at most one
 //! group. Dropping its record cancels the worker and retires its page IDs.
 use super::{BTreeMap, Icon, Path, PreviewData, Previews};
 use crate::file_manager::{search::PreviewContext, shelf::preview::gallery_preview_jobs};
@@ -75,6 +75,7 @@ impl File {
         }
         if self.single_only
             || !(little_clip_core::pdf::is_pdf_path(path)
+                || little_clip_core::notebook::is_candidate_path(path)
                 || little_clip_core::document::is_office_document(path))
         {
             return false;

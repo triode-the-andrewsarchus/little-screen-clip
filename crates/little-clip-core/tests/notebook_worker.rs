@@ -16,6 +16,8 @@ fn main() {
     let info = notebook::inspect(&path, &cancel).unwrap();
     assert_eq!(info.format, "Supernote");
     assert_eq!(info.pages.len(), 10);
+    assert_strip(&path, 9, 2);
+    assert!(notebook::thumbnails(&path, 10, 2, 128, &cancel).is_err());
     assert_eq!((info.pages[0].width, info.pages[0].height), (1404, 1872));
     let (png, width, height) = notebook::render_page(&path, 10, 320, &cancel).unwrap();
     assert_eq!((width, height), (240, 320));
@@ -68,6 +70,11 @@ fn main() {
     assert_eq!(restored_path.as_deref(), Some(note.as_path()));
     std::fs::write(&note, b"A normal note, not a handwritten notebook.").unwrap();
     assert!(!notebook::has_header(&note, &cancel).unwrap());
+    assert!(
+        notebook::inspect_candidate(&note, &cancel)
+            .unwrap()
+            .is_none()
+    );
     let plain = little_clip_core::ClipItem::from_text(note.to_string_lossy());
     assert!(!matches!(
         plain.payload,
@@ -82,9 +89,47 @@ fn main() {
     assert!(notebook::inspect(Path::new("/dev/zero"), &cancel).is_err());
     xournal_sources();
     remarkable_sources();
+    changing_xournal_background();
     println!(
         "Notebook worker acceptance passed: header qualification, metadata, late page ink, dimensions, invalid pages, cancellation and protected inputs"
     );
+}
+
+fn assert_strip(path: &Path, first: usize, count: usize) {
+    let cancel = AtomicBool::new(false);
+    let pages = notebook::thumbnails(path, first, count, 128, &cancel).unwrap();
+    assert_eq!(pages.len(), count);
+    for (page, actual) in (first..).zip(pages) {
+        let (png, _, _) = notebook::render_page(path, page, 128, &cancel).unwrap();
+        let expected =
+            little_clip_core::ImageThumbnail::generate_with_mime(&png, Some("image/png"), 128, 128)
+                .unwrap();
+        assert!(
+            actual == expected,
+            "Page {page} changed in a notebook strip"
+        );
+    }
+    assert!(notebook::thumbnails(path, first, count, 128, &AtomicBool::new(true)).is_err());
+}
+
+fn changing_xournal_background() {
+    let dir = tempfile::tempdir().unwrap();
+    let paper = dir.path().join("paper.png");
+    let path = dir.path().join("external.xopp");
+    std::fs::write(&path, b"<xournal><page width='32' height='32'><background type='pixmap' domain='absolute' filename='paper.png'/></page></xournal>").unwrap();
+    let show = || notebook::thumbnails(&path, 1, 1, 32, &AtomicBool::new(false));
+    for color in [[200, 10, 20, 255], [30, 90, 210, 255]] {
+        image::RgbaImage::from_pixel(32, 32, image::Rgba(color))
+            .save(&paper)
+            .unwrap();
+        let pages = show().unwrap();
+        assert_eq!(&pages[0].premultiplied_rgba[2048..2052], &color);
+    }
+    std::fs::remove_file(paper).unwrap();
+    assert!(show().is_err());
+    std::fs::write(&path, b"<xournal><page width='20' height='10'/></xournal>").unwrap();
+    let pages = show().unwrap();
+    assert_eq!((pages[0].width, pages[0].height), (32, 16));
 }
 
 fn xournal_sources() {
@@ -92,6 +137,8 @@ fn xournal_sources() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/notebooks/xournal");
     let cancel = AtomicBool::new(false);
     let packed = root.join("packaged/pdf-background.xopp");
+    assert_strip(&root.join("load/pages.xopp"), 4, 8);
+    assert_strip(&packed, 1, 2);
     let scene = notebook::retain_page(&packed, 2, &cancel).unwrap();
     let raster = scene
         .render_region(
@@ -231,6 +278,9 @@ fn remarkable_sources() {
         assert!(notebook::has_header(&path, &cancel).unwrap(), "{file}");
         let info = notebook::inspect(&path, &cancel).unwrap();
         assert_eq!(info.format, "reMarkable");
+        if count >= 2 {
+            assert_strip(&path, 1, 2);
+        }
         assert_eq!(info.pages.len(), count);
         assert_eq!(!info.warnings.is_empty(), warned);
         let (png, width, height) = notebook::render_page(&path, page, 512, &cancel).unwrap();

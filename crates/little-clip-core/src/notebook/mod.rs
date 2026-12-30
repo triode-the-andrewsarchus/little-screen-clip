@@ -8,7 +8,9 @@ mod worker;
 pub mod xournal;
 
 pub use vector::RetainedPage;
-pub use worker::{inspect, render_page, retain_page, run_worker_cli};
+pub use worker::{
+    inspect, inspect_candidate, render_page, retain_page, run_worker_cli, thumbnails,
+};
 
 use serde::{Deserialize, Serialize};
 

@@ -363,26 +363,28 @@ impl Source {
             Source::BrushStroke(request) => request.render(),
             Source::Material(request) => request.load(token),
             Source::Handwritten(path) => {
-                if little_clip_core::notebook::has_header(&path, token).unwrap_or(false) {
-                    let mut data = Data::new(display_path(&path), "Notebook".into(), Icon::Pdf);
-                    match little_clip_core::notebook::inspect(&path, token) {
-                        Ok(info) => {
-                            data.detail = format!("{} · {} pages", info.format, info.pages.len());
-                            if !info.warnings.is_empty() {
-                                data.detail.push_str(" · paper artwork unavailable");
-                                data.text = info.warnings.join("\n");
-                            }
-                            data.payload =
-                                crate::file_manager::media::PreviewPayload::HandwrittenInfo(
-                                    Arc::new(info),
-                                );
+                let mut data = Data::new(display_path(&path), "Notebook".into(), Icon::Pdf);
+                match little_clip_core::notebook::inspect_candidate(&path, token) {
+                    Ok(Some(info)) => {
+                        data.detail = format!("{} · {} pages", info.format, info.pages.len());
+                        if !info.warnings.is_empty() {
+                            data.detail.push_str(" · paper artwork unavailable");
+                            data.text = info.warnings.join("\n");
                         }
-                        Err(error) => data.text = error,
+                        data.payload = crate::file_manager::media::PreviewPayload::HandwrittenInfo(
+                            Arc::new(info),
+                        );
                     }
-                    data
-                } else {
-                    document_preview(&path, token)
+                    Ok(None) => data = document_preview(&path, token),
+                    Err(error) => {
+                        if little_clip_core::notebook::has_header(&path, token).unwrap_or(false) {
+                            data.text = error;
+                        } else {
+                            data = document_preview(&path, token);
+                        }
+                    }
                 }
+                data
             }
             Source::OfficeSummary(path, revision) => {
                 super::super::pdf_strip::summary::load(&path, revision, token)
