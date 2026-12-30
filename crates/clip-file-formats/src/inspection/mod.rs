@@ -6,6 +6,7 @@ pub mod artwork;
 mod bibliography;
 pub mod binary;
 pub mod blocks;
+pub mod boot;
 mod chd;
 #[cfg(test)]
 mod collections_tests;
@@ -64,6 +65,7 @@ pub struct Report {
     pub reading_order: Vec<usize>,
     pub visual: Visual,
     pub storage: storage::Storage,
+    pub boot: Option<Box<boot::Index>>,
     pub branches: Vec<hardware::Branch>,
     pub register_bits: Vec<hardware::RegisterLayout>,
     pub limited: bool,
@@ -273,6 +275,7 @@ impl Report {
                 .sum::<usize>()
             + self.lane_colors.len() * 32
             + self.storage.heap_bytes()
+            + self.boot.as_deref().map_or(0, boot::Index::heap_bytes)
             + self.branches.capacity() * size_of::<hardware::Branch>()
             + self.register_bits.capacity() * size_of::<hardware::RegisterLayout>()
             + self
@@ -354,6 +357,7 @@ pub fn read_with_resources(
 
 fn decode(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
     match ext {
+        tag if tag.starts_with("boot-") => boot::read(file, tag, cancel, true),
         "mpd" | "m4s" | "insv" | "m3u8" | "m3u" => streaming::read(file, ext, cancel),
         "wpd" | "key" | "pages" => artwork::read(file, ext, cancel),
         "msi" | "dmg" | "img" | "msix" | "appx" | "cab" => software::read(file, ext, cancel),

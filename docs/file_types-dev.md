@@ -1227,11 +1227,13 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `CHANGELOG`, `NEWS`, `HISTORY` — Release notes, version history, and bugfix/feature summaries
     - [ ] `TODO`, `FIXME` — Task notes, future work, and pending implementation reminders
 - [ ] Boot, kernel, and firmware image formats
-  - [ ] `limine.conf`, `limine.cfg` — Limine bootloader configuration (boot entries, kernel/initramfs paths, boot protocols [linux, chainload, limine], cmdline arguments, timeout, and graphics modes)
-  - [ ] `bzImage` — Linux kernel compressed boot image (x86 bootloader protocol header, setup code, and compressed payload)
-  - [ ] `vmlinuz` — Compressed Linux kernel executable
-  - [ ] `vmlinux` — Raw uncompressed Linux kernel ELF executable (kernel symbols, section layout, and built-in drivers)
-  - [ ] `initrd`, `initramfs` — Initial RAM filesystem archives (cpio / gzip / xz / zstd compressed early root filesystems)
-  - [ ] `Image`, `zImage`, `uImage` — ARM / RISC-V / U-Boot kernel image variants (U-Boot 64-byte legacy header, payload architecture, entry points)
-  - [ ] `MLO`, `SPL`, `u-boot` — First-stage bootloaders and Secondary Program Loaders (SoC header, boot partition offsets, U-Boot environment)
-  - [ ] `System.map` — Linux kernel symbol table (symbol addresses, symbol types, and function names for kernel debugging)
+  - [x] `limine.conf`, `limine.cfg` — current and legacy menu hierarchy, saved options, kernel and module references. No expansion, target access or evaluation.
+  - [x] `bzImage`, `vmlinuz` — [x86 setup header](https://raw.githubusercontent.com/torvalds/linux/master/Documentation/arch/x86/boot.rst), version, payload offsets and compression. The reader can inspect inner ELF and native kernels in gzip, XZ or Zstandard streams, including EFI zboot. Other x86 payloads retain their header view.
+  - [x] `vmlinux` — ELF section storage and allocated ranges, named definitions and available built-in driver metadata. Build changes pairs duplicate names by address order and separates address-only moves. The table omits groups missing on either side and requires complete indexes.
+  - [x] `initrd`, `initramfs` — [newc and crc CPIO layers](https://raw.githubusercontent.com/torvalds/linux/master/Documentation/driver-api/early-userspace/buffer-format.rst), raw or wrapped in gzip, XZ or Zstandard. Tree, stored sizes, module deltas and modules.builtin lists. No extraction, mounting, link traversal or overlay simulation.
+  - [x] `Image`, `zImage`, `uImage` — Arm64 and RISC-V headers, ARM zImage ranges, legacy U-Boot header and payload CRC32, FIT device tree and configuration records. No signature verification.
+  - [x] `MLO`, `SPL`, `u-boot` — [TI OMAP CHSETTINGS and GP header](https://raw.githubusercontent.com/u-boot/u-boot/master/tools/omapimage.c), Allwinner eGON.BT0, U-Boot banners, ELF and FIT layouts.
+  - [x] `System.map` — searchable addresses, symbol types and names, address bands and semantic comparison. No inferred symbol sizes.
+  - [ ] Additional SoC headers, raw boot partition offsets, U-Boot environments, legacy block-device initrds and other compression formats.
+
+Boot inspection uses conventional file names plus signature checks. Files strips and Canvas omit the full symbol index. Input and decompression are each capped at 256 MiB, maps at 48 MiB and menus at 1 MiB. The archive reader caps layers at 64 and entries at 65,536. The index holds up to 524,288 items with a 24 MiB name budget.

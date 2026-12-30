@@ -267,6 +267,33 @@ Each block of color represents a run of bytes with a known address. The end labe
 | [Altera SRAM object](strip:sof) | .sof | Declared records and their byte ranges. |
 | [Serial Vector Format](strip:svf) | .svf | Scan commands and control steps in order. |
 
+## Bootloaders and kernels
+
+### Reading a boot image
+
+A **File layout** uses offsets within the saved file. In the x86 examples, the first band contains setup code, followed by a small prefix and the compressed kernel. In **Addresses**, the scale switches to virtual addresses. A section such as `.bss` can reserve memory while occupying no space in the file.
+
+- **Kernels** Open a strip for the saved version, architecture and layout. The viewer adds **Sections** and **Symbols** when those tables are available. A stripped kernel may only have sections.
+- **Early filesystems** The numbers on the folders are archive layers in load order. Switch between **Sizes** and **File tree**. A module's size is its stored size inside the archive, including any compression applied to the module itself.
+- **Boot menus and loaders** Select a menu entry to read its protocol and paths. Files shows the saved options without opening their targets or running boot code. A matching CRC checks the covered bytes only.
+
+| Format | File names | Preview |
+| --- | --- | --- |
+| [Linux boot image](strip:bzimage) | bzImage | Locate the setup code and gzip payload. |
+| [Compressed kernel](strip:vmlinuz) | vmlinuz | Read the version and inspect the XZ payload. |
+| [Kernel ELF](strip:vmlinux) | vmlinux | Explore sections, addresses, symbols and built-in drivers. |
+| [Symbol map](strip:system-map) | System.map | Select a band to see the first and last names in an address range. |
+| [Initial RAM disk](strip:initrd) | initrd.img | Open the XZ archive to explore the filesystem. |
+| [Layered initramfs](strip:initramfs) | initramfs | Compare the early microcode layer with the compressed filesystem. |
+| [Limine menu](strip:limine) | limine.conf, limine.cfg | Inspect the Linux, rescue and EFI entries. |
+| [Arm64 kernel](strip:arm-image) | Image | Read the load offset and declared memory size. |
+| [RISC-V kernel](strip:riscv-image) | Image | Inspect the version and architecture flags. |
+| [ARM kernel](strip:zimage) | zImage | Check the saved start and end addresses. |
+| [Legacy U-Boot image](strip:uimage) | uImage | Check the load address, entry point and both CRCs. |
+| [TI OMAP loader](strip:mlo) | MLO | Find the load address and first-stage payload. |
+| [Allwinner loader](strip:spl) | SPL | Separate the first stage from following data. |
+| [U-Boot binary](strip:uboot) | u-boot.bin | Find the embedded build string. |
+
 ## Diagrams
 
 ### Reading the drawing and its source

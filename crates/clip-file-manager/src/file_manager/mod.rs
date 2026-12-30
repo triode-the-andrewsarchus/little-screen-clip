@@ -7,6 +7,7 @@ mod bases;
 mod binary_strip;
 mod blend_preview;
 mod bookmarks;
+mod boot_view;
 mod brush_strip;
 mod calendar;
 mod canvas;

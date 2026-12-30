@@ -170,7 +170,13 @@ impl State {
                     (Some(_), _) => "Pieces",
                     (_, "frames") => "Tracks",
                     (_, "address") => "Addresses",
-                    (_, "bytes") if doc.title.contains("FPGA") => "File layout",
+                    (_, "bytes")
+                        if doc.title.contains("FPGA")
+                            || doc.title.starts_with("Linux kernel")
+                            || doc.title.starts_with("U-Boot") =>
+                    {
+                        "File layout"
+                    }
                     _ => "Disk layout",
                 };
                 choice(ui, &mut self.mode, Mode::Layout, label);

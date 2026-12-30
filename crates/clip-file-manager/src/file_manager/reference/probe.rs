@@ -7,7 +7,8 @@ use std::{
 };
 
 pub(in crate::file_manager) fn candidate(path: &Path) -> bool {
-    little_clip_core::file_format::artwork_probe_extension(path).is_some()
+    clip_file_formats::inspection::boot::candidate(path).is_some()
+        || little_clip_core::file_format::artwork_probe_extension(path).is_some()
         || matches!(
             little_clip_core::file_format::lowercase_extension(path).as_deref(),
             Some(
@@ -40,6 +41,13 @@ pub(in crate::file_manager) fn recognize(
     }
     use little_clip_core::file_format::{artwork_probe_extension, lowercase_extension};
     let len = usize::try_from(file.metadata().ok()?.len()).ok()?;
+    if let Some(hint) = clip_file_formats::inspection::boot::candidate(path) {
+        let mut bytes = vec![0; len.min(if hint == "boot-loader" { 1 << 20 } else { 8192 })];
+        file.read_exact_at(&mut bytes, 0).ok()?;
+        if let Some(tag) = clip_file_formats::inspection::boot::recognize(hint, &bytes) {
+            return Some(tag);
+        }
+    }
     let ext = artwork_probe_extension(path)
         .map(std::borrow::Cow::Borrowed)
         .or_else(|| lowercase_extension(path))?;

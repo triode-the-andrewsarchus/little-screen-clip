@@ -1,5 +1,5 @@
 //! Saved device descriptions only. Keep includes and external bindings as labels.
-mod dtb;
+pub(super) mod dtb;
 mod dts;
 mod svd;
 #[cfg(test)]

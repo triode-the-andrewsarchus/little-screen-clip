@@ -322,6 +322,7 @@ impl EntryPreviews {
         entry.regular_file
             && !little_clip_core::document::is_office_document(&entry.path)
             && (super::binary_strip::known(&entry.path)
+                && clip_file_formats::inspection::boot::candidate(&entry.path).is_none()
                 || self
                     .cached(entry)
                     .is_some_and(|ready| ready.data.binary().is_some()))
@@ -401,8 +402,8 @@ impl EntryPreviews {
                         path: entry.path.clone(),
                         revision: entry.revision,
                     }
-                } else if let Some(format) = entry.document_format() {
-                    Source::for_document(format, entry.path.clone(), entry.revision)
+                } else if let Some(source) = document_source(entry) {
+                    source
                 } else if entry.is_blend() {
                     Source::Blend(entry.path.clone())
                 } else if entry.is_brush() {
@@ -1381,6 +1382,16 @@ fn raster_dimensions(ui: &egui::Ui, rect: egui::Rect) -> (u32, u32) {
             .ceil()
             .clamp(1.0, 128.0) as u32,
     )
+}
+
+fn document_source(entry: &Entry) -> Option<Source> {
+    if entry.regular_file && clip_file_formats::inspection::boot::candidate(&entry.path).is_some() {
+        // Use the worker's content probe before raw .bin or .img routing.
+        return Some(Source::Text(entry.path.clone()));
+    }
+    entry
+        .document_format()
+        .map(|format| Source::for_document(format, entry.path.clone(), entry.revision))
 }
 
 fn text_candidate(entry: &Entry) -> bool {

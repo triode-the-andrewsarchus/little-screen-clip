@@ -5,7 +5,7 @@ mod eda_fields;
 mod facts;
 mod firmware;
 mod fonts;
-use super::reference::probe;
+use super::{boot_view, reference::probe};
 mod raw;
 mod records;
 mod tag_memory;
@@ -60,6 +60,7 @@ struct Input {
     font: Option<fonts::Font>,
     cad: Option<cad::Snapshot>,
     firmware: Option<clip_file_formats::inspection::firmware::Image>,
+    boot: Option<Box<clip_file_formats::inspection::boot::Index>>,
     decoded_fields: bool,
     eda: Option<little_clip_core::eda::EdaFormat>,
 }
@@ -79,6 +80,7 @@ pub(super) struct Viewer {
     mode: Mode,
     show_matches: bool,
     keys: Vec<String>,
+    builds: Vec<Option<boot_view::Diff>>,
     flash: Vec<Option<firmware::Diff>>,
     tags: Option<tag_memory::View>,
     models: cad::View,
@@ -93,6 +95,7 @@ enum Mode {
     Fields,
     Memory,
     Firmware,
+    Boot,
     Artwork,
     Waveforms,
 }
@@ -103,6 +106,24 @@ enum Action {
         pair: Box<[Vec<u8>; 2]>,
     },
     Found(Option<u64>, u64),
+}
+
+fn initial_mode(sources: &[Input], has_build: bool, has_flash: bool) -> Mode {
+    match (sources[0].eda, sources[1].eda) {
+        (Some(a), Some(b)) if a == b => preview_mode(a).unwrap_or_else(|| {
+            if eda_fields::supported(a) {
+                Mode::Fields
+            } else {
+                Mode::Sources
+            }
+        }),
+        _ if has_build => Mode::Boot,
+        _ if has_flash => Mode::Firmware,
+        _ if sources[0].font.is_some() && sources[1].font.is_some() => Mode::Fields,
+        _ if cad::available(sources, 0, 1) => Mode::Models,
+        _ if sources[0].decoded_fields && sources[1].decoded_fields => Mode::Fields,
+        _ => Mode::Sources,
+    }
 }
 
 impl Viewer {
@@ -135,20 +156,14 @@ impl Viewer {
                     .transpose()
             })
             .collect::<Result<Vec<_>, String>>()?;
-        let mode = match (sources[0].eda, sources[1].eda) {
-            (Some(a), Some(b)) if a == b => preview_mode(a).unwrap_or_else(|| {
-                if eda_fields::supported(a) {
-                    Mode::Fields
-                } else {
-                    Mode::Sources
-                }
-            }),
-            _ if flash[1].is_some() => Mode::Firmware,
-            _ if sources[0].font.is_some() && sources[1].font.is_some() => Mode::Fields,
-            _ if cad::available(&sources, 0, 1) => Mode::Models,
-            _ if sources[0].decoded_fields && sources[1].decoded_fields => Mode::Fields,
-            _ => Mode::Sources,
-        };
+        let mut builds = vec![None];
+        for other in &sources[1..] {
+            builds.push(match (sources[0].boot.as_deref(), other.boot.as_deref()) {
+                (Some(a), Some(b)) => boot_view::Diff::new(a, b, cancel)?,
+                _ => None,
+            });
+        }
+        let mode = initial_mode(&sources, builds[1].is_some(), flash[1].is_some());
         Ok(Self {
             sources: Arc::new(sources),
             base: 0,
@@ -166,6 +181,7 @@ impl Viewer {
             keys,
             tags,
             flash,
+            builds,
             models: cad::View::default(),
             artwork: artwork::View::new(),
             raw: raw::View::default(),
@@ -184,6 +200,11 @@ impl Viewer {
                 Mode::Firmware,
                 "Addresses",
                 self.flash[self.other].is_some(),
+            ),
+            (
+                Mode::Boot,
+                "Build changes",
+                self.builds[self.other].is_some(),
             ),
             (Mode::Fields, "Decoded fields", true),
             (Mode::Artwork, "Artwork", preview == Some(Mode::Artwork)),
@@ -254,6 +275,10 @@ impl Viewer {
         if self.mode != Mode::Waveforms {
             self.raw.cancel_pending();
         }
+        self.show_mode(ui, palette);
+    }
+
+    fn show_mode(&mut self, ui: &mut Ui, palette: &AppPalette) {
         let pair = [&self.sources[self.base], &self.sources[self.other]];
         match self.mode {
             Mode::Models => self
@@ -262,7 +287,7 @@ impl Viewer {
             Mode::Sources => self.summaries(ui),
             Mode::Fields => self.fields(ui),
             Mode::Artwork => {
-                if let Some(format) = format {
+                if let Some(format) = self.pair_format() {
                     self.artwork.ui(
                         ui,
                         [self.base, self.other],
@@ -279,6 +304,14 @@ impl Viewer {
                 pair.map(|input| input.title.as_str()),
                 crate::ui_appearance::WorkbenchColors::from_palette(palette),
             ),
+            Mode::Boot => {
+                if let (Some(diff), [Some(a), Some(b)]) = (
+                    &mut self.builds[self.other],
+                    pair.map(|s| s.boot.as_deref()),
+                ) {
+                    diff.show(ui, a, b);
+                }
+            }
             Mode::Firmware => {
                 if let (Some(diff), Some(images)) = (
                     &mut self.flash[self.other],
@@ -303,12 +336,15 @@ impl Viewer {
 
     fn toolbar(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(
-                    self.mode == Mode::Fields,
-                    egui::Checkbox::new(&mut self.show_matches, "Show matching fields"),
-                )
-                .changed()
+            if self.mode == Mode::Boot {
+                ui.strong(format!("A · {}", self.sources[self.base].title));
+                if self.sources.len() == 2 {
+                    ui.strong(format!("B · {}", self.sources[self.other].title));
+                }
+            } else if self.mode == Mode::Fields
+                && ui
+                    .checkbox(&mut self.show_matches, "Show matching fields")
+                    .changed()
             {
                 self.refresh_fields();
             }
@@ -317,7 +353,7 @@ impl Viewer {
             }
             if matches!(
                 self.mode,
-                Mode::Models | Mode::Artwork | Mode::Waveforms | Mode::Firmware
+                Mode::Models | Mode::Artwork | Mode::Waveforms | Mode::Firmware | Mode::Boot
             ) {
                 return;
             }
@@ -389,7 +425,9 @@ impl Viewer {
         self.models = cad::View::default();
         let pair = [self.base, self.other].map(|index| &self.sources[index]);
         self.tags = tag_memory::View::compare(pair.map(Input::memory));
-        if self.mode == Mode::Firmware && self.flash[self.other].is_none() {
+        if self.mode == Mode::Firmware && self.flash[self.other].is_none()
+            || self.mode == Mode::Boot && self.builds[self.other].is_none()
+        {
             self.mode = Mode::Fields;
         }
         if self.mode == Mode::Memory && self.tags.is_none() {
@@ -733,13 +771,14 @@ impl Input {
         let font = fonts::load(&path, &mut handle, cancel, &mut facts);
         let (cad, saved_cad) = cad::load(&path, &handle, cancel, &mut facts);
         let firmware = firmware::load(&path, &mut handle, cancel, &mut facts);
-        let decoded_fields = if format.is_none() && super::binary_strip::raw(&path) {
-            let doc = super::binary_strip::inspect_held(&mut handle, cancel)?;
-            records::add(&mut facts, doc.into_report());
-            true
-        } else {
-            firmware.is_some() || saved_cad || records::load(&path, &mut handle, cancel, &mut facts)
-        };
+        let (decoded_fields, boot) = records::load(
+            &path,
+            &mut handle,
+            cancel,
+            &mut facts,
+            format.is_none(),
+            firmware.is_some() || saved_cad,
+        )?;
         if cancel.load(Ordering::Relaxed) {
             return Err("Comparison cancelled".into());
         }
@@ -768,6 +807,7 @@ impl Input {
             font,
             cad,
             firmware,
+            boot,
             decoded_fields,
             eda,
         })
@@ -922,6 +962,23 @@ mod tests {
         Harness,
         kittest::{NodeT, Queryable},
     };
+
+    #[test]
+    fn system_maps_use_named_build_comparison_and_leave_unrelated_maps_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = ["System.map", "System.map-6.12"].map(|name| dir.path().join(name));
+        let token = AtomicBool::new(false);
+        for (path, addr) in paths.iter().zip([16u64, 32]) {
+            std::fs::write(path, format!("{addr:016x} T start_kernel\n")).unwrap();
+            assert!(supports_semantic_comparison(path, &token));
+        }
+        let viewer = Viewer::load(paths.into(), &token).unwrap();
+        assert!(viewer.mode == Mode::Boot);
+        assert!(viewer.builds[1].is_some());
+        let unrelated = dir.path().join("System.map-other");
+        std::fs::write(&unrelated, "{}").unwrap();
+        assert!(!supports_semantic_comparison(&unrelated, &token));
+    }
 
     #[test]
     fn model_comparison_opens_an_orbit_view_and_reports_a_changed_facet() {

@@ -1717,7 +1717,7 @@ fn identify_special_file(
     scope: little_clip_core::eda::CompanionScope,
     cancelled: &std::sync::atomic::AtomicBool,
 ) -> Result<Option<Loaded>, String> {
-    if let Some(result) = super::reference::identified(path, cancelled) {
+    if let Some(result) = super::reference::identified(path, cancelled, true) {
         return Ok(Some(Loaded::Reference(Box::new(
             super::reference::Viewer::from_inspection(result?),
         ))));

@@ -15,6 +15,7 @@ use egui::{Align2, Color32, FontId, Rect, Ui, pos2, vec2};
 
 #[derive(Default)]
 pub(in crate::file_manager) struct Inspector {
+    boot: crate::file_manager::boot_view::View,
     offline: super::Offline,
     graph: graph::View,
     storage: storage::State,
@@ -41,7 +42,7 @@ fn matching_rows(doc: &Report, needle: &str) -> Vec<usize> {
     let details = !doc.reading_order.is_empty()
         || !doc.branches.is_empty()
         || doc.storage.map.is_some()
-        || matches!(doc.visual, Visual::Binary(_));
+        || matches!(doc.visual, Visual::Binary(_) | Visual::Graph(_));
     doc.rows
         .iter()
         .enumerate()
@@ -72,6 +73,11 @@ impl Inspector {
         palette: &AppPalette,
     ) {
         let c = WorkbenchColors::from_palette(palette);
+        if let Some(index) = doc.boot.as_deref()
+            && self.boot.show(ui, index, None)
+        {
+            return;
+        }
         if let Some(source) = &doc.offline
             && self.offline.show(ui, source)
         {
@@ -83,21 +89,7 @@ impl Inspector {
             self.pager = pager;
             return;
         }
-        if !self.initialized {
-            self.initialized = true;
-            self.reading = !doc.reading_order.is_empty() && matches!(doc.visual, Visual::List);
-            if let Visual::Graph(g) = &doc.visual
-                && let Some(root) = g.nodes.iter().position(|node| node.sheet == 0)
-            {
-                let first_register = doc
-                    .register_bits
-                    .iter()
-                    .position(|r| r.width > 0 && r.bits.is_empty());
-                self.select(first_register.unwrap_or(root));
-            }
-        }
-        self.selected = self.selected.min(doc.rows.len().saturating_sub(1));
-        self.matches.retain(|i| *i < doc.rows.len());
+        self.prepare_selection(doc);
         if self.document_text(ui, doc, c) {
             return;
         }
@@ -119,6 +111,24 @@ impl Inspector {
             self.select(index);
         }
         self.records(ui, doc);
+    }
+
+    fn prepare_selection(&mut self, doc: &Report) {
+        if !self.initialized {
+            self.initialized = true;
+            self.reading = !doc.reading_order.is_empty() && matches!(doc.visual, Visual::List);
+            if let Visual::Graph(g) = &doc.visual
+                && let Some(root) = g.nodes.iter().position(|node| node.sheet == 0)
+            {
+                let first_register = doc
+                    .register_bits
+                    .iter()
+                    .position(|r| r.width > 0 && r.bits.is_empty());
+                self.select(first_register.unwrap_or(root));
+            }
+        }
+        self.selected = self.selected.min(doc.rows.len().saturating_sub(1));
+        self.matches.retain(|i| *i < doc.rows.len());
     }
 
     fn visualization(

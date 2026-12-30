@@ -82,6 +82,17 @@ fn screen(id: &str, path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
         let mut viewer = Viewers::default();
         let mut copies = super::preview_copy::Copies::default();
         match id {
+            "viewer-kernel-compare" | "viewer-initramfs-compare" => {
+                let revised = if id == "viewer-kernel-compare" {
+                    "vmlinux-new"
+                } else {
+                    "initramfs-new.img"
+                };
+                viewer.open_engineering(
+                    vec![path.clone(), path.with_file_name(revised)],
+                    super::EngineeringAction::Compare,
+                )
+            }
             "viewer-firmware-compare" => viewer.open_engineering(
                 vec![
                     path.clone(),

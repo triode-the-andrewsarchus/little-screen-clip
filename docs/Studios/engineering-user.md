@@ -58,6 +58,36 @@ In this example, compare the HEX file with **Revised.uf2**. The version and a ca
 
 ![Compare Intel HEX and UF2 by target address](screen:viewer-firmware-compare)
 
+## Compare kernel builds
+
+Select two kernels in Files and choose **Compare**. In **Build changes**, A is the starting build and B is the revision. In this example, `.text` grows by 40 bytes while `.rodata` shrinks by 56. Select **Symbols** and filter for `start_kernel` to find a function that grew by 64 bytes. Clear the filter and include address-only moves to see where `mount_root` went.
+
+![Compare two kernel builds](screen:viewer-kernel-compare)
+
+The largest size changes appear first. Section sizes include zero-filled memory. Symbols can overlap, so adding their sizes can count the same bytes twice. Open **Decoded fields** for the actual file size. A missing symbol table leaves that comparison unavailable.
+
+### Find a symbol
+
+In **Symbols**, enter a name or an exact hexadecimal address such as `0xffffffff81000060`. A separate `System.map` file gives addresses and types without lengths. Repeated names are paired in address order when comparing two maps.
+
+![Inspect a kernel symbol map](screen:viewer-system-map)
+
+### Inspect the early filesystem
+
+Open **File tree** to see the two layers or choose **Sizes** and drill into the second layer. In **Bundled modules**, find `ext4.ko`. Compare two initramfs files to see which modules changed size, appeared or disappeared. Files matches module paths below the kernel version directory. **Built-in drivers** lists names recorded in the build metadata.
+
+![Inspect a layered initramfs](screen:viewer-initramfs)
+
+In the comparison below, the second archive adds a USB console module and the filesystem module grows by 960 bytes. Switch to **Decoded fields** to see how changing the archive layout and compression also affects the file size.
+
+![Compare modules across two early filesystems](screen:viewer-initramfs-compare)
+
+### Follow a boot menu
+
+Select **Linux** to read its kernel path, module path and command line. Try **Rescue** to compare its options. These examples contain inert data and do not boot.
+
+![Explore Limine boot entries](screen:viewer-limine)
+
 ## Read a linker map
 
 The example has flash and RAM far apart. Select the RAM block in the upper band and choose **Fit selection**. Inspect the sections below it or filter by symbol name. The detail panel preserves the linker line. Only some tables give a size for each symbol.

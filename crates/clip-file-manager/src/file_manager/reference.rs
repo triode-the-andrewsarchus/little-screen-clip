@@ -13,14 +13,23 @@ pub(super) fn package_metadata(dir: &Path) -> Result<std::path::PathBuf, String>
     Err("Missing document package metadata".into())
 }
 
-pub(super) fn identified(path: &Path, token: &AtomicBool) -> Option<Result<PreviewData, String>> {
+pub(super) fn identified(
+    path: &Path,
+    token: &AtomicBool,
+    full: bool,
+) -> Option<Result<PreviewData, String>> {
     if !probe::candidate(path) {
         return None;
     }
     let mut file = little_clip_core::file_source::open_regular_file(path, true).ok()?;
     let source = little_clip_core::file_source::FileSource::capture_file(&file).ok()?;
     let ext = probe::recognize(&file, path, token)?;
-    Some(inspect(&mut file, ext, token, None).and_then(|data| {
+    let result = if full && ext.starts_with("boot-") {
+        clip_file_formats::inspection::read(&mut file, ext, token).map(preview_data)
+    } else {
+        inspect(&mut file, ext, token, None)
+    };
+    Some(result.and_then(|data| {
         source.check()?;
         Ok(data)
     }))
@@ -35,6 +44,9 @@ pub(super) fn inspect(
     token: &AtomicBool,
     companions: Option<&DocumentResources>,
 ) -> Result<PreviewData, String> {
+    if ext.starts_with("boot-") {
+        return clip_file_formats::inspection::boot::preview(file, ext, token).map(preview_data);
+    }
     let mut doc = clip_file_formats::inspection::read_with_resources(file, ext, token, companions)?;
     if let Some(root) = companions {
         doc.report.check_media(root, token);
@@ -42,10 +54,13 @@ pub(super) fn inspect(
     if token.load(Ordering::Relaxed) {
         return Err("Preview cancelled".into());
     }
+    Ok(preview_data(doc))
+}
+fn preview_data(doc: clip_file_formats::inspection::Inspection) -> PreviewData {
     let mut data = PreviewData::new(String::new(), doc.report.title.clone(), Icon::Text);
     data.image = doc.image;
     data.payload = PreviewPayload::Reference(Arc::new(Content::Inspection(Box::new(doc.report))));
-    Ok(data)
+    data
 }
 use super::{
     canvas::{Offline, Playback},
@@ -124,7 +139,7 @@ fn read(
     if let Some(ext) = little_clip_core::file_format::inspection_extension(path) {
         return read_inspection(path, &ext, token, focus).map(|data| (data, None));
     }
-    if let Some(result) = identified(path, token) {
+    if let Some(result) = identified(path, token, focus.is_some()) {
         return result.map(|d| (d, None));
     }
     let (bytes, source) =

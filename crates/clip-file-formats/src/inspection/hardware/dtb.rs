@@ -23,7 +23,7 @@ fn name(bytes: &[u8]) -> Result<&str, String> {
     std::str::from_utf8(&bytes[..len]).map_err(|e| e.to_string())
 }
 
-pub(super) fn parse(bytes: &[u8], cancel: &AtomicBool) -> Result<Report, String> {
+pub(in crate::inspection) fn parse(bytes: &[u8], cancel: &AtomicBool) -> Result<Report, String> {
     let header = bytes
         .as_chunks::<4>()
         .0
