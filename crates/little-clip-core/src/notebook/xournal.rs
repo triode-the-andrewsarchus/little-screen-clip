@@ -12,7 +12,7 @@ use std::{
 mod container;
 mod render;
 pub use render::render;
-pub(super) use render::with_page_svg;
+pub(super) use render::{Background, render_run, with_page_svg};
 
 pub(super) fn has_container_prefix(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0x1f, 0x8b])
@@ -47,7 +47,6 @@ pub struct Document {
     pub version: Option<u32>,
     xml: String,
     pub packaged: bool,
-    pub(super) external_background: bool,
 }
 
 impl Document {
@@ -103,19 +102,11 @@ pub fn inspect(input: &mut (impl Read + Seek), cancel: &AtomicBool) -> Result<Do
     if pages.is_empty() {
         return Err("Xournal document contains no pages".into());
     }
-    // PDF references and cloned pages can borrow an earlier page's source.
-    // Only attachments inside this package share the document's revision.
-    let external_background = root.descendants().any(|node| {
-        node.has_tag_name("background")
-            && node.attribute("filename").is_some()
-            && !(packaged && node.attribute("domain") == Some("attach"))
-    });
     Ok(Document {
         pages,
         version,
         xml,
         packaged,
-        external_background,
     })
 }
 

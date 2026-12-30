@@ -2,7 +2,35 @@ use super::*;
 use crate::kernel_interface::DocumentResources;
 use crate::notebook::container as archives;
 use crate::notebook::embedded_pdf::EmbeddedPdf as Pdf;
-use std::{fs::File, path::PathBuf};
+use std::{
+    ffi::OsStr,
+    fs::File,
+    os::unix::ffi::{OsStrExt, OsStringExt},
+    path::PathBuf,
+};
+
+/// The local resource actually read after resolving clones, attachments and
+/// shared PDFs. A relative name stays confined to the notebook directory.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(in crate::notebook) struct Background {
+    relative: Vec<u8>,
+    revision: Vec<u8>,
+}
+
+impl Background {
+    pub(in crate::notebook) fn current(&self, directory: &DocumentResources) -> bool {
+        let relative = Path::new(OsStr::from_bytes(&self.relative));
+        directory
+            .pin(relative)
+            .ok()
+            .and_then(|file| crate::file_source::FileSource::capture_file(&file).ok())
+            .is_some_and(|source| source.revision_key() == self.revision)
+    }
+
+    pub(in crate::notebook) fn cost(&self) -> usize {
+        self.relative.capacity() + self.revision.capacity()
+    }
+}
 
 pub(super) struct Guard {
     file: File,
@@ -11,6 +39,14 @@ pub(super) struct Guard {
     relative: PathBuf,
 }
 impl Guard {
+    pub(super) fn finish(self) -> Result<Background, String> {
+        self.validate()?;
+        Ok(Background {
+            relative: self.relative.into_os_string().into_vec(),
+            revision: self.source.revision_key(),
+        })
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         use crate::file_source::FileSource;
         let current = self

@@ -46,9 +46,24 @@ pub fn inspect_candidate(path: &Path, cancel: &AtomicBool) -> Result<Option<Info
 struct Index {
     #[serde(flatten)]
     info: Info,
-    // A helper from an earlier build cannot attest to page independence.
+    // A helper from an earlier build cannot attest to page dependencies.
     #[serde(default)]
-    self_contained: bool,
+    strip: Option<strip::Kind>,
+}
+
+impl Index {
+    fn checked_cost(&self) -> Result<usize, String> {
+        let info = &self.info;
+        let valid =
+            |p: &PageSize| (1..=65536).contains(&p.width) && (1..=65536).contains(&p.height);
+        if !(1..=4096).contains(&info.pages.len()) || !info.pages.iter().all(valid) {
+            return Err("Invalid notebook page dimensions or count".into());
+        }
+        Ok(info.pages.capacity() * size_of::<PageSize>()
+            + info.format.capacity()
+            + info.warnings.capacity() * size_of::<String>()
+            + info.warnings.iter().map(String::capacity).sum::<usize>())
+    }
 }
 
 fn index(
@@ -65,19 +80,7 @@ fn index(
         else {
             return Ok((None, 0));
         };
-        let info = &book.info;
-        if info.pages.is_empty()
-            || info.pages.len() > 4096
-            || info.pages.iter().any(|page| {
-                page.width == 0 || page.height == 0 || page.width > 65536 || page.height > 65536
-            })
-        {
-            return Err("Invalid notebook page dimensions or count".into());
-        }
-        let cost = info.pages.capacity() * size_of::<PageSize>()
-            + info.format.capacity()
-            + info.warnings.capacity() * size_of::<String>()
-            + info.warnings.iter().map(String::capacity).sum::<usize>();
+        let cost = book.checked_cost()?;
         Ok((Some(book), cost))
     })
 }
@@ -278,6 +281,12 @@ fn prepare(input: &mut File, mode: &str, page: usize, edge: u32) -> Result<Vec<u
         ("detail", 1..=4096, 1..=4096, Some(kind)) => {
             prepare_detail(input, kind, page, edge).map(String::into_bytes)
         }
+        (mode, _, _, Some(SourceKind::Xournal)) if mode.starts_with("paper-") => {
+            let count = mode[6..]
+                .parse()
+                .map_err(|_| "Invalid Xournal page count")?;
+            strip::render_paper(input, page, count, edge)
+        }
         (mode, _, _, Some(kind)) if mode.starts_with("strip-") => {
             let count = mode[6..]
                 .parse()
@@ -348,7 +357,6 @@ fn remarkable_package(input: &mut File) -> Result<Option<SourceKind>, String> {
 }
 
 fn prepare_info(input: &mut File, kind: SourceKind) -> Result<Index, String> {
-    let mut self_contained = true;
     let info = match kind {
         SourceKind::Supernote => {
             let document = super::supernote::inspect(input)?;
@@ -367,7 +375,6 @@ fn prepare_info(input: &mut File, kind: SourceKind) -> Result<Index, String> {
         }
         SourceKind::Xournal => {
             let document = super::xournal::inspect(input, &AtomicBool::new(false))?;
-            self_contained = !document.external_background;
             Info {
                 format: "Xournal".into(),
                 warnings: Vec::new(),
@@ -387,7 +394,10 @@ fn prepare_info(input: &mut File, kind: SourceKind) -> Result<Index, String> {
     };
     Ok(Index {
         info,
-        self_contained,
+        strip: Some(match kind {
+            SourceKind::Xournal => strip::Kind::Xournal,
+            SourceKind::Remarkable | SourceKind::Supernote => strip::Kind::Inline,
+        }),
     })
 }
 

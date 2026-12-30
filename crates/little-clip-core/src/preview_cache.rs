@@ -1,4 +1,4 @@
-//! Process-local, worker-only reuse for self-contained, regenerable previews.
+//! Process-local, worker-only reuse for revision-checked, regenerable previews.
 //! Keep the pinned read, source-context checks and UI request generation at
 //! the caller. The key deliberately holds no descriptor or workspace lease.
 use crate::file_source::FileSource;
@@ -92,6 +92,19 @@ impl<K: Eq, T> Cache<K, T> {
         cancel: &AtomicBool,
         build: impl FnOnce() -> Result<(T, usize), String>,
     ) -> Result<Arc<T>, String> {
+        self.load_checked(source, variant, cancel, |_| true, build)
+    }
+
+    /// For readers that discover local dependencies only during rendering.
+    /// Recheck the exact observations before publication and on every reuse.
+    pub(crate) fn load_checked(
+        &self,
+        source: &FileSource,
+        variant: K,
+        cancel: &AtomicBool,
+        current: impl Fn(&T) -> bool,
+        build: impl FnOnce() -> Result<(T, usize), String>,
+    ) -> Result<Arc<T>, String> {
         if cancel.load(Ordering::Relaxed) {
             return Err("Preview cancelled".into());
         }
@@ -107,10 +120,15 @@ impl<K: Eq, T> Cache<K, T> {
             }
         };
         source.check()?;
-        if let Some(hit) = value.as_ref() {
+        if let Some(hit) = value.as_ref()
+            && current(hit)
+        {
             return Ok(hit.clone());
         }
         let (result, bytes) = build()?;
+        if !current(&result) {
+            return Err("Preview resource changed during rendering".into());
+        }
         source.check()?;
         if cancel.load(Ordering::Relaxed) {
             return Err("Preview cancelled".into());
@@ -128,6 +146,22 @@ impl<K: Eq, T> Cache<K, T> {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn changing_resources_invalidate_hits_and_reject_stale_builds() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let source = FileSource::capture(file.path()).unwrap();
+        let cache = Cache::new(10);
+        let cancel = AtomicBool::new(false);
+        let get = |wanted, built| {
+            cache.load_checked(&source, (), &cancel, |v| *v == wanted, || Ok((built, 8)))
+        };
+        assert_eq!(*get(1, 1).unwrap(), 1);
+        assert_eq!(*get(1, 2).unwrap(), 1);
+        assert!(get(2, 1).is_err());
+        assert_eq!(*get(2, 2).unwrap(), 2);
+        assert_eq!(*get(2, 3).unwrap(), 2);
+    }
 
     #[test]
     fn variants_expire_by_bytes_and_revision_even_when_size_is_unchanged() {

@@ -89,7 +89,9 @@ fn main() {
     assert!(notebook::inspect(Path::new("/dev/zero"), &cancel).is_err());
     xournal_sources();
     remarkable_sources();
-    changing_xournal_background();
+    changing_xournal_background("absolute", "paper.png");
+    changing_xournal_background("attach", "external.xopp.paper.png");
+    shared_xournal_pdf();
     println!(
         "Notebook worker acceptance passed: header qualification, metadata, late page ink, dimensions, invalid pages, cancellation and protected inputs"
     );
@@ -112,24 +114,62 @@ fn assert_strip(path: &Path, first: usize, count: usize) {
     assert!(notebook::thumbnails(path, first, count, 128, &AtomicBool::new(true)).is_err());
 }
 
-fn changing_xournal_background() {
+fn changing_xournal_background(domain: &str, name: &str) {
     let dir = tempfile::tempdir().unwrap();
-    let paper = dir.path().join("paper.png");
+    let paper = dir.path().join(name);
     let path = dir.path().join("external.xopp");
-    std::fs::write(&path, b"<xournal><page width='32' height='32'><background type='pixmap' domain='absolute' filename='paper.png'/></page></xournal>").unwrap();
-    let show = || notebook::thumbnails(&path, 1, 1, 32, &AtomicBool::new(false));
+    std::fs::write(&path, format!("<xournal>
+        <page width='32' height='32'><background type='pixmap' domain='{domain}' filename='paper.png'/></page>
+        <page width='32' height='32'><background type='pixmap' domain='clone' filename='0'/></page>
+        <page width='32' height='32'/>
+        </xournal>")).unwrap();
+    let show =
+        |first, count| notebook::thumbnails(&path, first, count, 32, &AtomicBool::new(false));
+    assert!(show(3, 1).is_ok());
     for color in [[200, 10, 20, 255], [30, 90, 210, 255]] {
+        let new_paper = dir.path().join("new.png");
         image::RgbaImage::from_pixel(32, 32, image::Rgba(color))
-            .save(&paper)
+            .save(&new_paper)
             .unwrap();
-        let pages = show().unwrap();
-        assert_eq!(&pages[0].premultiplied_rgba[2048..2052], &color);
+        std::fs::rename(new_paper, &paper).unwrap();
+        for (first, count) in [(1, 2), (2, 1), (1, 2)] {
+            for page in show(first, count).unwrap() {
+                assert_eq!(&page.premultiplied_rgba[2048..2052], &color);
+            }
+        }
     }
-    std::fs::remove_file(paper).unwrap();
-    assert!(show().is_err());
+    std::fs::remove_file(&paper).unwrap();
+    assert!(show(2, 1).is_err());
+    assert!(show(3, 1).is_ok());
+    std::os::unix::fs::symlink("/dev/null", &paper).unwrap();
+    assert!(show(1, 2).is_err());
     std::fs::write(&path, b"<xournal><page width='20' height='10'/></xournal>").unwrap();
-    let pages = show().unwrap();
+    let pages = show(1, 1).unwrap();
     assert_eq!((pages[0].width, pages[0].height), (32, 16));
+}
+
+fn shared_xournal_pdf() {
+    let dir = tempfile::tempdir().unwrap();
+    let paper = dir.path().join("测试.pdf");
+    let path = dir.path().join("shared.xopp");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/notebooks/xournal/cjk/测试.pdf"),
+        &paper,
+    )
+    .unwrap();
+    std::fs::write(
+        &path,
+        "<xournal>
+        <page width='40' height='40'><background type='pdf' filename='测试.pdf' pageno='1'/></page>
+        <page width='40' height='40'><background type='pdf' pageno='1'/></page>
+        </xournal>",
+    )
+    .unwrap();
+    let show = || notebook::thumbnails(&path, 2, 1, 128, &AtomicBool::new(false));
+    assert!(show().is_ok());
+    assert!(show().is_ok());
+    std::fs::write(&paper, b"truncated").unwrap();
+    assert!(show().is_err());
 }
 
 fn xournal_sources() {

@@ -7,6 +7,8 @@ use std::{io::Cursor, path::Path};
 mod background;
 mod elements;
 
+pub(in crate::notebook) use background::Background;
+
 type Node<'a> = roxmltree::Node<'a, 'a>;
 const MAX_SVG: usize = 32 * 1024 * 1024;
 
@@ -38,50 +40,79 @@ pub(in crate::notebook) fn with_page_svg<T>(
     page: usize,
     edge: u32,
     cancel: &AtomicBool,
-    finish: impl FnOnce(String) -> Result<T, String>,
+    finish: impl FnMut(String) -> Result<T, String>,
 ) -> Result<T, String> {
+    let (mut output, _) = with_pages(input, source_path, page..=page, edge, cancel, finish)?;
+    output.pop().ok_or_else(|| "Missing Xournal page".into())
+}
+
+pub(in crate::notebook) fn render_run(
+    input: &mut (impl Read + Seek),
+    source_path: &Path,
+    pages: std::ops::RangeInclusive<usize>,
+    edge: u32,
+    cancel: &AtomicBool,
+) -> Result<(Vec<Vec<u8>>, Vec<Background>), String> {
+    with_pages(input, source_path, pages, edge, cancel, |svg| {
+        rasterize(&svg, edge, cancel).map(|(png, _, _)| png)
+    })
+}
+
+fn with_pages<T>(
+    input: &mut (impl Read + Seek),
+    source_path: &Path,
+    requested: std::ops::RangeInclusive<usize>,
+    edge: u32,
+    cancel: &AtomicBool,
+    mut finish: impl FnMut(String) -> Result<T, String>,
+) -> Result<(Vec<T>, Vec<Background>), String> {
     let document = inspect(input, cancel)?;
-    let sheet = page
-        .checked_sub(1)
-        .and_then(|index| document.pages.get(index))
-        .ok_or("Xournal page is outside the notebook")?;
+    if *requested.start() == 0 || *requested.end() > document.pages.len() {
+        return Err("Xournal page is outside the notebook".into());
+    }
     let tree = parse(&document.xml)?;
     let pages = tree
         .root_element()
         .children()
         .filter(|node| node.has_tag_name("page"))
         .collect::<Vec<_>>();
-    let node = pages[page - 1];
-    let mut svg = format!(
-        "<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='{}' height='{}' viewBox='0 0 {} {}'>",
-        sheet.width, sheet.height, sheet.width, sheet.height
-    );
-    let background = background::draw(
-        &mut svg,
-        node,
-        &pages,
-        input,
-        source_path,
-        document.packaged,
-        edge,
-        cancel,
-    )?;
-    draw_layers(
-        &mut svg,
-        node,
-        input,
-        document.packaged,
-        f64::from(edge) / sheet.width.max(sheet.height),
-        cancel,
-    )?;
-    svg.push_str("</svg>");
-    budget(&svg)?;
-    check_cancel(cancel)?;
-    let result = finish(svg)?;
-    if let Some(background) = background {
-        background.validate()?;
+    let mut output = Vec::new();
+    let mut backgrounds = Vec::new();
+    for page in requested {
+        check_cancel(cancel)?;
+        let sheet = &document.pages[page - 1];
+        let node = pages[page - 1];
+        let mut svg = format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='{}' height='{}' viewBox='0 0 {} {}'>",
+            sheet.width, sheet.height, sheet.width, sheet.height
+        );
+        let background = background::draw(
+            &mut svg,
+            node,
+            &pages,
+            input,
+            source_path,
+            document.packaged,
+            edge,
+            cancel,
+        )?;
+        draw_layers(
+            &mut svg,
+            node,
+            input,
+            document.packaged,
+            f64::from(edge) / sheet.width.max(sheet.height),
+            cancel,
+        )?;
+        svg.push_str("</svg>");
+        budget(&svg)?;
+        check_cancel(cancel)?;
+        output.push(finish(svg)?);
+        if let Some(background) = background {
+            backgrounds.push(background.finish()?);
+        }
     }
-    Ok(result)
+    Ok((output, backgrounds))
 }
 
 fn draw_layers(

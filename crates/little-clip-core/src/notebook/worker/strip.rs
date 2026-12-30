@@ -1,13 +1,50 @@
 //! Bounded batches of neighboring notebook thumbnails. The host picks a
 //! contiguous run of visible pages and can retry them separately on error.
 use super::{MAX_OUTPUT, SourceKind, index, invoke, page_dimensions, prepare_page};
-use crate::{ImageThumbnail, file_source::ReadCheck, preview_cache::Cache};
+use crate::{
+    ImageThumbnail,
+    file_source::ReadCheck,
+    kernel_interface::DocumentResources,
+    notebook::xournal::{self, Background},
+    preview_cache::Cache,
+};
 use std::{
     fs::File,
     io::Seek,
     path::Path,
     sync::{Arc, atomic::AtomicBool},
 };
+
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
+pub(super) enum Kind {
+    Inline,
+    Xournal,
+}
+
+#[derive(Clone)]
+struct Pages {
+    images: Vec<ImageThumbnail>,
+    backgrounds: Vec<Background>,
+}
+
+impl Pages {
+    fn current(&self, path: &Path) -> bool {
+        self.backgrounds.is_empty()
+            || DocumentResources::new(path)
+                .is_ok_and(|dir| self.backgrounds.iter().all(|b| b.current(&dir)))
+    }
+
+    fn cost(&self) -> usize {
+        self.images.capacity() * size_of::<ImageThumbnail>()
+            + self
+                .images
+                .iter()
+                .map(|image| image.premultiplied_rgba.capacity())
+                .sum::<usize>()
+            + self.backgrounds.capacity() * size_of::<Background>()
+            + self.backgrounds.iter().map(Background::cost).sum::<usize>()
+    }
+}
 
 fn validate(first: usize, count: usize, edge: u32) -> Result<(), String> {
     if !(1..=4096).contains(&first)
@@ -22,7 +59,7 @@ fn validate(first: usize, count: usize, edge: u32) -> Result<(), String> {
 }
 
 /// Returns up to eight consecutive thumbnails, starting at a 1-based page.
-/// External Xournal backgrounds require a fresh guarded read on every visit.
+/// Rechecks external Xournal background identities before reusing their pixels.
 ///
 /// # Errors
 /// Rejects invalid ranges, unsupported input, changed sources, cancelled
@@ -34,7 +71,7 @@ pub fn thumbnails(
     edge: u32,
     cancel: &AtomicBool,
 ) -> Result<Vec<ImageThumbnail>, String> {
-    static PAGES: Cache<(usize, usize, u32), Vec<ImageThumbnail>> = Cache::new(16 << 20);
+    static PAGES: Cache<(usize, usize, u32), Pages> = Cache::new(16 << 20);
     validate(first, count, edge)?;
     let (file, source) = ReadCheck::default().open(path, None, cancel)?;
     let catalog = index(&source, &file, cancel)?;
@@ -45,22 +82,54 @@ pub fn thumbnails(
     if first + count - 1 > book.info.pages.len() {
         return Err("Page is outside the notebook".into());
     }
-    let render = || request_pages(&file, first, count, edge, cancel);
-    let result = if book.self_contained {
-        let group = PAGES.load(&source, (first, count, edge), cancel, || {
-            let images = render()?;
-            let bytes = images
-                .iter()
-                .map(|image| image.premultiplied_rgba.capacity())
-                .sum();
-            Ok((images, bytes))
-        })?;
-        Arc::unwrap_or_clone(group)
+    let result = if let Some(kind) = book.strip {
+        let group = PAGES.load_checked(
+            &source,
+            (first, count, edge),
+            cancel,
+            |pages| pages.current(source.path()),
+            || {
+                let pages = match kind {
+                    Kind::Xournal => request_paper(&file, first, count, edge, cancel)?,
+                    Kind::Inline => Pages {
+                        images: request_pages(&file, first, count, edge, cancel)?,
+                        backgrounds: Vec::new(),
+                    },
+                };
+                let bytes = pages.cost();
+                Ok((pages, bytes))
+            },
+        )?;
+        Arc::unwrap_or_clone(group).images
     } else {
-        render()?
+        request_pages(&file, first, count, edge, cancel)?
     };
     source.check_file(&file)?;
     Ok(result)
+}
+
+fn request_paper(
+    file: &File,
+    first: usize,
+    count: usize,
+    edge: u32,
+    cancel: &AtomicBool,
+) -> Result<Pages, String> {
+    let packet = invoke(file, &format!("paper-{count}"), first, edge, cancel)?;
+    let (header, data) = split_record(&packet)?;
+    // At most one resource per page. Relative names are stored as Unix bytes.
+    if header.len() > count * 20_000 {
+        return Err("Notebook attachment list exceeds the byte limit".into());
+    }
+    let backgrounds: Vec<Background> =
+        serde_json::from_slice(header).map_err(|error| error.to_string())?;
+    if backgrounds.len() > count {
+        return Err("Unexpected notebook attachment count".into());
+    }
+    Ok(Pages {
+        images: unpack(data, count, edge, cancel)?,
+        backgrounds,
+    })
 }
 
 fn request_pages(
@@ -94,13 +163,7 @@ fn unpack(
     let mut images = Vec::with_capacity(count);
     for _ in 0..count {
         super::super::check_cancel(cancel)?;
-        let (header, rest) = packet
-            .split_first_chunk::<4>()
-            .ok_or("Missing notebook thumbnail")?;
-        let len = u32::from_le_bytes(*header) as usize;
-        let (png, rest) = rest
-            .split_at_checked(len)
-            .ok_or("Truncated notebook thumbnail")?;
+        let (png, rest) = split_record(packet)?;
         images.push(decode(png, edge)?);
         packet = rest;
     }
@@ -108,6 +171,44 @@ fn unpack(
         return Err("Extra notebook thumbnail bytes".into());
     }
     Ok(images)
+}
+
+fn split_record(packet: &[u8]) -> Result<(&[u8], &[u8]), String> {
+    let (header, rest) = packet
+        .split_first_chunk::<4>()
+        .ok_or("Missing notebook record")?;
+    rest.split_at_checked(u32::from_le_bytes(*header) as usize)
+        .ok_or_else(|| "Truncated notebook record".into())
+}
+
+fn append(output: &mut Vec<u8>, bytes: &[u8]) -> Result<(), String> {
+    if output.len() + 4 + bytes.len() > MAX_OUTPUT {
+        return Err("Notebook thumbnails exceed the worker output limit".into());
+    }
+    output.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+    output.extend_from_slice(bytes);
+    Ok(())
+}
+
+pub(super) fn render_paper(
+    input: &mut File,
+    first: usize,
+    count: usize,
+    edge: u32,
+) -> Result<Vec<u8>, String> {
+    validate(first, count, edge)?;
+    let (images, backgrounds) = super::prepare_xournal(input, |input, source, cancel| {
+        xournal::render_run(input, source, first..=first + count - 1, edge, cancel)
+    })?;
+    let mut output = Vec::new();
+    append(
+        &mut output,
+        &serde_json::to_vec(&backgrounds).map_err(|error| error.to_string())?,
+    )?;
+    for png in images {
+        append(&mut output, &png)?;
+    }
+    Ok(output)
 }
 
 pub(super) fn render(
@@ -122,11 +223,7 @@ pub(super) fn render(
     for page in first..first + count {
         input.rewind().map_err(|error| error.to_string())?;
         let (png, _, _) = prepare_page(input, kind, page, edge)?;
-        if output.len() + 4 + png.len() > MAX_OUTPUT {
-            return Err("Notebook thumbnails exceed the worker output limit".into());
-        }
-        output.extend_from_slice(&(png.len() as u32).to_le_bytes());
-        output.extend_from_slice(&png);
+        append(&mut output, &png)?;
     }
     Ok(output)
 }
