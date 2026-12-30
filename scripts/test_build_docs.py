@@ -72,10 +72,19 @@ class UserGuideTests(unittest.TestCase):
             key = 'screen-viewer-' + name
             command = screen_command(self.output, key, self.paths[key])
             self.assertIn('/bin/bwrap', command)
-            self.assertEqual('/usr/bin/python3' in command, name not in {'bpg', 'jxr', 'wdp'})
+            self.assertEqual('/usr/bin/python3' in command, 'python3' in readers)
             for helper in readers:
                 self.assertIn('/usr/bin/' + helper, command)
             self.assertEqual('/usr/bin/inkscape' in command, 'inkscape' in readers)
+
+        for name in ('appx', 'msix', 'affinity', 'dreams', 'installer'):
+            key = 'screen-viewer-' + name
+            command = screen_command(self.output, key, self.paths[key])
+            self.assertNotIn('/usr/bin/python3', command)
+            self.assertNotIn('/bin/bwrap', command)
+        for name in ('bpg', 'jxr', 'wdp', 'film', 'heics', 'heifs', 'wordperfect', 'pages',
+                     'keynote', 'disk-image', 'apple-disk'):
+            self.assertNotIn('python3', ARTWORK_READERS[name])
 
     def test_screen_guides_and_isolated_fixtures(self):
         keys = self.keys

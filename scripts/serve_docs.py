@@ -22,12 +22,15 @@ ARTWORK_READERS = {
     **dict.fromkeys(('jxr', 'wdp'), ('JxrDecApp',)),
     'illustrator': ('python3', 'pdfinfo', 'pdftocairo', 'gs'),
     'eps': ('python3', 'gs'),
-    **dict.fromkeys(('appx', 'msix', 'cab'), ('python3',)),
-    **dict.fromkeys(('installer', 'disk-image', 'apple-disk'), ('python3', '7zz')),
+    'cab': ('python3',),
+    **dict.fromkeys(('disk-image', 'apple-disk'), ('7zz', '7z')),
     **dict.fromkeys(('coreldraw', 'emf', 'wmf', 'cgm'), ('python3', 'inkscape', 'rsvg-convert')),
-    **dict.fromkeys(('affinity', 'pixelmator-pro', 'pixelmator', 'dreams'), ('python3',)),
-    'film': ('python3', 'ffmpeg'),
-    **dict.fromkeys(('heics', 'heifs'), ('python3', 'ffmpeg', 'ffprobe')),
+    **dict.fromkeys(('pixelmator-pro', 'pixelmator'), ('python3',)),
+    'film': ('ffmpeg',),
+    **dict.fromkeys(('heics', 'heifs'), ('ffmpeg', 'ffprobe')),
+    'wordperfect': ('wpd2raw',),
+    'pages': ('pages2raw',),
+    'keynote': ('key2raw',),
 }
 
 
