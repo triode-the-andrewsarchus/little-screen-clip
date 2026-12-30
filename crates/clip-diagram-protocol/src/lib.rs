@@ -4,6 +4,8 @@ use little_clip_core::{
     diagram::{Format, MAX_DRAWING_SOURCE_BYTES as MAX_DRAWING_SOURCE},
 };
 use std::{
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
@@ -135,7 +137,8 @@ impl Rendered {
 ///
 /// Call this from a preview worker, never a UI callback. Cancellation kills/reaps
 /// the process group; no diagram source can choose a command or resolve resources.
-/// The host must dispatch the diagram worker flag before ordinary startup.
+/// The host must dispatch the diagram worker flag before ordinary startup
+/// for installations without a separate diagram executable.
 ///
 /// # Errors
 /// Returns source-budget, admission/spawn, cancellation, parse/render or protocol errors.
@@ -190,6 +193,25 @@ pub fn render_chart_frame(
     request_frame(format, source, None, Some(frame), cancelled)
 }
 
+// A separate renderer avoids loading the entire GUI and its dynamic libraries
+// for every document. Only use a bundled executable in the host's own install
+// directory. Keep self-dispatch for standalone builds and shared directories.
+fn bundled_worker(host: &Path) -> Option<PathBuf> {
+    let directory = host.parent()?;
+    let owner = host.metadata().ok()?.uid();
+    let sibling = directory.join("clip-diagram-worker");
+    let binary = sibling.symlink_metadata().ok()?;
+    if !binary.is_file() || binary.mode() & 0o111 == 0 {
+        return None;
+    }
+    for item in [directory.metadata().ok()?, binary] {
+        if item.uid() != owner || item.mode() & 0o022 != 0 {
+            return None;
+        }
+    }
+    Some(sibling)
+}
+
 fn request_frame(
     format: Format,
     source: &str,
@@ -208,7 +230,11 @@ fn request_frame(
         chart_frame,
     })
     .map_err(|error| error.to_string())?;
-    let output = CommandRequest::new("/proc/self/exe")
+    let worker = std::env::current_exe()
+        .ok()
+        .and_then(|host| bundled_worker(&host))
+        .unwrap_or_else(|| PathBuf::from("/proc/self/exe"));
+    let output = CommandRequest::new(worker)
         .arg(WORKER_FLAG)
         .stdin_bytes(request)
         .timeout(Duration::from_secs(8))
@@ -257,6 +283,30 @@ pub mod test_support;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_bundled_executable_in_the_host_directory_is_selected() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        let host = dir.path().join("desktop");
+        let worker = dir.path().join("clip-diagram-worker");
+        std::fs::write(&host, b"").unwrap();
+        assert!(bundled_worker(&host).is_none());
+        symlink(&host, &worker).unwrap();
+        assert!(bundled_worker(&host).is_none());
+        std::fs::remove_file(&worker).unwrap();
+        std::fs::write(&worker, b"").unwrap();
+        for (folder, file, selected) in [
+            (0o755, 0o644, false),
+            (0o755, 0o755, true),
+            (0o755, 0o777, false),
+            (0o777, 0o755, false),
+        ] {
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(folder)).unwrap();
+            std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(file)).unwrap();
+            assert_eq!(bundled_worker(&host).is_some(), selected);
+        }
+    }
 
     #[test]
     fn chart_time_is_optional_bounded_and_format_specific() {
