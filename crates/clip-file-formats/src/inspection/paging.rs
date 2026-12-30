@@ -98,7 +98,7 @@ struct Header {
 }
 impl Header {
     /// Check the response against both the requested decoder and its RGBA payload.
-    fn decode(out: &mut Vec<u8>, is_sequence: bool) -> Result<Self, String> {
+    fn decode(out: &mut Vec<u8>) -> Result<Self, String> {
         let cut = out
             .iter()
             .take(256 << 10)
@@ -111,8 +111,8 @@ impl Header {
             || header.width * header.height * 4 * header.count != out.len() - cut - 1
             || header.first.saturating_add(header.count) > header.total
             || !header.fps.is_finite()
-            || header.sequence.is_some() != is_sequence
-            || (!is_sequence && !header.timestamps.is_empty())
+            || header.sequence.is_some()
+            || !header.timestamps.is_empty()
         {
             return Err("Invalid frame dimensions".into());
         }
@@ -141,25 +141,24 @@ fn render(
     large: bool,
     token: &AtomicBool,
 ) -> Result<Report, String> {
-    let is_sequence = matches!(ext, "heics" | "heifs");
-    let script = if is_sequence {
-        include_str!("heif/sequence.py")
+    let (header, mut out) = if matches!(ext, "heics" | "heifs") {
+        heif::render(file, at, large, token)?
     } else {
-        include_str!("pages.py")
+        let mut out = sandbox::run(
+            file,
+            include_str!("pages.py"),
+            &[
+                ext.to_owned(),
+                at.page.to_string(),
+                at.section.to_string(),
+                if large { "large" } else { "small" }.to_owned(),
+            ],
+            true,
+            token,
+        )?;
+        let header = Header::decode(&mut out)?;
+        (header, out)
     };
-    let mut out = sandbox::run(
-        file,
-        script,
-        &[
-            ext.to_owned(),
-            at.page.to_string(),
-            at.section.to_string(),
-            if large { "large" } else { "small" }.to_owned(),
-        ],
-        true,
-        token,
-    )?;
-    let header = Header::decode(&mut out, is_sequence)?;
     let Header {
         width,
         height,
