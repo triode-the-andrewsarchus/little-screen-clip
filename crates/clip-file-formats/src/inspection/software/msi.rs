@@ -348,31 +348,38 @@ fn rows<'a>(
     if count == 0 || !bytes.len().is_multiple_of(stride) {
         return Ok(true);
     }
-    for index in 0..count.min(MAX_ROWS) {
+    // Resolve each column once. Skipped columns occupy space in the stream
+    // but need no work per row.
+    let mut remaining = bytes.as_slice();
+    let mut ids = Vec::new();
+    let mut sizes = None;
+    for kind in layout {
+        let (column, tail) = remaining.split_at(width(kind) * count);
+        remaining = tail;
+        match kind {
+            b'S' => ids.push(column.chunks_exact(strings.width)),
+            b'I' => sizes = Some(column.as_chunks::<4>().0.iter()),
+            _ => {}
+        }
+    }
+    for _ in 0..count.min(MAX_ROWS) {
         limits.check()?;
         let mut fields = [""; 5];
-        let mut strings_used = 0;
-        let mut size = None;
-        let mut start = 0;
-        for ty in layout {
-            let len = width(ty);
-            let at = start + index * len;
-            start += count * len;
-            let column = &bytes[at..at + len];
-            match ty {
-                b'S' => {
-                    let mut id = [0; 4];
-                    id[..len].copy_from_slice(column);
-                    fields[strings_used] = strings
-                        .values
-                        .get(u32::from_le_bytes(id) as usize)
-                        .ok_or_else(|| invalid("Bad MSI string reference"))?;
-                    strings_used += 1;
-                }
-                b'I' => size = dword(column).checked_sub(0x80000000),
-                _ => {}
-            }
+        for (field, column) in fields.iter_mut().zip(&mut ids) {
+            let value = column
+                .next()
+                .ok_or_else(|| invalid("Short MSI string column"))?;
+            let mut id = [0; 4];
+            id[..value.len()].copy_from_slice(value);
+            *field = strings
+                .values
+                .get(u32::from_le_bytes(id) as usize)
+                .ok_or_else(|| invalid("Bad MSI string reference"))?;
         }
+        let size = sizes
+            .as_mut()
+            .and_then(Iterator::next)
+            .and_then(|raw| dword(raw).checked_sub(0x80000000));
         visit(fields, size)?;
     }
     Ok(count > MAX_ROWS)
