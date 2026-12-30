@@ -367,10 +367,18 @@ new file mode 100644
 +    }
 +}
 diff --git a/src/source.rs b/src/source.rs
-index 731a591..39f3699 100644
+index 731a591..b10c51f 100644
 --- a/src/source.rs
 +++ b/src/source.rs
-@@ -30,19 +30,19 @@ impl VideoSource {
+@@ -3,7 +3,6 @@ extern crate gstreamer_app as gst_app;
+
+ use crate::frame;
+ use crate::source::gst::prelude::*;
+-use std::fs;
+ use std::path::PathBuf;
+
+ // A reference to exactly one of a file's video streams.
+@@ -30,19 +29,19 @@ impl VideoSource {
      //
      // Any frames this source outputs will be `output_height` pixels high. The source will try to
      // output approximately `n` frames.
@@ -393,7 +401,7 @@ index 731a591..39f3699 100644
  
          // Set the input pipeline to paused to fill the buffers
          pipeline
-@@ -144,7 +144,7 @@ impl Iterator for VideoSource {
+@@ -144,7 +143,7 @@ impl Iterator for VideoSource {
  }
  
  // Get resolution and duration of the input file
@@ -402,16 +410,25 @@ index 731a591..39f3699 100644
      // Generate file:// URI from an absolute filename
      let path = PathBuf::from(filename);
  
-@@ -168,7 +168,7 @@ fn get_meta(filename: &str) -> Result<(f32, f32), String> {
-     let absolute = absolute
-         .to_str()
-         .expect("Could not convert absolut path to str");
+@@ -159,16 +158,7 @@ fn get_meta(filename: &str) -> Result<(f32, f32), String> {
+         return Err(format!("Input file '{}' could not be found.", &filename));
+     }
+
+-    let absolute = match fs::canonicalize(&path) {
+-        Ok(path) => path,
+-        Err(err) => {
+-            return Err(format!("Input file could not be opened: {}", &err));
+-        }
+-    };
+-    let absolute = absolute
+-        .to_str()
+-        .expect("Could not convert absolut path to str");
 -    let uri = format!("file://{}", absolute);
-+    let uri = file_uri(absolute);
++    let uri = file_uri(filename)?;
  
      // Set up a playbin element, which automatically select decoders
      let playbin = gst::ElementFactory::make("playbin", None).expect("Could not create playbin");
-@@ -176,6 +176,8 @@ fn get_meta(filename: &str) -> Result<(f32, f32), String> {
+@@ -176,6 +166,8 @@ fn get_meta(filename: &str) -> Result<(f32, f32), String> {
          .set_property("uri", &uri)
          .expect("Could not set property on playbin");
  
@@ -420,7 +437,7 @@ index 731a591..39f3699 100644
      // We don't actually want any output, so we connect the playbin to fakesinks
      let fakesink = gst::ElementFactory::make("fakesink", None).expect("Could not create fakesink");
      let fakesink2 =
-@@ -204,7 +206,7 @@ fn get_meta(filename: &str) -> Result<(f32, f32), String> {
+@@ -204,7 +196,7 @@ fn get_meta(filename: &str) -> Result<(f32, f32), String> {
  
      // Get the sinkpad of the first video stream
      let pad = playbin
@@ -429,7 +446,7 @@ index 731a591..39f3699 100644
          .expect("Could not get video pad")
          .expect("Could not get video pad, part 2");
  
-@@ -267,9 +269,12 @@ fn build_pipeline(
+@@ -267,24 +259,24 @@ fn build_pipeline(
      filename: &str,
      output_width: usize,
      output_height: usize,
@@ -440,12 +457,12 @@ index 731a591..39f3699 100644
  ) -> (gst::Pipeline, gst::Element, gst_app::AppSink) {
 -    let uri = format!(
 -        "file://{}",
-+    let uri = file_uri(
-         fs::canonicalize(&PathBuf::from(filename))
-             .expect("Could not canonicalize input filename")
-             .to_str()
-@@ -277,14 +282,16 @@ fn build_pipeline(
-     );
+-        fs::canonicalize(&PathBuf::from(filename))
+-            .expect("Could not canonicalize input filename")
+-            .to_str()
+-            .expect("Could not convert canonicalized input filename to str")
+-    );
++    let uri = file_uri(filename).expect("Could not make input filename absolute");
  
      let src =
 -        gst::ElementFactory::make("uridecodebin", None).expect("Could not create uridecodebin");
@@ -463,7 +480,7 @@ index 731a591..39f3699 100644
      let videoscale =
          gst::ElementFactory::make("videoscale", None).expect("Could not convert videoscale");
      // Scale frames exactly to the desired size, don't add borders
-@@ -317,19 +324,46 @@ fn build_pipeline(
+@@ -317,19 +309,46 @@ fn build_pipeline(
  
      let pipeline = gst::Pipeline::new(None);
  
@@ -523,7 +540,7 @@ index 731a591..39f3699 100644
  
      let appsink = sink
          .clone()
-@@ -340,44 +374,105 @@ fn build_pipeline(
+@@ -340,44 +359,121 @@ fn build_pipeline(
          .set_property("sync", &false)
          .expect("Could not set property on input appsink");
  
@@ -550,7 +567,11 @@ index 731a591..39f3699 100644
 -            // We are already linked. Ignoring.
 -            return;
 +// Encode path bytes so spaces, Unicode, percent signs and # stay part of the filename.
-+fn file_uri(filename: &str) -> String {
++fn file_uri(filename: &str) -> Result<String, String> {
++    // Canonicalizing /proc/self/fd/N would reopen a replaceable path and
++    // loses the pin entirely if its directory entry has already gone away.
++    let absolute = std::path::absolute(filename).map_err(|error| error.to_string())?;
++    let filename = absolute.to_str().ok_or("Invalid UTF-8 in absolute path")?;
 +    let mut uri = String::from("file://");
 +    for byte in filename.bytes() {
 +        if byte.is_ascii_alphanumeric() || b"/-_.~".contains(&byte) {
@@ -559,7 +580,7 @@ index 731a591..39f3699 100644
 +            uri.push_str(&format!("%{:02X}", byte));
          }
 +    }
-+    uri
++    Ok(uri)
 +}
  
 -        let new_pad_caps = src_pad
@@ -578,12 +599,25 @@ index 731a591..39f3699 100644
 -            );
 -            return;
 -        }
++#[cfg(target_os = "linux")]
++#[test]
++fn inherited_file_uri_keeps_the_descriptor_even_after_unlink() {
++    use std::os::unix::io::AsRawFd;
++    let test = std::env::temp_dir().join(format!("timelens-pin-{}", std::process::id()));
++    let file = std::fs::File::create_new(&test).unwrap();
++    std::fs::remove_file(&test).unwrap();
++    let pin = format!("/proc/self/fd/{}", file.as_raw_fd());
++    assert_eq!(file_uri(&pin).unwrap(), format!("file://{}", pin));
++    assert_eq!(file_uri("/a #/%").unwrap(), "file:///a%20%23/%25");
++}
  
 -        let ret = src_pad.link(&sink_pad);
 -        if ret != gst::PadLinkReturn::Ok {
 -            println!("Type is {} but link failed.", new_pad_type);
 -        }
 -    });
+
+-    (pipeline, capsfilter, appsink)
 +// Reuse one paused decoder for bounded keyframe seeks, with no video clock or audio.
 +pub struct PreviewSource {
 +    pipeline: gst::Pipeline,
@@ -620,8 +654,7 @@ index 731a591..39f3699 100644
 +impl Drop for PreviewSource {
 +    fn drop(&mut self) { let _ = self.pipeline.set_state(gst::State::Null); }
 +}
- 
--    (pipeline, capsfilter, appsink)
++
 +
 +// Full temporal resolution: select one sample for every output column before
 +// resizing/converting/downloading. Decoders preserve inter-frame dependencies.

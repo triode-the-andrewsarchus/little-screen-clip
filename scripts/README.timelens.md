@@ -21,6 +21,9 @@ When distributing the helper binary, include its GPL license and make its comple
 
 The patch selects the requested video stream, correctly escapes file URIs, avoids unused thumbnail allocations, generates full-width timeline strips (ordinary frames for short files and one keyframe seek per output column for long files), and provides a persistent raw-frame scrub server. The normal upstream CLI is retained. `--fast` and `--preview-server` are private integration modes for Files, not a new linked API.
 
+Files passes a pinned, read-only file descriptor to the helper. GStreamer opens
+that descriptor directly through its file URI, so renaming or replacing the
+original path cannot switch the video during a preview.
 
 `--progressive PATH` additionally publishes atomic full-width PPM snapshots.
 Short ordinary-frame timelines update about four times per second as frames
