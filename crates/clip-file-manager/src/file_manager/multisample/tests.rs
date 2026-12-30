@@ -19,6 +19,7 @@ fn sfz_includes_defines_and_preview_selection_keep_real_region_indices() {
     let summary = data.multisample().unwrap();
     assert!(summary.pcm.is_none());
     assert!(summary.instruments[0].regions[0].sample.is_empty());
+    assert_eq!(summary.instruments[0].regions[0].sample.capacity(), 0);
     let mut viewer = Viewer::load(&path, &token).unwrap();
     viewer.select(0, 1);
     assert_eq!(viewer.current().unwrap().name, "Bright keys");
@@ -180,22 +181,25 @@ fn selected_external_and_embedded_samples_decode_to_bounded_raw_audio() {
 fn nki_helper_reads_legacy_and_current_containers_in_its_private_sandbox() {
     let helper = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/release/nki-helper");
     let token = AtomicBool::new(false);
-    let legacy = nki::read_with(
-        &helper,
-        std::fs::read(fixture("legacy.nki")).unwrap(),
-        &token,
-    )
-    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sampler.nki");
+    std::fs::copy(fixture("legacy.nki"), &path).unwrap();
+    let legacy = nki::read_with(&helper, &path, &token).unwrap();
     assert_eq!(legacy.instruments[0].regions.len(), 2);
     assert_eq!(legacy.instruments[0].regions[1].velocity, [64, 127]);
-    let bytes =
-        include_bytes!("../../../../little-clip-nki/tests/fixtures/kontakt680.nki").to_vec();
-    let current = nki::read_with(&helper, bytes, &token).unwrap();
+    let bytes = include_bytes!("../../../../little-clip-nki/tests/fixtures/kontakt680.nki");
+    std::fs::write(&path, bytes).unwrap();
+    let current = nki::read_with(&helper, &path, &token).unwrap();
     assert_eq!(current.instruments[0].name, "FM8 Jam");
     assert_eq!(current.instruments[0].regions.len(), 61);
     assert_eq!(current.instruments[0].regions[0].root, 71);
+    let cached = nki::read_with(&helper, &path, &token).unwrap();
+    assert_eq!(cached.instruments[0].regions[0].root, 71);
+    assert!(nki::read_with(&helper, &path, &true.into()).is_err());
+    std::fs::write(&path, [0; 32]).unwrap();
+    assert!(nki::read_with(&helper, &path, &token).is_err());
     for name in ["harbor.exs", "harbor-big.exs"] {
-        let doc = nki::read_with(&helper, std::fs::read(fixture(name)).unwrap(), &token).unwrap();
+        let doc = nki::read_with(&helper, &fixture(name), &token).unwrap();
         assert_eq!(doc.instruments[0].name, "Harbor EXS");
         assert_eq!(doc.instruments[0].regions[1].velocity, [64, 127]);
         let audio = audition::prepare(
@@ -209,8 +213,6 @@ fn nki_helper_reads_legacy_and_current_containers_in_its_private_sandbox() {
         assert!((audio.seconds - 2.0).abs() < 0.001);
         assert!(audio.peaks.iter().any(|p| *p > 0.6));
     }
-    assert!(nki::read_with(&helper, vec![0; 32], &token).is_err());
-    assert!(nki::read_with(&helper, vec![0; 32], &AtomicBool::new(true)).is_err());
 }
 
 #[test]

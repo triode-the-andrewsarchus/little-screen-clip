@@ -482,10 +482,12 @@ pub fn read_file_snapshot_with_source(
     Ok((bytes, source))
 }
 
-pub(crate) fn read_held_snapshot(
-    file: &mut File,
-    limit: usize,
-) -> std::io::Result<(Vec<u8>, FileSource)> {
+/// Reads a complete bounded snapshot from an admitted ordinary file, rewinding
+/// the handle first. The caller owns any subsequent named-path validation.
+///
+/// # Errors
+/// Rejects protected or nonregular handles, changes, read errors and oversized files.
+pub fn read_held_snapshot(file: &mut File, limit: usize) -> std::io::Result<(Vec<u8>, FileSource)> {
     let source = FileSource::capture_file(file).map_err(std::io::Error::other)?;
     if file.metadata()?.len() > limit as u64 {
         return Err(std::io::Error::other(

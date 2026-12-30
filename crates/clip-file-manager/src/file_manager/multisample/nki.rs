@@ -1,6 +1,8 @@
 //! Separately licensed native reader, isolated from application content and networking.
 use little_clip_core::{
+    file_source::{FileSource, ReadCheck, read_held_snapshot},
     multisample::{Document, Instrument},
+    preview_cache::Cache,
     process::CommandRequest,
 };
 use std::{
@@ -8,7 +10,7 @@ use std::{
     sync::atomic::AtomicBool,
     time::Duration,
 };
-pub(super) fn read(bytes: Vec<u8>, token: &AtomicBool) -> Result<Document, String> {
+pub(super) fn read(path: &Path, token: &AtomicBool) -> Result<Document, String> {
     let helper = std::env::var_os("LITTLE_CLIP_NKI_HELPER")
         .map(PathBuf::from)
         .or_else(|| {
@@ -17,17 +19,38 @@ pub(super) fn read(bytes: Vec<u8>, token: &AtomicBool) -> Result<Document, Strin
                 .and_then(|p| p.parent().map(|p| p.join("nki-helper")))
         })
         .ok_or("Cannot locate native sample-map helper")?;
-    read_with(&helper, bytes, token)
+    read_with(&helper, path, token)
 }
 pub(super) fn read_with(
     helper: &Path,
-    bytes: Vec<u8>,
+    path: &Path,
     token: &AtomicBool,
 ) -> Result<Document, String> {
-    if !helper.join("little-clip-nki").is_file() {
-        return Err("Native sample-map reader is not installed. Build it with: python3 scripts/build_multisample_helper.py.".into());
-    }
+    // Only the validated mapping reply is reusable. Sample paths remain
+    // unresolved until an explicit audition under the viewer's current guard.
+    static MAPS: Cache<(PathBuf, Vec<u8>), Vec<u8>> = Cache::new(4 << 20);
+    let reader = FileSource::capture(&helper.join("little-clip-nki")).map_err(|_| {
+        "Native sample-map reader is not installed. Build it with: python3 scripts/build_multisample_helper.py."
+    })?;
+    let (mut file, source) = ReadCheck::default().open(path, None, token)?;
+    let key = (reader.path().to_owned(), reader.revision_key());
+    let mut fresh = None;
+    let reply = MAPS.load(&source, key, token, || {
+        let (bytes, _) = read_held_snapshot(&mut file, 64 << 20).map_err(|e| e.to_string())?;
+        source.check_file(&file)?;
+        let reply = extract(helper, bytes, token)?;
+        fresh = Some(mapping(&reply)?);
+        reader.check()?;
+        let cost = reply.capacity();
+        Ok((reply, cost))
+    })?;
+    source.check_file(&file)?;
+    fresh.map_or_else(|| mapping(&reply), Ok)
+}
+
+fn extract(helper: &Path, bytes: Vec<u8>, token: &AtomicBool) -> Result<Vec<u8>, String> {
     let result = CommandRequest::new("bwrap")
+        .preview_worker()
         .resource_limit(rustix::process::Resource::As, 536_870_912)
         .resource_limit(rustix::process::Resource::Cpu, 15)
         .resource_limit(rustix::process::Resource::Fsize, 67_108_864)
@@ -77,9 +100,17 @@ pub(super) fn read_with(
     if !result.status.success() || result.stdout_truncated {
         return Err("Cannot open this instrument. It may be protected, too large, or require a sample reader that is unavailable.".into());
     }
-    let instruments: Vec<Instrument> = serde_json::from_slice(&result.stdout)
+    Ok(result.stdout)
+}
+
+fn mapping(reply: &[u8]) -> Result<Document, String> {
+    let instruments: Vec<Instrument> = serde_json::from_slice(reply)
         .map_err(|e| format!("Invalid native sample-map response: {e}"))?;
-    let doc=Document {instruments,notes:vec!["Preview plays external samples only. Instrument scripts, effects and embedded samples are unavailable.".into()],pcm:None};
+    let doc = Document {
+        instruments,
+        notes: vec!["Preview plays external samples only. Instrument scripts, effects and embedded samples are unavailable.".into()],
+        pcm: None,
+    };
     doc.validate()?;
     Ok(doc)
 }

@@ -82,6 +82,8 @@ fn read(path: &Path, token: &AtomicBool) -> Result<Mapping, String> {
 fn read_external(path: &Path, ext: &str, token: &AtomicBool) -> Result<Document, String> {
     if ext == "sfz" {
         little_clip_core::multisample::sfz::parse(sfz_source::read(path, token)?.as_bytes())
+    } else if matches!(ext, "nki" | "exs") {
+        nki::read(path, token)
     } else {
         let limit = match ext {
             "sf2" => 256 * 1024 * 1024,
@@ -94,7 +96,6 @@ fn read_external(path: &Path, ext: &str, token: &AtomicBool) -> Result<Document,
         }
         match ext {
             "sf2" => little_clip_core::multisample::sf2::parse(bytes.into()),
-            "nki" | "exs" => nki::read(bytes, token),
             "dspreset" | "xml" => little_clip_core::multisample::xml::parse(
                 &bytes,
                 path.file_stem()
@@ -140,18 +141,20 @@ pub(super) fn preview(mut document: Document) -> PreviewData {
         document.instruments.len()
     );
     document.pcm = None;
-    document.notes.clear();
+    document.notes = Vec::new();
     document.instruments.truncate(16);
+    document.instruments.shrink_to_fit();
     let mut remaining = 256;
     for instrument in &mut document.instruments {
         instrument.regions.truncate(remaining);
+        instrument.regions.shrink_to_fit();
         remaining -= instrument.regions.len();
         instrument.name = instrument.name.chars().take(80).collect();
         for region in &mut instrument.regions {
             region.name = region.name.chars().take(80).collect();
-            region.sample.clear();
-            region.properties.clear();
-            region.loops.clear();
+            region.sample = String::new();
+            region.properties = Vec::new();
+            region.loops = Vec::new();
             region.embedded = None;
         }
     }
