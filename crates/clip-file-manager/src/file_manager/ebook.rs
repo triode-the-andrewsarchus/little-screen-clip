@@ -115,7 +115,7 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
                 chapters: book.chapters().iter().map(|c| c.title.clone()).collect(),
                 comic_pages: Vec::new(),
             };
-            if matches!(&book, Publication::Comic(_)) {
+            if let Publication::Comic(comic) = &book {
                 let count = book.chapters().len();
                 summary.comic_pages = if count <= 8 {
                     (0..count).collect()
@@ -127,16 +127,10 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
                     if token.load(Ordering::Relaxed) {
                         return data;
                     }
-                    if let Ok(image) = book
-                        .image(&book.chapters()[*index].resource, token)
-                        .and_then(|bytes| thumbnail(&bytes, 160))
-                    {
-                        let image = image::DynamicImage::ImageRgba8(image)
-                            .thumbnail(120, 160)
-                            .to_rgba8();
+                    if let Ok(image) = comic.thumbnail(&comic.chapters[*index].resource, token) {
                         image::imageops::overlay(
                             &mut sheet,
-                            &image,
+                            image.as_ref(),
                             (cell as u32 * 120 + (120 - image.width()) / 2) as i64,
                             ((160 - image.height()) / 2) as i64,
                         );
@@ -154,22 +148,21 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
     }
     data
 }
-fn thumbnail(bytes: &[u8], edge: u32) -> Result<image::RgbaImage, String> {
+fn decode_image(bytes: &[u8]) -> Result<image::DynamicImage, String> {
     let mut reader =
         little_clip_core::item::image_reader(bytes, None).map_err(|e| e.to_string())?;
     let mut limits = little_clip_core::item::raster_preview_limits();
     limits.max_alloc = Some(64 * 1024 * 1024);
     reader.limits(limits);
-    reader
-        .decode()
-        .map(|img| {
-            if img.width() > edge || img.height() > edge {
-                img.thumbnail(edge, edge).to_rgba8()
-            } else {
-                img.to_rgba8()
-            }
-        })
-        .map_err(|e| e.to_string())
+    reader.decode().map_err(|e| e.to_string())
+}
+fn thumbnail(bytes: &[u8], edge: u32) -> Result<image::RgbaImage, String> {
+    let img = decode_image(bytes)?;
+    if img.width() > edge || img.height() > edge {
+        Ok(img.thumbnail(edge, edge).into_rgba8())
+    } else {
+        Ok(img.into_rgba8())
+    }
 }
 enum Element {
     Heading(u8, String),

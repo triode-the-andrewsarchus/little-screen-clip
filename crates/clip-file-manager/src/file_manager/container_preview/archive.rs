@@ -29,10 +29,15 @@ pub(in crate::file_manager) struct Request {
     check: ReadCheck,
 }
 pub(in crate::file_manager) fn preview(request: &Request, cancel: &AtomicBool) -> PreviewData {
-    match request.check.read(cancel, || {
-        inventory::read_archive(&request.source, Some(request.ordinal), cancel)
-    }) {
-        Ok(mut inventory) => {
+    // Store only rendered text and pixels. A hit must still pass the caller's
+    // current source scope, including canvas and shelf attachment checks.
+    static CARDS: little_clip_core::preview_cache::Cache<(usize, u32), PreviewData> =
+        little_clip_core::preview_cache::Cache::new(12 << 20);
+    let edge = request.edge.clamp(128, 1024);
+    let result = request.check.read(cancel, || {
+        CARDS.load(&request.source, (request.ordinal, edge), cancel, || {
+            let mut inventory =
+                inventory::read_archive(&request.source, Some(request.ordinal), cancel)?;
             let name = inventory
                 .children
                 .iter()
@@ -44,8 +49,17 @@ pub(in crate::file_manager) fn preview(request: &Request, cancel: &AtomicBool) -
                 })
                 .unwrap_or_else(|| "Archive member".into());
             let bytes = inventory.payload.take().unwrap_or_default();
-            let mut data = member_preview(bytes, request.edge);
+            let mut data = member_preview(bytes, edge);
             data.title = name;
+            let cost = data.buffer_bytes();
+            Ok((data, cost))
+        })
+    });
+    match result {
+        Ok(card) => {
+            let mut data = PreviewData::new(card.title.clone(), card.detail.clone(), card.icon);
+            data.text.clone_from(&card.text);
+            data.image.clone_from(&card.image);
             data
         }
         Err(error) => PreviewData::new("Archive member".into(), error, Icon::Text),
@@ -60,7 +74,6 @@ fn member_preview(bytes: Vec<u8>, edge: u32) -> PreviewData {
             Ok(content) => {
                 let mut data =
                     PreviewData::new(content.default_name(), content.mime.clone(), Icon::Image);
-                let edge = edge.clamp(128, 1024);
                 data.image = crate::file_manager::shelf::preview::sized_thumbnail(
                     &content.bytes,
                     Some(&content.mime),
@@ -603,6 +616,7 @@ mod tests {
         zip(&path, &[("note.txt", b"first")]);
         let held = source(&path);
         let cancel = AtomicBool::new(false);
+        assert_eq!(preview(&request(held.clone(), 0), &cancel).text, "first");
         let mut denied = request(held.clone(), 0);
         denied.check = ReadCheck::new(|_| Err("source scope rejected".into()));
         assert_eq!(preview(&denied, &cancel).detail, "source scope rejected");

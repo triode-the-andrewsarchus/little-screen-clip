@@ -7,7 +7,7 @@ use std::{
     fs::File,
     path::Path,
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -75,7 +75,7 @@ impl Document {
                 .collect(),
         })
     }
-    fn check(&self) -> Result<(), String> {
+    fn check(&self) -> Result<FileSource, String> {
         let expected = self
             .source
             .lock()
@@ -84,7 +84,28 @@ impl Document {
         if FileSource::capture_file(&self.source_file)? != expected {
             return Err("Comic changed outside Files; reopen it before reading more pages".into());
         }
-        Ok(())
+        Ok(expected)
+    }
+    /// Keep only the successfully decoded cells, so a failed or cancelled
+    /// page can be retried without invalidating its neighbors.
+    pub(super) fn thumbnail(
+        &self,
+        resource: &str,
+        token: &AtomicBool,
+    ) -> Result<Arc<image::RgbaImage>, String> {
+        static PAGES: little_clip_core::preview_cache::Cache<String, image::RgbaImage> =
+            little_clip_core::preview_cache::Cache::new(8 << 20);
+        let source = self.check()?;
+        let result = PAGES.load(&source, resource.to_owned(), token, || {
+            let bytes = self.image(resource, token)?;
+            let image = super::decode_image(&bytes)?
+                .thumbnail(120, 160)
+                .into_rgba8();
+            let cost = image.as_raw().capacity() + resource.len();
+            Ok((image, cost))
+        })?;
+        self.check()?;
+        Ok(result)
     }
     pub fn image(&self, resource: &str, token: &AtomicBool) -> Result<Vec<u8>, String> {
         let mut archive = self
@@ -164,8 +185,17 @@ mod tests {
     #[test]
     fn path_replacement_cannot_retarget_the_archive_handle() {
         let (_dir, path, comic) = fixture();
+        let thumb = || comic.thumbnail("page1.png", &AtomicBool::new(false));
+        let image = thumb().unwrap();
+        assert!(Arc::ptr_eq(&image, &thumb().unwrap()));
+        assert!(
+            comic
+                .thumbnail("page1.png", &AtomicBool::new(true))
+                .is_err()
+        );
         std::fs::remove_file(&path).unwrap();
         std::fs::write(&path, COMIC).unwrap();
+        assert!(thumb().is_err());
         assert!(comic.image("page1.png", &AtomicBool::new(false)).is_err());
         assert!(Document::load(&path, &AtomicBool::new(true)).is_err());
     }
