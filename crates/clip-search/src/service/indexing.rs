@@ -734,7 +734,7 @@ impl Worker {
     pub(super) fn finish_file(
         &mut self,
         mut file: FileWork,
-        prepared: Prepared,
+        mut prepared: Prepared,
     ) -> Result<(), SearchError> {
         if prepared.data.is_some() {
             match self.media_segment(&prepared) {
@@ -752,6 +752,7 @@ impl Worker {
         if let Some(next) = prepared.next {
             file.cursor = next;
             file.text_cursor = 0;
+            file.prepared = prepared.take_document_part();
             self.work.push_front(Work::File(Box::new(file)));
             Ok(())
         } else {

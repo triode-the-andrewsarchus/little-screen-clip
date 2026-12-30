@@ -280,7 +280,7 @@ def main():
     with lock_file(args.runtime / "setup.lock") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         build(args.runtime, args.llama_prefix)
-        for name in ["llama_shim.c", "answer_shim.c", "llama-no-logits.patch", "LICENSE.recall", "LICENSE.llama.cpp", "MODEL_NOTICES.md", "LICENSE.models.apache-2.0", "LICENSE.models.qwen", "worker.py", "inference_errors.py", "answers.py", "applicability.py", "vision_answers.py", "answer_models.json", "documents.py"]:
+        for name in ["llama_shim.c", "answer_shim.c", "llama-no-logits.patch", "LICENSE.recall", "LICENSE.llama.cpp", "MODEL_NOTICES.md", "LICENSE.models.apache-2.0", "LICENSE.models.qwen", "worker.py", "inference_errors.py", "answers.py", "applicability.py", "vision_answers.py", "answer_models.json"]:
             shutil.copy2(HERE / name, args.runtime / name)
         args.models.mkdir(parents=True, exist_ok=True, mode=0o700)
         with lock_file(args.models / "download.lock") as models_lock:

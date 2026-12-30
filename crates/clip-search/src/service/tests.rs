@@ -1686,6 +1686,7 @@ fn command_preempts_model_load_and_inference_without_losing_passages_or_media() 
             next: None,
             coverage: "complete".into(),
             vision_tokens: Some(280),
+            ..Default::default()
         };
         file.prepared = Some(prepared);
         let mut worker = test_worker(&root.path, Some(fixture.store));

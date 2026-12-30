@@ -1,5 +1,8 @@
 //! Bounded document text extraction inside the disposable source reader.
+mod html;
+mod office;
 use super::Prepared;
+pub(super) const PART_LIMIT: usize = 512;
 use std::io::Read;
 
 pub(super) const TEXT_LIMIT: usize = 8 << 20;
@@ -7,7 +10,31 @@ const PARTIAL: &str =
     "partial: extraction/representation budget or unsupported visual/style content";
 const BAD_CURSOR: &str = "Document cursor is outside extracted coverage";
 
-pub(super) fn plain(source: impl Read, cursor: usize) -> Result<Prepared, String> {
+impl Prepared {
+    pub(crate) fn take_document_part(&mut self) -> Option<Self> {
+        let cursor = self.next?;
+        let (location, text) = self.document_parts.pop()?;
+        Some(Self {
+            text,
+            location,
+            modality: "text".into(),
+            coverage: self.coverage.clone(),
+            next: (!self.document_parts.is_empty()).then_some(cursor + 1),
+            document_parts: std::mem::take(&mut self.document_parts),
+            ..Default::default()
+        })
+    }
+}
+
+pub(super) fn extract(file: &std::fs::File, kind: &str, cursor: usize) -> Result<Prepared, String> {
+    match kind {
+        "txt" => plain(file, cursor, false),
+        "html" | "htm" | "xhtml" => plain(file, cursor, true),
+        _ => office::extract(file, kind, cursor),
+    }
+}
+
+fn plain(source: impl Read, cursor: usize, html: bool) -> Result<Prepared, String> {
     if cursor != 0 {
         return Err(BAD_CURSOR.into());
     }
@@ -22,7 +49,12 @@ pub(super) fn plain(source: impl Read, cursor: usize) -> Result<Prepared, String
     if text.contains('\0') {
         return Err("Binary content is not searchable text".into());
     }
-    Ok(prepared(text, "document text".into(), truncated))
+    let (text, partial) = if html {
+        html::extract(&text)
+    } else {
+        (text, false)
+    };
+    Ok(prepared(text, "document text".into(), truncated || partial))
 }
 
 fn prepared(mut text: String, location: String, partial: bool) -> Prepared {
@@ -115,14 +147,14 @@ mod tests {
                 .flat_map(u32::to_be_bytes)
                 .collect(),
         ] {
-            let part = plain(data.as_slice(), 0).unwrap();
+            let part = plain(data.as_slice(), 0, false).unwrap();
             assert_eq!(part.text, text);
             assert_eq!(part.location, "document text");
             assert_eq!(part.modality, "text");
             assert_eq!(part.coverage, "complete");
             assert!(part.next.is_none() && part.data.is_none());
         }
-        assert!(plain(text.as_bytes(), 1).is_err());
+        assert!(plain(text.as_bytes(), 1, false).is_err());
     }
 
     #[test]
@@ -137,7 +169,7 @@ mod tests {
             b"\0\0\xfe\xff\x00\x11\0\0",
             b"\xff\xfe\0\0a",
         ] {
-            assert!(plain(bytes, 0).is_err());
+            assert!(plain(bytes, 0, false).is_err());
         }
         assert!(decode(b"\xffa".to_vec(), true).is_err());
         assert_eq!(decode(b"\xff\xfe\x00\xd8".to_vec(), true).unwrap(), "");
@@ -147,7 +179,7 @@ mod tests {
     fn limit_applies_to_both_input_bytes_and_decoded_utf8() {
         let mut bytes = vec![b'a'; TEXT_LIMIT - 1];
         bytes.extend("é".as_bytes());
-        let part = plain(bytes.as_slice(), 0).unwrap();
+        let part = plain(bytes.as_slice(), 0, false).unwrap();
         assert_eq!(part.text.len(), TEXT_LIMIT - 1);
         assert_eq!(part.coverage, PARTIAL);
         let bytes = [0xff, 0xfe]
@@ -160,7 +192,7 @@ mod tests {
                     .take(TEXT_LIMIT - 2),
             )
             .collect::<Vec<_>>();
-        let part = plain(bytes.as_slice(), 0).unwrap();
+        let part = plain(bytes.as_slice(), 0, false).unwrap();
         assert_eq!(part.text.len(), TEXT_LIMIT / 3 * 3);
         assert!(part.text.ends_with('漢'));
         assert_eq!(part.coverage, PARTIAL);

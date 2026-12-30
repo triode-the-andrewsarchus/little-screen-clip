@@ -1,6 +1,6 @@
 //! Bounded mixed text/page-image collection and shared evidence reconciliation.
 use super::{Answer, AnswerType, Source, State, context, visual};
-use crate::reader::{self, Prepared, Reply, Request, SourceRoot};
+use crate::reader::{self, Prepared, SourceRoot};
 use little_clip_core::file_inventory::Entry;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -32,21 +32,7 @@ pub(crate) fn read_document(
     entry: &Entry,
     cancel: &AtomicBool,
 ) -> Result<Document, String> {
-    collect(|cursor| {
-        let Reply::Prepared(prepared) = reader::call(
-            &Request::Extract {
-                root: root.clone(),
-                entry: entry.clone(),
-                cursor,
-                text_only: false,
-            },
-            cancel,
-        )?
-        else {
-            return Err("Invalid answer source reply".into());
-        };
-        Ok(prepared)
-    })
+    collect(reader::parts(root, entry, cancel, false))
 }
 
 fn collect(mut load: impl FnMut(usize) -> Result<Prepared, String>) -> Result<Document, String> {

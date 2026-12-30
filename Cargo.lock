@@ -2101,11 +2101,13 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "half",
+ "html5ever 0.39.0",
  "image 0.25.10",
  "libc",
  "little-clip-core",
  "regex",
  "resvg 0.50.0",
+ "roxmltree 0.21.2",
  "rusqlite",
  "rustix 1.1.6",
  "serde",
@@ -2117,6 +2119,7 @@ dependencies = [
  "toml 1.2.1+spec-1.1.0",
  "tracing",
  "uuid",
+ "zip 9.8.0",
 ]
 
 [[package]]

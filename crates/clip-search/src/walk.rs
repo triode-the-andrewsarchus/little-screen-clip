@@ -265,19 +265,9 @@ fn content_match(
     let mut literal = Literal::new(needle);
     let mut cursor = 0;
     let mut partial = false;
+    let mut read = reader::parts(root, entry, stop, true);
     loop {
-        let Reply::Prepared(prepared) = reader::call(
-            &Request::Extract {
-                root: root.clone(),
-                entry: entry.clone(),
-                cursor,
-                text_only: true,
-            },
-            stop,
-        )?
-        else {
-            return Err("Invalid content extraction reply".into());
-        };
+        let prepared = read(cursor)?;
         partial |= prepared.coverage != "complete" || prepared.data.is_some();
         let coverage = if prepared.next.is_some() {
             format!("{}; remaining content not scanned", prepared.coverage)

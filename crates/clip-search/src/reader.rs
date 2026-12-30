@@ -142,10 +142,32 @@ pub struct Prepared {
     pub coverage: String,
     #[serde(default)]
     pub vision_tokens: Option<u32>,
+    /// Subsequent Office (location, text) parts in reverse order. One pinned
+    /// read covers the entire bounded document, including all of its cursors.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub document_parts: Vec<(String, String)>,
 }
 impl Prepared {
     fn validate_staging(&self) -> Result<(), String> {
-        if self.text.len() > documents::TEXT_LIMIT
+        let mut remaining = documents::TEXT_LIMIT;
+        if !self.document_parts.is_empty() {
+            let count = self.document_parts.len();
+            if self.modality != "text"
+                || self.data.is_some()
+                || self.next.is_none_or(|next| {
+                    next == 0 || next.saturating_add(count) > documents::PART_LIMIT
+                })
+            {
+                return Err("Invalid document cursor batch".into());
+            }
+            for (location, text) in &self.document_parts {
+                if location.len() > 2048 || text.len() > remaining {
+                    return Err("Document parts exceed the staging budget".into());
+                }
+                remaining -= text.len();
+            }
+        }
+        if self.text.len() > remaining
             || self
                 .data
                 .as_ref()
@@ -157,6 +179,43 @@ impl Prepared {
             return Err("Prepared source exceeds its staging budget".into());
         }
         Ok(())
+    }
+}
+
+/// Share one extraction across consecutive Office parts. A new cursor outside
+/// the returned batch still goes through source admission and verification.
+pub(crate) fn parts<'a>(
+    root: &'a SourceRoot,
+    entry: &'a Entry,
+    stop: &'a AtomicBool,
+    text_only: bool,
+) -> impl FnMut(usize) -> Result<Prepared, String> + 'a {
+    let mut queued = None;
+    move |cursor| {
+        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(SearchError::Cancelled.into());
+        }
+        let mut part = if let Some((index, part)) = queued.take()
+            && index == cursor
+        {
+            part
+        } else {
+            let Reply::Prepared(part) = call(
+                &Request::Extract {
+                    root: root.clone(),
+                    entry: entry.clone(),
+                    cursor,
+                    text_only,
+                },
+                stop,
+            )?
+            else {
+                return Err("Invalid document extraction reply".into());
+            };
+            part
+        };
+        queued = part.next.zip(part.take_document_part());
+        Ok(part)
     }
 }
 
@@ -257,7 +316,7 @@ fn call_with(
 ) -> Result<Reply, SearchError> {
     let timeout = match request {
         Request::Restore { .. } => 300,
-        Request::Extract { entry, .. } if little_clip_core::document::is_rtf(&entry.path) => 30,
+        Request::Extract { entry, .. } if text_kind(entry).is_some() => 30,
         _ => 90,
     };
     let output = command
@@ -304,7 +363,10 @@ pub fn run() -> Result<(), String> {
     let request = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     let (cpu, hard) = match &request {
         Request::Restore { .. } => (240, 250),
-        Request::Extract { entry, .. } if little_clip_core::document::is_rtf(&entry.path) => {
+        Request::Extract { entry, .. } if text_kind(entry).is_some() => {
+            if !little_clip_core::document::is_rtf(&entry.path) {
+                lower_reader_limit(Resource::As, 768 << 20, 768 << 20)?;
+            }
             (20, 25)
         }
         _ => (60, 70),
@@ -724,9 +786,6 @@ fn text(entry: &Entry, file: &mut std::fs::File, cursor: usize) -> Result<Prepar
             ..Default::default()
         });
     }
-    if kind == "txt" {
-        return documents::plain(file, cursor);
-    }
     if kind == "rtf" {
         if cursor != 0 {
             return Err("RTF cursor is outside extracted coverage".into());
@@ -750,27 +809,7 @@ fn text(entry: &Entry, file: &mut std::fs::File, cursor: usize) -> Result<Prepar
             ..Default::default()
         });
     }
-    let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/search_model");
-    let script = super::runtime::helper_script("documents.py", &bundled)?;
-    let output = CommandRequest::new("python3")
-        .die_with_parent()
-        .arg("-I")
-        .arg(script)
-        .args(["--kind", kind, "--cursor", &cursor.to_string()])
-        .arg_content_file(format!("/proc/self/fd/{}", file.as_raw_fd()))
-        .map_err(|e| e.to_string())?
-        .timeout(Duration::from_secs(30))
-        .max_output_bytes(24 * 1024 * 1024)
-        .run()
-        .map_err(|e| e.to_string())?;
-    if !output.status.success() || output.stdout_truncated {
-        return Err(format!(
-            "Document extraction failed: {}",
-            output.stderr_lossy()
-        ));
-    }
-    serde_json::from_slice::<Result<Prepared, String>>(&output.stdout)
-        .map_err(|e| format!("Invalid document extraction reply: {e}"))?
+    documents::extract(file, kind, cursor)
 }
 
 fn pdf(path: &Path, cursor: usize, text_only: bool) -> Result<Prepared, String> {
@@ -899,6 +938,26 @@ mod tests {
         prepared.modality = "unexpected".into();
         assert!(prepared.validate_staging().is_err());
         assert!(Prepared::default().validate_staging().is_ok());
+    }
+
+    #[test]
+    fn document_batch_validates_all_locations_text_and_cursor_bounds() {
+        let mut part = Prepared {
+            text: "first".into(),
+            modality: "text".into(),
+            next: Some(1),
+            document_parts: vec![("sheet B".into(), "second".into())],
+            ..Default::default()
+        };
+        assert!(part.validate_staging().is_ok());
+        part.next = Some(usize::MAX);
+        assert!(part.validate_staging().is_err());
+        part.next = Some(1);
+        part.document_parts[0].0 = "a".repeat(2049);
+        assert!(part.validate_staging().is_err());
+        part.document_parts[0].0 = "sheet B".into();
+        part.document_parts[0].1 = "a".repeat(documents::TEXT_LIMIT);
+        assert!(part.validate_staging().is_err());
     }
 
     pub fn only_source(folder: &Path) -> (SourceRoot, Entry) {
