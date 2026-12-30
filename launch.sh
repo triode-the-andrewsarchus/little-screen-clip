@@ -242,6 +242,7 @@ function build_if_needed() {
         WORKBENCH_BIN=$(workspace_binary clip-workbench)
     fi
     ensure_preview_worker "$DAEMON_BIN" clip-diagram-worker clip-diagrams
+    ensure_preview_worker "$WORKBENCH_BIN" clip-preview-exec clip-preview-exec
     ensure_preview_worker "$DAEMON_BIN" clip-scene-worker little-clip-scene
     ensure_preview_worker "$WORKBENCH_BIN" clip-scene-worker little-clip-scene
     ensure_drive_helper "$DAEMON_BIN"
@@ -427,6 +428,7 @@ function run_file_manager() {
         file_manager_bin="$WORKSPACE_TARGET_DIR/release/clip-file-manager"
     fi
     ensure_drive_helper "$file_manager_bin"
+    ensure_preview_worker "$file_manager_bin" clip-preview-exec clip-preview-exec
     ensure_media_worker "$file_manager_bin"
     ensure_sigrok_decoder "$(dirname "$file_manager_bin")"
     "$file_manager_bin" "$@"

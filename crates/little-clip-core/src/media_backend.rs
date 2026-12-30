@@ -60,6 +60,7 @@ fn query_streams(
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<(serde_json::Value, Vec<u8>), String> {
     let output = probe_request(formats)
+        .preview_worker()
         .arg_owned_content_file(file.try_clone().map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?
         .timeout(std::time::Duration::from_secs(3))

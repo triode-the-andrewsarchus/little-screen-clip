@@ -400,6 +400,7 @@ fn prepare(
 ) -> Result<Vec<u8>, String> {
     let info = probe(file, container, cancelled)?;
     let output = crate::media_backend::decode_audio_request(info.demuxer)
+        .preview_worker()
         .arg_owned_content_file(file.try_clone().map_err(|error| error.to_string())?)
         .map_err(|error| error.to_string())?
         .timeout(Duration::from_secs(30))

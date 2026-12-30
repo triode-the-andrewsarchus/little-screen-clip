@@ -28,6 +28,8 @@ use thiserror::Error;
 use wait_timeout::ChildExt;
 
 mod handoff;
+mod preview;
+pub use preview::bundled_worker;
 
 type StderrObserver = Box<dyn FnMut(&[u8]) + Send>;
 
@@ -95,6 +97,7 @@ pub struct CommandRequest {
     capture_stderr: bool,
     own_process_group: bool,
     die_with_parent: bool,
+    preview: bool,
     resource_limits: Vec<(rustix::process::Resource, u64)>,
 }
 
@@ -133,6 +136,7 @@ impl CommandRequest {
             capture_stderr: true,
             own_process_group: false,
             die_with_parent: false,
+            preview: false,
             resource_limits: Vec::new(),
         }
     }
@@ -186,6 +190,15 @@ impl CommandRequest {
     /// responsibility. Other platforms retain the ordinary child lifecycle.
     pub fn die_with_parent(mut self) -> Self {
         self.die_with_parent = true;
+        self
+    }
+
+    /// Opt in to the bundled launcher for cancellable, read-only previews.
+    /// The launcher applies the child limits and replaces itself with the
+    /// reader. A failed exec is a nonzero reader exit. Persistent commands,
+    /// handoffs, writes and unsupported input layouts keep direct spawning.
+    pub fn preview_worker(mut self) -> Self {
+        self.preview = true;
         self
     }
 
@@ -481,6 +494,15 @@ impl CommandRequest {
     pub fn build_command(&self) -> Command {
         let mut command = Command::new(&self.program);
         command.args(&self.args);
+        self.configure(&mut command);
+        self.prepare_child(&mut command);
+        if self.die_with_parent {
+            guard_parent(&mut command);
+        }
+        command
+    }
+
+    fn configure(&self, command: &mut Command) {
         if let Some(dir) = &self.current_dir {
             command.current_dir(dir);
         }
@@ -493,11 +515,6 @@ impl CommandRequest {
         if self.own_process_group {
             command.process_group(0);
         }
-        self.prepare_child(&mut command);
-        if self.die_with_parent {
-            guard_parent(&mut command);
-        }
-        command
     }
 
     fn run_inner(
@@ -509,13 +526,8 @@ impl CommandRequest {
         if cancelled.is_some_and(|token| token.load(Ordering::Relaxed)) {
             return Err(CommandError::Cancelled);
         }
-        let mut command = self.build_command();
+        let mut command = self.supervised_command(cancelled.is_some());
         command
-            .stdin(
-                self.stdin
-                    .as_ref()
-                    .map_or(Stdio::null(), |_| Stdio::piped()),
-            )
             .stdout(if self.capture_stdout {
                 Stdio::piped()
             } else {

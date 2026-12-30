@@ -17,6 +17,7 @@ office-preview = ["dep:anydoc"]
 cfb = "0.14"
 explode = "0.1.2"
 clip-kernels = { path = "../clip-kernels" }
+clip-preview-exec = { path = "../clip-preview-exec" }
 clip-font-assets = { path = "../clip-font-assets" }
 minedmap-render = { path = "../../vendor/minedmap" }
 rustix.workspace = true

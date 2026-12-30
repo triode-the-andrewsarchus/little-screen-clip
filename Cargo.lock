@@ -2098,6 +2098,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "clip-preview-exec"
+version = "0.1.0"
+dependencies = [
+ "rustix 1.1.6",
+ "tempfile",
+]
+
+[[package]]
 name = "clip-search"
 version = "0.1.0"
 dependencies = [
@@ -7659,6 +7667,7 @@ dependencies = [
  "clip-font-assets",
  "clip-kernels",
  "clip-media-protocol",
+ "clip-preview-exec",
  "csv",
  "dune-netlist",
  "dune-raw",

@@ -2,10 +2,10 @@
 use little_clip_core::{
     CommandRequest,
     diagram::{Format, MAX_DRAWING_SOURCE_BYTES as MAX_DRAWING_SOURCE},
+    process::bundled_worker,
 };
 use std::{
-    os::unix::fs::MetadataExt,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
@@ -209,25 +209,6 @@ pub fn render_chart_frame(
     request_frame(format, source, None, Some(frame), false, cancelled)
 }
 
-// A separate renderer avoids loading the entire GUI and its dynamic libraries
-// for every document. Only use a bundled executable in the host's own install
-// directory. Keep self-dispatch for standalone builds and shared directories.
-fn bundled_worker(host: &Path) -> Option<PathBuf> {
-    let directory = host.parent()?;
-    let owner = host.metadata().ok()?.uid();
-    let sibling = directory.join("clip-diagram-worker");
-    let binary = sibling.symlink_metadata().ok()?;
-    if !binary.is_file() || binary.mode() & 0o111 == 0 {
-        return None;
-    }
-    for item in [directory.metadata().ok()?, binary] {
-        if item.uid() != owner || item.mode() & 0o022 != 0 {
-            return None;
-        }
-    }
-    Some(sibling)
-}
-
 fn request_frame(
     format: Format,
     source: &str,
@@ -250,9 +231,10 @@ fn request_frame(
     .map_err(|error| error.to_string())?;
     let worker = std::env::current_exe()
         .ok()
-        .and_then(|host| bundled_worker(&host))
+        .and_then(|host| bundled_worker(&host, "clip-diagram-worker"))
         .unwrap_or_else(|| PathBuf::from("/proc/self/exe"));
     let output = CommandRequest::new(worker)
+        .preview_worker()
         .arg(WORKER_FLAG)
         .stdin_bytes(request)
         .timeout(Duration::from_secs(8))
@@ -309,9 +291,9 @@ mod tests {
         let host = dir.path().join("desktop");
         let worker = dir.path().join("clip-diagram-worker");
         std::fs::write(&host, b"").unwrap();
-        assert!(bundled_worker(&host).is_none());
+        assert!(bundled_worker(&host, "clip-diagram-worker").is_none());
         symlink(&host, &worker).unwrap();
-        assert!(bundled_worker(&host).is_none());
+        assert!(bundled_worker(&host, "clip-diagram-worker").is_none());
         std::fs::remove_file(&worker).unwrap();
         std::fs::write(&worker, b"").unwrap();
         for (folder, file, selected) in [
@@ -322,7 +304,10 @@ mod tests {
         ] {
             std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(folder)).unwrap();
             std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(file)).unwrap();
-            assert_eq!(bundled_worker(&host).is_some(), selected);
+            assert_eq!(
+                bundled_worker(&host, "clip-diagram-worker").is_some(),
+                selected
+            );
         }
     }
 

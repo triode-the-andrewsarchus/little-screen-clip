@@ -51,6 +51,10 @@ At a 16.667 ms polling interval, a job completed just after submission is observ
 
 The benchmark also reports `first_content_us` in input order. This is the first frame with a loaded image, waveform, rendered view, document or format-specific summary. A pending indicator and a PDF page count alone do not qualify. A null entry means that no qualifying result was observed. Compare this time with `ready_us` to see how much work continues after the first result.
 
+After browsing graphics, check audio rows for gaps between `peak_us` and `peak_thread_us`. In one trace a worker forked while the UI waited on a lock. The [preview launcher](../crates/clip-preview-exec/src/main.rs) lets the host use `posix_spawn` and applies the child limits and parent guard before replacing itself with the reader. The same PID remains under the normal timeout, cancellation and reaping policy. Without a trusted adjacent launcher the host uses the direct path.
+
+In two runs each with and without the launcher, the twelve audio groups each contained ten distinct files. They followed the same graphics workload in processes with 653–678 MiB resident. The median of the groups’ worst frames went from 36–39 ms to 1.2–1.3 ms. Median time to finish the group went from 215–219 ms to 166–169 ms. No system-call tracer was active in those four runs.
+
 ```bash
 python3 scripts/strip_benchmark.py --mixed --scroll-frames 90 --select '^(video|raw|calendar|sheet|midi|office|pdf|audio|raster|subtitles)$'
 ```
@@ -73,7 +77,9 @@ Only `measured` cases contribute to the headline latency counts. This records co
 Build the usual native helpers and install the readers you want to exercise as described in the [setup guide](../README.md). The benchmark uses a native release binary with the docs feature. It needs neither a browser nor a compositor. The Python driver prepares fixtures outside the timer. The measured code is the file manager's normal List view, including any workers that reader actually uses.
 
 ```sh
-cargo build --release --locked -p clip-file-manager --features docs
+cargo build --release --locked -p clip-file-manager -p clip-preview-exec \
+    -p clip-media-worker -p clip-diagrams -p little-clip-scene \
+    --features clip-file-manager/docs
 python3 scripts/strip_benchmark.py --repeat 3 > target/strips.jsonl
 python3 scripts/strip_benchmark.py --batch 10 --repeat 3 \
     --interval-us 16667 --select '^(pdf|raster|audio|source-rs|coreldraw)$'
