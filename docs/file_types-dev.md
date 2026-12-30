@@ -1019,7 +1019,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.tres` — text resource dependencies and properties.
     - [ ] `.res` — binary Godot resources.
     - [x] `project.godot`, `.godot` — saved settings by section.
-      - [ ] Project name, main scene path, rendering backend, icon path
+      - [x] Project name, main scene path, rendering backend, icon path
     - [ ] `.pck` — Godot exported package
       - [ ] Package magic, format version, embedded file table count
   - [ ] Unity Engine
