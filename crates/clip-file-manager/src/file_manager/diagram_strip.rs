@@ -112,48 +112,69 @@ impl Document {
         serde_json::to_string(&value).map_err(|error| error.to_string())
     }
 
+    fn drawing(&self, cancel: &AtomicBool) -> Result<Arc<Drawing>, String> {
+        static CACHE: super::preview_cache::Cache<Format, Drawing> =
+            super::preview_cache::Cache::new(48 << 20);
+        CACHE.load(&self.guard, self.format, cancel, || {
+            let rendered =
+                little_clip_render::diagram::render(self.format, &self.preview_source()?, cancel)?;
+            let mut limits = image::Limits::default();
+            limits.max_image_width = Some(1536);
+            limits.max_image_height = Some(1024);
+            limits.max_alloc = Some(8 * 1024 * 1024);
+            let image = ImageThumbnail::generate_with_limits(
+                &rendered.png,
+                Some("image/png"),
+                1536,
+                1024,
+                limits,
+            )
+            .ok_or("Diagram preview pixels unavailable")?;
+            let drawing = Drawing {
+                image,
+                svg: rendered.svg,
+                warnings: rendered.warnings.join("\n"),
+            };
+            let bytes = drawing.image.premultiplied_rgba.capacity()
+                + drawing.svg.capacity()
+                + drawing.warnings.capacity();
+            Ok((drawing, bytes))
+        })
+    }
+
     pub fn render(&self, data: &mut Data, cancel: &AtomicBool) {
-        let rendered = self
-            .guard
-            .check()
-            .and_then(|_| self.preview_source())
-            .and_then(|source| little_clip_render::diagram::render(self.format, &source, cancel))
-            .and_then(|rendered| {
-                self.guard.check()?;
-                if cancel.load(Ordering::Relaxed) {
-                    return Err("Diagram preview cancelled".into());
+        let result = self.drawing(cancel).and_then(|drawing| {
+            let mut detail = drawing.warnings.clone();
+            let vector = strip_scene(self.format, &drawing.svg).unwrap_or_else(|error| {
+                if !detail.is_empty() {
+                    detail.push('\n');
                 }
-                let mut limits = image::Limits::default();
-                limits.max_image_width = Some(1536);
-                limits.max_image_height = Some(1024);
-                limits.max_alloc = Some(8 * 1024 * 1024);
-                let image = ImageThumbnail::generate_with_limits(
-                    &rendered.png,
-                    Some("image/png"),
-                    1536,
-                    1024,
-                    limits,
-                )
-                .ok_or("Diagram preview pixels unavailable")?;
-                let mut warnings = rendered.warnings;
-                let vector = strip_scene(self.format, &rendered.svg).unwrap_or_else(|error| {
-                    warnings.push(error);
-                    None
-                });
-                // Publish only after all worker-side pixel/vector preparation.
-                self.guard.check()?;
-                Ok((image, vector, warnings))
+                detail.push_str(&error);
+                None
             });
-        match rendered {
-            Ok((image, vector, warnings)) => {
+            self.guard.check()?;
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Diagram preview cancelled".into());
+            }
+            Ok((drawing.image.clone(), vector, detail))
+        });
+        match result {
+            Ok((image, vector, detail)) => {
                 data.image = Some(image);
                 data.diagram_vector = vector;
                 data.rendered_diagram = true;
-                data.detail = warnings.join("\n");
+                data.detail = detail;
             }
             Err(error) => data.detail = format!("Rendered preview unavailable: {error}"),
         }
     }
+}
+
+// Cache the bounded worker output, never a renderer's live scene or texture.
+struct Drawing {
+    image: ImageThumbnail,
+    svg: String,
+    warnings: String,
 }
 
 fn strip_scene(

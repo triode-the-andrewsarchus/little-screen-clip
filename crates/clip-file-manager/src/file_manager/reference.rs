@@ -210,6 +210,57 @@ pub(super) fn discard_sheet_images(data: &mut PreviewData) {
     }
 }
 
+struct Strip {
+    content: Arc<Content>,
+    image: Option<little_clip_core::ImageThumbnail>,
+    detail: String,
+}
+
+/// Cache only self-contained sources. Directory packages, external resources,
+/// full viewers and search-scoped reads retain their own resource lifetimes.
+pub(super) fn cached_strip(path: &Path, token: &AtomicBool) -> Option<PreviewData> {
+    static CACHE: super::preview_cache::Cache<String, Strip> =
+        super::preview_cache::Cache::new(48 << 20);
+    let ext = little_clip_core::file_format::inspection_extension(path)?;
+    match ext.as_ref() {
+        "ai" | "cdr" | "eps" | "emf" | "wmf" | "cgm" | "afphoto" | "afdesign" | "afpub" | "pxd"
+        | "pxm" | "bpg" | "jxr" | "wdp" | "clip" | "dpx" | "key" | "pages" | "wpd" | "djv"
+        | "djvu" | "xps" | "oxps" | "lottie" | "heics" | "heifs" | "hdf" | "h4" | "hdf4" | "h5"
+        | "hdf5" | "nc4" | "zarr" | "grib" | "grib2" | "grb" | "grb2" | "nc" | "mat"
+        | "parquet" | "arrow" | "feather" | "ddb" | "duckdb" => {}
+        _ => return None,
+    }
+    let (mut file, source) = crate::file_source::ReadCheck::default()
+        .open(path, None, token)
+        .ok()?;
+    let result = CACHE.load(&source, ext.to_string(), token, || {
+        let mut data = inspect(&mut file, &ext, token, None)?;
+        source.check_file(&file)?;
+        discard_sheet_images(&mut data);
+        let bytes = data.buffer_bytes();
+        let PreviewPayload::Reference(content) = data.payload else {
+            return Err("Inspection did not return a summary".into());
+        };
+        Ok((
+            Strip {
+                content,
+                detail: data.detail,
+                image: data.image,
+            },
+            bytes,
+        ))
+    });
+    Some(match result {
+        Ok(strip) => {
+            let mut data = PreviewData::new(String::new(), strip.detail.clone(), Icon::Text);
+            data.image = strip.image.clone();
+            data.payload = PreviewPayload::Reference(strip.content.clone());
+            data
+        }
+        Err(error) => PreviewData::new(String::new(), error, Icon::Text),
+    })
+}
+
 pub(super) fn paint(ui: &Ui, mut rect: Rect, ready: &Ready, c: WorkbenchColors) {
     let Some(content) = ready.data.reference() else {
         return;

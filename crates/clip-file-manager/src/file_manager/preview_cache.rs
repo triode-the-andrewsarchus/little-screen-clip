@@ -1,0 +1,216 @@
+//! Process-local, worker-only reuse for self-contained, regenerable previews.
+//! Keep the pinned read, source-context checks and UI request generation at
+//! the caller. The key deliberately holds no descriptor or workspace lease.
+use crate::file_source::FileSource;
+use std::{
+    collections::VecDeque,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex, TryLockError,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+const MAX_ENTRIES: usize = 128;
+type Slot<T> = Arc<Mutex<Option<Arc<T>>>>;
+
+struct Entry<K, T> {
+    path: PathBuf,
+    revision: Vec<u8>,
+    variant: K,
+    slot: Slot<T>,
+    bytes: usize,
+}
+
+/// Different renderers own separate byte budgets. Only workers requesting the
+/// same revision and variant can wait for one another during expensive work.
+pub(super) struct Cache<K, T> {
+    budget: usize,
+    entries: Mutex<VecDeque<Entry<K, T>>>,
+}
+
+impl<K: Eq, T> Cache<K, T> {
+    pub(super) const fn new(budget: usize) -> Self {
+        Self {
+            budget,
+            entries: Mutex::new(VecDeque::new()),
+        }
+    }
+
+    fn touch(&self, source: &FileSource, variant: K) -> Slot<T> {
+        let revision = source.revision_key();
+        let mut entries = self.entries.lock().unwrap_or_else(|p| p.into_inner());
+        let found = entries.iter().position(|entry| {
+            entry.revision == revision && entry.variant == variant && entry.path == source.path()
+        });
+        let entry = found
+            .and_then(|index| entries.remove(index))
+            .unwrap_or_else(|| Entry {
+                path: source.path().to_owned(),
+                revision,
+                variant,
+                slot: Arc::default(),
+                bytes: 0,
+            });
+        let slot = entry.slot.clone();
+        entries.push_back(entry);
+        if entries.len() > MAX_ENTRIES {
+            entries.pop_front();
+        }
+        slot
+    }
+
+    fn charge(&self, slot: &Slot<T>, bytes: usize) {
+        let mut entries = self.entries.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(entry) = entries.iter_mut().find(|e| Arc::ptr_eq(slot, &e.slot)) else {
+            return; // Evicted while decoding.
+        };
+        entry.bytes = bytes;
+        let mut total: usize = entries.iter().map(|e| e.bytes).sum();
+        while total > self.budget {
+            if let Some(old) = entries.pop_front() {
+                total -= old.bytes;
+            }
+        }
+    }
+
+    /// The caller has opened this ordinary source for reading. Charge nested
+    /// allocations as well as raster storage. Never memoize errors or cancellation.
+    pub(super) fn load(
+        &self,
+        source: &FileSource,
+        variant: K,
+        cancel: &AtomicBool,
+        build: impl FnOnce() -> Result<(T, usize), String>,
+    ) -> Result<Arc<T>, String> {
+        let slot = self.touch(source, variant);
+        let mut value = loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Preview cancelled".into());
+            }
+            match slot.try_lock() {
+                Ok(guard) => break guard,
+                Err(TryLockError::Poisoned(p)) => break p.into_inner(),
+                Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(4)),
+            }
+        };
+        source.check()?;
+        if let Some(hit) = value.as_ref() {
+            return Ok(hit.clone());
+        }
+        let (result, bytes) = build()?;
+        source.check()?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Preview cancelled".into());
+        }
+        let result = Arc::new(result);
+        if bytes <= self.budget {
+            self.charge(&slot, bytes);
+            *value = Some(result.clone());
+        }
+        Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn variants_expire_by_bytes_and_revision_even_when_size_is_unchanged() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), b"old").unwrap();
+        let source = FileSource::capture(file.path()).unwrap();
+        let cache = Cache::new(10);
+        let cancel = AtomicBool::new(false);
+        let get = |key, value| {
+            *cache
+                .load(&source, key, &cancel, || Ok((value, 5)))
+                .unwrap()
+        };
+        assert_eq!(get(0, 10), 10);
+        assert_eq!(get(1, 11), 11);
+        assert_eq!(get(0, 20), 10);
+        assert_eq!(get(2, 12), 12);
+        assert_eq!(get(1, 21), 21);
+        let replacement = tempfile::NamedTempFile::new_in(file.path().parent().unwrap()).unwrap();
+        std::fs::write(replacement.path(), b"new").unwrap();
+        replacement.persist(file.path()).unwrap();
+        assert!(cache.load(&source, 1, &cancel, || unreachable!()).is_err());
+        let current = FileSource::capture(file.path()).unwrap();
+        assert_eq!(
+            *cache.load(&current, 1, &cancel, || Ok((31, 5))).unwrap(),
+            31
+        );
+    }
+
+    #[test]
+    fn cancelled_failed_oversized_and_changed_results_never_poison_retries() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let source = FileSource::capture(file.path()).unwrap();
+        let cache = Cache::new(10);
+        let cancel = AtomicBool::new(false);
+        let get = |value, bytes| cache.load(&source, (), &cancel, || Ok((value, bytes)));
+        assert!(
+            cache
+                .load(&source, (), &cancel, || Err("timeout".into()))
+                .is_err()
+        );
+        assert_eq!(*get(1, 11).unwrap(), 1);
+        assert!(
+            cache
+                .load(&source, (), &cancel, || {
+                    cancel.store(true, Ordering::Relaxed);
+                    Ok((2, 1))
+                })
+                .is_err()
+        );
+        cancel.store(false, Ordering::Relaxed);
+        assert!(
+            cache
+                .load(&source, (), &cancel, || {
+                    std::fs::write(file.path(), b"changed").unwrap();
+                    Ok((3, 1))
+                })
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn simultaneous_requests_share_work_and_never_serialize_unrelated_variants() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let source = FileSource::capture(file.path()).unwrap();
+        let cache = Cache::new(100);
+        let cancel = AtomicBool::new(false);
+        let calls = AtomicUsize::new(0);
+        let (cache, source, cancel, calls) = (&cache, &source, &cancel, &calls);
+        std::thread::scope(|scope| {
+            let (start, started) = std::sync::mpsc::channel();
+            let (finish, done) = std::sync::mpsc::channel();
+            let a = scope.spawn(move || {
+                cache.load(source, 0, cancel, || {
+                    calls.fetch_add(1, Ordering::Relaxed);
+                    start.send(()).unwrap();
+                    done.recv_timeout(Duration::from_secs(3)).unwrap();
+                    Ok((12, 5))
+                })
+            });
+            started.recv().unwrap();
+            let b = scope.spawn(move || {
+                cache.load(source, 0, cancel, || {
+                    calls.fetch_add(1, Ordering::Relaxed);
+                    Ok((13, 5))
+                })
+            });
+            assert_eq!(*cache.load(source, 1, cancel, || Ok((20, 5))).unwrap(), 20);
+            finish.send(()).unwrap();
+            assert!(Arc::ptr_eq(
+                &a.join().unwrap().unwrap(),
+                &b.join().unwrap().unwrap()
+            ));
+        });
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
+}

@@ -64,6 +64,7 @@ mod iq_view;
 mod logic_view;
 mod metadata;
 mod packets_view;
+mod preview_cache;
 mod preview_copy;
 mod previews;
 mod pulse_view;

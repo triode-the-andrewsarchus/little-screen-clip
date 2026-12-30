@@ -277,6 +277,11 @@ impl Source {
     }
 
     fn load(self, token: &AtomicBool) -> Data {
+        if let Self::Reference(path) = &self
+            && let Some(data) = super::super::reference::cached_strip(path, token)
+        {
+            return data;
+        }
         let mut data = self.load_scoped(CompanionScope::Local, token);
         // Shelf and list rows draw just the primary image. Full viewers and
         // Canvas load their own reports and keep the per-sheet artwork.
