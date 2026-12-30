@@ -349,6 +349,9 @@ pub fn render_rgba(
             "--ro-bind",
             "/etc/fonts",
             "/etc/fonts",
+            "--ro-bind-try",
+            "/var/cache/fontconfig",
+            "/var/cache/fontconfig",
             "--ro-bind",
             "/etc/ld.so.cache",
             "/etc/ld.so.cache",
@@ -376,6 +379,11 @@ pub fn render_rgba(
             "--setenv",
             "GEGL_USE_OPENCL",
             "no",
+            // A one-shot render cannot amortize babl benchmarking long
+            // conversion paths. It retains its reference conversion fallback.
+            "--setenv",
+            "BABL_PATH_LENGTH",
+            "1",
             "--setenv",
             "GEGL_THREADS",
             "2",
