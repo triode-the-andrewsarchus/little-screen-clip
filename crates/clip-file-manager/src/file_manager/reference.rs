@@ -225,25 +225,36 @@ struct Strip {
     detail: String,
 }
 
-/// Cache only self-contained sources. Directory packages, external resources,
-/// full viewers and search-scoped reads retain their own resource lifetimes.
-pub(super) fn cached_strip(path: &Path, token: &AtomicBool) -> Option<PreviewData> {
-    static CACHE: little_clip_core::preview_cache::Cache<String, Strip> =
-        little_clip_core::preview_cache::Cache::new(48 << 20);
+fn cached_inspection(path: &Path) -> Option<String> {
     let ext = little_clip_core::file_format::inspection_extension(path)?;
     match ext.as_ref() {
         "ai" | "cdr" | "eps" | "emf" | "wmf" | "cgm" | "afphoto" | "afdesign" | "afpub" | "pxd"
         | "pxm" | "bpg" | "jxr" | "wdp" | "clip" | "dpx" | "key" | "pages" | "wpd" | "djv"
         | "djvu" | "xps" | "oxps" | "lottie" | "heics" | "heifs" | "hdf" | "h4" | "hdf4" | "h5"
         | "hdf5" | "nc4" | "zarr" | "grib" | "grib2" | "grb" | "grb2" | "nc" | "mat"
-        | "parquet" | "arrow" | "feather" | "ddb" | "duckdb" => {}
-        _ => return None,
+        | "parquet" | "arrow" | "feather" | "ddb" | "duckdb" => Some(ext.into_owned()),
+        _ => None,
     }
+}
+
+/// Cache only self-contained sources. Directory packages, external resources,
+/// full viewers and search-scoped reads retain their own resource lifetimes.
+pub(super) fn cached_strip(path: &Path, token: &AtomicBool) -> Option<PreviewData> {
+    static CACHE: little_clip_core::preview_cache::Cache<String, Strip> =
+        little_clip_core::preview_cache::Cache::new(48 << 20);
+    let optical = super::optical_view::media(path);
+    let key = match optical {
+        Some(kind) => kind.details().1.to_owned(),
+        None => cached_inspection(path)?,
+    };
     let (mut file, source) = crate::file_source::ReadCheck::default()
         .open(path, None, token)
         .ok()?;
-    let result = CACHE.load(&source, ext.to_string(), token, || {
-        let mut data = inspect(&mut file, &ext, token, None)?;
+    let result = CACHE.load(&source, key.clone(), token, || {
+        let mut data = match optical {
+            Some(kind) => document_data(super::optical_view::read_strip(&mut file, kind, token)?),
+            None => inspect(&mut file, &key, token, None)?,
+        };
         source.check_file(&file)?;
         discard_sheet_images(&mut data);
         let bytes = data.buffer_bytes();

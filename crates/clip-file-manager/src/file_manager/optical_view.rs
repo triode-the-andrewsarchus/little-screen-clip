@@ -19,7 +19,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-pub(super) use strip::{cover, strip};
+pub(super) use strip::{cover, read_strip, strip};
 
 pub(super) fn media(path: &Path) -> Option<Media> {
     Media::for_extension(path.extension()?.to_str()?)

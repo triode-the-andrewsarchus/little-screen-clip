@@ -66,8 +66,17 @@ pub(in crate::file_manager) fn strip(
     cancel: &AtomicBool,
 ) -> Result<reference::Preview, String> {
     let (mut file, source) = ReadCheck::default().open(path, None, cancel)?;
-    let (description, preview) = read(&mut file, kind, Target::Strip, cancel)?;
+    let preview = read_strip(&mut file, kind, cancel)?;
     source.check_file(&file)?;
+    Ok(preview)
+}
+
+pub(in crate::file_manager) fn read_strip(
+    file: &mut File,
+    kind: Media,
+    cancel: &AtomicBool,
+) -> Result<reference::Preview, String> {
+    let (description, preview) = read(file, kind, Target::Strip, cancel)?;
     let images = preview.images();
     let mut rows = vec![];
     if !images.is_empty() {

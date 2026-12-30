@@ -62,6 +62,32 @@ fn strip_pairs_intensity_with_phase_in_display_order() {
 }
 
 #[test]
+fn optical_strip_cache_tracks_replacements_and_rejects_cancelled_reads() {
+    use crate::file_manager::reference::cached_strip;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wave.lscfield");
+    let grid = Grid::new(32, 0.012, 610.).unwrap();
+    let wave = Field::generate(grid, |x, y| C::new(x, y));
+    let bytes = archive::encode_field(&wave, None, "Source").unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let load = || cached_strip(&path, &false.into()).unwrap();
+    let first = load();
+    let cached = load();
+    assert!(Arc::ptr_eq(
+        first.reference().unwrap(),
+        cached.reference().unwrap()
+    ));
+    assert!(cached_strip(&path, &true.into()).is_none_or(|p| p.image.is_none()));
+    let replaced = dir.path().join("replacement");
+    std::fs::write(&replaced, &bytes).unwrap();
+    std::fs::rename(replaced, &path).unwrap();
+    assert!(!Arc::ptr_eq(
+        first.reference().unwrap(),
+        load().reference().unwrap()
+    ));
+}
+
+#[test]
 fn file_inspector_keeps_binary_field_phase_and_switches_axes() {
     let g = Grid::new(32, 0.012, 610.).unwrap();
     let x = Field::generate(g, |u, v| C::new(u + 0.7, v));
