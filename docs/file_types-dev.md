@@ -4,7 +4,7 @@
 
 - `[x]` marks the specific behavior described. A strip or saved composite can be available without a dedicated editor. Edits to a flattened image do not rewrite its source layers.
 - `[ ]` marks an outstanding feature or an incomplete family. Generic text and byte views do not count as a format-specific reader. Ambiguous suffixes may need a matching header.
-- Files uses local helpers for some formats. Canvas resolves attachments within the board or vault, loads previews on demand and keeps focused readers read-only. External sites require an explicit load action.
+- [Reader dependencies and measurements](format-readers-dev.md) track native and Python readers. Files uses local helpers for some formats. Canvas resolves attachments within the board or vault, loads previews on demand and keeps focused readers read-only. External sites require an explicit load action.
 
 Select two to eight ordinary files and choose **File → Compare selected files**. Waveforms share an elapsed time axis and a scale for channels in the same unit. **Decoded fields** compares available properties, while **Compare bytes** opens an aligned diff at the chosen offset. The comparison views label properties based on an initial preview when the entire capture has yet to be scanned.
 
@@ -52,7 +52,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.hdr`
     - [x] `.heic`, `.heif`
       - [ ] ISOBMFF metadata items (`meta` box, EXIF, XMP), auxiliary depth maps, and burst sequences
-    - [ ] `.bpg` — Better Portable Graphics (HEVC intra-frame image encoding, 8 to 14-bit depth, RGB/YCbCr, alpha channel, animation, and embedded EXIF/XMP/ICC metadata)
+    - [x] `.bpg` — Rust metadata, extension sizes, alpha and first-frame preview through sandboxed FFmpeg HEVC. Animation timing is visible. Playback is pending.
     - [x] `.ico`
     - [x] `.jpg`, `.jpeg`
       - [ ] EXIF, IPTC, and XMP metadata blocks (camera settings, timestamps, GPS geolocation)
@@ -113,15 +113,15 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.icc`, `.icm` — ICC metadata, white point, available RGB matrix primaries and sampled tone response curves. The viewer overlays sRGB, Display P3 or Adobe RGB in the profile connection space. LUT-only gamuts are unavailable.
     - [x] `.cube` — compare a reference chart before and after a 3D LUT with domain bounds.
     - [x] `.jfif` — JPEG File Interchange Format; photo/list previews, Image Studio editing and quality-controlled JPEG export
-    - [ ] `.jxr`, `.wdp` — JPEG XR / Windows Media Photo
+    - [x] `.jxr`, `.wdp` — JPEG XR / HD Photo. Rust directory, pixel format, orientation and ICC/alpha indicators. Sandboxed JxrDecApp supplies a bounded SDR preview. For these and BPG, pixel decoding is limited to 64 MiB inputs and 32 MP. Unsupported images keep valid header details.
     - [x] `.ktx`, `.ktx2` — 2D textures, mip levels, arrays, cubemap crosses and channel isolation. Supports little-endian KTX 1, KTX 2 with raw, Zstandard or zlib levels, common 8-bit layouts, BCn, ETC2 and ASTC. Previews sample up to 64 layers with 128 MiB input and expansion limits.
       - [ ] Basis Universal pixel decoding and volume textures. BasisLZ shows metadata only.
     - [x] `.lottie` — v1/v2 packaged JSON animations, embedded images, animation selection, scrubbing, looping and speed via isolated libtlottie. No state machine execution.
     - [ ] `.pct`, `.pic` — Apple QuickDraw PICT (May need disambiguation with PIC microcontroller files and Bio-Rad microscopy on `.pic`)
     - [x] `.pcx` — PC Paintbrush RLE images (monochrome, CGA/EGA bit planes, indexed 16/256-color, grayscale and 24-bit RGB); shared photo/color previews and Image Studio, with lossless 24-bit PCX saving and raster export (transparency composited on white for PCX output)
-    - [ ] `.sgi`, `.rgb` — Silicon Graphics Image
+    - [x] `.sgi`, `.rgb` — SGI direct color, 1–4 planar channels, raw or RLE, 8- and 16-bit samples. Indexed color is unsupported.
     - [x] `.svgz` — gzip-compressed SVG; bounded photo/list previews and Image Studio editing with raster export (requires `rsvg-convert`; preserves compressed originals, limits expanded XML to 64 MiB)
-    - [ ] `.xpm`, `.xbm` — X11 pixmap / bitmap
+    - [x] `.xpm`, `.xbm` — XPM2 plain text, XPM3 C arrays with X11 colors and transparency, XBM byte and legacy short arrays. Data only, without a C preprocessor.
     - [x] `.aseprite`, `.ase` — timed preview of up to 64 frames. Select a tag within the preview from up to 32 tags, including reverse and ping-pong playback.
       - [ ] Editable layers, slices, source palette and playback outside the preview range.
     - [x] `.gpl` — labeled RGB swatches from GIMP-style palettes.
@@ -771,7 +771,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `.sid` — Commodore 64 SID tune (MOS 6581/8580 SID register writes, 6510 machine code, author/released/copyright metadata, and speed/clock mode)
   - [ ] Synthesizer presets and patches
     - [x] `.sysx` — complete MIDI System Exclusive messages, manufacturer IDs, sizes and byte excerpts. No MIDI device access.
-    - [ ] `.pgm` — MIDI program-change / synth patch bank (extension conflicts with supported PGM grayscale images)
+    - [x] `.pgm` — [Akai MPC1000 PGM 1.00](https://mybunnyhug.org/fileformats/pgm/) pad banks and layers, explicit MIDI program-change pairs and Standard MIDI File program changes with track-local bank selectors. Sample names are inert. Other vendor banks are unverified. P2 and P5 graymaps stay in Images.
     - [x] `.pd` — saved object positions, cables with port numbers and subpatch navigation. No execution or external abstraction resolution.
     - [x] `.vcv`, `.vcvss` — VCV Rack patch and selection previews, module layout, cables, pan and zoom.
     - [x] `.vcvm`, `.vcvs` — VCV Rack single-module JSON presets with plugin, model, version, saved parameter values and module data.
@@ -795,8 +795,8 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [ ] DSP, keyswitch/round-robin/trigger synthesis, generated/embedded samples and advanced preprocessing. Uninterpreted opcodes remain inspectable. Input/expanded text: 16 MiB; 32 include files, 128 defines, 8 variable-expansion levels and 8,192 regions; inherited display metadata is capped at 16 MiB. Audition is explicit, capped at 10 seconds / 2 million interleaved samples, and stops on selection/navigation.
     - [ ] `.dls` — Downloadable Sounds instrument bank (DLS Level 1/2 multisample mappings, key/velocity regions, articulations, and embedded RIFF wave pool)
     - [x] Shared sample-map model for supported readers, including key ranges, velocity layers, root notes, sample references and loops. Canvas shows the mapped regions. Files provides audition controls.
-  - [ ] Scales
-    - [ ] .scala
+  - [x] Scales
+    - [x] `.scala`, `.scl` — [Scala tunings](https://www.huygens-fokker.org/scala/scl_format.html) with up to 4,096 counted degrees, ratios, cents and an implicit root. Pitch ruler, frequency readout and source view. Scala code retains the text editor.
 - [ ] Radio, RF, and embedded-device captures
   - [ ] E-ink and pen-tablet note devices
     - [x] `.note` — Supernote X/X2; native stored-layer ink and PNG templates, bounded page strips and hover, little-screen artwork, and a read-only paged viewer. Real fixtures qualify 20220011/20230015/20260016, landscape orientation and current N5 ink; unsupported structure/version errors remain explicit.
@@ -1202,9 +1202,9 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `crontab` — Cron scheduled job tables (minute, hour, dom, month, dow, command)
     - [ ] `adjtime` — Hardware RTC clock calibration and UTC/local offset parameters
   - [ ] Desktop integration and service specifications
-    - [ ] `.desktop` — XDG Desktop Entry (application name, localized titles, `Exec` command line, `Icon`, `Categories`, `MimeType` associations, and desktop action items)
-    - [ ] `.service`, `.timer`, `.socket`, `.mount`, `.target`, `.path` — Systemd unit definitions (unit description, dependency graphs `After`/`Requires`/`Wants`, execution paths, environment files, and calendar timer triggers)
-    - [ ] `.rules` — Udev hardware rules (subsystem matches, USB `idVendor`/`idProduct`, kernel attribute selectors, device permissions, and symlink declarations)
+    - [x] `.desktop` — XDG desktop entries, localized names, command text, icons, categories, MIME types and actions.
+    - [x] `.service`, `.timer`, `.socket`, `.mount`, `.target`, `.path` — systemd directives and declared relationships, activation, ordering and service details. D-Bus service files use their own fields. No live state, drop-in resolution or command execution.
+    - [x] `.rules` — udev match and assignment groups, actions, continuations, permissions and links. Desktop entries, units and rules have source editing, declared-value comparisons and passive Canvas cards.
     - [ ] `mimeapps.list` — XDG desktop default MIME type associations and application handler overrides
   - [ ] Cloud and automated machine provisioning
     - [ ] `user-data`, `cloud-config`, `cloud-init.yaml` — Cloud-Init VM provisioning configurations (`#cloud-config` YAML: users, SSH authorized keys, package installation, write_files, and runcmd directives)

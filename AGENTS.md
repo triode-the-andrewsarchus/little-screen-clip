@@ -31,6 +31,10 @@ re-export shared code for compatibility.
   before adding logic to core or a desktop host. For example, Files owns
   search UI and transfer queues, while `clip-search` indexes and ranks,
   `clip-transfers` installs files and `clip-system` collects system facts.
+- Prefer Rust for format parsing and orchestration. Before adding a Python
+  reader, document which capability requires it, measure startup on a small
+  fixture and explain the fallback when it is unavailable. See the
+  [reader audit](docs/format-readers-dev.md).
 - Keep native media, diagram and scene engines behind their existing worker
   interfaces. Preserve protocol compatibility, helper discovery, licenses
   and corresponding source when changing packaging in `scripts/`.
