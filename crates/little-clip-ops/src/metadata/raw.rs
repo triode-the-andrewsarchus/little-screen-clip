@@ -129,6 +129,33 @@ fn read_records(inputs: &[Input], cancel: &AtomicBool) -> Option<Arc<[Value]>> {
     if let Some((_, records)) = CACHE.lock().ok()?.iter().find(|(k, _)| *k == key) {
         return Some(records.clone());
     }
+    let (primary, file) = inputs.first()?;
+    let header = RawHeaderQuery::missing(primary);
+    let command = metadata_request(inputs, header.is_some())?;
+    let output = command.run_cancellable(cancel).ok()?;
+    if output.stdout_truncated || cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    let (records, raw) = parse_replies(&output.stdout, inputs.len(), header.is_some())?;
+    if let (Some(header), Some(value)) = (header, raw)
+        && primary.check_file(file).is_ok()
+    {
+        header.accept(&value, cancel);
+    }
+    let records: Arc<[Value]> = records.into();
+    if output.status.success()
+        && inputs
+            .iter()
+            .all(|(source, file)| source.check_file(file).is_ok())
+    {
+        let mut cache = CACHE.lock().ok()?;
+        cache.push_front((key, records.clone()));
+        cache.truncate(32);
+    }
+    Some(records)
+}
+
+fn metadata_request(inputs: &[Input], with_header: bool) -> Option<CommandRequest> {
     // A single process per uncached photograph, including all sidecars. Disable
     // local Perl configuration and request only the tags used in the inspector.
     let mut command = CommandRequest::new("exiftool")
@@ -167,44 +194,39 @@ fn read_records(inputs: &[Input], cancel: &AtomicBool) -> Option<Arc<[Value]>> {
     }
     // The grouped inspector tags do not have the gallery's primary-dimension
     // semantics. Run its ungrouped query on the RAW alone in this process.
-    let (primary, file) = inputs.first()?;
-    let header = RawHeaderQuery::missing(primary);
-    if header.is_some() {
+    if with_header {
+        let (_, file) = inputs.first()?;
         command = command
             .arg("-execute")
             .args(RAW_HEADER_ARGUMENTS)
             .arg_owned_content_file(file.try_clone().ok()?)
             .ok()?;
     }
-    let output = command.run_cancellable(cancel).ok()?;
-    if output.stdout_truncated || cancel.load(Ordering::Relaxed) {
-        return None;
-    }
-    // ExifTool can return one error object for a damaged sidecar alongside
-    // good records. Reject partial arrays to avoid misattributing any result.
-    let mut replies =
-        serde_json::Deserializer::from_slice(&output.stdout).into_iter::<Vec<Value>>();
+    Some(command)
+}
+
+// A damaged sidecar may have its own error object. Accept complete grouped
+// replies only, followed by exactly one primary record when requested.
+fn parse_replies(
+    data: &[u8],
+    count: usize,
+    with_header: bool,
+) -> Option<(Vec<Value>, Option<Value>)> {
+    let mut replies = serde_json::Deserializer::from_slice(data).into_iter::<Vec<Value>>();
     let records = replies.next()?.ok()?;
-    if records.len() != inputs.len() {
+    if records.len() != count || !records.iter().all(Value::is_object) {
         return None;
     }
-    if let Some(header) = header
-        && let Some(Ok(values)) = replies.next()
-        && let [value] = values.as_slice()
-        && primary.check_file(file).is_ok()
-    {
-        header.accept(value, cancel);
-    }
-    if replies.next().is_some() {
-        return None;
-    }
-    let records: Arc<[Value]> = records.into();
-    if output.status.success() {
-        let mut cache = CACHE.lock().ok()?;
-        cache.push_front((key, records.clone()));
-        cache.truncate(32);
-    }
-    Some(records)
+    let header = if with_header {
+        let [record]: [Value; 1] = replies.next()?.ok()?.try_into().ok()?;
+        if !record.is_object() {
+            return None;
+        }
+        Some(record)
+    } else {
+        None
+    };
+    replies.next().is_none().then_some((records, header))
 }
 
 const FIELDS: &[(&str, &str)] = &[
@@ -362,6 +384,29 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn combined_reply_never_assigns_a_sidecar_record_to_the_raw_header() {
+        let good = br#"[{"EXIF:Make":"camera"},{"Error":"bad XMP"}] [{"ImageWidth":100}]"#;
+        let (grouped, header) = parse_replies(good, 2, true).unwrap();
+        assert_eq!(grouped[1]["Error"], "bad XMP");
+        assert_eq!(header.unwrap()["ImageWidth"], 100);
+        assert!(parse_replies(good, 2, false).is_none());
+        assert!(parse_replies(good, 1, true).is_none());
+        assert!(parse_replies(b"[{}]", 1, false).is_some());
+        for data in [
+            "[{}]",
+            "[{}][",
+            "[{}][]",
+            "[{}][null]",
+            "[{}][{},{}]",
+            "[{}][{}][]",
+            "[{}][{}]junk",
+            "[0][{}]",
+        ] {
+            assert!(parse_replies(data.as_bytes(), 1, true).is_none(), "{data}");
+        }
+    }
 
     #[test]
     fn embedded_groups_do_not_overwrite_camera_data_or_each_other() {
