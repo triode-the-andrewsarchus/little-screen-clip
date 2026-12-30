@@ -233,8 +233,16 @@ fn generate(
             &metadata.dimensions.1.to_string(),
             "--codec",
             &metadata.codec,
+            "--decoder-threads",
+            &policy.decoder_threads.to_string(),
         ]);
-    if metadata.codec == "hevc" {
+    if metadata.codec == "hevc"
+        && policy.hevc_timeline_gpu(
+            metadata.dimensions,
+            metadata.duration_ms,
+            metadata.frame_interval_ms,
+        )
+    {
         command = command.arg("--gpu");
     }
     let preview = output.path.with_extension("progress.ppm");

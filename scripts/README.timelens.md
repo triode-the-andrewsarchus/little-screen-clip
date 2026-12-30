@@ -25,6 +25,12 @@ Files passes a pinned, read-only file descriptor to the helper. GStreamer opens
 that descriptor directly through its file URI, so renaming or replacing the
 original path cannot switch the video during a preview.
 
+For ordinary frames, `--decoder-threads N` supplies the row's share of the CPU
+budget (1–8, default 4). The H.264 and HEVC software paths prefer the matching
+libav decoder. Files requests CUDA for HEVC when the estimated number of
+decoded pixels per available thread can justify starting the GPU. Missing
+CUDA elements leave the software path available.
+
 `--progressive PATH` additionally publishes atomic full-width PPM snapshots.
 Short ordinary-frame timelines update about four times per second as frames
 arrive, filling pending positions from their nearest completed column without

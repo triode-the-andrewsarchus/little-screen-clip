@@ -111,9 +111,10 @@ index 9021b08..be0ce8d 100644
              grids[file].copy(&thumbnail, x, y);
 diff --git a/src/preview.rs b/src/preview.rs
 new file mode 100644
+index 0000000..0e592b7
 --- /dev/null
 +++ b/src/preview.rs
-@@ -0,0 +1,252 @@
+@@ -0,0 +1,273 @@
 +//! Files' fast strip generation and persistent raw-frame protocol.
 +use crate::{
 +    frame::Frame,
@@ -148,6 +149,15 @@ new file mode 100644
 +    value(args, key)?
 +        .parse()
 +        .map_err(|_| format!("Invalid {}", key))
++}
++fn decoder_threads(args: &[String]) -> Result<i32, String> {
++    if !args.iter().any(|arg| arg == "--decoder-threads") {
++        return Ok(4);
++    }
++    match number(args, "--decoder-threads")? {
++        n @ 1..=8 => Ok(n as i32),
++        _ => Err("Invalid --decoder-threads".into()),
++    }
 +}
 +fn run(args: &[String], server: bool) -> Result<(), String> {
 +    let path = args.get(1).ok_or("Missing file")?;
@@ -230,6 +240,7 @@ new file mode 100644
 +                duration,
 +                gpu,
 +                codec,
++                decoder_threads(args)?,
 +            )?;
 +            while let Some(frame) = source.next()? {
 +                let index = ((frame.pts.unwrap_or(0.0) as f64 * 1000.0 / duration as f64
@@ -347,6 +358,17 @@ new file mode 100644
 +mod tests {
 +    use super::*;
 +    #[test]
++    fn thread_budget_preserves_old_default_and_rejects_unlimited_decoding() {
++        assert_eq!(decoder_threads(&[]), Ok(4));
++        let parse = |n: &str| decoder_threads(&["--decoder-threads".into(), n.into()]);
++        assert_eq!(parse("1"), Ok(1));
++        assert_eq!(parse("8"), Ok(8));
++        assert!(parse("0").is_err());
++        assert!(parse("9").is_err());
++        assert!(parse("-1").is_err());
++        assert!(decoder_threads(&["--decoder-threads".into()]).is_err());
++    }
++    #[test]
 +    fn nearest_columns_preserve_samples_and_cover_both_edges() {
 +        assert_eq!(nearest_columns(&[false, true, false, false, true, false]), vec![1,1,1,4,4,4]);
 +        assert_eq!(nearest_columns(&[true, false, true]), vec![0,0,2]);
@@ -367,7 +389,7 @@ new file mode 100644
 +    }
 +}
 diff --git a/src/source.rs b/src/source.rs
-index 731a591..b10c51f 100644
+index 731a591..fa5ec36 100644
 --- a/src/source.rs
 +++ b/src/source.rs
 @@ -3,7 +3,6 @@ extern crate gstreamer_app as gst_app;
@@ -397,7 +419,7 @@ index 731a591..b10c51f 100644
          // Set up GStreamer pipeline
          let (pipeline, capsfilter, appsink) =
 -            build_pipeline(&filename, output_width, output_height);
-+            build_pipeline(&filename, output_width, output_height, video_stream, false, false, false);
++            build_pipeline(&filename, output_width, output_height, video_stream, false, Decode::Original);
  
          // Set the input pipeline to paused to fill the buffers
          pipeline
@@ -446,14 +468,25 @@ index 731a591..b10c51f 100644
          .expect("Could not get video pad")
          .expect("Could not get video pad, part 2");
  
-@@ -267,24 +259,24 @@ fn build_pipeline(
+@@ -261,30 +253,40 @@ fn get_meta(filename: &str) -> Result<(f32, f32), String> {
+     Ok((aspect_ratio, duration))
+ }
+
++enum Decode {
++    Original,
++    Keyframes,
++    Timeline(i32),
++}
++
+ // Build a pipeline that decodes the video to BGRx at 1 FPS, scales the frames to thumbnail size,
+ // and hands it to an Appsink
+ fn build_pipeline(
      filename: &str,
      output_width: usize,
      output_height: usize,
 +    video_stream: i32,
-+    preview: bool,
 +    gpu: bool,
-+    key_only: bool,
++    decode: Decode,
  ) -> (gst::Pipeline, gst::Element, gst_app::AppSink) {
 -    let uri = format!(
 -        "file://{}",
@@ -462,6 +495,11 @@ index 731a591..b10c51f 100644
 -            .to_str()
 -            .expect("Could not convert canonicalized input filename to str")
 -    );
++    let (preview, key_only, threads) = match decode {
++        Decode::Original => (false, false, 0),
++        Decode::Keyframes => (true, true, 2),
++        Decode::Timeline(threads) => (true, false, threads),
++    };
 +    let uri = file_uri(filename).expect("Could not make input filename absolute");
  
      let src =
@@ -480,7 +518,7 @@ index 731a591..b10c51f 100644
      let videoscale =
          gst::ElementFactory::make("videoscale", None).expect("Could not convert videoscale");
      // Scale frames exactly to the desired size, don't add borders
-@@ -317,19 +309,46 @@ fn build_pipeline(
+@@ -317,19 +319,46 @@ fn build_pipeline(
  
      let pipeline = gst::Pipeline::new(None);
  
@@ -504,7 +542,7 @@ index 731a591..b10c51f 100644
 +        videoscale.set_property_from_str("method", "bilinear");
 +        pipeline.connect_deep_element_added(move |_, _, element| {
 +            if element.find_property("max-threads").is_some() {
-+                let _ = element.set_property("max-threads", &if key_only { 2i32 } else { 4i32 });
++                let _ = element.set_property("max-threads", &threads);
 +            }
 +            if element.find_property("num-output-surfaces").is_some() {
 +                let _ = element.set_property("num-output-surfaces", &0u32);
@@ -540,7 +578,7 @@ index 731a591..b10c51f 100644
  
      let appsink = sink
          .clone()
-@@ -340,44 +359,121 @@ fn build_pipeline(
+@@ -340,44 +369,126 @@ fn build_pipeline(
          .set_property("sync", &false)
          .expect("Could not set property on input appsink");
  
@@ -633,7 +671,7 @@ index 731a591..b10c51f 100644
 +        let gpu = gpu && gst::ElementFactory::find("nvh265dec").map_or(false, |factory| factory.get_rank() > 0)
 +            && gst::ElementFactory::find("cudaconvertscale").is_some()
 +            && gst::ElementFactory::find("cudadownload").is_some();
-+        let (pipeline, _, appsink) = build_pipeline(filename, width, height, stream, true, gpu, true);
++        let (pipeline, _, appsink) = build_pipeline(filename, width, height, stream, gpu, Decode::Keyframes);
 +        appsink.set_property("max-buffers", &1u32).map_err(|e| e.to_string())?;
 +        appsink.set_property("drop", &true).map_err(|e| e.to_string())?;
 +        let source = Self { pipeline, appsink, width, height };
@@ -665,14 +703,19 @@ index 731a591..b10c51f 100644
 +    height: usize,
 +}
 +impl ColumnSource {
-+    pub fn new(filename: &str, width: usize, height: usize, stream: i32, count: usize, duration_ms: u64, gpu: bool, codec: &str) -> Result<Self, String> {
++    pub fn new(filename: &str, width: usize, height: usize, stream: i32, count: usize, duration_ms: u64, gpu: bool, codec: &str, threads: i32) -> Result<Self, String> {
 +        gst::init().map_err(|e| e.to_string())?;
 +        let factory = format!("nv{}dec", if codec == "hevc" { "h265" } else { codec });
 +        let gpu = gpu && gst::ElementFactory::find(&factory).map_or(false, |f| f.get_rank() > 0)
 +            && gst::ElementFactory::find("cudaconvertscale").is_some()
 +            && gst::ElementFactory::find("cudadownload").is_some();
-+        if let Some(factory) = gst::ElementFactory::find(if gpu { &factory } else { "avdec_h264" }) { factory.set_rank(512); }
-+        let (pipeline, capsfilter, appsink) = build_pipeline(filename, width, height, stream, true, gpu, false);
++        // Without an explicit software choice, playbin can still select
++        // NVDEC and transfer full-resolution HEVC frames before scaling.
++        let software = if codec == "hevc" { "avdec_h265" } else { "avdec_h264" };
++        if let Some(factory) = gst::ElementFactory::find(if gpu { &factory } else { software }) {
++            factory.set_rank(512);
++        }
++        let (pipeline, capsfilter, appsink) = build_pipeline(filename, width, height, stream, gpu, Decode::Timeline(threads));
 +        let fps = gst::Fraction::new((count * 1000) as i32, duration_ms.min(i32::MAX as u64).max(1) as i32);
 +        capsfilter.set_property("caps", &gst::Caps::new_simple("video/x-raw", &[
 +            ("format", &"BGRx"), ("width", &(width as i32)), ("height", &(height as i32)), ("framerate", &fps),

@@ -63,6 +63,21 @@ impl Policy {
             gpu_workers,
         }
     }
+    pub fn hevc_timeline_gpu(
+        self,
+        (width, height): (u32, u32),
+        duration_ms: u64,
+        interval_ms: u64,
+    ) -> bool {
+        // Timelens samples ordinary frames up to ten minutes. In local 24 fps
+        // captures GPU startup broke even at about 48 UHD frames per CPU
+        // thread. Preserve the separate keyframe path for longer sources.
+        const PIXELS_PER_THREAD: u64 = 384_000_000;
+        let frames = duration_ms.div_ceil(interval_ms.max(1));
+        let pixels = u64::from(width) * u64::from(height);
+        duration_ms > 600_000
+            || pixels.saturating_mul(frames) >= PIXELS_PER_THREAD * u64::from(self.decoder_threads)
+    }
     pub fn workers(self, gpu: bool) -> usize {
         if gpu {
             self.gpu_workers
@@ -105,6 +120,16 @@ mod tests {
         assert_eq!(clip(1, 16, 800).decoder_threads, 2);
     }
 
+    #[test]
+    fn hevc_streaming_accounts_for_frame_count_and_shared_cpu() {
+        let row = |peers| Policy::choose("hevc", (3840, 2160), 1_000_000, 6_000, peers, 16);
+        assert!(!row(1).hevc_timeline_gpu((1920, 1080), 6_000, 42));
+        assert!(!row(1).hevc_timeline_gpu((3840, 2160), 8_000, 42));
+        assert!(row(4).hevc_timeline_gpu((2160, 3840), 8_000, 42));
+        assert!(row(1).hevc_timeline_gpu((3840, 2160), 8_000, 17));
+        assert!(row(1).hevc_timeline_gpu((320, 240), 610_000, 1_000));
+        assert!(row(1).hevc_timeline_gpu((u32::MAX, u32::MAX), 2, 0));
+    }
     #[test]
     fn sequential_sampling_is_limited_to_short_small_clips() {
         let policy = |size, ms| Policy::choose("h264", size, 1_000_000, ms, 1, 16);
