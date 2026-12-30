@@ -56,6 +56,7 @@ ttf-parser = "0.25"
 wuff = "0.2.10"
 syntect = { workspace = true }
 unicode-width = "0.2.3"
+memchr = "2.8"
 regex = { workspace = true }
 tempfile = "3.27"
 libc = "0.2"

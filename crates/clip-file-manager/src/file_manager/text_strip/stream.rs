@@ -1,6 +1,7 @@
 //! Bounded text scans and line storage, including minified documents.
 use crate::file_source::FileSource;
 use std::{
+    borrow::Cow,
     fs::File,
     io::{self, BufRead, Read},
     sync::Arc,
@@ -127,29 +128,34 @@ pub(super) fn check_cancel(cancelled: &AtomicBool) -> io::Result<()> {
 
 pub(super) struct Lines<R> {
     reader: R,
-    pub offset: u64,
+    offset: u64,
+    scratch: Vec<u8>,
 }
 impl<R: BufRead> Lines<R> {
     pub fn new(reader: R) -> Self {
-        Self { reader, offset: 0 }
+        Self {
+            reader,
+            offset: 0,
+            scratch: Vec::new(),
+        }
     }
-    pub fn next(&mut self, cancelled: &AtomicBool) -> io::Result<Option<String>> {
-        let mut bytes = Vec::new();
+    // The slice is valid up to the next read. Preserve source byte offsets
+    // before normalizing a delimiter, including CRLF across two buffers.
+    pub fn next(&mut self, cancelled: &AtomicBool) -> io::Result<Option<(Cow<'_, str>, u64)>> {
+        let bytes = &mut self.scratch;
+        bytes.clear();
         let mut seen = false;
         loop {
             check_cancel(cancelled)?;
             let buffer = self.reader.fill_buf()?;
             if buffer.is_empty() {
-                return Ok(seen.then(|| String::from_utf8_lossy(&bytes).into_owned()));
+                return Ok(seen.then(|| (String::from_utf8_lossy(bytes), self.offset)));
             }
             seen = true;
-            let end = buffer.iter().position(|byte| matches!(byte, b'\r' | b'\n'));
+            let end = memchr::memchr2(b'\r', b'\n', buffer);
             let length = end.unwrap_or(buffer.len());
-            bytes.extend(
-                buffer[..length]
-                    .iter()
-                    .take(LINE_LIMIT.saturating_sub(bytes.len())),
-            );
+            let copy = length.min(LINE_LIMIT.saturating_sub(bytes.len()));
+            bytes.extend_from_slice(&buffer[..copy]);
             if let Some(end) = end {
                 let cr = buffer[end] == b'\r';
                 self.reader.consume(end + 1);
@@ -159,7 +165,7 @@ impl<R: BufRead> Lines<R> {
                     self.offset += 1;
                 }
                 bytes.push(b'\n');
-                return Ok(Some(String::from_utf8_lossy(&bytes).into_owned()));
+                return Ok(Some((String::from_utf8_lossy(bytes), self.offset)));
             }
             self.reader.consume(length);
             self.offset += length as u64;

@@ -312,6 +312,21 @@ fn small_empty_files_long_lines_and_cancellation_are_bounded() {
 }
 
 #[test]
+fn borrowed_lines_retain_byte_offsets_across_buffer_boundaries() {
+    let bytes = b"a\r\n\xc3\xa9\n\xff\rtail";
+    let cancel = AtomicBool::new(false);
+    for capacity in 1..=bytes.len() {
+        let mut lines = stream::Lines::new(std::io::BufReader::with_capacity(capacity, &bytes[..]));
+        for (expected, end) in [("a\n", 3), ("é\n", 6), ("�\n", 8), ("tail", 12)] {
+            let (line, offset) = lines.next(&cancel).unwrap().unwrap();
+            assert_eq!(line, expected);
+            assert_eq!(offset, end);
+        }
+        assert!(lines.next(&cancel).unwrap().is_none());
+    }
+}
+
+#[test]
 fn raster_aggregates_empty_density_and_indentation_before_downsampling() {
     let wide = format!(" x\n\n   xxx{}x\n\n", " ".repeat(COLUMNS - 7));
     let doc = document("notes.txt", wide.as_bytes());

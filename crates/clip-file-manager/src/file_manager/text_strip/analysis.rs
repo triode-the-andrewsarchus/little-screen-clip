@@ -207,12 +207,13 @@ fn summarize(
             excerpt: Vec::new(),
         })
         .collect();
-    let mut highlighter =
-        syntax.map(|s| HighlightLines::new(s, &THEME_SET.themes["base16-eighties.dark"]));
+    let mut highlighter = syntax
+        .filter(|s| !std::ptr::eq(*s, SYNTAX_SET.find_syntax_plain_text()))
+        .map(|s| HighlightLines::new(s, &THEME_SET.themes["base16-eighties.dark"]));
     let mut reader = Lines::new(reader);
     let mut number = 0;
     let mut line_offset = 0;
-    while let Some(line) = reader.next(cancelled).map_err(|e| e.to_string())? {
+    while let Some((line, offset)) = reader.next(cancelled).map_err(|e| e.to_string())? {
         if number >= lines {
             return Err("Source changed while reading".into());
         }
@@ -222,24 +223,10 @@ fn summarize(
             bin.bytes.start = line_offset;
         }
         bin.end = number + 1;
-        bin.bytes.end = reader.offset;
-        line_offset = reader.offset;
-        let expanded = expand_tabs(&line);
-        let tokens = if let Some(highlighter) = &mut highlighter {
-            highlighter
-                .highlight_line(&expanded, &SYNTAX_SET)
-                .map_err(|error| error.to_string())?
-                .into_iter()
-                .map(|(style, text)| (style.foreground, text))
-                .collect()
-        } else {
-            vec![(COLORS[0], expanded.as_str())]
-        };
-        let keep_excerpt = bin.excerpt.len() < EXCERPT_LINES;
-        let excerpt = add_line(bin, &tokens, number + 1, keep_excerpt);
-        if keep_excerpt {
-            bin.excerpt.push(excerpt);
-        }
+        bin.bytes.end = offset;
+        line_offset = offset;
+        let expanded = expanded_line(&line);
+        record(bin, &expanded, &mut highlighter)?;
         if number + 1 == lines || (number + 1) * bins as u64 / lines != number * bins as u64 / lines
         {
             bin.last_line = expanded.chars().take(EXCERPT_COLUMNS).collect::<String>();
@@ -274,6 +261,54 @@ fn summarize(
         },
         bytes,
     ))
+}
+
+fn record(
+    bin: &mut Bin,
+    line: &str,
+    highlighter: &mut Option<HighlightLines<'_>>,
+) -> Result<(), String> {
+    let keep = bin.excerpt.len() < EXCERPT_LINES;
+    let excerpt = if let Some(highlighter) = highlighter {
+        let tokens: Vec<_> = highlighter
+            .highlight_line(line, &SYNTAX_SET)
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .map(|(style, text)| (style.foreground, text))
+            .collect();
+        add_line(bin, &tokens, bin.end, keep)
+    } else if !keep && plain_occupancy(bin, line) {
+        return Ok(());
+    } else {
+        add_line(bin, &[(COLORS[0], line)], bin.end, keep)
+    };
+    if keep {
+        bin.excerpt.push(excerpt);
+    }
+    Ok(())
+}
+
+// Beyond the excerpt a plain row contributes just the occupied columns.
+// A non-printing or multi-byte character needs the regular display-width path.
+fn plain_occupancy(bin: &mut Bin, line: &str) -> bool {
+    let text = line.strip_suffix('\n').unwrap_or(line).as_bytes();
+    let visible = &text[..text.len().min(COLUMNS)];
+    if !visible.iter().all(|b| matches!(b, b' '..=b'~')) {
+        return false;
+    }
+    for (cell, byte) in bin.cells.iter_mut().zip(visible) {
+        cell[0] += u32::from(*byte != b' ');
+    }
+    true
+}
+
+fn expanded_line(line: &str) -> std::borrow::Cow<'_, str> {
+    let line = line.trim_start_matches('\u{feff}');
+    if line.as_bytes().contains(&b'\t') {
+        expand_tabs(line).into()
+    } else {
+        line.into()
+    }
 }
 
 pub(in crate::file_manager) fn expand_tabs(line: &str) -> String {
@@ -346,4 +381,33 @@ fn add_line(bin: &mut Bin, tokens: &[(Color, &str)], number: u64, keep: bool) ->
         runs.push(("…".into(), 1));
     }
     ExcerptLine { number, runs }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_occupancy_matches_highlighted_rows_and_rejects_nonprinting_columns() {
+        let bin = || Bin {
+            start: 0,
+            end: 1,
+            bytes: 0..0,
+            last_line: String::new(),
+            cells: vec![[0; COLORS.len()]; COLUMNS],
+            excerpt: vec![],
+        };
+        for line in ["", "     words and numbers 0123\n", &"a ".repeat(200)] {
+            let mut fast = bin();
+            let mut slow = bin();
+            assert!(plain_occupancy(&mut fast, line));
+            add_line(&mut slow, &[(COLORS[0], line)], 1, false);
+            assert_eq!(fast.cells, slow.cells);
+        }
+        for line in ["ab\u{7f}c", "   \u{c}f", "a\u{301}", "🌧雪"] {
+            let mut fast = bin();
+            assert!(!plain_occupancy(&mut fast, line));
+            assert_eq!(fast.cells, bin().cells);
+        }
+    }
 }
