@@ -1,5 +1,6 @@
 //! KiCad `.kicad_pcb` board layout and `.kicad_mod` footprint S-expression parsers and rasterizers.
 
+mod compact;
 use super::super::{
     StripSummary, allocate_canvas_with_y_flip, bounded_source_text, check_cancelled,
     extend_arc_bounds, pixmap_to_thumbnail, update_bounds,
@@ -1155,7 +1156,14 @@ fn draw_pcb(
                 check_cancelled(cancelled, "KiCad PCB render cancelled")?;
             }
             if prim.layer() == bucket && region.is_none_or(|region| prim.visible_in(region)) {
-                draw_pcb_prim(&mut pixmap, prim, rgba, transform, min_stroke);
+                draw_pcb_prim(
+                    &mut pixmap,
+                    prim,
+                    rgba,
+                    transform,
+                    min_stroke,
+                    region.is_none(),
+                );
             }
         }
     }
@@ -1168,7 +1176,14 @@ pub(in crate::eda) fn draw_pcb_prim(
     rgba: [u8; 4],
     transform: Transform,
     min_stroke: f64,
+    overview: bool,
 ) {
+    if overview
+        && pixmap.width().max(pixmap.height()) <= 512
+        && compact::paint(pixmap, prim, rgba, transform, min_stroke)
+    {
+        return;
+    }
     let mut paint = Paint::default();
     paint.set_color_rgba8(rgba[0], rgba[1], rgba[2], rgba[3]);
     paint.anti_alias = true;

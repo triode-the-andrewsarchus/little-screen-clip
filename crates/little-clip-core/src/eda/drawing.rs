@@ -348,6 +348,7 @@ impl Drawing {
                 self.layer_color(layer),
                 transform,
                 1.35 / f64::from(scale),
+                region.is_none(),
             );
         }
         self.paint_labels(&mut pix, transform, hidden, cancel)?;

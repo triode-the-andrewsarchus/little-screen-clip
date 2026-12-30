@@ -417,6 +417,7 @@ fn draw<'a>(
                 color.unwrap_or_else(|| board_color(prim)),
                 transform,
                 f64::from(0.9 / transform.sx.max(0.01)),
+                false,
             ),
         }
     }
