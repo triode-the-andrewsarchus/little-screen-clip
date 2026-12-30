@@ -4,7 +4,6 @@ use std::{
     io,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::OnceLock,
     time::Duration,
 };
 use tokio::{
@@ -27,11 +26,69 @@ pub struct Answer {
     pub check: check::Check,
     #[serde(skip)]
     pub roots: Option<Vec<f64>>,
+    #[serde(skip)]
+    pub(super) solution_source: Option<String>,
 }
 impl Answer {
+    fn finish(mut self, job: &Job) -> Result<Self> {
+        self.prepare_decimal();
+        if job.expr.0 == "solve" {
+            let variable = job.expr.variable();
+            self.prepare_roots(variable);
+            if !job.post.constraints.is_empty() {
+                if self.roots.is_none() {
+                    return Err(
+                        "Cannot check the where constraint on complex or symbolic solutions."
+                            .into(),
+                    );
+                }
+                super::modifiers::filter_roots_by_constraints(
+                    &mut self,
+                    variable,
+                    &job.post.constraints,
+                );
+            }
+        }
+        self.check = check::test(&job.expr, &self);
+        // An empty solution set has no magnitude to format or attach units to.
+        if self.roots.as_ref().is_some_and(Vec::is_empty) {
+            return Ok(self);
+        }
+        if job.expr.0 == "solve" {
+            self.solution_source = super::units::solution_reference(
+                &self,
+                job.expr.variable(),
+                job.unit_output.as_ref(),
+            );
+        }
+        let modifier = job.post.modifier.as_ref();
+        if let Some(m) = modifier {
+            super::modifiers::apply_output_modifier(&mut self, m, job.unit_output.as_ref());
+        } else if job.expr.0 == "factorint" {
+            super::modifiers::normalize_factorization(&mut self);
+        }
+        if let Some(output) = &job.unit_output {
+            super::units::format_unit_answer_with_modifier(&mut self, output, modifier);
+        }
+        // Use the engine's approximation after root filtering and unit
+        // conversion. A literal already carries all its decimal digits.
+        if modifier == Some(&super::modifiers::OutputModifier::Decimal)
+            && self.warning.is_empty()
+            && let Some(decimal) = self.approximation.take()
+        {
+            self.plain = decimal;
+            self.latex = None;
+        }
+        Ok(self)
+    }
+
     // Only compare flat, finite real solutions of one variable. Preserve
     // the engine order for display and sort a separate copy for voting.
     fn prepare_roots(&mut self, variable: &str) {
+        if matches!(self.plain.trim(), "[]" | "{}" | "list[]") {
+            self.roots = Some(Vec::new());
+            return;
+        }
         let Some(text) = self.approximation.as_deref() else {
             return;
         };
@@ -63,6 +120,13 @@ impl Answer {
         }
     }
     fn prepare_decimal(&mut self) {
+        // An exact nonzero fraction or decimal can underflow in a worker's
+        // optional f64 field. Do not offer zero as its decimal or use it
+        // for comparisons and unit conversions.
+        if self.value == Some(0.) && check::nonzero_scalar(&self.plain) {
+            self.value = None;
+            self.approximation = None;
+        }
         // Scalar literals already show their numeric value. For structured
         // results the worker preserves each solution's variable and order.
         self.approximation = if !self.warning.is_empty() || self.plain.parse::<f64>().is_ok() {
@@ -172,53 +236,60 @@ impl Worker {
         }
     }
 }
-fn resolve_sage_python() -> &'static PathBuf {
-    static SAGE_PYTHON: OnceLock<PathBuf> = OnceLock::new();
-    SAGE_PYTHON.get_or_init(|| {
-        let mut candidates = Vec::new();
-        if let Some(env_py) = std::env::var_os("CLIP_SAGE_PYTHON")
-            && !env_py.is_empty()
-        {
-            candidates.push(PathBuf::from(env_py));
+fn sage_candidates() -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(env_py) = std::env::var_os("CLIP_SAGE_PYTHON")
+        && !env_py.is_empty()
+    {
+        candidates.push(PathBuf::from(env_py));
+    }
+    candidates.push(PathBuf::from("python3"));
+    if let Some(conda) = std::env::var_os("CONDA_PREFIX")
+        && !conda.is_empty()
+    {
+        candidates.push(PathBuf::from(conda).join("bin/python3"));
+    }
+    if let Some(home) = std::env::var_os("HOME")
+        && !home.is_empty()
+    {
+        let home = PathBuf::from(home);
+        for rel in [
+            "miniforge3/envs/sage/bin/python3",
+            "mambaforge/envs/sage/bin/python3",
+            "miniconda3/envs/sage/bin/python3",
+            "anaconda3/envs/sage/bin/python3",
+            ".conda/envs/sage/bin/python3",
+        ] {
+            candidates.push(home.join(rel));
         }
-        candidates.push(PathBuf::from("python3"));
-        if let Some(conda) = std::env::var_os("CONDA_PREFIX")
-            && !conda.is_empty()
-        {
-            candidates.push(PathBuf::from(conda).join("bin/python3"));
+    }
+    candidates
+}
+
+// Keep even a half-started process in the caller's session. If the request is
+// cancelled or times out during import, the same retirement path reaps it.
+async fn start_sage(session: &mut Option<Session>, candidates: Vec<PathBuf>) -> io::Result<()> {
+    for candidate in candidates {
+        let request = CommandRequest::new(candidate).args([
+            "-I",
+            "-u",
+            "-c",
+            include_str!("sage_worker.py"),
+            "--ready",
+        ]);
+        let Ok(child) = Session::launch(request) else {
+            continue;
+        };
+        let starting = session.insert(child);
+        let mut ready = [0; 6];
+        if starting.output.read_exact(&mut ready).await.is_ok() && &ready == b"ready\n" {
+            return Ok(());
         }
-        if let Some(home) = std::env::var_os("HOME")
-            && !home.is_empty()
-        {
-            let home = PathBuf::from(home);
-            for rel in [
-                "miniforge3/envs/sage/bin/python3",
-                "mambaforge/envs/sage/bin/python3",
-                "miniconda3/envs/sage/bin/python3",
-                "anaconda3/envs/sage/bin/python3",
-                ".conda/envs/sage/bin/python3",
-            ] {
-                candidates.push(home.join(rel));
-            }
-        }
-        for cand in candidates {
-            if cand.components().count() > 1 && !cand.is_file() {
-                continue;
-            }
-            let ok = CommandRequest::new(&cand)
-                .args(["-I", "-c", "import sage.all"])
-                .build_command()
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|st| st.success());
-            if ok {
-                return cand;
-            }
-        }
-        PathBuf::from("python3")
-    })
+        retire(session).await;
+    }
+    Err(io::Error::other(
+        "No interpreter could start the Sage worker",
+    ))
 }
 
 fn resolve_engine_binary(engine: Engine) -> io::Result<PathBuf> {
@@ -260,17 +331,7 @@ struct Session {
     output: BufReader<ChildStdout>,
 }
 impl Session {
-    fn launch(engine: Engine) -> io::Result<Self> {
-        let request = if matches!(engine, Engine::Sage) {
-            CommandRequest::new(resolve_sage_python()).args([
-                "-I",
-                "-u",
-                "-c",
-                include_str!("sage_worker.py"),
-            ])
-        } else {
-            CommandRequest::new(resolve_engine_binary(engine)?)
-        };
+    fn launch(request: CommandRequest) -> io::Result<Self> {
         let command = request
             .die_with_parent()
             .own_process_group()
@@ -304,11 +365,13 @@ impl Session {
     }
 }
 async fn retire(session: &mut Option<Session>) {
-    if let Some(mut s) = session.take() {
+    if let Some(s) = session.as_mut() {
         if let Some(pid) = rustix::process::Pid::from_raw(s.child.id().unwrap_or(0) as i32) {
             let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
         }
-        let _ = s.child.kill().await;
+        let _ = s.child.start_kill();
+        let _ = s.child.wait().await;
+        *session = None;
     }
 }
 async fn run(session: &mut Option<Session>, engine: Engine, line: &str) -> Result<Answer> {
@@ -317,10 +380,17 @@ async fn run(session: &mut Option<Session>, engine: Engine, line: &str) -> Resul
         Engine::Woxi => "Build clip-woxi beside clip-workbench",
         Engine::Giac => "Optional · build clip-giac with libgiac",
     };
-    if session.is_none() {
-        *session = Some(Session::launch(engine).map_err(|e| format!("{hint} · {e}"))?)
-    }
-    let exchange = session.as_mut().unwrap().exchange(line);
+    let exchange = async {
+        if session.is_none() {
+            if matches!(engine, Engine::Sage) {
+                start_sage(session, sage_candidates()).await?;
+            } else {
+                let request = CommandRequest::new(resolve_engine_binary(engine)?);
+                *session = Some(Session::launch(request)?);
+            }
+        }
+        session.as_mut().unwrap().exchange(line).await
+    };
     let failure = match tokio::time::timeout(Duration::from_secs(12), exchange).await {
         Ok(Ok(mut a)) => {
             return match a.error.take() {
@@ -339,39 +409,16 @@ async fn serve(engine: Engine, mut rx: mpsc::Receiver<Job>, shutdown: oneshot::R
     tokio::select! {
         _ = shutdown => {},
         _ = async {
-            while let Some(job) = rx.recv().await {
-                let mut result = run(&mut session, engine, &job.line).await;
-                if let Ok(answer) = &mut result {
-                    answer.prepare_decimal();
-                    if job.expr.0 == "solve" {
-                        answer.prepare_roots(job.expr.variable());
+            while let Some(mut job) = rx.recv().await {
+                let result = tokio::select! {
+                    biased;
+                    _ = job.reply.closed() => {
+                        retire(&mut session).await;
+                        continue;
                     }
-                    if job.expr.0 == "factorint" {
-                        super::modifiers::normalize_factorization(answer);
-                    }
-                    answer.check = check::test(&job.expr, answer);
-                    if !job.post.constraints.is_empty() && job.expr.0 == "solve" {
-                        super::modifiers::filter_roots_by_constraints(
-                            answer,
-                            job.expr.variable(),
-                            &job.post.constraints,
-                        );
-                    }
-                    if let Some(unit_out) = &job.unit_output {
-                        super::units::format_unit_answer_with_modifier(
-                            answer,
-                            unit_out,
-                            job.post.modifier.as_ref(),
-                        );
-                    }
-                    if let Some(modifier) = &job.post.modifier {
-                        super::modifiers::apply_output_modifier(
-                            answer,
-                            modifier,
-                            job.unit_output.as_ref(),
-                        );
-                    }
-                }
+                    result = run(&mut session, engine, &job.line) => result,
+                };
+                let result = result.and_then(|answer| answer.finish(&job));
                 let _ = job.reply.send(result);
             }
         } => {}
@@ -382,6 +429,163 @@ async fn serve(engine: Engine, mut rx: mpsc::Receiver<Job>, shutdown: oneshot::R
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn missing_interpreters_leave_no_session() {
+        let mut session = None;
+        let missing = tempfile::tempdir().unwrap().path().join("missing-python");
+        assert!(start_sage(&mut session, vec![missing]).await.is_err());
+        assert!(session.is_none());
+        let unavailable = State::Error("Optional worker unavailable".into());
+        let available = State::Done(Answer {
+            plain: "4".into(),
+            value: Some(4.),
+            ..Default::default()
+        });
+        assert!(matches!(
+            check::vote(&[unavailable, available, State::Error("missing".into())]),
+            check::Vote::Single
+        ));
+    }
+
+    #[tokio::test]
+    async fn sage_startup_yields_and_keeps_the_process_for_cleanup() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let python = dir.path().join("python");
+        std::fs::write(&python, "#!/bin/sh\nexec /bin/sleep 30\n").unwrap();
+        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut session = None;
+        let result = tokio::time::timeout(
+            Duration::from_millis(100),
+            start_sage(&mut session, vec![python]),
+        )
+        .await;
+        assert!(result.is_err());
+        let child = session.as_ref().unwrap().child.id().unwrap();
+        retire(&mut session).await;
+        assert!(!Path::new(&format!("/proc/{child}")).exists());
+    }
+
+    fn finish(input: &str, answer: Answer) -> Result<Answer> {
+        let input = super::super::expression::Scope::default().compile(input)?;
+        let (reply, _) = oneshot::channel();
+        answer.finish(&Job {
+            reply,
+            line: String::new(),
+            expr: input.expr,
+            unit_output: input.unit_output,
+            post: input.post,
+        })
+    }
+
+    #[test]
+    fn single_solution_references_keep_the_filtered_root_and_its_base_units() {
+        for (text, plain, decimal, followup, expected) in [
+            ("x^2=4 where x>0", "list[-2,2]", "[-2,2]", "#1+1", 3.),
+            (
+                "2*x+5 m=15 m to cm",
+                "[x == 5]",
+                "[x = 5]",
+                "ans+1 m to m",
+                6.,
+            ),
+            (
+                "1 m/s+v=3 m/s",
+                "{{v -> 2}}",
+                "{{v = 2}}",
+                "#1*5 s to m",
+                10.,
+            ),
+        ] {
+            let answer = finish(
+                text,
+                Answer {
+                    plain: plain.into(),
+                    approximation: Some(decimal.into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let mut scope = super::super::expression::Scope::default();
+            scope.refs.insert(1, answer.solution_source.unwrap());
+            let input = scope.compile(followup).unwrap();
+            assert_eq!(check::value(&input.expr, "", 0.), Some(expected), "{text}");
+        }
+        for (plain, decimal) in [("list[-2,2]", "[-2,2]"), ("[]", "[]")] {
+            let answer = finish(
+                "x^2=4 where x<10",
+                Answer {
+                    plain: plain.into(),
+                    approximation: Some(decimal.into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert!(answer.solution_source.is_none());
+        }
+    }
+
+    #[test]
+    fn constrained_votes_require_real_roots_and_formats_keep_physical_units() {
+        let scope = super::super::expression::Scope::default();
+        for text in [
+            "1 m to dms",
+            "1 percent to dms",
+            "1 kg to hex",
+            "1 m to ?s",
+            "x^2=4 where y>0",
+            "1+1 where x>0",
+        ] {
+            assert!(scope.compile(text).is_err(), "{text}");
+            assert!(scope.interpret_plain(text).error.is_some(), "{text}");
+        }
+        let complex = Answer {
+            plain: "[x == I, x == -I]".into(),
+            approximation: Some("[x = 1i, x = -1i]".into()),
+            ..Default::default()
+        };
+        assert!(finish("x^2+1=0 where x>0", complex).is_err());
+        let pair = || Answer {
+            plain: "list[-2,2]".into(),
+            approximation: Some("[-2,2]".into()),
+            ..Default::default()
+        };
+        let one = finish("x^2=4 where x>0 to hex", pair()).unwrap();
+        assert_eq!(one.plain, "0x2");
+        assert!(one.warning.is_empty());
+        assert_eq!(one.solution_source.as_deref(), Some("2"));
+        let many = finish("x^2=4 to hex", pair()).unwrap();
+        assert!(many.warning.contains("integer"));
+        let empty = finish("x^2=4 m^2 where x>7 to cm", pair()).unwrap();
+        assert_eq!(empty.plain, "No roots match constraint");
+        assert_eq!(empty.latex.as_deref(), Some(r"\emptyset"));
+        assert!(empty.solution_source.is_none());
+        let tiny = Answer {
+            plain: "1/10000000000000000".into(),
+            value: Some(1e-16),
+            ..Default::default()
+        };
+        let answer = finish("1/10000000000000000 to hex", tiny).unwrap();
+        assert!(answer.warning.contains("integer"));
+        assert_eq!(answer.plain, "1/10000000000000000");
+        for (text, value, expected) in [
+            ("3.5 kg to frac", 3.5, "7/2 kg"),
+            ("3.5 kg to decimal", 3.5, "3.5 kg"),
+            ("1e-15 to rect", 1e-15, "1e-15"),
+            ("90 deg to dms", std::f64::consts::FRAC_PI_2, "90° 0′ 0″"),
+            ("90° to dms", std::f64::consts::FRAC_PI_2, "90° 0′ 0″"),
+            ("pi rad to dms", std::f64::consts::PI, "180° 0′ 0″"),
+            ("12.5 to dms", 12.5, "12° 30′ 0″"),
+        ] {
+            let a = Answer {
+                plain: value.to_string(),
+                value: Some(value),
+                ..Default::default()
+            };
+            assert_eq!(finish(text, a).unwrap().plain, expected, "{text}");
+        }
+    }
+
     #[test]
     fn solution_set_order_does_not_change_the_vote() {
         let mut a = Answer {
@@ -416,6 +620,86 @@ mod tests {
         answer.value = Some(42.);
         answer.prepare_decimal();
         assert!(answer.approximation.is_none());
+        for plain in ["-1.234e-400".to_owned(), format!("1/1{}", "0".repeat(400))] {
+            answer.plain = plain;
+            answer.value = Some(0.);
+            answer.approximation = Some("0".into());
+            answer.prepare_decimal();
+            assert_eq!(answer.value, None);
+            assert_eq!(answer.approximation, None);
+        }
+    }
+
+    fn check_unit_answers(
+        workers: &[(Engine, Worker)],
+        source: &str,
+        input: &super::super::expression::Input,
+        expected: f64,
+        tolerance: f64,
+        unit: &str,
+    ) -> Vec<String> {
+        let mut failures = Vec::new();
+        let mut answers = Vec::new();
+        for (engine, worker) in workers {
+            let name = engine.name();
+            let reply = eval_with_worker_post(
+                worker,
+                &input.expr,
+                input.unit_output.clone(),
+                input.post.clone(),
+            );
+            let answer = match reply {
+                Ok(answer) => answer,
+                Err(error) => {
+                    failures.push(format!("{name} failed on {source}: {error}"));
+                    continue;
+                }
+            };
+            if !answer.warning.is_empty() {
+                failures.push(format!("{name} warned on {source}: {}", answer.warning));
+            }
+            let value = match answer.roots.as_deref() {
+                Some([root]) => Some(*root),
+                Some(_) => None,
+                None => answer.value,
+            };
+            if !answer.plain.contains(unit)
+                || !value.is_some_and(|v| (v - expected).abs() <= tolerance)
+            {
+                failures.push(format!(
+                    "{name} on {source}: expected {expected} {unit}, got {} (value {:?}, roots {:?})",
+                    answer.plain, answer.value, answer.roots,
+                ));
+            }
+            answers.push((*engine, answer));
+        }
+        failures.extend(check_agreement(source, &answers).err());
+        failures
+    }
+
+    fn check_agreement(source: &str, answers: &[(Engine, Answer)]) -> Result<()> {
+        if answers.len() != ENGINES.len() {
+            return Err(format!("Missing engine results for {source}"));
+        }
+        let mut failures = Vec::new();
+        for (i, (left, a)) in answers.iter().enumerate() {
+            for (right, b) in &answers[i + 1..] {
+                if check::agree(a, b) != Some(true) {
+                    failures.push(format!(
+                        "{} ({}) disagreed with {} ({}) on {source}",
+                        left.name(),
+                        a.plain,
+                        right.name(),
+                        b.plain
+                    ));
+                }
+            }
+        }
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(failures.join("\n"))
+        }
     }
 
     fn eval_with_worker(worker: &Worker, expr: &Expr) -> Result<Answer> {
@@ -464,6 +748,64 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "live calculator test requires clip-woxi, Sage and clip-giac"]
+    fn all_three_engines_preserve_values_across_lowering_and_precision_changes() {
+        let scope = super::super::expression::Scope::default();
+        let workers = ENGINES.map(|e| (e, Worker::start(e)));
+        for (text, expected) in [
+            ("N(1.234567e-400,6)", "1.23457e-400"),
+            ("N(exp(1),20)", "2.7182818284590452354"),
+            ("N(1.44999999999999999999,2)", "1.4"),
+            ("N(1.45000000000000000001,2)", "1.5"),
+            ("N(-2.675,3)", "-2.68"),
+            ("N(0.00995,2)", "0.010"),
+            ("N(9.95,2)", "10"),
+        ] {
+            let expr = scope.compile(text).unwrap().expr;
+            for (engine, worker) in &workers {
+                let a = eval_with_worker(worker, &expr).unwrap();
+                assert_eq!(a.plain, expected, "{}: {text}", engine.name());
+                assert!(a.approximation.is_none());
+                assert_eq!(a.value, expected.parse().ok().filter(|&v| v != 0.));
+            }
+        }
+        for (text, expected) in [
+            ("N(pi,1)", 3.),
+            ("N(1/7,6)", 0.142857),
+            ("N(2.1-2,30)", 0.1),
+            ("N(10^20,30)", 1e20),
+            ("N(pi*10^(-40),50)", std::f64::consts::PI * 1e-40),
+            ("binomcdf(0,100,0.5)", 2_f64.powi(-100)),
+            ("poissoncdf(0,40)", (-40_f64).exp()),
+            ("poissoncdf(500,800)", 2.796425356971385e-30),
+            ("binomcdf(250,500,0.95)", 1.8365915252399646e-182),
+            ("-5 >> 1", -3.),
+            ("binompdf(0,0,0)", 1.),
+            ("binompdf(0,1,1-10^-20)", 1e-20),
+            ("binomcdf(0,1,1-10^-20)", 1e-20),
+            ("binompdf(2,2,1)", 1.),
+            ("poissonpdf(0,0)", 1.),
+            ("sin'(0)", 1.),
+            ("cos''(0)", -1.),
+            ("100/2+10%", 55.),
+            ("sqrt(100)+10%", 11.),
+        ] {
+            let expr = scope.compile(text).unwrap().expr;
+            for (engine, worker) in &workers {
+                let answer = eval_with_worker(worker, &expr).unwrap();
+                let value = answer.value.unwrap();
+                assert!(
+                    (value / expected - 1.).abs() < 1e-9,
+                    "{}: {text} gave {}",
+                    engine.name(),
+                    answer.plain
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "live calculator test requires clip-woxi, Sage and clip-giac"]
     fn all_three_engines_evaluate_and_agree() {
         let add_expr = Expr(
             "+".into(),
@@ -480,8 +822,7 @@ mod tests {
             ],
         );
 
-        let workers: Vec<(Engine, Worker)> =
-            ENGINES.into_iter().map(|e| (e, Worker::start(e))).collect();
+        let workers = ENGINES.map(|e| (e, Worker::start(e)));
 
         for expr in [&add_expr, &diff_expr] {
             let answers: Vec<(Engine, Answer)> = workers
@@ -493,24 +834,12 @@ mod tests {
                     (*engine, ans)
                 })
                 .collect();
-            for i in 0..answers.len() {
-                for j in (i + 1)..answers.len() {
-                    assert_eq!(
-                        check::agree(&answers[i].1, &answers[j].1),
-                        Some(true),
-                        "{} ({}) disagreed with {} ({}) on {}",
-                        answers[i].0.name(),
-                        answers[i].1.plain,
-                        answers[j].0.name(),
-                        answers[j].1.plain,
-                        expr.source()
-                    );
-                }
-            }
+            check_agreement(&expr.source(), &answers).unwrap();
         }
     }
 
     #[test]
+    #[ignore = "live calculator test requires clip-woxi, Sage and clip-giac"]
     fn all_three_engines_evaluate_subst_diff_and_power_shorthand() {
         let mut scope = super::super::expression::Scope::default();
         let def = scope.compile("f(x) = x^3 + 2x").unwrap();
@@ -520,8 +849,7 @@ mod tests {
         let prime_at_two = scope.compile("f'(2)").unwrap().expr;
         let power_tower = scope.compile("2**3**2").unwrap().expr;
 
-        let workers: Vec<(Engine, Worker)> =
-            ENGINES.into_iter().map(|e| (e, Worker::start(e))).collect();
+        let workers = ENGINES.map(|e| (e, Worker::start(e)));
 
         for (expr, expected_val) in [(&prime_at_two, 14.0), (&power_tower, 512.0)] {
             let answers: Vec<(Engine, Answer)> = workers
@@ -542,15 +870,12 @@ mod tests {
                     (*engine, ans)
                 })
                 .collect();
-            for i in 0..answers.len() {
-                for j in (i + 1)..answers.len() {
-                    assert_eq!(check::agree(&answers[i].1, &answers[j].1), Some(true));
-                }
-            }
+            check_agreement(&expr.source(), &answers).unwrap();
         }
     }
 
     #[test]
+    #[ignore = "live calculator test requires clip-woxi, Sage and clip-giac"]
     fn all_three_engines_evaluate_implicit_solve_and_constant_equalities() {
         let scope = super::super::expression::Scope::default();
         let linear = scope.compile("3*x+2=0").unwrap().expr;
@@ -558,8 +883,7 @@ mod tests {
         let const_true = scope.compile("2 + 2 = 4").unwrap().expr;
         let const_false = scope.compile("2 + 2 = 5").unwrap().expr;
 
-        let workers: Vec<(Engine, Worker)> =
-            ENGINES.into_iter().map(|e| (e, Worker::start(e))).collect();
+        let workers = ENGINES.map(|e| (e, Worker::start(e)));
 
         for (expr, expected_roots) in [(&linear, vec![-2.0 / 3.0]), (&quad, vec![2.0, 3.0])] {
             let answers: Vec<(Engine, Answer)> = workers
@@ -585,11 +909,7 @@ mod tests {
                     (*engine, ans)
                 })
                 .collect();
-            for i in 0..answers.len() {
-                for j in (i + 1)..answers.len() {
-                    assert_eq!(check::agree(&answers[i].1, &answers[j].1), Some(true));
-                }
-            }
+            check_agreement(&expr.source(), &answers).unwrap();
         }
 
         for (expr, expected_bool) in [(&const_true, "true"), (&const_false, "false")] {
@@ -603,19 +923,15 @@ mod tests {
                     (*engine, ans)
                 })
                 .collect();
-            for i in 0..answers.len() {
-                for j in (i + 1)..answers.len() {
-                    assert_eq!(check::agree(&answers[i].1, &answers[j].1), Some(true));
-                }
-            }
+            check_agreement(&expr.source(), &answers).unwrap();
         }
     }
 
     #[test]
+    #[ignore = "live calculator test requires clip-woxi, Sage and clip-giac"]
     fn all_three_engines_solve_flagship_units_and_conversions() {
         let scope = super::super::expression::Scope::default();
-        let workers: Vec<(Engine, Worker)> =
-            ENGINES.into_iter().map(|e| (e, Worker::start(e))).collect();
+        let workers = ENGINES.map(|e| (e, Worker::start(e)));
 
         // 1. Flagship equation: 10*J/(196x^2) = 4*kW/s -> x = ±25/7 ms
         let flagship = scope.compile("10*J/(196x^2)=4*kW/s").unwrap();
@@ -645,17 +961,7 @@ mod tests {
                 (*engine, ans)
             })
             .collect();
-        for i in 0..flagship_answers.len() {
-            for j in (i + 1)..flagship_answers.len() {
-                assert_eq!(
-                    check::agree(&flagship_answers[i].1, &flagship_answers[j].1),
-                    Some(true),
-                    "{} disagreed with {} on flagship",
-                    flagship_answers[i].0.name(),
-                    flagship_answers[j].0.name()
-                );
-            }
-        }
+        check_agreement("flagship", &flagship_answers).unwrap();
 
         // 2. Broad conversions across all 3 engines
         for (src, expected_val, expected_unit) in [
@@ -696,23 +1002,12 @@ mod tests {
                     (*engine, ans)
                 })
                 .collect();
-            for i in 0..answers.len() {
-                for j in (i + 1)..answers.len() {
-                    assert_eq!(
-                        check::agree(&answers[i].1, &answers[j].1),
-                        Some(true),
-                        "{} ({}) disagreed with {} ({}) on {src}",
-                        answers[i].0.name(),
-                        answers[i].1.plain,
-                        answers[j].0.name(),
-                        answers[j].1.plain
-                    );
-                }
-            }
+            check_agreement(src, &answers).unwrap();
         }
     }
 
     #[test]
+    #[ignore = "live calculator test requires Sage and clip-giac"]
     fn sage_and_giac_solve_odes_and_sage_limit_regression() {
         let scope = super::super::expression::Scope::default();
         let sage = Worker::start(Engine::Sage);
@@ -769,10 +1064,10 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "live calculator test requires clip-woxi, Sage and clip-giac"]
     fn all_three_engines_handle_where_constraints_and_to_modifiers() {
         let scope = super::super::expression::Scope::default();
-        let workers: Vec<(Engine, Worker)> =
-            ENGINES.into_iter().map(|e| (e, Worker::start(e))).collect();
+        let workers = ENGINES.map(|e| (e, Worker::start(e)));
 
         // 1. Local substitution does not mutate Scope.vars.
         let local = scope.compile("x^2 + y where x = 3 and y = 4").unwrap();
@@ -810,6 +1105,11 @@ mod tests {
                 engine.name(),
                 ans.plain
             );
+            let mut replay = super::super::expression::Scope::default();
+            replay.refs.insert(1, ans.solution_source.unwrap());
+            let input = replay.compile("#1 + 1 ms to ms").unwrap();
+            let added = eval_with_worker_units(w, &input.expr, input.unit_output).unwrap();
+            assert_eq!(added.plain, "32/7 ms", "{}", engine.name());
         }
 
         // 3. Factors, mixed units, auto-prefix, binary/decimal prefixes, hex/bin/oct/roman/dms/frac.
@@ -821,11 +1121,22 @@ mod tests {
             ("1024 B to b", "1 KiB"),
             ("1024 B to d", "1.024 kB"),
             ("255 to hex", "0xFF"),
+            ("2^127 to hex", "0x80000000000000000000000000000000"),
             ("10 to bin", "0b1010"),
             ("493 to oct", "0o755"),
             ("2026 to roman", "MMXXVI"),
             ("12.5 to dms", "12° 30′ 0″"),
+            ("90 deg to dms", "90° 0′ 0″"),
+            ("pi rad to dms", "180° 0′ 0″"),
+            ("3.5 kg to frac", "7/2 kg"),
+            ("1/2 kg to g", "500 g"),
+            ("25/7 ms to s", "1/280 s"),
+            ("100/2+10%", "55"),
+            ("sum(x,t,1,3) where x=t", "3*t"),
             ("0.375 to frac", "3/8"),
+            ("1e-17 to frac", "1/100000000000000000"),
+            ("1/8 to decimal", "0.125"),
+            ("1024 B to decimal", "1.024 kB"),
         ] {
             let inp = scope
                 .compile(src)
@@ -845,10 +1156,10 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "live calculator test requires clip-woxi, Sage and clip-giac"]
     fn all_three_engines_handle_codata_constants_bitwise_and_arbitrary_precision() {
         let mut scope = super::super::expression::Scope::default();
-        let workers: Vec<(Engine, Worker)> =
-            ENGINES.into_iter().map(|e| (e, Worker::start(e))).collect();
+        let workers = ENGINES.map(|e| (e, Worker::start(e)));
 
         // 1. CODATA dimensional calculations
         let me_c2 = scope.compile("m_e * c^2 to MeV").unwrap();
@@ -889,6 +1200,14 @@ mod tests {
         for (src, expected_sub) in [
             ("0xFF & 0x0F", "15"),
             ("(0b1010 << 2) | 0b11 to bin", "0b101011"),
+            ("(3.5-0.5) & 1", "1"),
+            ("(2^80 + 3) & 255", "3"),
+            ("(2^54 + 3) >> 1", "9007199254740993"),
+            (
+                "(2^126+1) << 1 to hex",
+                "0x80000000000000000000000000000002",
+            ),
+            ("0x200000000000000000000000000000000 >> 128", "2"),
             ("~0", "-1"),
             ("100 + 10%", "110"),
         ] {
@@ -897,48 +1216,48 @@ mod tests {
                 let ans =
                     eval_with_worker_post(w, &inp.expr, inp.unit_output.clone(), inp.post.clone())
                         .unwrap_or_else(|e| panic!("{} failed on {src}: {e}", engine.name()));
-                assert!(
-                    ans.plain.contains(expected_sub),
-                    "{} expected '{expected_sub}' in '{}' for '{src}'",
-                    engine.name(),
-                    ans.plain
+                assert_eq!(
+                    ans.plain,
+                    expected_sub,
+                    "{} evaluating '{src}'",
+                    engine.name()
                 );
             }
         }
 
-        // 3. Arbitrary precision N(pi, 50) across all 3 engines + cross-engine agreement
-        let npi = scope.compile("N(pi, 50)").unwrap();
-        let mut answers = Vec::new();
-        for (engine, w) in &workers {
-            let ans = eval_with_worker(w, &npi.expr)
-                .unwrap_or_else(|e| panic!("{} failed on N(pi, 50): {e}", engine.name()));
-            assert!(
-                ans.plain
-                    .starts_with("3.141592653589793238462643383279502884197169399"),
-                "{} truncated N(pi, 50): {}",
-                engine.name(),
-                ans.plain
-            );
-            answers.push((*engine, ans));
-        }
-        for i in 0..answers.len() {
-            for j in (i + 1)..answers.len() {
-                assert_eq!(
-                    check::agree(&answers[i].1, &answers[j].1),
-                    Some(true),
-                    "{} disagreed with {} on N(pi, 50)",
-                    answers[i].0.name(),
-                    answers[j].0.name()
+        // Include a carry through several nines when rounding to 50 digits.
+        for (text, prefix) in [
+            (
+                "N(pi, 50)",
+                "3.141592653589793238462643383279502884197169399",
+            ),
+            (
+                "N(exp(1), 50)",
+                "2.718281828459045235360287471352662497757247093",
+            ),
+        ] {
+            let input = scope.compile(text).unwrap();
+            let mut answers = Vec::new();
+            for (engine, w) in &workers {
+                let ans = eval_with_worker(w, &input.expr)
+                    .unwrap_or_else(|e| panic!("{} failed on {text}: {e}", engine.name()));
+                assert!(
+                    ans.plain.starts_with(prefix),
+                    "{} truncated {text}: {}",
+                    engine.name(),
+                    ans.plain
                 );
+                answers.push((*engine, ans));
             }
+            check_agreement(text, &answers).unwrap();
         }
     }
 
     #[test]
+    #[ignore = "live calculator test requires clip-woxi, Sage and clip-giac"]
     fn all_three_engines_evaluate_number_theory_and_distributions() {
         let scope = super::super::expression::Scope::default();
-        let workers: Vec<(Engine, Worker)> =
-            ENGINES.into_iter().map(|e| (e, Worker::start(e))).collect();
+        let workers = ENGINES.map(|e| (e, Worker::start(e)));
 
         for (src, expected_sub) in [
             ("perm(5, 3)", "60"),
@@ -964,19 +1283,7 @@ mod tests {
                 );
                 answers.push((*engine, ans));
             }
-            for i in 0..answers.len() {
-                for j in (i + 1)..answers.len() {
-                    assert_eq!(
-                        check::agree(&answers[i].1, &answers[j].1),
-                        Some(true),
-                        "{} ({}) disagreed with {} ({}) on {src}",
-                        answers[i].0.name(),
-                        answers[i].1.plain,
-                        answers[j].0.name(),
-                        answers[j].1.plain
-                    );
-                }
-            }
+            check_agreement(src, &answers).unwrap();
         }
 
         // Closed-form distribution evaluated across all 3 engines
@@ -995,15 +1302,18 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "live calculator test requires clip-woxi, Sage and clip-giac"]
     fn all_three_engines_pass_complex_unit_stress_suite() {
         let scope = super::super::expression::Scope::default();
-        let workers: Vec<(Engine, Worker)> =
-            ENGINES.into_iter().map(|e| (e, Worker::start(e))).collect();
+        let workers = ENGINES.map(|e| (e, Worker::start(e)));
 
         // 1. Scalar unit math & conversions across Mechanics, EM/RF, Thermo/Quantum/Astro,
         //    Affine Temp, Reciprocal, Data, Typography, Area, and Unicode targets.
         let scalar_cases: &[(&str, f64, f64, &str)] = &[
             // (input, expected_value, relative_tol, expected_unit_substring)
+            // Re-enter a fractional result and convert a unit-bearing fraction.
+            ("25/7 ms to s", 1. / 280., 1e-13, "s"),
+            ("1/2 kg to g", 500., 1e-13, "g"),
             // Mechanics & Kinematics
             ("100 m / 9.58 s to km/h", 37.578288, 1e-5, "km/h"),
             ("100 km/h to m/s", 27.777778, 1e-5, "m/s"),
@@ -1066,70 +1376,6 @@ mod tests {
             ("10 W/m^2 to µW/cm^2", 1000.0, 1e-9, "µW/cm^2"),
         ];
 
-        let mut failures = Vec::new();
-        for &(src, expected_val, rel_tol, expected_unit) in scalar_cases {
-            let inp = match scope.compile(src) {
-                Ok(inp) => inp,
-                Err(e) => {
-                    failures.push(format!("COMPILE FAIL [{src}]: {e}"));
-                    continue;
-                }
-            };
-            let mut answers = Vec::new();
-            for (engine, w) in &workers {
-                let ans = match eval_with_worker_post(
-                    w,
-                    &inp.expr,
-                    inp.unit_output.clone(),
-                    inp.post.clone(),
-                ) {
-                    Ok(a) => a,
-                    Err(e) => {
-                        failures.push(format!("EVAL FAIL [{} | {src}]: {e}", engine.name()));
-                        continue;
-                    }
-                };
-                if !ans.plain.contains(expected_unit) {
-                    failures.push(format!(
-                        "UNIT FAIL [{} | {src}]: expected '{expected_unit}' in '{}'",
-                        engine.name(),
-                        ans.plain
-                    ));
-                }
-                match ans.value {
-                    Some(v) => {
-                        let tol = rel_tol * expected_val.abs().max(1.0);
-                        if (v - expected_val).abs() > tol {
-                            failures.push(format!(
-                                "VAL FAIL [{} | {src}]: expected {expected_val}, got {v} (plain='{}')",
-                                engine.name(),
-                                ans.plain
-                            ));
-                        }
-                    }
-                    None => failures.push(format!(
-                        "NO VAL [{} | {src}]: plain='{}'",
-                        engine.name(),
-                        ans.plain
-                    )),
-                }
-                answers.push((*engine, ans));
-            }
-            for i in 0..answers.len() {
-                for j in (i + 1)..answers.len() {
-                    if check::agree(&answers[i].1, &answers[j].1) != Some(true) {
-                        failures.push(format!(
-                            "DISAGREE [{src}]: {} ({}) vs {} ({})",
-                            answers[i].0.name(),
-                            answers[i].1.plain,
-                            answers[j].0.name(),
-                            answers[j].1.plain
-                        ));
-                    }
-                }
-            }
-        }
-
         // 2. Complex unit equations across all 3 engines
         let eq_cases: &[(&str, f64, f64, &str)] = &[
             (
@@ -1166,72 +1412,18 @@ mod tests {
             ),
         ];
 
-        for &(src, expected_val, rel_tol, expected_unit) in eq_cases {
-            let inp = match scope.compile(src) {
-                Ok(inp) => inp,
-                Err(e) => {
-                    failures.push(format!("EQ COMPILE FAIL [{src}]: {e}"));
-                    continue;
-                }
-            };
-            let mut answers = Vec::new();
-            for (engine, w) in &workers {
-                let ans = match eval_with_worker_post(
-                    w,
-                    &inp.expr,
-                    inp.unit_output.clone(),
-                    inp.post.clone(),
-                ) {
-                    Ok(a) => a,
-                    Err(e) => {
-                        failures.push(format!("EQ EVAL FAIL [{} | {src}]: {e}", engine.name()));
-                        continue;
-                    }
-                };
-                if !ans.plain.contains(expected_unit) {
-                    failures.push(format!(
-                        "EQ UNIT FAIL [{} | {src}]: expected '{expected_unit}' in '{}'",
-                        engine.name(),
-                        ans.plain
-                    ));
-                }
-                let got_val = ans.value.or_else(|| {
-                    ans.roots
-                        .as_deref()
-                        .and_then(|rs| (rs.len() == 1).then_some(rs[0]))
-                });
-                match got_val {
-                    Some(v) => {
-                        let tol = rel_tol * expected_val.abs().max(1.0);
-                        if (v - expected_val).abs() > tol {
-                            failures.push(format!(
-                                "EQ VAL FAIL [{} | {src}]: expected {expected_val}, got {v} (plain='{}')",
-                                engine.name(),
-                                ans.plain
-                            ));
-                        }
-                    }
-                    None => failures.push(format!(
-                        "EQ NO VAL [{} | {src}]: plain='{}', roots={:?}",
-                        engine.name(),
-                        ans.plain,
-                        ans.roots
-                    )),
-                }
-                answers.push((*engine, ans));
-            }
-            for i in 0..answers.len() {
-                for j in (i + 1)..answers.len() {
-                    if check::agree(&answers[i].1, &answers[j].1) != Some(true) {
-                        failures.push(format!(
-                            "EQ DISAGREE [{src}]: {} ({}) vs {} ({})",
-                            answers[i].0.name(),
-                            answers[i].1.plain,
-                            answers[j].0.name(),
-                            answers[j].1.plain
-                        ));
-                    }
-                }
+        let mut failures = Vec::new();
+        for &(src, expected, rel_tol, unit) in scalar_cases.iter().chain(eq_cases) {
+            match scope.compile(src) {
+                Ok(input) => failures.extend(check_unit_answers(
+                    &workers,
+                    src,
+                    &input,
+                    expected,
+                    rel_tol * expected.abs().max(1.0),
+                    unit,
+                )),
+                Err(e) => failures.push(format!("Compile failed on {src}: {e}")),
             }
         }
 
@@ -1326,10 +1518,10 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "live calculator test requires clip-woxi, Sage and clip-giac"]
     fn all_three_engines_handle_affine_temperature_semantics() {
         let scope = super::super::expression::Scope::default();
-        let workers: Vec<(Engine, Worker)> =
-            ENGINES.into_iter().map(|e| (e, Worker::start(e))).collect();
+        let workers = ENGINES.map(|e| (e, Worker::start(e)));
 
         // (input, expected_value, expected_unit, expect_warning)
         let numeric_cases: &[(&str, f64, &str, bool)] = &[
@@ -1363,65 +1555,14 @@ mod tests {
                     "WARN FAIL [{src}]: expected {want_warn:?}, got {got_warn:?}"
                 ));
             }
-            let mut answers = Vec::new();
-            for (engine, w) in &workers {
-                let ans = match eval_with_worker_post(
-                    w,
-                    &inp.expr,
-                    inp.unit_output.clone(),
-                    inp.post.clone(),
-                ) {
-                    Ok(a) => a,
-                    Err(e) => {
-                        failures.push(format!("EVAL FAIL [{} | {src}]: {e}", engine.name()));
-                        continue;
-                    }
-                };
-                if !ans.warning.is_empty() {
-                    failures.push(format!(
-                        "ANSWER WARN SET [{} | {src}]: '{}'",
-                        engine.name(),
-                        ans.warning
-                    ));
-                }
-                if !ans.plain.contains(expected_unit) {
-                    failures.push(format!(
-                        "UNIT FAIL [{} | {src}]: expected '{expected_unit}' in '{}'",
-                        engine.name(),
-                        ans.plain
-                    ));
-                }
-                match ans.value {
-                    Some(v) => {
-                        if (v - expected_val).abs() > 1e-4 {
-                            failures.push(format!(
-                                "VAL FAIL [{} | {src}]: expected {expected_val}, got {v} (plain='{}')",
-                                engine.name(),
-                                ans.plain
-                            ));
-                        }
-                    }
-                    None => failures.push(format!(
-                        "NO VAL [{} | {src}]: plain='{}'",
-                        engine.name(),
-                        ans.plain
-                    )),
-                }
-                answers.push((*engine, ans));
-            }
-            for i in 0..answers.len() {
-                for j in (i + 1)..answers.len() {
-                    if check::agree(&answers[i].1, &answers[j].1) != Some(true) {
-                        failures.push(format!(
-                            "DISAGREE [{src}]: {} ({}) vs {} ({})",
-                            answers[i].0.name(),
-                            answers[i].1.plain,
-                            answers[j].0.name(),
-                            answers[j].1.plain
-                        ));
-                    }
-                }
-            }
+            failures.extend(check_unit_answers(
+                &workers,
+                src,
+                &inp,
+                expected_val,
+                1e-4,
+                expected_unit,
+            ));
         }
 
         // Boolean comparison across different affine scales

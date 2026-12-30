@@ -4,6 +4,9 @@ use num_complex::Complex64;
 const X: [f64; 6] = [-1.37, -0.43, 0.23, 0.71, 1.31, 2.1];
 const H: f64 = 1e-5;
 const VALUE_BUDGET: usize = 4096;
+// Beyond this point an f64 may have already discarded the low bits needed
+// for an integer preview. Defer these operations to the exact workers.
+const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 
 pub fn value(e: &Expr, var: &str, x: f64) -> Option<f64> {
     value_in(e, &|s| (s == var).then_some(x))
@@ -121,24 +124,24 @@ fn binary(op: &str, a: f64, b: f64) -> Option<f64> {
         "^" => a.powf(b),
         "log" => a.log(b),
         "bitand" => {
-            (as_small_int(a, i64::MIN / 2, i64::MAX / 2)?
-                & as_small_int(b, i64::MIN / 2, i64::MAX / 2)?) as f64
+            (as_small_int(a, -MAX_SAFE_INTEGER, MAX_SAFE_INTEGER)?
+                & as_small_int(b, -MAX_SAFE_INTEGER, MAX_SAFE_INTEGER)?) as f64
         }
         "bitor" => {
-            (as_small_int(a, i64::MIN / 2, i64::MAX / 2)?
-                | as_small_int(b, i64::MIN / 2, i64::MAX / 2)?) as f64
+            (as_small_int(a, -MAX_SAFE_INTEGER, MAX_SAFE_INTEGER)?
+                | as_small_int(b, -MAX_SAFE_INTEGER, MAX_SAFE_INTEGER)?) as f64
         }
         "bitxor" => {
-            (as_small_int(a, i64::MIN / 2, i64::MAX / 2)?
-                ^ as_small_int(b, i64::MIN / 2, i64::MAX / 2)?) as f64
+            (as_small_int(a, -MAX_SAFE_INTEGER, MAX_SAFE_INTEGER)?
+                ^ as_small_int(b, -MAX_SAFE_INTEGER, MAX_SAFE_INTEGER)?) as f64
         }
         "shl" => {
-            let v = as_small_int(a, i64::MIN / 2, i64::MAX / 2)?;
+            let v = as_small_int(a, -MAX_SAFE_INTEGER, MAX_SAFE_INTEGER)?;
             let n = as_small_int(b, 0, 52)?;
-            v.checked_shl(n as u32)? as f64
+            (i128::from(v) << n) as f64
         }
         "shr" => {
-            let v = as_small_int(a, i64::MIN / 2, i64::MAX / 2)?;
+            let v = as_small_int(a, -MAX_SAFE_INTEGER, MAX_SAFE_INTEGER)?;
             let n = as_small_int(b, 0, 62)?;
             (v >> n) as f64
         }
@@ -150,10 +153,10 @@ fn binary(op: &str, a: f64, b: f64) -> Option<f64> {
 }
 
 fn as_small_int(v: f64, min: i64, max: i64) -> Option<i64> {
-    if !v.is_finite() || (v - v.round()).abs() > 1e-10 {
+    if !v.is_finite() || v.fract() != 0. {
         return None;
     }
-    let n = v.round() as i64;
+    let n = v as i64;
     (min..=max).contains(&n).then_some(n)
 }
 
@@ -199,7 +202,7 @@ fn unary(op: &str, x: f64) -> Option<f64> {
         "sqrt" => x.sqrt(),
         "ln" | "log" => x.ln(),
         "abs" => x.abs(),
-        "bitnot" => (!as_small_int(x, i64::MIN / 2, i64::MAX / 2)?) as f64,
+        "bitnot" => (!as_small_int(x, -MAX_SAFE_INTEGER, MAX_SAFE_INTEGER)?) as f64,
         "sinh" => x.sinh(),
         "cosh" => x.cosh(),
         "tanh" => x.tanh(),
@@ -233,21 +236,73 @@ pub fn points(e: &Expr) -> Vec<f64> {
 fn close(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-10 + 1e-8 * a.abs().max(b.abs())
 }
-fn high_precision_decimal_agree(a: &str, b: &str) -> Option<bool> {
-    fn clean(s: &str) -> Option<&str> {
-        let s = s.trim();
-        let s = s.split_once('`').map_or(s, |(p, _)| p);
-        (s.len() > 16
-            && s.contains('.')
-            && s.trim_start_matches('-')
-                .bytes()
-                .all(|c| c.is_ascii_digit() || c == b'.'))
-        .then_some(s)
+/// Coefficient digits and the exponent of the last printed place. Preserve
+/// trailing zeroes so callers can distinguish precision from magnitude.
+pub(super) fn decimal_parts(s: &str) -> Option<(String, i32)> {
+    let (mantissa, exponent) = match s.split_once(['e', 'E']) {
+        Some((m, e)) => (m, e.parse::<i32>().ok()?),
+        None => (s, 0),
+    };
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    if !fraction.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
     }
-    let (sa, sb) = (clean(a)?, clean(b)?);
-    let prefix_len = sa.len().min(sb.len()).saturating_sub(2);
-    (prefix_len >= 14).then_some(sa[..prefix_len] == sb[..prefix_len])
+    let places = i32::try_from(fraction.len()).ok()?;
+    Some((format!("{whole}{fraction}"), exponent.checked_sub(places)?))
 }
+
+/// Determine whether the coefficient is nonzero without converting its scale.
+pub(super) fn nonzero_scalar(text: &str) -> bool {
+    let (num, den) = text.trim().split_once('/').unwrap_or((text, "1"));
+    let num = num.trim();
+    let mantissa = num.split(['e', 'E']).next().unwrap_or_default();
+    num.parse::<f64>().is_ok()
+        && den.trim().parse::<f64>().is_ok()
+        && mantissa.bytes().any(|b| matches!(b, b'1'..=b'9'))
+}
+
+fn high_precision_decimal_agree(a: &str, b: &str) -> Option<bool> {
+    use num_bigint::BigInt;
+
+    if !a.contains(['.', 'e', 'E']) && !b.contains(['.', 'e', 'E']) {
+        return None;
+    }
+    // Bound both parsing and decimal alignment independently of worker output.
+    const MAX_DIGITS: u32 = 1024;
+    fn decimal(s: &str) -> Option<(BigInt, i32, usize)> {
+        let s = s.trim();
+        if s.len() > MAX_DIGITS as usize {
+            return None;
+        }
+        let (digits, power) = decimal_parts(s)?;
+        let significant = digits.trim_start_matches(['-', '+', '0']).len();
+        Some((digits.parse().ok()?, power, significant))
+    }
+    let (mut a, mut b) = (decimal(a)?, decimal(b)?);
+    if a.2 == 0 || b.2 == 0 {
+        return Some(a.2 == b.2);
+    }
+    if a.1 < b.1 {
+        std::mem::swap(&mut a, &mut b);
+    }
+    let shift = a.1.abs_diff(b.1);
+    if shift > MAX_DIGITS {
+        return Some(false);
+    }
+    // Allow rounding in the last shared place, including a carry through
+    // several 9s. A string prefix or f64 conversion loses that distinction.
+    let scale = BigInt::from(10).pow(shift);
+    let left = a.0 * &scale;
+    let difference = &left - &b.0;
+    if a.2.min(b.2) < 16 {
+        // Preserve the normal relative tolerance even outside f64 range.
+        // An absolute epsilon would consider all tiny answers equal.
+        let larger = left.magnitude().max(b.0.magnitude());
+        return Some(&(difference.magnitude() * 100_000_000u32) <= larger);
+    }
+    Some(difference.magnitude() <= scale.magnitude())
+}
+
 fn compare(pairs: impl Iterator<Item = (f64, f64)>) -> Option<bool> {
     let mut n = 0;
     for (a, b) in pairs {
@@ -276,15 +331,15 @@ pub fn agree(a: &Answer, b: &Answer) -> Option<bool> {
     if let (Some(ba), Some(bb)) = (parse_bool(&a.plain), parse_bool(&b.plain)) {
         return Some(ba == bb);
     }
+    // Different wide integers can round to exactly the same float, even
+    // after the output formatter has changed the radix.
+    if let (Ok(x), Ok(y)) = (
+        crate::tools::calc_extra::parse_integer(&a.plain, 10),
+        crate::tools::calc_extra::parse_integer(&b.plain, 10),
+    ) {
+        return Some(x == y);
+    }
     if let (Some(x), Some(y)) = (a.value, b.value) {
-        let integer = |s: &str| {
-            s.trim_start_matches('-')
-                .bytes()
-                .all(|c| c.is_ascii_digit())
-        };
-        if integer(&a.plain) && integer(&b.plain) {
-            return Some(false);
-        }
         return Some(close(x, y));
     }
     if let (Some(za), Some(zb)) = (
@@ -1017,6 +1072,52 @@ mod tests {
         let mut a = Answer::default();
         a.plain = plain.into();
         a
+    }
+
+    #[test]
+    fn exact_integer_outputs_outvote_their_lossy_float_approximations() {
+        let mut a = ans("0x80000000000000000000000000000002");
+        let mut b = ans("0x80000000000000000000000000000000");
+        a.value = Some(2_f64.powi(127));
+        b.value = a.value;
+        assert_eq!(agree(&a, &b), Some(false));
+        assert_eq!(agree(&ans("0x100"), &ans("256")), Some(true));
+        assert_eq!(binary("bitand", 2_f64.powi(54), 255.), None);
+    }
+
+    #[test]
+    fn decimal_agreement_compares_values_at_shared_precision() {
+        let e = "2.718281828459045235360287471352662497757247093699959574966967";
+        let rounded = "2.7182818284590452353602874713526624977572470937000";
+        assert_eq!(agree(&ans(e), &ans(rounded)), Some(true));
+        for (a, b, expected) in [
+            ("1e-400", "0", false),
+            ("1.23457e-400", "0.0", false),
+            ("1e-40", "2e-40", false),
+            ("1e-40", "0.1000e-39", true),
+            ("3.1415927e400", "0.31415927e401", true),
+            ("-3.00000000000000001e-40", "-0.30000000000000000e-39", true),
+            ("9.999999999999999999", "10.0000000000000000", true),
+            ("3.00000000000000001e-40", "3.00000000000000001e-41", false),
+            ("2.12345678901234567890", "2.12345678901234567893", false),
+            ("1.0000000000000000e2147483647", "1.0000000000000000", false),
+            ("1.0000000000000000", "-1.0000000000000000", false),
+        ] {
+            assert_eq!(
+                high_precision_decimal_agree(a, b),
+                Some(expected),
+                "{a} vs {b}"
+            );
+            assert_eq!(
+                high_precision_decimal_agree(b, a),
+                Some(expected),
+                "{b} vs {a}"
+            );
+        }
+        assert_eq!(
+            high_precision_decimal_agree("10000000000000000", "10000000000000001"),
+            None
+        );
     }
 
     #[test]

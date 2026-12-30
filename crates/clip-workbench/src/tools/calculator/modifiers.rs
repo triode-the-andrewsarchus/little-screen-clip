@@ -7,6 +7,7 @@ use super::{
     units::{UnitOutput, format_rat, format_rat_latex},
     workers::Answer,
 };
+use num_bigint::{BigInt, Sign};
 use num_complex::Complex64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,6 +18,7 @@ pub enum OutputModifier {
     UnitAutoPrefix(String),
     UnitBinaryPrefix,
     UnitDecimalPrefix,
+    Decimal,
     Fraction,
     Factors,
     Polar,
@@ -35,6 +37,7 @@ impl OutputModifier {
             Self::UnitAutoPrefix(u) => format!("?{u}"),
             Self::UnitBinaryPrefix => "b (binary prefixes)".into(),
             Self::UnitDecimalPrefix => "d (decimal prefixes)".into(),
+            Self::Decimal => "decimal".into(),
             Self::Fraction => "frac".into(),
             Self::Factors => "factors".into(),
             Self::Polar => "polar".into(),
@@ -60,7 +63,7 @@ pub enum ConstraintOp {
 
 impl ConstraintOp {
     pub fn satisfies(self, lhs: f64, rhs: f64) -> bool {
-        let eps = 1e-10 * (1.0 + lhs.abs().max(rhs.abs()));
+        let eps = 1e-10 * lhs.abs().max(rhs.abs());
         match self {
             Self::Lt => lhs < rhs - eps,
             Self::Le => lhs <= rhs + eps,
@@ -94,6 +97,14 @@ impl DomainConstraint {
     }
 }
 
+/// Separate display preferences first, then local bindings, so both
+/// parsers see the same parts of a prompt such as `x^2=4 where x>0 to decimal`.
+pub(super) fn split_clauses(source: &str) -> (&str, Option<&str>, Option<&str>) {
+    let (math, target) = split_global_to(source).map_or((source, None), |(l, r)| (l, Some(r)));
+    let (math, locals) = split_global_where(math).map_or((math, None), |(l, r)| (l, Some(r)));
+    (math, locals, target)
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct PostProcess {
     pub modifier: Option<OutputModifier>,
@@ -119,7 +130,8 @@ pub fn parse_output_modifier(rhs: &str) -> Option<OutputModifier> {
         "base" | "si" => Some(OutputModifier::UnitBase),
         "mixed" => Some(OutputModifier::UnitMixed),
         "iec" | "binary" => Some(OutputModifier::UnitBinaryPrefix),
-        "decimal" | "metric" => Some(OutputModifier::UnitDecimalPrefix),
+        "decimal" => Some(OutputModifier::Decimal),
+        "metric" => Some(OutputModifier::UnitDecimalPrefix),
         "frac" | "fraction" | "rat" | "rational" => Some(OutputModifier::Fraction),
         "factors" | "factor" | "primefactors" => Some(OutputModifier::Factors),
         "polar" => Some(OutputModifier::Polar),
@@ -343,18 +355,64 @@ pub fn parse_constraint_expr(expr: &Expr) -> Option<DomainConstraint> {
     None
 }
 
+pub(super) fn validate_output(
+    expr: &Expr,
+    constraints: &[DomainConstraint],
+    modifier: Option<&OutputModifier>,
+    units: Option<&UnitOutput>,
+    angle: bool,
+) -> super::Result<()> {
+    for constraint in constraints {
+        if expr.0 != "solve" {
+            return Err("A where inequality requires an equation to solve.".into());
+        }
+        if constraint.var != expr.variable() {
+            return Err(format!(
+                "The constraint is on {}, but this equation solves for {}.",
+                constraint.var,
+                expr.variable()
+            ));
+        }
+    }
+    use super::units::DimExp;
+    let dim = units.map(|u| u.quantity_dim);
+    match modifier {
+        Some(OutputModifier::Dms)
+            if units.is_some() && (!angle || dim != Some(DimExp::DIMENSIONLESS)) =>
+        {
+            Err("DMS needs an angle or a number in decimal degrees.".into())
+        }
+        Some(
+            OutputModifier::Base(_)
+            | OutputModifier::Roman
+            | OutputModifier::Factors
+            | OutputModifier::Polar
+            | OutputModifier::Rect,
+        ) if units.is_some() => Err("This format requires a number without units.".into()),
+        Some(OutputModifier::UnitAutoPrefix(symbol))
+            if !super::units::lookup_unit(symbol, true).is_some_and(|u| Some(u.dim) == dim) =>
+        {
+            Err(format!("Cannot use {symbol} prefixes for this quantity."))
+        }
+        Some(OutputModifier::UnitBinaryPrefix) if dim != Some(DimExp::DATA) => {
+            Err("Binary prefixes require a data size.".into())
+        }
+        Some(OutputModifier::UnitDecimalPrefix)
+            if !matches!(dim, Some(DimExp::DATA | DimExp::TIME)) =>
+        {
+            Err("Use d for a data size or to convert a duration to days.".into())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Filter solved roots by domain constraints (in base units before `format_unit_answer` scales them).
 pub fn filter_roots_by_constraints(
     answer: &mut Answer,
     variable: &str,
     constraints: &[DomainConstraint],
 ) {
-    let relevant: Vec<&DomainConstraint> =
-        constraints.iter().filter(|c| c.var == variable).collect();
-    if relevant.is_empty() {
-        return;
-    }
-    let keep = |v: f64| relevant.iter().all(|c| c.op.satisfies(v, c.rhs));
+    let keep = |v: f64| constraints.iter().all(|c| c.op.satisfies(v, c.rhs));
 
     if let Some(roots) = &answer.roots {
         let kept: Vec<f64> = roots.iter().copied().filter(|&v| keep(v)).collect();
@@ -497,7 +555,7 @@ fn float_to_continued_fraction(x: f64, max_den: i64, tol: f64) -> Option<(i64, i
         k0 = k1;
         k1 = k2;
         let approx = h1 as f64 / k1 as f64;
-        if (approx - val).abs() <= tol * (1.0 + val) {
+        if (approx - val).abs() <= tol * val {
             return Some((sign * h1, k1));
         }
         let frac = rem - a;
@@ -510,12 +568,12 @@ fn float_to_continued_fraction(x: f64, max_den: i64, tol: f64) -> Option<(i64, i
         }
         a = rem.floor();
     }
-    (k1 > 0 && (h1 as f64 / k1 as f64 - val).abs() <= 1e-6 * (1.0 + val)).then_some((sign * h1, k1))
+    (k1 > 0 && (h1 as f64 / k1 as f64 - val).abs() <= 1e-6 * val).then_some((sign * h1, k1))
 }
 
-fn format_radix(n: i128, radix: u32) -> String {
-    let neg = n < 0;
-    let abs = n.unsigned_abs();
+fn format_radix(n: BigInt, radix: u32) -> String {
+    let neg = n.sign() == Sign::Minus;
+    let abs = n.magnitude();
     let (prefix, body) = match radix {
         16 => ("0x", format!("{abs:X}")),
         2 => ("0b", format!("{abs:b}")),
@@ -560,55 +618,46 @@ fn format_roman(n: i64) -> Option<String> {
 }
 
 pub fn format_dms_value(deg_total: f64) -> String {
-    let sign = if deg_total < 0.0 { "-" } else { "" };
+    // Round once at display precision, then split. Rounding the seconds
+    // after splitting can produce impossible values such as 89° 59′ 60″.
+    const PER_DEGREE: u32 = 36_000_000;
     let abs = deg_total.abs();
-    let deg = abs.floor() as i64;
-    let rem_min = (abs - deg as f64) * 60.0;
-    let min = rem_min.floor() as i64;
-    let sec = (rem_min - min as f64) * 60.0;
-    let (deg, min, sec) = if (sec - 60.0).abs() < 1e-6 {
-        let min = min + 1;
-        if min >= 60 {
-            (deg + 1, 0, 0.0)
-        } else {
-            (deg, min, 0.0)
-        }
+    let ticks = (abs.fract() * f64::from(PER_DEGREE)).round() as u32;
+    let deg = abs.trunc() + f64::from(ticks / PER_DEGREE);
+    let min = (ticks / 600_000) % 60;
+    let sec = f64::from(ticks % 600_000) / 10_000.;
+    let sign = if deg_total < 0.0 && (deg != 0.0 || ticks != 0) {
+        "-"
     } else {
-        (deg, min, sec)
+        ""
     };
-    let sec_str = if (sec - sec.round()).abs() < 1e-6 {
-        format!("{}", sec.round() as i64)
-    } else {
-        let formatted = format!("{sec:.4}");
-        formatted
-            .trim_end_matches('0')
-            .trim_end_matches('.')
-            .to_owned()
-    };
-    format!("{sign}{deg}° {min}′ {sec_str}″")
+    format!("{sign}{deg}° {min}′ {sec}″")
 }
 
 fn format_short_float(v: f64) -> String {
-    let v = if v.abs() < 1e-12 { 0.0 } else { v };
+    if v != 0. && v.abs() < 1e-6 {
+        return format!("{v:e}");
+    }
     let s = format!("{v:.6}");
     s.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
-fn parse_answer_int(answer: &Answer) -> Option<i128> {
-    if let Ok(n) = answer.plain.trim().parse::<i128>() {
-        return Some(n);
+fn parse_answer_int(answer: &Answer) -> Option<BigInt> {
+    // A filtered solve can supply a single checked value even when the
+    // worker serializes its result as a list. Multiple roots stay a set.
+    let text = answer
+        .solution_source
+        .as_deref()
+        .unwrap_or(&answer.plain)
+        .trim();
+    if let Ok(integer) = text.parse() {
+        return Some(integer);
     }
-    if let Some(v) = answer.value
-        && v.is_finite()
-        && (v - v.round()).abs() < 1e-10
-        && v.abs() < 1e18
-    {
-        return Some(v.round() as i128);
-    }
-    None
+    let rational = super::units::Rat::parse_decimal_or_frac(text)?;
+    (rational.den == 1).then(|| rational.num.into())
 }
 
-/// Apply representation / base modifiers after numeric evaluation & unit formatting.
+/// Apply numeric representations to a worker scalar before attaching the unit label.
 pub fn apply_output_modifier(
     answer: &mut Answer,
     modifier: &OutputModifier,
@@ -659,8 +708,7 @@ pub fn apply_output_modifier(
         }
         OutputModifier::Rect => {
             if let Some(z) = check::parse_complex_approx(&answer.plain) {
-                let re = if z.re.abs() < 1e-12 { 0.0 } else { z.re };
-                let im = if z.im.abs() < 1e-12 { 0.0 } else { z.im };
+                let (re, im) = (z.re, z.im);
                 let plain = if im == 0.0 {
                     format_short_float(re)
                 } else if re == 0.0 {
@@ -678,12 +726,22 @@ pub fn apply_output_modifier(
             let deg = answer.value.or_else(|| {
                 super::units::Rat::parse_decimal_or_frac(answer.plain.trim()).map(|r| r.to_f64())
             });
-            if let Some(val) = deg {
-                let _ = unit_output;
-                let dms = format_dms_value(val);
+            if let Some(val) = deg.filter(|v| v.is_finite()) {
+                let degrees = if unit_output.is_some() {
+                    val.to_degrees()
+                } else {
+                    val
+                };
+                if !degrees.is_finite() {
+                    answer.warning = "Angle exceeds DMS range".into();
+                    return;
+                }
+                let dms = format_dms_value(degrees);
                 answer.plain = dms.clone();
                 answer.latex = Some(format!(r"\text{{{dms}}}"));
                 answer.approximation = None;
+            } else {
+                answer.warning = "DMS needs a finite, real angle".into();
             }
         }
         OutputModifier::Base(radix) => match parse_answer_int(answer) {
@@ -714,7 +772,8 @@ pub fn apply_output_modifier(
                     "Roman numeral conversion requires an integer from 1 to 3999".into();
             }
         },
-        OutputModifier::UnitOptimal
+        OutputModifier::Decimal
+        | OutputModifier::UnitOptimal
         | OutputModifier::UnitBase
         | OutputModifier::UnitMixed
         | OutputModifier::UnitAutoPrefix(_)
@@ -757,12 +816,14 @@ mod tests {
 
     #[test]
     fn representation_formatters_work() {
-        assert_eq!(format_radix(255, 16), "0xFF");
-        assert_eq!(format_radix(10, 2), "0b1010");
-        assert_eq!(format_radix(493, 8), "0o755");
+        assert_eq!(format_radix(255.into(), 16), "0xFF");
+        assert_eq!(format_radix(10.into(), 2), "0b1010");
+        assert_eq!(format_radix(493.into(), 8), "0o755");
         assert_eq!(format_roman(2026), Some("MMXXVI".into()));
         assert_eq!(format_roman(4000), None);
         assert_eq!(format_dms_value(12.5), "12° 30′ 0″");
+        assert_eq!(format_dms_value(89.999999999), "90° 0′ 0″");
+        assert_eq!(format_dms_value(-0.01666666665), "-0° 1′ 0″");
 
         let mut frac = Answer::default();
         frac.value = Some(0.375);

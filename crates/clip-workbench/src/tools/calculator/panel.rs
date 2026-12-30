@@ -113,6 +113,7 @@ struct Saved {
     rows: Vec<(String, String)>,
 }
 type HistorySnapshot = (Option<FileSource>, Saved);
+type UnitSnapshot = (Option<FileSource>, super::units::CustomUnitStore);
 
 #[derive(Default)]
 pub struct Panel {
@@ -130,7 +131,8 @@ pub struct Panel {
     custom_units: super::units::CustomUnitStore,
     units_path: Option<PathBuf>,
     units_source: Option<FileSource>,
-    units_load_job: Option<Task<Result<(Option<FileSource>, super::units::CustomUnitStore)>>>,
+    units_load_job: Option<Task<Result<UnitSnapshot>>>,
+    units_warnings: Vec<String>,
     units_writer: Option<AcceptedWrite<Result<FileSource>>>,
     units_dirty: bool,
     units_ready: bool,
@@ -278,7 +280,7 @@ impl Panel {
                             store.units.extend(self.custom_units.units.clone());
                             self.units_dirty = true;
                         }
-                        super::units::set_custom_units(store.units.clone());
+                        self.units_warnings = super::units::set_custom_units(&store.units);
                         self.custom_units = store;
                         self.units_ready = true;
                     }
@@ -612,65 +614,64 @@ fn constants(ui: &mut Ui, query: &mut String) -> Option<String> {
 }
 
 impl Panel {
+    fn add_unit(&mut self) {
+        let symbol = self.unit_sym_draft.trim();
+        let name = self.unit_name_draft.trim();
+        let def = super::units::CustomUnitDef {
+            symbol: symbol.to_owned(),
+            name: if name.is_empty() { symbol } else { name }.to_owned(),
+            definition: self.unit_def_draft.trim().to_owned(),
+            allow_si_prefix: self.unit_si_prefix,
+            allow_iec_prefix: self.unit_iec_prefix,
+        };
+        if let Err(error) = self.custom_units.upsert(def) {
+            self.units_error = Some(error);
+            return;
+        }
+        self.units_warnings = super::units::set_custom_units(&self.custom_units.units);
+        self.units_dirty = true;
+        self.units_error = None;
+        self.unit_sym_draft.clear();
+        self.unit_name_draft.clear();
+        self.unit_def_draft.clear();
+    }
+
     fn units_tab(&mut self, ui: &mut Ui) -> Option<String> {
         let mut pick = None;
         if let Some(err) = &self.units_error {
             ui.colored_label(ui.visuals().error_fg_color, err);
         }
-        ui.horizontal_wrapped(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.unit_sym_draft)
-                    .desired_width(80.)
-                    .hint_text("Symbol"),
-            );
-            ui.add(
-                egui::TextEdit::singleline(&mut self.unit_name_draft)
-                    .desired_width(110.)
-                    .hint_text("Name"),
-            );
-            ui.add(
-                egui::TextEdit::singleline(&mut self.unit_def_draft)
-                    .desired_width(130.)
-                    .hint_text("67 * in"),
-            );
-            ui.checkbox(&mut self.unit_si_prefix, "SI");
-            ui.checkbox(&mut self.unit_iec_prefix, "IEC");
-            if ui.button("Add unit").clicked() {
-                let sym = self.unit_sym_draft.trim().to_owned();
-                let def_src = self.unit_def_draft.trim().to_owned();
-                let valid = !sym.is_empty()
-                    && sym.chars().all(|c| c.is_alphanumeric() || c == '_')
-                    && super::units::parse_unit_formula(&def_src, &Default::default()).is_ok();
-                if valid {
-                    let name = if self.unit_name_draft.trim().is_empty() {
-                        sym.clone()
-                    } else {
-                        self.unit_name_draft.trim().to_owned()
-                    };
-                    self.custom_units.units.retain(|u| u.symbol != sym);
-                    self.custom_units.units.push(super::units::CustomUnitDef {
-                        symbol: sym,
-                        name,
-                        definition: def_src,
-                        allow_si_prefix: self.unit_si_prefix,
-                        allow_iec_prefix: self.unit_iec_prefix,
-                    });
-                    super::units::set_custom_units(self.custom_units.units.clone());
-                    self.units_dirty = true;
-                    self.units_error = None;
-                    self.unit_sym_draft.clear();
-                    self.unit_name_draft.clear();
-                    self.unit_def_draft.clear();
-                } else {
-                    self.units_error = Some(
-                        "Enter an alphanumeric symbol and valid unit formula (e.g. 67 * in)."
-                            .into(),
-                    );
+        let conflict = ui
+            .horizontal_wrapped(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.unit_sym_draft)
+                        .desired_width(80.)
+                        .hint_text("Symbol"),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.unit_name_draft)
+                        .desired_width(110.)
+                        .hint_text("Name"),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.unit_def_draft)
+                        .desired_width(130.)
+                        .hint_text("67 * in"),
+                );
+                ui.checkbox(&mut self.unit_si_prefix, "SI");
+                ui.checkbox(&mut self.unit_iec_prefix, "IEC");
+                let conflict = super::units::builtin_conflict(&self.unit_sym_draft);
+                if ui
+                    .add_enabled(conflict.is_none(), egui::Button::new("Add unit"))
+                    .clicked()
+                {
+                    self.add_unit();
                 }
-            }
-        });
-        if let Some(warn) = super::units::builtin_shadows_warning(&self.unit_sym_draft) {
-            ui.colored_label(ui.visuals().warn_fg_color, warn);
+                conflict
+            })
+            .inner;
+        for warning in self.units_warnings.iter().chain(conflict.iter()) {
+            ui.colored_label(ui.visuals().warn_fg_color, warning);
         }
         if !self.custom_units.units.is_empty() {
             let mut remove_sym = None;
@@ -688,7 +689,7 @@ impl Panel {
             });
             if let Some(sym) = remove_sym {
                 self.custom_units.units.retain(|u| u.symbol != sym);
-                super::units::set_custom_units(self.custom_units.units.clone());
+                self.units_warnings = super::units::set_custom_units(&self.custom_units.units);
                 self.units_dirty = true;
             }
         }

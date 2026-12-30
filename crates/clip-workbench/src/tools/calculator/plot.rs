@@ -251,6 +251,15 @@ impl Graph {
         g.add(e)?;
         Ok(g)
     }
+    pub(super) fn overlay_prefix(&self) -> Option<&'static str> {
+        match self.kind {
+            PlotKind::Cartesian => Some(""),
+            PlotKind::Polar => Some("polar "),
+            PlotKind::Parametric => Some("("),
+            PlotKind::Surface3D => None,
+        }
+    }
+
     pub fn add(&mut self, e: &Expr) -> Result<()> {
         match (self.kind, e.0.as_str()) {
             (PlotKind::Parametric, "plot_parametric") => {
@@ -545,6 +554,102 @@ impl Graph {
 mod special_plot_tests {
     use super::*;
     use crate::tools::calculator::expression::Scope;
+
+    #[test]
+    fn named_surface_bounds_and_polar_variables_are_bound_before_the_formula() {
+        let mut scope = Scope::default();
+        scope.vars.insert("x".into(), "3".into());
+        let polar = scope.compile("plot polar cos(x), x=0..pi").unwrap();
+        assert_eq!(polar.expr.source(), "plot_polar(cos(x),[x,0,pi])");
+        let surface = scope.compile("plot3d x+y, y=5..10").unwrap();
+        assert_eq!(surface.expr.source(), "plot3d((x+y),[x,(-pi),pi],[y,5,10])");
+        let reversed = scope.compile("plot3d x+y, y=5..10, x=-1..1").unwrap();
+        assert_eq!(reversed.expr.source(), "plot3d((x+y),[x,(-1),1],[y,5,10])");
+        assert!(
+            Graph::new(&surface.expr)
+                .unwrap()
+                .overlay_prefix()
+                .is_none()
+        );
+        for text in [
+            "plot3d x+y, z=1..3",
+            "plot3d x+y, x=1..3, x=4..5",
+            "plot3d x+y, x=1..2, y=1..2, y=1..2",
+            "plot polar 1, t=0..1, x=0..1",
+        ] {
+            assert!(scope.compile(text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn graph_angles_use_radians_and_ranges_resolve_saved_bounds() {
+        let mut scope = Scope::default();
+        scope.vars.insert("end".into(), "180".into());
+        scope.vars.insert("s".into(), "5".into());
+        let polar = scope.compile("plot polar cos(θ°), θ=0..end").unwrap();
+        let graph = Graph::new(&polar.expr).unwrap();
+        let curve = &graph.polar[0];
+        assert!(curve.params.is_empty());
+        assert_eq!(curve.domain, [0., 180.]);
+        assert_eq!(value(&curve.r_expr, "theta", 180.), Some(-1.));
+        let arc = scope.compile("plot polar 1, theta=0°..180°").unwrap();
+        assert_eq!(
+            Graph::new(&arc.expr).unwrap().polar[0].domain,
+            [0., std::f64::consts::PI]
+        );
+        let pair = scope.compile("plot (2 s,s^2), s=0..2").unwrap();
+        assert_eq!(value(&pair.expr.1[0], "s", 2.), Some(4.));
+        for formula in [
+            scope.compile("plot3d sin(x°)*cos(y)").unwrap(),
+            super::super::latex::compile(r"plot3d \sin(x^{\circ})\cos(y)", &scope).unwrap(),
+        ] {
+            assert!(!formula.expr.source().contains("unit__"));
+            assert!(Graph::new(&formula.expr).is_ok());
+        }
+    }
+
+    #[test]
+    fn overlays_reuse_the_selected_range_and_binding_in_both_modes() {
+        let mut calc = super::super::Calculator::default();
+        calc.scope.vars.insert("u".into(), "3".into());
+        for text in [
+            "plot (u,u^2), u=0..1",
+            "plot polar 1, u=0..pi",
+            "onplot #1, (u,u)",
+            r"$onplot #1, (\cos(u),\sin(u))$",
+            "onplot #2, polar 2",
+            r"$onplot #2, polar 1+\cos(u)$",
+        ] {
+            calc.prompt = text.into();
+            if text == "onplot #1, (u,u)" {
+                let preview = calc.current_plain_interpretation();
+                assert_eq!(preview.expanded.as_deref(), Some("Plot #1 + (u,u)"));
+            }
+            calc.submit().unwrap_or_else(|err| panic!("{text}: {err}"));
+        }
+        for row in &calc.tape[2..4] {
+            let graph = row.graph.as_ref().unwrap();
+            let added = &graph.parametric[1];
+            assert_eq!(added.domain, [0., 1.]);
+            assert_eq!(added.variable, "u");
+            assert!(added.x_expr.has_free("u") && added.y_expr.has_free("u"));
+            assert!(added.params.is_empty());
+        }
+        for row in &calc.tape[4..6] {
+            let graph = row.graph.as_ref().unwrap();
+            let added = &graph.polar[1];
+            assert_eq!(added.domain, [0., std::f64::consts::PI]);
+            assert_eq!(added.variable, "u");
+            assert!(added.params.is_empty());
+        }
+        assert!(
+            calc.tape[5].graph.as_ref().unwrap().polar[1]
+                .r_expr
+                .has_free("u")
+        );
+        calc.prompt = "onplot #1, (u,u), u=0..2".into();
+        assert!(calc.submit().is_err());
+    }
 
     #[test]
     fn parametric_polar_and_3d_plots_parse_and_build() {

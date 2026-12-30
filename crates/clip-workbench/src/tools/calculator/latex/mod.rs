@@ -9,10 +9,8 @@ mod symbols;
 mod tests;
 
 use super::expression::{
-    EquationDecision, Expr, FunctionDef, Input, PlotTarget, Scope, classify_top_level_equation,
-    is_reserved_function_name, is_variable, validate_function_def,
+    Expr, Input, PlotTarget, Scope, WhereClause, is_reserved_function_name, is_variable,
 };
-use std::collections::HashMap;
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -66,389 +64,235 @@ pub fn effective_is_latex(input: &str, mode: InputMode) -> bool {
     }
 }
 
+#[cfg(test)]
 pub fn analyze(input: &str, scope: &Scope) -> Analysis {
+    analyze_with_overlay(input, scope, |_| Ok(None))
+}
+
+impl Analysis {
+    fn from_parts(source: &str, diagnostics: Vec<Diagnostic>, compiled: Option<Input>) -> Self {
+        Self {
+            raw_tex: source.to_owned(),
+            display_tex: highlight::highlight_latex(source, &diagnostics),
+            compiled: compiled.filter(|_| diagnostics.is_empty()),
+            diagnostics,
+        }
+    }
+}
+
+pub(super) fn analyze_with_overlay<'a>(
+    input: &str,
+    scope: &Scope,
+    overlay: impl FnOnce(Option<usize>) -> Result<Option<&'a Expr>, String>,
+) -> Analysis {
     let trimmed = input.trim();
     if trimmed.is_empty() || trimmed.len() > 2048 {
-        let diag = Diagnostic {
-            kind: DiagnosticKind::Incomplete,
-            span: 0..0,
-            message: if trimmed.is_empty() {
-                "Enter a LaTeX expression.".into()
-            } else {
-                "Expression exceeds 2048 bytes.".into()
-            },
-            hint: None,
+        let message = if trimmed.is_empty() {
+            "Enter a LaTeX expression."
+        } else {
+            "Expression exceeds 2048 bytes."
         };
         return Analysis {
             raw_tex: trimmed.to_owned(),
             display_tex: trimmed.to_owned(),
-            diagnostics: vec![diag],
+            diagnostics: vec![Diagnostic {
+                kind: DiagnosticKind::Incomplete,
+                span: 0..0,
+                message: message.into(),
+                hint: None,
+            }],
             compiled: None,
         };
     }
+    let source = split_delimiters(trimmed).0.trim();
+    if let Some(body) = super::plot::overlay_command(source) {
+        return analyze_overlay(body, scope, overlay);
+    }
 
-    let unwrapped = split_delimiters(trimmed).0.trim();
     let mut diagnostics = Vec::new();
-
-    if let Some(body) = super::plot::overlay_command(unwrapped) {
-        let (raw_tex, compiled) = match super::plot::overlay_args(body) {
-            Ok((target, func_slice)) => {
-                let raw_tex = func_slice.to_owned();
-                let expr_opt =
-                    parse_tex_fragment(&raw_tex, &scope.vars, &scope.funcs, &mut diagnostics);
-                let bounds = expr_opt.as_ref().map(default_plot_bounds);
-                let compiled = finish_plot_analysis(
-                    scope,
-                    expr_opt,
-                    bounds,
-                    PlotTarget::Overlay(target),
-                    &mut diagnostics,
-                    raw_tex.len(),
-                );
-                (raw_tex, compiled)
-            }
-            Err(err) => {
-                let raw_tex = body.to_owned();
-                diagnostics.push(Diagnostic {
-                    kind: DiagnosticKind::Incomplete,
-                    span: 0..raw_tex.len(),
-                    message: err,
-                    hint: None,
-                });
-                (raw_tex, None)
-            }
-        };
-        let display_tex = highlight::highlight_latex(&raw_tex, &diagnostics);
-        return Analysis {
-            raw_tex,
-            display_tex,
-            diagnostics,
-            compiled,
-        };
-    }
-
-    if let Some(plot_spec) = split_special_plot_latex(unwrapped, scope, &mut diagnostics) {
-        let raw_tex = unwrapped.to_owned();
-        let display_tex = highlight::highlight_latex(&raw_tex, &diagnostics);
-        return Analysis {
-            raw_tex,
-            display_tex,
-            diagnostics,
-            compiled: plot_spec,
-        };
-    }
-
-    if let Some(plot_spec) = split_plot_command(unwrapped) {
-        let raw_tex = plot_spec.body.to_owned();
-        let mut expr_opt =
-            parse_tex_fragment(&raw_tex, &scope.vars, &scope.funcs, &mut diagnostics);
-        if let Some(Expr(op, args)) = expr_opt.take() {
-            if op == "==" && args.len() == 2 {
-                let mut iter = args.into_iter();
-                let lhs = iter.next().unwrap();
-                let rhs = iter.next().unwrap();
-                let valid_dep = lhs.1.is_empty()
-                    && (is_variable(&lhs.0)
-                        || (lhs.0.len() == 1 && lhs.0.as_bytes()[0].is_ascii_alphabetic()));
-                if valid_dep && !rhs.has_free(&lhs.0) {
-                    expr_opt = Some(rhs);
-                } else {
-                    expr_opt = Some(Expr(op, vec![lhs, rhs]));
-                }
-            } else {
-                expr_opt = Some(Expr(op, args));
-            }
-        }
-        let bounds = match plot_spec.bounds {
-            Some((var_src, lo_src, hi_src)) => {
-                let mut b_diags = Vec::new();
-                let var =
-                    parse_var_fragment(var_src, &scope.vars, &scope.funcs).unwrap_or_else(|| {
-                        b_diags.push(Diagnostic {
-                            kind: DiagnosticKind::Incomplete,
-                            span: 0..raw_tex.len(),
-                            message: format!("Invalid plot variable '{var_src}'"),
-                            hint: None,
-                        });
-                        "x".into()
-                    });
-                let lo = parse_tex_fragment(lo_src, &scope.vars, &scope.funcs, &mut b_diags);
-                let hi = parse_tex_fragment(hi_src, &scope.vars, &scope.funcs, &mut b_diags);
-                diagnostics.extend(b_diags);
-                lo.zip(hi)
-                    .map(|(a, b)| Expr("list".into(), vec![Expr(var, vec![]), a, b]))
-            }
-            None => Some(expr_opt.as_ref().map_or_else(
-                || default_plot_bounds(&Expr("x".into(), vec![])),
-                default_plot_bounds,
-            )),
-        };
-
-        let compiled = finish_plot_analysis(
-            scope,
-            expr_opt,
-            bounds,
-            PlotTarget::New,
-            &mut diagnostics,
-            raw_tex.len(),
-        );
-
-        let display_tex = highlight::highlight_latex(&raw_tex, &diagnostics);
-        return Analysis {
-            raw_tex,
-            display_tex,
-            diagnostics,
-            compiled,
-        };
-    }
-
-    if let Some(dsolve_body) = split_dsolve_command(unwrapped) {
-        let raw_tex = unwrapped.to_owned();
-        let parts = split_top_level_commas_tex(dsolve_body);
-        let mut parsed_args = Vec::with_capacity(parts.len());
-        for part in parts {
-            let frag = part.trim();
-            if frag.is_empty() {
-                diagnostics.push(Diagnostic {
-                    kind: DiagnosticKind::Incomplete,
-                    span: 0..raw_tex.len(),
-                    message: "Empty argument in dsolve(...)".into(),
-                    hint: None,
-                });
-                continue;
-            }
-            if let Some(expr) =
-                parse_tex_fragment(frag, &scope.vars, &scope.funcs, &mut diagnostics)
-            {
-                parsed_args.push(expr);
-            }
-        }
-        let compiled = if diagnostics.is_empty() {
-            match super::expression::build_dsolve_expr(parsed_args) {
-                Ok(expr) => {
-                    let lowered = expr.source();
-                    Some(Input {
-                        target: PlotTarget::New,
-                        expr,
-                        binding: None,
-                        func_binding: None,
-                        unit_output: None,
-                        post: super::modifiers::PostProcess::default(),
-                        lowered,
-                    })
-                }
-                Err(msg) => {
-                    diagnostics.push(Diagnostic {
-                        kind: DiagnosticKind::Unsupported,
-                        span: 0..raw_tex.len(),
-                        message: msg,
-                        hint: None,
-                    });
-                    None
-                }
-            }
+    let (raw, compiled) =
+        if let Some(plot) = split_special_plot_latex(source, scope, None, &mut diagnostics) {
+            (source, plot)
+        } else if let Some(spec) = split_plot_command(source) {
+            (
+                spec.body,
+                cartesian_plot(&spec, scope, None, &mut diagnostics),
+            )
+        } else if let Some(args) = split_dsolve_command(source) {
+            (source, parse_ode(args, scope, &mut diagnostics))
+        } else if let Some(function) = try_parse_function_def(source, scope) {
+            return function;
         } else {
-            None
+            return analyze_math(source, scope);
         };
-        let display_tex = highlight::highlight_latex(&raw_tex, &diagnostics);
-        return Analysis {
-            raw_tex,
-            display_tex,
-            diagnostics,
-            compiled,
-        };
-    }
+    Analysis::from_parts(raw, diagnostics, compiled)
+}
 
-    if let Some((eq_slice, var_slice)) = split_solve_command(unwrapped) {
-        let raw_tex = eq_slice.to_owned();
-        let ast_opt = parse_tex_fragment(&raw_tex, &scope.vars, &scope.funcs, &mut diagnostics);
-        let solve_var = var_slice.and_then(|v| parse_var_fragment(v, &scope.vars, &scope.funcs));
-        if let Some(v) = var_slice
-            && solve_var.is_none()
-        {
+fn analyze_overlay<'a>(
+    body: &str,
+    scope: &Scope,
+    overlay: impl FnOnce(Option<usize>) -> Result<Option<&'a Expr>, String>,
+) -> Analysis {
+    let (target, raw) = match super::plot::overlay_args(body) {
+        Ok(parsed) => parsed,
+        Err(message) => {
+            let error = Diagnostic {
+                kind: DiagnosticKind::Incomplete,
+                span: 0..body.len(),
+                message,
+                hint: None,
+            };
+            return Analysis::from_parts(body, vec![error], None);
+        }
+    };
+    let inherited = match overlay(target) {
+        Ok(bounds) => bounds,
+        Err(e) => return Analysis::from_parts(raw, vec![semantic_error(e, raw.len())], None),
+    };
+    let mut diagnostics = Vec::new();
+    let compiled =
+        split_special_plot_latex(&format!("plot {raw}"), scope, inherited, &mut diagnostics)
+            .unwrap_or_else(|| {
+                let spec = PlotSpec {
+                    body: raw,
+                    bounds: None,
+                };
+                cartesian_plot(&spec, scope, inherited, &mut diagnostics)
+            })
+            .map(|mut input| {
+                input.target = PlotTarget::Overlay(target);
+                input
+            });
+    Analysis::from_parts(raw, diagnostics, compiled)
+}
+
+fn cartesian_plot(
+    spec: &PlotSpec<'_>,
+    scope: &Scope,
+    inherited: Option<&Expr>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<Input> {
+    let body = parse_tex_fragment(spec.body, scope, diagnostics)?;
+    let (_, body) = extract_binding(body);
+    let bounds = if let Some(range) = inherited {
+        range.clone()
+    } else if let Some((var, lo, hi)) = spec.bounds {
+        let Some(variable) = parse_var_fragment(var, scope) else {
+            diagnostics.push(semantic_error(
+                format!("Invalid plot variable '{var}'"),
+                spec.body.len(),
+            ));
+            return None;
+        };
+        let lo = parse_tex_fragment(lo, scope, diagnostics)?;
+        let hi = parse_tex_fragment(hi, scope, diagnostics)?;
+        Expr("list".into(), vec![Expr(variable, vec![]), lo, hi])
+    } else {
+        default_plot_bounds(&body)
+    };
+    let plot = Expr("plot".into(), vec![body, bounds]);
+    scope
+        .finish_input(plot, None, &WhereClause::default(), None)
+        .map_err(|e| diagnostics.push(semantic_error(e, spec.body.len())))
+        .ok()
+}
+
+fn parse_ode(body: &str, scope: &Scope, diagnostics: &mut Vec<Diagnostic>) -> Option<Input> {
+    let mut args = Vec::new();
+    for part in split_top_level_commas_tex(body) {
+        if part.trim().is_empty() {
             diagnostics.push(Diagnostic {
                 kind: DiagnosticKind::Incomplete,
-                span: 0..raw_tex.len(),
+                span: 0..body.len(),
+                message: "Empty argument in dsolve(...)".into(),
+                hint: None,
+            });
+        } else if let Some(expr) = parse_tex_fragment(part.trim(), scope, diagnostics) {
+            args.push(expr);
+        }
+    }
+    if !diagnostics.is_empty() {
+        return None;
+    }
+    super::expression::build_dsolve_expr(args)
+        .map(Input::new)
+        .map_err(|msg| diagnostics.push(semantic_error(msg, body.len())))
+        .ok()
+}
+
+fn analyze_math(source: &str, scope: &Scope) -> Analysis {
+    let (math, clauses, to) = super::modifiers::split_clauses(source);
+    let mut locals = WhereClause::default();
+    let mut diagnostics = Vec::new();
+    for clause in clauses
+        .into_iter()
+        .flat_map(super::modifiers::split_where_clauses)
+    {
+        let mut parse = |s| parse_tex_fragment(s, scope, &mut diagnostics);
+        let ast = match split_top_level_rel_tex(clause) {
+            Some((lhs, op, rhs)) => parse(lhs)
+                .zip(parse(rhs))
+                .map(|(l, r)| Expr(op.into(), vec![l, r])),
+            None => parse(clause),
+        };
+        if let Some(ast) = ast
+            && let Err(err) = locals.push(scope, ast)
+        {
+            diagnostics.push(semantic_error(err, source.len()));
+        }
+    }
+    let solve = split_solve_command(math);
+    let raw = solve.map_or(math, |(equation, _)| equation);
+    let ast = parse_tex_fragment(raw, scope, &mut diagnostics);
+    let compiled = ast.filter(|_| diagnostics.is_empty()).and_then(|expr| {
+        let (binding, body) = match solve {
+            Some((_, variable)) => (
+                None,
+                explicit_solve(expr, variable, scope, &mut diagnostics, raw.len())?,
+            ),
+            None => extract_binding(expr),
+        };
+        scope
+            .finish_input(body, binding, &locals, to)
+            .map_err(|e| diagnostics.push(semantic_error(e, source.len())))
+            .ok()
+    });
+    let display = if clauses.is_some() || to.is_some() {
+        source
+    } else {
+        raw
+    };
+    Analysis::from_parts(display, diagnostics, compiled)
+}
+
+fn explicit_solve(
+    expr: Expr,
+    variable: Option<&str>,
+    scope: &Scope,
+    diagnostics: &mut Vec<Diagnostic>,
+    len: usize,
+) -> Option<Expr> {
+    let equation = if expr.0 == "==" {
+        expr
+    } else {
+        Expr("==".into(), vec![expr, Expr("0".into(), vec![])])
+    };
+    let var = match variable {
+        None => equation.free_variable().unwrap_or("x").to_owned(),
+        Some(v) => parse_var_fragment(v, scope).or_else(|| {
+            diagnostics.push(Diagnostic {
+                kind: DiagnosticKind::Incomplete,
+                span: 0..len,
                 message: format!("Invalid solve variable '{v}'"),
                 hint: None,
             });
-        }
-        let compiled = if diagnostics.is_empty()
-            && let Some(ast) = ast_opt
-        {
-            let eq = if ast.0 == "==" {
-                ast
-            } else {
-                Expr("==".into(), vec![ast, Expr("0".into(), vec![])])
-            };
-            let var = solve_var
-                .or_else(|| eq.free_variable().map(str::to_owned))
-                .unwrap_or_else(|| "x".into());
-            let wrapped = Expr("solve".into(), vec![eq, Expr(var, vec![])]);
-            resolve_input(
-                scope,
-                wrapped,
-                None,
-                PlotTarget::New,
-                &mut diagnostics,
-                raw_tex.len(),
-            )
-        } else {
             None
-        };
-        let display_tex = highlight::highlight_latex(&raw_tex, &diagnostics);
-        return Analysis {
-            raw_tex,
-            display_tex,
-            diagnostics,
-            compiled,
-        };
-    }
-
-    if let Some(analysis) = try_parse_function_def(unwrapped, scope) {
-        return analysis;
-    }
-
-    let raw_tex = unwrapped.to_owned();
-    let (before_to, to_clause) = match super::modifiers::split_global_to(unwrapped) {
-        Some((lhs, rhs)) => (lhs, Some(rhs.to_owned())),
-        None => (unwrapped, None),
+        })?,
     };
-    let modifier = to_clause
-        .as_deref()
-        .and_then(super::modifiers::parse_output_modifier);
-    let unit_target = if modifier.is_none() {
-        to_clause.clone()
-    } else {
-        None
-    };
-    let (parse_tex, where_clause) = match super::modifiers::split_global_where(before_to) {
-        Some((lhs, rhs)) => (lhs.to_owned(), Some(rhs.to_owned())),
-        None => (before_to.to_owned(), None),
-    };
-    let mut local_bindings: Vec<(String, Expr)> = Vec::new();
-    let mut constraints = Vec::new();
-    if let Some(ref w_raw) = where_clause {
-        for clause in super::modifiers::split_where_clauses(w_raw) {
-            if let Some((lhs_s, op_s, rhs_s)) = split_top_level_rel_tex(clause) {
-                let mut w_diags = Vec::new();
-                let l_ast = parse_tex_fragment(lhs_s, &scope.vars, &scope.funcs, &mut w_diags);
-                let r_ast = parse_tex_fragment(rhs_s, &scope.vars, &scope.funcs, &mut w_diags);
-                diagnostics.extend(w_diags);
-                if let (Some(l), Some(r)) = (l_ast, r_ast) {
-                    let rel = Expr(op_s.into(), vec![l, r]);
-                    if let Some(c) = super::modifiers::parse_constraint_expr(&rel) {
-                        constraints.push(c);
-                        continue;
-                    }
-                }
-                diagnostics.push(Diagnostic {
-                    kind: DiagnosticKind::Unsupported,
-                    span: 0..raw_tex.len(),
-                    message: format!("Unsupported where clause '{clause}'"),
-                    hint: Some("Use var = value or var > value".into()),
-                });
-                continue;
-            }
-            let mut w_diags = Vec::new();
-            let Some(c_ast) = parse_tex_fragment(clause, &scope.vars, &scope.funcs, &mut w_diags)
-            else {
-                diagnostics.extend(w_diags);
-                continue;
-            };
-            diagnostics.extend(w_diags);
-            if c_ast.0 == "=="
-                && c_ast.1.len() == 2
-                && c_ast.1[0].1.is_empty()
-                && is_variable(&c_ast.1[0].0)
-            {
-                let name = c_ast.1[0].0.clone();
-                let mut val = c_ast.1[1].clone();
-                for (prev_n, prev_v) in &local_bindings {
-                    val = super::expression::substitute_var_in_expr(val, prev_n, prev_v);
-                }
-                local_bindings.push((name, val));
-            } else if let Some(c) = super::modifiers::parse_constraint_expr(&c_ast) {
-                constraints.push(c);
-            } else {
-                diagnostics.push(Diagnostic {
-                    kind: DiagnosticKind::Unsupported,
-                    span: 0..raw_tex.len(),
-                    message: format!("Unsupported where clause '{clause}'"),
-                    hint: Some("Use var = value or var > value".into()),
-                });
-            }
-        }
-    }
-    let parse_tex_pct = if parse_tex.contains(r"\%") {
-        super::expression::desugar_percentages(&parse_tex)
-    } else {
-        parse_tex.clone()
-    };
-    let ast_opt = parse_tex_fragment(&parse_tex_pct, &scope.vars, &scope.funcs, &mut diagnostics);
-    let mut compiled = if diagnostics.is_empty()
-        && let Some(ast) = ast_opt
-    {
-        let (bind, mut body) = extract_binding(ast);
-        for (name, val) in &local_bindings {
-            body = super::expression::substitute_var_in_expr(body, name, val);
-        }
-        resolve_input_with_units(
-            scope,
-            body,
-            bind,
-            PlotTarget::New,
-            unit_target.as_deref(),
-            &mut diagnostics,
-            raw_tex.len(),
-        )
-    } else {
-        None
-    };
-
-    if diagnostics.is_empty()
-        && let Some(ref mut input) = compiled
-    {
-        if input.binding.is_none() && input.unit_output.is_none() {
-            let expr = std::mem::replace(&mut input.expr, Expr(String::new(), Vec::new()));
-            match classify_top_level_equation(expr) {
-                EquationDecision::Keep(e) => input.expr = e,
-                EquationDecision::InferredSolve { expr: solved, var } => {
-                    input.lowered = format!("solve({}, {var})", solved.1[0].source());
-                    input.expr = solved;
-                }
-                EquationDecision::Ambiguous(vars) => {
-                    diagnostics.push(Diagnostic {
-                        kind: DiagnosticKind::Ambiguous,
-                        span: 0..raw_tex.len(),
-                        message: format!("Multiple unknowns ({}) in equation", vars.join(", ")),
-                        hint: Some(format!("Specify \"solve ... for {}\"", vars[0])),
-                    });
-                    compiled = None;
-                }
-            }
-        }
-        if let Some(ref mut inp) = compiled {
-            if modifier == Some(super::modifiers::OutputModifier::Factors) {
-                inp.expr = Expr("factorint".into(), vec![inp.expr.clone()]);
-                inp.lowered = inp.expr.source();
-            }
-            inp.post = super::modifiers::PostProcess {
-                modifier,
-                constraints,
-            };
-        }
-    }
-
-    let display_tex = highlight::highlight_latex(&raw_tex, &diagnostics);
-    Analysis {
-        raw_tex,
-        display_tex,
-        diagnostics,
-        compiled,
-    }
+    Some(Expr("solve".into(), vec![equation, Expr(var, vec![])]))
 }
 
+#[cfg(test)]
 pub fn compile(input: &str, scope: &Scope) -> Result<Input, Vec<Diagnostic>> {
     let analysis = analyze(input, scope);
     if !analysis.diagnostics.is_empty() {
@@ -464,12 +308,7 @@ pub fn compile(input: &str, scope: &Scope) -> Result<Input, Vec<Diagnostic>> {
     })
 }
 
-fn parse_tex_fragment(
-    src: &str,
-    known_vars: &HashMap<String, String>,
-    known_funcs: &HashMap<String, FunctionDef>,
-    diagnostics: &mut Vec<Diagnostic>,
-) -> Option<Expr> {
+fn parse_tex_fragment(src: &str, scope: &Scope, diagnostics: &mut Vec<Diagnostic>) -> Option<Expr> {
     let lex = lexer::tokenize(src);
     for (span, message) in lex.errors {
         diagnostics.push(Diagnostic {
@@ -480,25 +319,26 @@ fn parse_tex_fragment(
         });
     }
     let mut nodes = 0usize;
-    let mut p = parser::Parser::new(src, &lex.tokens, known_vars, known_funcs, 0, &mut nodes);
-    let expr = p.parse_top_level();
+    let mut p = parser::Parser::new(src, &lex.tokens, &scope.vars, &scope.funcs, 0, &mut nodes);
+    let mut expr = p.parse_top_level();
     diagnostics.extend(p.diagnostics);
+    if src.contains(r"\%")
+        && let Some(e) = &mut expr
+    {
+        e.lower_percentages();
+    }
     expr
 }
 
-fn parse_var_fragment(
-    src: &str,
-    known_vars: &HashMap<String, String>,
-    known_funcs: &HashMap<String, FunctionDef>,
-) -> Option<String> {
+fn parse_var_fragment(src: &str, scope: &Scope) -> Option<String> {
     let mut dummy = Vec::new();
-    let e = parse_tex_fragment(src.trim(), known_vars, known_funcs, &mut dummy)?;
+    let e = parse_tex_fragment(src.trim(), scope, &mut dummy)?;
     if !dummy.is_empty() || !e.1.is_empty() {
         return None;
     }
     if is_variable(&e.0)
         || (e.0.len() == 1 && e.0.as_bytes()[0].is_ascii_alphabetic())
-        || known_vars.contains_key(&e.0)
+        || scope.vars.contains_key(&e.0)
     {
         Some(e.0)
     } else {
@@ -722,58 +562,16 @@ fn try_parse_function_def(src: &str, scope: &Scope) -> Option<Analysis> {
         parsed
     };
 
-    let compiled = if diagnostics.is_empty()
-        && let Some(body) = body_opt
-    {
-        match scope.resolve_with_bound(body, &params, &mut 512, 0) {
-            Ok(resolved) => match validate_function_def(&name, &params, &resolved) {
-                Ok(()) => {
-                    let def = FunctionDef {
-                        params: params.clone(),
-                        body: resolved.clone(),
-                    };
-                    let lowered = format!("{name}({}) = {}", params.join(", "), resolved.source());
-                    Some(Input {
-                        target: PlotTarget::New,
-                        expr: resolved,
-                        binding: None,
-                        func_binding: Some((name, def)),
-                        unit_output: None,
-                        post: super::modifiers::PostProcess::default(),
-                        lowered,
-                    })
-                }
-                Err(err) => {
-                    diagnostics.push(Diagnostic {
-                        kind: DiagnosticKind::Unsupported,
-                        span: name_start..src.len(),
-                        message: err,
-                        hint: None,
-                    });
-                    None
-                }
-            },
-            Err(err) => {
-                diagnostics.push(Diagnostic {
-                    kind: DiagnosticKind::Unsupported,
-                    span: 0..src.len(),
-                    message: err,
-                    hint: None,
-                });
-                None
-            }
-        }
-    } else {
-        None
-    };
-
-    let display_tex = highlight::highlight_latex(src, &diagnostics);
-    Some(Analysis {
-        raw_tex: src.to_owned(),
-        display_tex,
-        diagnostics,
-        compiled,
-    })
+    let compiled = body_opt
+        .filter(|_| diagnostics.is_empty())
+        .and_then(|mut body| {
+            body.lower_percentages();
+            scope
+                .bind_function(name, params, body)
+                .map_err(|err| diagnostics.push(semantic_error(err, src.len())))
+                .ok()
+        });
+    Some(Analysis::from_parts(src, diagnostics, compiled))
 }
 
 fn extract_binding(ast: Expr) -> (Option<String>, Expr) {
@@ -808,109 +606,16 @@ fn default_plot_bounds(expr: &Expr) -> Expr {
     )
 }
 
-fn finish_plot_analysis(
-    scope: &Scope,
-    expr_opt: Option<Expr>,
-    bounds: Option<Expr>,
-    target: PlotTarget,
-    diagnostics: &mut Vec<Diagnostic>,
-    raw_len: usize,
-) -> Option<Input> {
-    if !diagnostics.is_empty() {
-        return None;
-    }
-    let body = expr_opt?;
-    let bounds = bounds?;
-    resolve_input(
-        scope,
-        Expr("plot".into(), vec![body, bounds]),
-        None,
-        target,
-        diagnostics,
-        raw_len,
-    )
-}
-
-fn resolve_input(
-    scope: &Scope,
-    body: Expr,
-    binding: Option<String>,
-    target: PlotTarget,
-    diagnostics: &mut Vec<Diagnostic>,
-    raw_len: usize,
-) -> Option<Input> {
-    resolve_input_with_units(scope, body, binding, target, None, diagnostics, raw_len)
-}
-
-fn resolve_input_with_units(
-    scope: &Scope,
-    body: Expr,
-    mut binding: Option<String>,
-    target: PlotTarget,
-    unit_target: Option<&str>,
-    diagnostics: &mut Vec<Diagnostic>,
-    raw_len: usize,
-) -> Option<Input> {
-    let resolved = if binding.is_none()
-        && body.0 == "=="
-        && body.1.len() == 2
-        && body.1[0].1.is_empty()
-        && is_variable(&body.1[0].0)
-        && body.1[1].has_free(&body.1[0].0)
-    {
-        let bound_name = body.1[0].0.clone();
-        scope.resolve_with_bound(body, &[bound_name], &mut 512, 0)
-    } else {
-        scope.resolve(body, &mut 512, 0)
-    };
-    match resolved {
-        Ok(mut resolved) => {
-            let mut unit_output = None;
-            let mut lowered = resolved.source();
-            match super::units::analyze_and_lower(&resolved, unit_target, scope) {
-                Ok(Some((unit_ast, out))) => {
-                    resolved = unit_ast;
-                    lowered = resolved.source();
-                    if binding.is_some() && resolved.0 == "solve" {
-                        binding = None;
-                    }
-                    unit_output = Some(out);
-                }
-                Ok(None) => {}
-                Err(err) => {
-                    let kind = if err.starts_with("Multiple unknowns") {
-                        DiagnosticKind::Ambiguous
-                    } else {
-                        DiagnosticKind::Unsupported
-                    };
-                    diagnostics.push(Diagnostic {
-                        kind,
-                        span: 0..raw_len,
-                        message: err,
-                        hint: None,
-                    });
-                    return None;
-                }
-            }
-            Some(Input {
-                target,
-                expr: resolved,
-                binding,
-                func_binding: None,
-                unit_output,
-                post: super::modifiers::PostProcess::default(),
-                lowered,
-            })
-        }
-        Err(err) => {
-            diagnostics.push(Diagnostic {
-                kind: DiagnosticKind::Unsupported,
-                span: 0..raw_len,
-                message: err,
-                hint: None,
-            });
-            None
-        }
+fn semantic_error(message: String, raw_len: usize) -> Diagnostic {
+    Diagnostic {
+        kind: if message.starts_with("Multiple unknowns") {
+            DiagnosticKind::Ambiguous
+        } else {
+            DiagnosticKind::Unsupported
+        },
+        span: 0..raw_len,
+        message,
+        hint: None,
     }
 }
 
@@ -1067,85 +772,21 @@ fn split_top_level_rel_tex(s: &str) -> Option<(&str, &'static str, &str)> {
 fn split_special_plot_latex(
     s: &str,
     scope: &Scope,
+    inherited: Option<&Expr>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<Option<Input>> {
-    let trimmed = s.trim();
-    let lower = trimmed.to_ascii_lowercase();
-    // Parametric: `plot (x(t), y(t))[, t=a..b]`
-    if lower.starts_with("plot ") {
-        let rest = trimmed[5..].trim();
-        let inner_opt = if let Some(after) = rest.strip_prefix(r"\left(") {
-            after
-                .find(r"\right)")
-                .map(|idx| (&after[..idx], after[idx + 7..].trim()))
-        } else if rest.starts_with('(') {
-            let mut depth = 0usize;
-            let mut close = None;
-            for (i, ch) in rest.char_indices() {
-                match ch {
-                    '(' => depth += 1,
-                    ')' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            close = Some(i);
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            close.map(|c| (&rest[1..c], rest[c + 1..].trim()))
-        } else {
-            None
-        };
-        if let Some((inner, tail)) = inner_opt {
-            let pair = split_top_level_commas_tex(inner);
-            if pair.len() == 2 {
-                let x_opt =
-                    parse_tex_fragment(pair[0].trim(), &scope.vars, &scope.funcs, diagnostics);
-                let y_opt =
-                    parse_tex_fragment(pair[1].trim(), &scope.vars, &scope.funcs, diagnostics);
-                let tail = tail.strip_prefix(',').unwrap_or(tail).trim();
-                let bounds = if let Some((v, rng)) = tail.split_once('=')
-                    && let Some((lo_s, hi_s)) = rng.split_once("..")
-                {
-                    let lo =
-                        parse_tex_fragment(lo_s.trim(), &scope.vars, &scope.funcs, diagnostics);
-                    let hi =
-                        parse_tex_fragment(hi_s.trim(), &scope.vars, &scope.funcs, diagnostics);
-                    lo.zip(hi).map(|(a, b)| {
-                        Expr("list".into(), vec![Expr(v.trim().into(), vec![]), a, b])
-                    })
-                } else {
-                    let two_pi = Expr(
-                        "*".into(),
-                        vec![Expr("2".into(), vec![]), Expr("pi".into(), vec![])],
-                    );
-                    Some(Expr(
-                        "list".into(),
-                        vec![Expr("t".into(), vec![]), Expr("0".into(), vec![]), two_pi],
-                    ))
-                };
-                if diagnostics.is_empty()
-                    && let (Some(xe), Some(ye), Some(b)) = (x_opt, y_opt, bounds)
-                {
-                    let expr = Expr("plot_parametric".into(), vec![xe, ye, b]);
-                    let lowered = expr.source();
-                    return Some(Some(Input {
-                        target: PlotTarget::New,
-                        expr,
-                        binding: None,
-                        func_binding: None,
-                        unit_output: None,
-                        post: super::modifiers::PostProcess::default(),
-                        lowered,
-                    }));
-                }
-                return Some(None);
-            }
-        }
+    let result = super::expression::special_plot(s, scope, inherited, &mut |fragment, _| {
+        parse_tex_fragment(fragment, scope, diagnostics)
+            .ok_or_else(|| "Incomplete plot expression.".to_owned())
+    })?;
+    if !diagnostics.is_empty() {
+        return Some(None);
     }
-    None
+    Some(
+        result
+            .map_err(|err| diagnostics.push(semantic_error(err, s.len())))
+            .ok(),
+    )
 }
 
 fn split_dsolve_command(s: &str) -> Option<&str> {

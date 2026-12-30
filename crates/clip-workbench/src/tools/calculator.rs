@@ -22,6 +22,7 @@ struct CachedAnalysis {
     prompt: String,
     mode: latex::InputMode,
     scope_version: u64,
+    unit_version: u64,
     analysis: latex::Analysis,
     numeric_val: Option<f64>,
 }
@@ -29,6 +30,7 @@ struct CachedAnalysis {
 struct CachedPlain {
     prompt: String,
     scope_version: u64,
+    unit_version: u64,
     date_format: datetime::DateFormat,
     interpretation: expression::PlainInterpretation,
 }
@@ -99,9 +101,17 @@ impl Row {
     fn answers(&self) -> impl Iterator<Item = &Answer> {
         self.states.iter().filter_map(State::answer)
     }
-    fn reference(&self) -> String {
+    fn reference(&self) -> Option<String> {
+        if self.input.expr.0 == "solve"
+            && (self.input.unit_output.is_some() || !self.input.post.constraints.is_empty())
+        {
+            return self.answers().find_map(|a| a.solution_source.clone());
+        }
         // Keep exact input for arithmetic. For plotting computed functions, use
         // the first engine result that fits the local real expression language.
+        if let Some(source) = &self.input.quantity_source {
+            return Some(source.clone());
+        }
         let original = &self.input.expr;
         if matches!(
             original.0.as_str(),
@@ -111,9 +121,9 @@ impl Row {
             .filter_map(|a| expression::parse(&a.plain).ok())
             .find(|e| check::value(e, original.variable(), 0.71).is_some())
         {
-            return result.source();
+            return Some(result.source());
         }
-        original.source()
+        Some(original.source())
     }
     fn questionable(&self) -> bool {
         self.answers()
@@ -144,10 +154,8 @@ impl Row {
             _ if self.questionable() => "Review result".into(),
             Vote::Agreed => String::new(),
             Vote::Unknown => "Compare results".into(),
-            Vote::Single
-                if self.input.expr.0 == "__casette_convert" || self.input.unit_output.is_some() =>
-            {
-                String::new()
+            Vote::Single if self.states.len() == 1 && self.input.expr.0 == "date" => {
+                "Calendar".into()
             }
             Vote::Single => "Only one result available".into(),
             Vote::Empty => "No result".into(),
@@ -323,7 +331,10 @@ impl Calculator {
         prompt.insert_str(at, text);
         self.fill(prompt);
     }
-    fn overlay(&self, input: &mut Input, target: Option<usize>) -> Result<plot::Graph> {
+    fn overlay_source(
+        &self,
+        target: Option<usize>,
+    ) -> Result<(usize, &plot::Graph, &expression::Expr)> {
         let (idx, row) = if let Some(id) = target {
             let index = id.checked_sub(1).ok_or("Plot numbers start at #1.")?;
             let row = self
@@ -339,10 +350,42 @@ impl Calculator {
                 .find(|(_, r)| r.graph.is_some())
                 .ok_or("Create a plot first, for example plot sin(x).")?
         };
-        let mut graph = row
+        let graph = row
             .graph
-            .clone()
+            .as_ref()
             .ok_or_else(|| format!("#{} is not a plot.", idx + 1))?;
+        if graph.overlay_prefix().is_none() {
+            return Err("Surface plots do not support overlays.".into());
+        }
+        let bounds = row
+            .input
+            .expr
+            .1
+            .last()
+            .filter(|e| e.0 == "list" && e.1.len() == 3)
+            .ok_or("This plot has no reusable range.")?;
+        Ok((idx, graph, bounds))
+    }
+
+    fn analyze_latex(&self) -> latex::Analysis {
+        latex::analyze_with_overlay(&self.prompt, &self.scope, |target| {
+            self.overlay_source(target)
+                .map(|(_, _, bounds)| Some(bounds))
+        })
+    }
+
+    fn plain_overlay(&self, body: &str) -> Result<Input> {
+        let (target, function) = plot::overlay_args(body)?;
+        let (idx, _, bounds) = self.overlay_source(target)?;
+        let mut input = self.scope.compile_overlay(function, bounds)?;
+        input.target = PlotTarget::Overlay(target);
+        input.lowered = format!("Plot #{} + {function}", idx + 1);
+        Ok(input)
+    }
+
+    fn overlay(&self, input: &mut Input, target: Option<usize>) -> Result<plot::Graph> {
+        let (idx, source, _) = self.overlay_source(target)?;
+        let mut graph = source.clone();
         if !matches!(
             input.expr.0.as_str(),
             "plot" | "plot_parametric" | "plot_polar" | "plot3d"
@@ -362,20 +405,14 @@ impl Calculator {
             ans.plain = ev.result.clone();
             ans.latex = Some(format!(r"\text{{{}}}", ev.result));
             ans.check = Check::Passed;
-            let row_idx = self.tape.len() + 1;
             self.scroll_to_latest = true;
             self.selected = self.tape.len();
             self.tape.push(Row {
                 text: std::mem::take(&mut self.prompt),
                 input_latex: None,
                 input: Input {
-                    target: PlotTarget::New,
-                    expr: expression::Expr("date".into(), vec![]),
-                    binding: None,
-                    func_binding: None,
-                    unit_output: None,
-                    post: modifiers::PostProcess::default(),
                     lowered: ev.expanded,
+                    ..Input::new(expression::Expr("date".into(), vec![]))
                 },
                 graph: None,
                 states: vec![State::Done(ans)],
@@ -383,7 +420,6 @@ impl Calculator {
                 input_preview: Preview::default(),
                 preview: Preview::default(),
             });
-            let _ = row_idx;
             self.panel.record(self.tape.last().unwrap());
             self.cached_analysis = None;
             self.cached_plain = None;
@@ -395,7 +431,7 @@ impl Calculator {
         }
         let mut states = vec![];
         let (mut input, input_latex) = if latex::effective_is_latex(&self.prompt, self.input_mode) {
-            let analysis = latex::analyze(&self.prompt, &self.scope);
+            let analysis = self.analyze_latex();
             if !analysis.diagnostics.is_empty() {
                 return Err(format_diagnostics(&analysis.diagnostics));
             }
@@ -406,10 +442,7 @@ impl Calculator {
                 .ok_or_else(|| "Incomplete LaTeX expression".to_owned())?;
             (compiled, raw_tex)
         } else if let Some(body) = plot::overlay_command(&self.prompt) {
-            let (target, function) = plot::overlay_args(body)?;
-            let mut input = self.scope.compile(&format!("plot {function}"))?;
-            input.target = PlotTarget::Overlay(target);
-            (input, None)
+            (self.plain_overlay(body)?, None)
         } else {
             (self.scope.compile(&self.prompt)?, None)
         };
@@ -489,8 +522,11 @@ impl Calculator {
             if done {
                 self.panel.record(row);
             }
-            if done && !row.questionable() && row.answers().next().is_some() {
-                let source = row.reference();
+            if done
+                && !row.questionable()
+                && row.answers().next().is_some()
+                && let Some(source) = row.reference()
+            {
                 self.scope.refs.insert(idx + 1, source.clone());
                 if let Some(name) = &row.input.binding
                     && self.binding_row.get(name).is_none_or(|&prev| idx >= prev)
@@ -518,19 +554,21 @@ impl Calculator {
     }
     fn current_analysis(&mut self) -> &CachedAnalysis {
         let scope_version = self.scope_version;
+        let unit_version = units::unit_version();
         let stale = self.cached_analysis.as_ref().is_none_or(|c| {
-            c.prompt != self.prompt || c.mode != self.input_mode || c.scope_version != scope_version
+            c.prompt != self.prompt
+                || c.mode != self.input_mode
+                || c.scope_version != scope_version
+                || c.unit_version != unit_version
         });
         if stale {
-            let analysis = latex::analyze(&self.prompt, &self.scope);
-            let numeric_val = analysis
-                .compiled
-                .as_ref()
-                .and_then(|c| check::value(&c.expr, "", 0.));
+            let analysis = self.analyze_latex();
+            let numeric_val = analysis.compiled.as_ref().and_then(Input::preview_value);
             self.cached_analysis = Some(CachedAnalysis {
                 prompt: self.prompt.clone(),
                 mode: self.input_mode,
                 scope_version,
+                unit_version,
                 analysis,
                 numeric_val,
             });
@@ -784,8 +822,12 @@ impl Calculator {
     }
     fn current_plain_interpretation(&mut self) -> &expression::PlainInterpretation {
         let df = self.panel.date_format();
+        let unit_version = units::unit_version();
         let valid = self.cached_plain.as_ref().is_some_and(|c| {
-            c.prompt == self.prompt && c.scope_version == self.scope_version && c.date_format == df
+            c.prompt == self.prompt
+                && c.scope_version == self.scope_version
+                && c.unit_version == unit_version
+                && c.date_format == df
         });
         if !valid {
             let interpretation = if let Some(date_res) = datetime::try_eval(&self.prompt, df) {
@@ -802,19 +844,14 @@ impl Calculator {
                     },
                 }
             } else if let Some(body) = plot::overlay_command(&self.prompt) {
-                match plot::overlay_args(body) {
-                    Ok((target, function)) => {
-                        let mut interp = self.scope.interpret_plain(&format!("plot {function}"));
-                        if let Some(target_idx) = target
-                            && let Some(exp) = &mut interp.expanded
-                        {
-                            *exp = format!("Plot #{} + {function} ({exp})", target_idx + 1);
-                        }
-                        interp
-                    }
+                match self.plain_overlay(body) {
+                    Ok(input) => expression::PlainInterpretation {
+                        expanded: Some(input.lowered),
+                        ..Default::default()
+                    },
                     Err(e) => expression::PlainInterpretation {
                         error: Some(e),
-                        incomplete: true,
+                        incomplete: body.is_empty() || body.trim_end().ends_with([',', '(']),
                         ..Default::default()
                     },
                 }
@@ -824,6 +861,7 @@ impl Calculator {
             self.cached_plain = Some(CachedPlain {
                 prompt: self.prompt.clone(),
                 scope_version: self.scope_version,
+                unit_version,
                 date_format: df,
                 interpretation,
             });
@@ -992,8 +1030,10 @@ impl Calculator {
             if ui.button("Edit").clicked() {
                 next = Some(row.text.clone());
             }
-            if row.graph.is_some() && ui.button("Add curve").clicked() {
-                next = Some(format!("onplot #{id}, "));
+            if let Some(prefix) = row.graph.as_ref().and_then(plot::Graph::overlay_prefix)
+                && ui.button("Add curve").clicked()
+            {
+                next = Some(format!("onplot #{id}, {prefix}"));
             }
             if let Some(result) = row.primary_result() {
                 copy_buttons(ui, result);
@@ -1009,8 +1049,7 @@ impl Calculator {
         if self.followup == Some(id) {
             next = followup(ui, id, row.input.expr.variable(), self.input_mode).or(next);
         }
-        if row.graph.is_none()
-            && row.input.func_binding.is_none()
+        if row.states.len() == ENGINES.len()
             && (row.questionable() || shared_result(&row.states).is_none())
         {
             egui::CollapsingHeader::new("Engine results").show(ui, |ui| {
@@ -1043,10 +1082,20 @@ impl Calculator {
                             ("det [1 2; 3 4]", "Matrix determinant"),
                             ("factor x^4 - 1", "Factor a polynomial"),
                             ("solve x^2 - 1 = 0 for x", "Find roots"),
-                            ("x^2 + y where x = 3, y = 4", "Local substitution & constraints"),
-                            ("255 to hex · 360 to factors · 1.75 h to mixed", "Global output modifiers"),
-                            ("m_e * c^2 to MeV · 100 + 10% · 0xFF & 0x0F", "CODATA constants, %, base/bitwise"),
-                            ("2027-01-01 - 2026-12-29 · 2026-12-29 + 45 days", "Offline date/time arithmetic"),
+                            (
+                                "x^2 + y where x = 3, y = 4",
+                                "Local values for one calculation",
+                            ),
+                            ("x^2 = 4 where x > 0", "Keep positive real roots"),
+                            ("255 to hex", "Write an integer in hexadecimal"),
+                            ("360 to factors", "Prime factors"),
+                            ("1.75 h to mixed", "Hours and minutes"),
+                            ("pi rad to dms", "Degrees, minutes and seconds"),
+                            ("m_e * c^2 to MeV", "Use physical constants"),
+                            ("100/2 + 10%", "Add 10% of the quotient"),
+                            ("0xFF & 0x0F", "Bitwise AND"),
+                            ("2027-01-01 - 2026-12-29", "Days between dates"),
+                            ("2026-12-29 + 45 days", "Calendar arithmetic"),
                             ("N(pi, 50)", "Arbitrary-precision decimal"),
                         ],
                     );
@@ -1056,12 +1105,18 @@ impl Calculator {
                         &[
                             ("diff sin(x^2) wrt x", "Differentiate"),
                             ("integral sin(x), x=0..pi", "Integrate over an interval"),
-                            ("dsolve(y'' - 4y' - 12y = 3*exp(5t), y(0)=1, y'(0)=0)", "Solve ODE / IVP"),
+                            ("sin'(0)", "Evaluate a derivative at a point"),
+                            (
+                                "dsolve(y'' + y = 0, y(0)=1, y'(0)=0)",
+                                "Solve an initial value problem",
+                            ),
                             ("plot a*sin(b*x)", "Plot with adjustable parameters"),
                             ("plot sin(x), x=0..10", "Set a domain"),
                             ("plot (cos(t), sin(t)), t=0..2*pi", "2D parametric curve"),
-                            ("plot polar 1 + cos(theta) · plot r = ...", "2D polar curve"),
-                            ("plot3d sin(x)*cos(y) · plot z = x^2 - y^2", "Interactive 3D surface"),
+                            ("plot polar 1 + cos(theta)", "Polar curve"),
+                            ("plot r = 1, theta=0..pi", "Polar curve over half a turn"),
+                            ("plot3d sin(x)*cos(y)", "Rotate a surface"),
+                            ("plot z = x^2 - y^2, y=-2..2", "Set one surface range"),
                             ("onplot cos(x)", "Add to the last plot"),
                             ("onplot #2, x^2", "Add to plot 2"),
                         ],
@@ -1071,21 +1126,52 @@ impl Calculator {
                     ui,
                     "Statistics, finance and number theory",
                     &[
-                        ("median([1,3,2]), stdev(...), corr(xs, ys), linreg(xs, ys), quantile(xs, 0.25)", "Descriptive stats & regression"),
-                        ("normpdf(x), normcdf(x), binompdf(k, n, p), binomcdf, poissonpdf, poissoncdf", "Probability distributions"),
-                        ("pmt(r, n, pv), fv, pv, nper, rate, npv(r, cfs), irr(cfs), eff, nom", "Time value of money & cash flows"),
-                        ("perm(n, k), comb(n, k), isprime(n), nextprime(n), totient(n), modpow(a, e, m), modinv(a, m)", "Combinatorics & number theory"),
+                        ("median([1,3,2])", "Median of a list"),
+                        ("stdev([2,4,8])", "Sample standard deviation"),
+                        ("quantile([1,2,4,5], 0.25)", "First quartile"),
+                        ("corr([1,2,3],[2,4,6])", "Correlation"),
+                        ("linreg([1,2,3],[3,5,7])", "Linear regression"),
+                        ("normcdf(1.96)", "Normal cumulative probability"),
+                        ("binomcdf(1,4,0.5)", "At most one success in four trials"),
+                        ("poissonpdf(2,4)", "Poisson probability of two events"),
+                        ("pmt(0.005,36,1000)", "Periodic payment"),
+                        ("npv(0.05,[100,200,300])", "Net present value"),
+                        ("comb(6,2)", "Combinations"),
+                        ("isprime(97)", "Test primality"),
+                        ("modinv(3,11)", "Modular inverse"),
                     ],
                 );
                 super::view::syntax_guide(
                     ui,
                     "LaTeX input (auto-detected)",
                     &[
-                        (r"\frac{a}{b}, \sqrt[n]{x}, \binom{n}{k}, \alpha + x_1", "Fractions, nth roots, binomials, Greek & subscripted vars"),
-                        (r"\sum_{i=1}^n i^2, \prod_{i=1}^n i, \lim_{x\to 0^+} \frac{|x|}{x}", "Sums, products and limits"),
-                        (r"\int_0^1 x\,dx, \iint_{[0,1]\times[0,1]} x\,y\,dx\,dy, \oint_{|z|=1} \frac{1}{z}\,dz", "1D, box and circle-contour integrals"),
-                        (r"\begin{cases} x^2 & x \ge 0 \\ -x & \text{otherwise} \end{cases}", "Piecewise functions"),
-                        (r"\bigcup_{i=1}^3 \{i\}, \bigoplus_{i=1}^2 A, \bigotimes_{i=1}^2 A", "Indexed unions, direct sums and tensor products"),
+                        (r"\frac{25}{7}\,\mathrm{ms} \to s", "Fractional quantity"),
+                        (
+                            r"\sqrt[3]{8} + \binom{6}{2}",
+                            "Root and binomial coefficient",
+                        ),
+                        (r"\sum_{i=1}^5 i^2", "Sum of squares"),
+                        (r"\prod_{i=1}^5 i", "Product"),
+                        (r"\lim_{x\to 0^+} \frac{|x|}{x}", "One-sided limit"),
+                        (r"\int_0^1 x\,dx", "Definite integral"),
+                        (
+                            r"\iint_{[0,1]\times[0,1]} x\,y\,dx\,dy",
+                            "Integral over a box",
+                        ),
+                        (r"\oint_{|z|=1} \frac{1}{z}\,dz", "Circle contour integral"),
+                        (
+                            r"\begin{cases} x^2 & x \ge 0 \\ -x & \text{otherwise} \end{cases}",
+                            "Piecewise function",
+                        ),
+                        (r"\bigcup_{i=1}^3 \{i\}", "Indexed union"),
+                        (
+                            r"\bigoplus_{i=1}^2 \begin{pmatrix}1&0\\0&i\end{pmatrix}",
+                            "Direct sum",
+                        ),
+                        (
+                            r"\bigotimes_{i=1}^2 \begin{pmatrix}1&0\\0&i\end{pmatrix}",
+                            "Tensor product",
+                        ),
                     ],
                 );
             });
@@ -1391,7 +1477,7 @@ mod tests {
             input_preview: Default::default(),
             preview: Default::default(),
         };
-        let expr = expression::parse(&row.reference()).unwrap();
+        let expr = expression::parse(&row.reference().unwrap()).unwrap();
         assert_eq!(check::value(&expr, "x", 4.), Some(8.));
     }
     #[test]
@@ -1651,35 +1737,69 @@ mod tests {
         }
     }
 
-    #[test]
-    fn poll_keeps_newer_binding_when_older_row_finishes_last_and_insert_constant_clears_state() {
-        let mut calc = Calculator::default();
-        let (tx_old, rx_old) = tokio::sync::oneshot::channel();
-        let (tx_new, rx_new) = tokio::sync::oneshot::channel();
-        let make_row = |prompt: &str, rx| Row {
-            text: prompt.into(),
+    fn pending_calculation(
+        calc: &mut Calculator,
+        text: &str,
+        mode: latex::InputMode,
+    ) -> tokio::sync::oneshot::Sender<Result<Answer>> {
+        let input = if latex::effective_is_latex(text, mode) {
+            latex::compile(text, &calc.scope).unwrap()
+        } else {
+            calc.scope.compile(text).unwrap()
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        calc.tape.push(Row {
+            text: text.into(),
             input_latex: None,
-            input: latex::compile(prompt, &calc.scope).unwrap(),
+            input,
             graph: None,
             states: vec![State::Pending(rx)],
             vote: Vote::Empty,
             input_preview: Default::default(),
             preview: Default::default(),
-        };
-        calc.tape.push(make_row("a = 1", rx_old));
-        calc.tape.push(make_row("a = 2", rx_new));
+        });
+        tx
+    }
 
+    fn finish_calculation(
+        ctx: &egui::Context,
+        calc: &mut Calculator,
+        tx: tokio::sync::oneshot::Sender<Result<Answer>>,
+        value: f64,
+    ) {
+        assert!(tx.send(Ok(number(value))).is_ok());
+        let _ = clip_ui::test_support::run_frame(ctx, Default::default(), |ctx| {
+            ctx.root_ui(|ui| calc.poll(ui));
+        });
+    }
+
+    #[test]
+    fn successful_unit_answers_keep_dimensions_in_bindings_ans_and_tape_rows() {
         let ctx = egui::Context::default();
-        assert!(tx_new.send(Ok(number(2.0))).is_ok());
-        let _ = clip_ui::test_support::run_frame(&ctx, Default::default(), |ctx| {
-            ctx.root_ui(|ui| calc.poll(ui));
-        });
-        assert_eq!(calc.scope.vars.get("a").map(String::as_str), Some("2"));
+        let mut calc = Calculator::default();
+        for (prompt, answer) in [("length = 2 m", 2.), ("2 m to cm", 200.)] {
+            let tx = pending_calculation(&mut calc, prompt, latex::InputMode::Plain);
+            finish_calculation(&ctx, &mut calc, tx, answer);
+        }
+        for (prompt, metres) in [
+            ("length + 30 cm", 2.3),
+            ("ans + 1 m", 3.),
+            ("#2 + 10 cm", 2.1),
+        ] {
+            assert_eq!(calc.scope.preview(prompt), Some(metres), "{prompt}");
+            assert!(calc.scope.compile(prompt).unwrap().unit_output.is_some());
+        }
+    }
 
-        assert!(tx_old.send(Ok(number(1.0))).is_ok());
-        let _ = clip_ui::test_support::run_frame(&ctx, Default::default(), |ctx| {
-            ctx.root_ui(|ui| calc.poll(ui));
-        });
+    #[test]
+    fn poll_keeps_newer_binding_when_older_row_finishes_last_and_insert_constant_clears_state() {
+        let mut calc = Calculator::default();
+        let tx_old = pending_calculation(&mut calc, "a = 1", latex::InputMode::Latex);
+        let tx_new = pending_calculation(&mut calc, "a = 2", latex::InputMode::Latex);
+        let ctx = egui::Context::default();
+        finish_calculation(&ctx, &mut calc, tx_new, 2.);
+        assert_eq!(calc.scope.vars.get("a").map(String::as_str), Some("2"));
+        finish_calculation(&ctx, &mut calc, tx_old, 1.);
         assert_eq!(calc.scope.vars.get("a").map(String::as_str), Some("2"));
 
         calc.error = Some("stale error".into());
@@ -1858,6 +1978,8 @@ mod tests {
         calc.submit().unwrap();
         assert_eq!(calc.tape.len(), 1);
         assert_eq!(calc.tape[0].answers().next().unwrap().plain, "3 days");
+        assert_eq!(calc.tape[0].status(), "Calendar");
+        assert!(calc.workers.is_none());
 
         // Spaced hyphens stay ordinary arithmetic (2026 - 12 - 29 = 1985).
         let math = calc.scope.compile("2026 - 12 - 29").unwrap();

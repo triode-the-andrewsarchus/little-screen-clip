@@ -19,13 +19,14 @@
 //!    - `T`: tesla (standalone) vs `T` prefix (`tera-` on another unit, e.g. `TW`, `THz`).
 //!    - `B`: byte (standalone) vs `bel` / `dB` for logarithmic ratio (`KiB`, `MB`, `dBW`).
 
-use super::expression::{Expr, Scope, is_variable};
+use super::expression::{Expr, Scope, is_variable, number_len};
 use super::workers::Answer;
 use little_clip_core::{
     config::get_user_config_path,
     file_source::{create_file_in, read_file_snapshot_with_source},
     kernel_interface::create_content_directory,
 };
+use num_traits::ToPrimitive;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -128,36 +129,43 @@ impl DimExp {
         self.0.iter().all(|r| r.is_zero())
     }
 
-    pub fn add(self, rhs: Self) -> Self {
-        let mut out = self.0;
-        for (a, b) in out.iter_mut().zip(rhs.0) {
-            *a = a.add(b);
-        }
-        Self(out)
+    // These infallible forms are confined to the fixed catalog definitions.
+    // User expressions and custom units propagate checked arithmetic errors.
+    fn add(self, rhs: Self) -> Self {
+        self.checked_add(rhs).expect("built-in dimensions fit")
     }
 
-    pub fn sub(self, rhs: Self) -> Self {
-        let mut out = self.0;
-        for (a, b) in out.iter_mut().zip(rhs.0) {
-            *a = a.sub(b);
-        }
-        Self(out)
+    fn sub(self, rhs: Self) -> Self {
+        self.checked_sub(rhs).expect("built-in dimensions fit")
     }
 
-    pub fn scale(self, factor: SmallRat) -> Self {
-        let mut out = self.0;
-        for a in &mut out {
-            *a = a.mul(factor);
-        }
-        Self(out)
+    fn scale(self, factor: SmallRat) -> Self {
+        self.checked_scale(factor).expect("built-in dimensions fit")
     }
 
-    pub fn div_rat(self, factor: SmallRat) -> Option<Self> {
-        if factor.is_zero() {
-            return None;
+    fn checked_add(mut self, rhs: Self) -> Result<Self, &'static str> {
+        for (a, b) in self.0.iter_mut().zip(rhs.0) {
+            *a = a.add(b)?;
         }
-        let inv = factor.recip()?;
-        Some(self.scale(inv))
+        Ok(self)
+    }
+
+    fn checked_sub(mut self, rhs: Self) -> Result<Self, &'static str> {
+        for (a, b) in self.0.iter_mut().zip(rhs.0) {
+            *a = a.sub(b)?;
+        }
+        Ok(self)
+    }
+
+    fn checked_scale(mut self, factor: SmallRat) -> Result<Self, &'static str> {
+        for a in &mut self.0 {
+            *a = a.mul(factor)?;
+        }
+        Ok(self)
+    }
+
+    fn div_rat(self, factor: SmallRat) -> Result<Self, &'static str> {
+        self.checked_scale(factor.recip().ok_or(EXPONENT_RANGE)?)
     }
 
     pub fn display_name(self) -> String {
@@ -224,6 +232,8 @@ impl fmt::Debug for DimExp {
     }
 }
 
+const EXPONENT_RANGE: &str = "Unit exponent or coefficient is out of range.";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SmallRat {
     pub num: i16,
@@ -239,37 +249,31 @@ impl SmallRat {
     }
 
     pub fn from_frac(num: i32, den: i32) -> Option<Self> {
-        if den == 0 {
-            return None;
-        }
-        let (num, den) = if den < 0 { (-num, -den) } else { (num, den) };
-        let g = gcd_i32(num.abs(), den);
-        let n = i16::try_from(num / g).ok()?;
-        let d = i16::try_from(den / g).ok()?;
-        Some(Self { num: n, den: d })
+        let reduced = Rat::from_frac(num.into(), den.into())?;
+        Some(Self {
+            num: reduced.num.try_into().ok()?,
+            den: reduced.den.try_into().ok()?,
+        })
     }
 
     pub fn is_zero(self) -> bool {
         self.num == 0
     }
 
-    pub fn add(self, rhs: Self) -> Self {
+    // Widen before subtracting so even the most negative i16 can cancel.
+    fn add(self, rhs: Self) -> Result<Self, &'static str> {
         let num = self.num as i32 * rhs.den as i32 + rhs.num as i32 * self.den as i32;
-        let den = self.den as i32 * rhs.den as i32;
-        Self::from_frac(num, den).unwrap_or(Self::ZERO)
+        Self::from_frac(num, self.den as i32 * rhs.den as i32).ok_or(EXPONENT_RANGE)
     }
 
-    pub fn sub(self, rhs: Self) -> Self {
-        self.add(Self {
-            num: -rhs.num,
-            den: rhs.den,
-        })
+    fn sub(self, rhs: Self) -> Result<Self, &'static str> {
+        let num = self.num as i32 * rhs.den as i32 - rhs.num as i32 * self.den as i32;
+        Self::from_frac(num, self.den as i32 * rhs.den as i32).ok_or(EXPONENT_RANGE)
     }
 
-    pub fn mul(self, rhs: Self) -> Self {
+    fn mul(self, rhs: Self) -> Result<Self, &'static str> {
         let num = self.num as i32 * rhs.num as i32;
-        let den = self.den as i32 * rhs.den as i32;
-        Self::from_frac(num, den).unwrap_or(Self::ZERO)
+        Self::from_frac(num, self.den as i32 * rhs.den as i32).ok_or(EXPONENT_RANGE)
     }
 
     pub fn recip(self) -> Option<Self> {
@@ -285,15 +289,6 @@ impl fmt::Display for SmallRat {
             write!(f, "{}/{}", self.num, self.den)
         }
     }
-}
-
-const fn gcd_i32(mut a: i32, mut b: i32) -> i32 {
-    while b != 0 {
-        let t = a % b;
-        a = b;
-        b = t;
-    }
-    if a == 0 { 1 } else { a }
 }
 
 const fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
@@ -382,38 +377,30 @@ impl Rat {
                 .ok()?;
             return Self::from_frac(num, den);
         }
-        if let Some((int_part, frac_part)) = s.split_once('.') {
-            if frac_part.len() > 18 || !frac_part.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
-            let neg = int_part.starts_with('-');
-            let int_digits = int_part.trim_start_matches(['-', '+']);
-            if !int_digits.is_empty() && !int_digits.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
-            let whole = if int_digits.is_empty() {
-                0i128
-            } else {
-                int_digits.parse::<i128>().ok()?
-            };
-            let den = 10i128.checked_pow(frac_part.len() as u32)?;
-            let frac = if frac_part.is_empty() {
-                0i128
-            } else {
-                frac_part.parse::<i128>().ok()?
-            };
-            let mag = whole.checked_mul(den)?.checked_add(frac)?;
-            let signed = if neg { -mag } else { mag };
-            return Self::from_frac(signed, den);
+        // Workers may return the same decimal as 1e-17, 1.000e-17 or
+        // 0.100e-16. Keep every significant digit and scale exactly.
+        let (digits, exponent) = super::check::decimal_parts(s)?;
+        let significant = digits.trim_end_matches('0');
+        if matches!(significant, "" | "-" | "+") {
+            return (digits.parse::<i128>().ok()? == 0).then_some(Self::ZERO);
         }
-        let n = s.parse::<i128>().ok()?;
-        Self::from_frac(n, 1)
+        let zeros = i32::try_from(digits.len() - significant.len()).ok()?;
+        let pow10 = exponent.checked_add(zeros)?;
+        let coeff = Self::from_frac(significant.parse().ok()?, 1)?;
+        Scale {
+            coeff,
+            ..Scale::pow10(pow10)
+        }
+        .into_exact_rat()
     }
 }
 
 fn int_expr(v: i128) -> Expr {
     if v < 0 {
-        Expr("neg".into(), vec![Expr((-v).to_string(), Vec::new())])
+        Expr(
+            "neg".into(),
+            vec![Expr(v.unsigned_abs().to_string(), Vec::new())],
+        )
     } else {
         Expr(v.to_string(), Vec::new())
     }
@@ -463,34 +450,26 @@ impl Scale {
         }
     }
 
-    fn normalize(mut self) -> Self {
-        // Factor out trailing factors of 10 or 2 if coeff gets large, and move small pow2/pow10 into coeff when clean?
-        // Actually pulling factors of 10 out of coeff keeps coeff small and prevents i128 overflow across chained conversions.
+    // Pull powers out of the coefficient before another conversion. A
+    // custom unit can already have a large exponent when it reaches here.
+    fn normalize(mut self) -> Option<Self> {
         if self.coeff.num == 0 {
-            return Self {
+            return Some(Self {
                 coeff: Rat::ZERO,
-                pow10: 0,
-                pow2: 0,
-                pi_pow: 0,
-            };
+                ..Self::ONE
+            });
         }
-        while self.coeff.num % 10 == 0 {
-            self.coeff.num /= 10;
-            self.pow10 += 1;
+        for (power, base) in [(&mut self.pow10, 10), (&mut self.pow2, 2)] {
+            while self.coeff.num % base == 0 {
+                self.coeff.num /= base;
+                *power = power.checked_add(1)?;
+            }
+            while self.coeff.den % base == 0 {
+                self.coeff.den /= base;
+                *power = power.checked_sub(1)?;
+            }
         }
-        while self.coeff.den % 10 == 0 {
-            self.coeff.den /= 10;
-            self.pow10 -= 1;
-        }
-        while self.coeff.num % 2 == 0 {
-            self.coeff.num /= 2;
-            self.pow2 += 1;
-        }
-        while self.coeff.den % 2 == 0 {
-            self.coeff.den /= 2;
-            self.pow2 -= 1;
-        }
-        self
+        Some(self)
     }
 
     /// Collapse `pow10` and `pow2` into exact `Rat` if fitting cleanly in `i128` (and `pi_pow == 0`).
@@ -503,40 +482,34 @@ impl Scale {
         if self.pow10 > 0 {
             num = num.checked_mul(10i128.checked_pow(self.pow10 as u32)?)?;
         } else if self.pow10 < 0 {
-            den = den.checked_mul(10i128.checked_pow((-self.pow10) as u32)?)?;
+            den = den.checked_mul(10i128.checked_pow(self.pow10.unsigned_abs())?)?;
         }
         if self.pow2 > 0 {
-            num = num.checked_mul(1i128.checked_shl(self.pow2 as u32)?)?;
+            num = num.checked_mul(2i128.checked_pow(self.pow2 as u32)?)?;
         } else if self.pow2 < 0 {
-            den = den.checked_mul(1i128.checked_shl((-self.pow2) as u32)?)?;
+            den = den.checked_mul(2i128.checked_pow(self.pow2.unsigned_abs())?)?;
         }
         Rat::from_frac(num, den)
     }
 
     pub fn mul(self, rhs: Self) -> Option<Self> {
-        let coeff = self.coeff.mul(rhs.coeff)?;
-        Some(
-            Self {
-                coeff,
-                pow10: self.pow10 + rhs.pow10,
-                pow2: self.pow2 + rhs.pow2,
-                pi_pow: self.pi_pow + rhs.pi_pow,
-            }
-            .normalize(),
-        )
+        Self {
+            coeff: self.coeff.mul(rhs.coeff)?,
+            pow10: self.pow10.checked_add(rhs.pow10)?,
+            pow2: self.pow2.checked_add(rhs.pow2)?,
+            pi_pow: self.pi_pow.checked_add(rhs.pi_pow)?,
+        }
+        .normalize()
     }
 
     pub fn div(self, rhs: Self) -> Option<Self> {
-        let coeff = self.coeff.div(rhs.coeff)?;
-        Some(
-            Self {
-                coeff,
-                pow10: self.pow10 - rhs.pow10,
-                pow2: self.pow2 - rhs.pow2,
-                pi_pow: self.pi_pow - rhs.pi_pow,
-            }
-            .normalize(),
-        )
+        Self {
+            coeff: self.coeff.div(rhs.coeff)?,
+            pow10: self.pow10.checked_sub(rhs.pow10)?,
+            pow2: self.pow2.checked_sub(rhs.pow2)?,
+            pi_pow: self.pi_pow.checked_sub(rhs.pi_pow)?,
+        }
+        .normalize()
     }
 
     pub fn pow_int(self, exp: i32) -> Option<Self> {
@@ -554,21 +527,17 @@ impl Scale {
         };
         let num = base_n.checked_pow(abs)?;
         let den = base_d.checked_pow(abs)?;
-        let coeff = Rat::from_frac(num, den)?;
-        Some(
-            Self {
-                coeff,
-                pow10: self.pow10.checked_mul(exp)?,
-                pow2: self.pow2.checked_mul(exp)?,
-                pi_pow: self.pi_pow.checked_mul(exp)?,
-            }
-            .normalize(),
-        )
+        Self {
+            coeff: Rat::from_frac(num, den)?,
+            pow10: self.pow10.checked_mul(exp)?,
+            pow2: self.pow2.checked_mul(exp)?,
+            pi_pow: self.pi_pow.checked_mul(exp)?,
+        }
+        .normalize()
     }
 
     pub fn is_one(self) -> bool {
-        let n = self.normalize();
-        n.coeff == Rat::ONE && n.pow10 == 0 && n.pow2 == 0 && n.pi_pow == 0
+        self.into_exact_rat() == Some(Rat::ONE)
     }
 
     pub fn to_f64(self) -> f64 {
@@ -604,7 +573,7 @@ impl Scale {
                     )
                 });
             } else if exp < 0 {
-                let p = -exp;
+                let p = exp.unsigned_abs();
                 factors_den.push(if p == 1 {
                     Expr(base.into(), Vec::new())
                 } else {
@@ -676,6 +645,23 @@ pub struct CustomUnitStore {
 }
 
 impl CustomUnitStore {
+    // Keep the original order. Later formulas may depend on the unit being edited.
+    pub fn upsert(&mut self, def: CustomUnitDef) -> Result<(), String> {
+        let index = self
+            .units
+            .iter()
+            .position(|u| u.symbol.trim() == def.symbol)
+            .unwrap_or(self.units.len());
+        let (previous, _) = custom_catalog(&self.units[..index]);
+        def.resolve(&previous)?;
+        if let Some(old) = self.units.get_mut(index) {
+            *old = def;
+        } else {
+            self.units.push(def);
+        }
+        Ok(())
+    }
+
     pub fn file_path() -> Option<std::path::PathBuf> {
         get_user_config_path().map(|p| p.with_file_name("calculator-units.json"))
     }
@@ -716,53 +702,68 @@ impl CustomUnitStore {
     }
 }
 
-pub fn set_custom_units(units: Vec<CustomUnitDef>) -> Vec<String> {
-    let mut warnings = Vec::new();
-    for u in &units {
-        if BUILTIN_UNITS.by_symbol.contains_key(&u.symbol) {
-            warnings.push(format!("Custom unit '{}' shadows built-in unit.", u.symbol));
-        }
-    }
-    if let Ok(mut guard) = CUSTOM_UNITS.write() {
-        *guard = compile_custom_units(&units);
-    }
-    warnings
+static UNIT_VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn unit_version() -> u64 {
+    UNIT_VERSION.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-fn compile_custom_units(defs: &[CustomUnitDef]) -> HashMap<String, UnitDef> {
+impl CustomUnitDef {
+    fn resolve(&self, previous: &HashMap<String, UnitDef>) -> Result<UnitDef, String> {
+        let symbol = self.symbol.trim();
+        if let Some(warning) = builtin_conflict(symbol) {
+            return Err(warning);
+        }
+        if symbol.is_empty() || !symbol.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            return Err(format!("Invalid custom unit symbol '{symbol}'."));
+        }
+        let qty = parse_unit_formula(&self.definition, previous)
+            .map_err(|message| format!("Invalid definition for '{symbol}' · {message}"))?;
+        Ok(UnitDef {
+            symbol: symbol.to_owned(),
+            full_name: self.name.clone(),
+            dim: qty.dim,
+            scale: qty.scale,
+            kind: UnitKind::Linear,
+            allow_si_prefix: self.allow_si_prefix,
+            allow_iec_prefix: self.allow_iec_prefix,
+            context_only: false,
+        })
+    }
+}
+
+fn custom_catalog(defs: &[CustomUnitDef]) -> (HashMap<String, UnitDef>, Vec<String>) {
+    let mut warnings = Vec::new();
     let mut map = HashMap::new();
     for def in defs {
-        let sym = def.symbol.trim();
-        if sym.is_empty() || !sym.chars().all(|c| c.is_alphanumeric() || c == '_') {
-            continue;
-        }
-        if let Ok(qty) = parse_unit_formula(&def.definition, &map) {
-            map.insert(
-                sym.to_owned(),
-                UnitDef {
-                    symbol: sym.to_owned(),
-                    full_name: def.name.clone(),
-                    dim: qty.dim,
-                    scale: qty.scale,
-                    kind: UnitKind::Linear,
-                    allow_si_prefix: def.allow_si_prefix,
-                    allow_iec_prefix: def.allow_iec_prefix,
-                    context_only: false,
-                },
-            );
+        match def.resolve(&map) {
+            Ok(unit) => {
+                map.insert(unit.symbol.clone(), unit);
+            }
+            Err(message) => warnings.push(message),
         }
     }
-    map
+    (map, warnings)
+}
+
+// Retain ignored definitions in the persisted store so they can be reviewed
+// and removed. Only valid, non-conflicting units enter the active catalog.
+pub fn set_custom_units(defs: &[CustomUnitDef]) -> Vec<String> {
+    let (map, warnings) = custom_catalog(defs);
+    if let Ok(mut guard) = CUSTOM_UNITS.write() {
+        *guard = map;
+        UNIT_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    warnings
 }
 
 static CUSTOM_UNITS: LazyLock<RwLock<HashMap<String, UnitDef>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
-pub fn builtin_shadows_warning(symbol: &str) -> Option<String> {
-    BUILTIN_UNITS
-        .by_symbol
-        .contains_key(symbol.trim())
-        .then(|| format!("Custom unit '{}' shadows built-in unit.", symbol.trim()))
+pub fn builtin_conflict(symbol: &str) -> Option<String> {
+    let symbol = symbol.trim();
+    lookup_in_table(symbol, &BUILTIN_UNITS.by_symbol, true)
+        .map(|_| format!("Custom unit '{symbol}' is disabled because this symbol is built in."))
 }
 
 const SI_PREFIXES: &[(&str, &str, i32)] = &[
@@ -1376,7 +1377,7 @@ fn build_catalog() -> BuiltinCatalog {
         ),
         &[],
     );
-    let didot = Scale::from_frac(375_971_51, 100_000_000_000);
+    let didot = Scale::from_frac(37_597_151, 100_000_000_000);
     insert_aliases(
         &mut map,
         linear_def("dd", "didot", DimExp::LENGTH, didot, false, false),
@@ -1534,7 +1535,7 @@ fn build_catalog() -> BuiltinCatalog {
 
     // 6. Cooking & capacity
     let gal_us = Scale::from_frac(3_785_411_784, 1_000_000_000_000);
-    let gal_imp = Scale::from_frac(4_546_09, 100_000_000);
+    let gal_imp = Scale::from_frac(454_609, 100_000_000);
     insert_aliases(
         &mut map,
         linear_def("gal", "gallon", vol, gal_us, false, false),
@@ -1671,7 +1672,7 @@ fn build_catalog() -> BuiltinCatalog {
             "peck",
             "peck",
             vol,
-            Scale::from_frac(8_809_767_541_72, 100_000_000_000_000),
+            Scale::from_frac(880_976_754_172, 100_000_000_000_000),
             false,
             false,
         ),
@@ -1683,7 +1684,7 @@ fn build_catalog() -> BuiltinCatalog {
             "bushel",
             "bushel",
             vol,
-            Scale::from_frac(35_239_070_166_88, 100_000_000_000_000),
+            Scale::from_frac(3_523_907_016_688, 100_000_000_000_000),
             false,
             false,
         ),
@@ -1701,7 +1702,7 @@ fn build_catalog() -> BuiltinCatalog {
             "dalton",
             DimExp::MASS,
             Scale {
-                coeff: Rat::from_frac(166_053_906_66, 10_000_000_000).unwrap(),
+                coeff: Rat::from_frac(16_605_390_666, 10_000_000_000).unwrap(),
                 pow10: -27,
                 pow2: 0,
                 pi_pow: 0,
@@ -1758,7 +1759,7 @@ fn build_catalog() -> BuiltinCatalog {
             "ozt",
             "troy ounce",
             DimExp::MASS,
-            Scale::from_frac(31_103_476_8, 10_000_000_000),
+            Scale::from_frac(311_034_768, 10_000_000_000),
             false,
             false,
         ),
@@ -1896,7 +1897,7 @@ fn build_catalog() -> BuiltinCatalog {
             "electronvolt",
             energy,
             Scale {
-                coeff: Rat::from_frac(160_217_663_4, 1_000_000_000).unwrap(),
+                coeff: Rat::from_frac(1_602_176_634, 1_000_000_000).unwrap(),
                 pow10: -19,
                 pow2: 0,
                 pi_pow: 0,
@@ -2404,12 +2405,11 @@ fn build_catalog() -> BuiltinCatalog {
 }
 
 pub fn lookup_unit(sym: &str, allow_context_only: bool) -> Option<UnitDef> {
-    if let Ok(guard) = CUSTOM_UNITS.read()
-        && let Some(u) = lookup_in_table(sym, &guard, allow_context_only)
-    {
-        return Some(u);
+    if let Some(unit) = lookup_in_table(sym, &BUILTIN_UNITS.by_symbol, true) {
+        return (allow_context_only || !unit.context_only).then_some(unit);
     }
-    lookup_in_table(sym, &BUILTIN_UNITS.by_symbol, allow_context_only)
+    let guard = CUSTOM_UNITS.read().ok()?;
+    lookup_in_table(sym, &guard, allow_context_only)
 }
 
 fn lookup_in_table(
@@ -2547,11 +2547,12 @@ fn eval_pure_unit_expr(
                     pow2: 0,
                     pi_pow: 0,
                 }
-                .normalize(),
+                .normalize()
+                .ok_or("Unit scale overflow.")?,
             });
         }
-        let u = lookup_in_table(&expr.0, custom, true)
-            .or_else(|| lookup_in_table(&expr.0, &BUILTIN_UNITS.by_symbol, true))
+        let u = lookup_in_table(&expr.0, &BUILTIN_UNITS.by_symbol, true)
+            .or_else(|| lookup_in_table(&expr.0, custom, true))
             .ok_or_else(|| format!("Unknown unit '{}'.", expr.0))?;
         return Ok(QuantityDim {
             dim: u.dim,
@@ -2563,7 +2564,7 @@ fn eval_pure_unit_expr(
             let qa = eval_pure_unit_expr(a, custom)?;
             let qb = eval_pure_unit_expr(b, custom)?;
             Ok(QuantityDim {
-                dim: qa.dim.add(qb.dim),
+                dim: qa.dim.checked_add(qb.dim)?,
                 scale: qa.scale.mul(qb.scale).ok_or("Unit scale overflow.")?,
             })
         }
@@ -2571,7 +2572,7 @@ fn eval_pure_unit_expr(
             let qa = eval_pure_unit_expr(a, custom)?;
             let qb = eval_pure_unit_expr(b, custom)?;
             Ok(QuantityDim {
-                dim: qa.dim.sub(qb.dim),
+                dim: qa.dim.checked_sub(qb.dim)?,
                 scale: qa.scale.div(qb.scale).ok_or("Unit scale overflow.")?,
             })
         }
@@ -2580,7 +2581,7 @@ fn eval_pure_unit_expr(
             let e = parse_int_exponent(exp)
                 .ok_or_else(|| "Unit exponents must be integers.".to_owned())?;
             Ok(QuantityDim {
-                dim: qb.dim.scale(SmallRat::from_int(e as i16)),
+                dim: qb.dim.checked_scale(SmallRat::from_int(e as i16))?,
                 scale: qb.scale.pow_int(e).ok_or("Unit exponent overflow.")?,
             })
         }
@@ -2591,48 +2592,14 @@ fn eval_pure_unit_expr(
 fn parse_int_exponent(expr: &Expr) -> Option<i32> {
     match (expr.0.as_str(), expr.1.as_slice()) {
         ("neg", [inner]) if inner.1.is_empty() => {
-            let v = inner.0.parse::<i32>().ok()?;
-            (-v >= -12 && -v <= 12).then_some(-v)
+            let v = inner.0.parse::<i32>().ok()?.checked_neg()?;
+            (-12..=12).contains(&v).then_some(v)
         }
         (s, []) => {
             let v = s.parse::<i32>().ok()?;
             (-12..=12).contains(&v).then_some(v)
         }
         _ => None,
-    }
-}
-
-/// Strip a trailing `to <unit>` or `in <unit>` clause at the outermost expression level,
-/// ignoring keywords inside parentheses/brackets.
-pub fn split_trailing_unit_conversion(input: &str) -> Option<(&str, &str)> {
-    let bytes = input.as_bytes();
-    let mut depth = 0usize;
-    let mut best: Option<(usize, usize)> = None;
-    for i in 0..bytes.len() {
-        match bytes[i] {
-            b'(' | b'[' | b'{' => depth += 1,
-            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
-            b' ' | b'\t' if depth == 0 => {
-                let rest = &input[i + 1..];
-                for kw in ["to ", "TO ", "To ", "in ", "IN ", "In ", "to\t", "in\t"] {
-                    if rest.starts_with(kw) && !input[..i].trim().is_empty() {
-                        let target = rest[kw.len()..].trim();
-                        if !target.is_empty() && !target.eq_ignore_ascii_case("optimal") {
-                            best = Some((i, i + 1 + kw.len()));
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    let (lhs_end, rhs_start) = best?;
-    let rhs = input[rhs_start..].trim();
-    // Only treat `to`/`in` as unit conversion when `rhs` parses as a valid unit formula!
-    if is_unit_target_expression(rhs) {
-        Some((input[..lhs_end].trim_end(), rhs))
-    } else {
-        None
     }
 }
 
@@ -2663,69 +2630,66 @@ fn parse_special_target(trimmed: &str) -> Option<UnitDef> {
     }
 }
 
+// Keep the unit and its entire exponent inside the quantity. Parentheses
+// around the exponent must not cause the coefficient to be raised as well.
+fn unit_power_end(input: &str) -> Option<usize> {
+    let mut tail = input;
+    while let Some(power) = tail.trim_start().strip_prefix('^') {
+        let power = power.trim_start();
+        let atom = power.strip_prefix(['-', '+']).unwrap_or(power).trim_start();
+        let len = if atom.starts_with('(') {
+            super::expression::find_matching_paren(atom, 0).ok()? + 1
+        } else if let Some(n) = number_len(atom) {
+            n
+        } else {
+            let name = atom
+                .bytes()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == b'_')
+                .count();
+            if name == 0 {
+                return None;
+            }
+            name
+        };
+        tail = &atom[len..];
+    }
+    Some(input.len() - tail.len())
+}
+
 /// Consume a contiguous unit chain starting at `slice`, such as `m`, `m^2`, `km/h`, `kg*m/s^2`.
 /// Returns `(bytes_consumed, encoded_expr)` where each unit atom is tagged `unit__<encoded>`.
 fn consume_unit_chain(
     slice: &str,
     scope: &Scope,
+    bound: &[String],
     allow_single_ctx: bool,
 ) -> Option<(usize, String)> {
-    let (first_len, first_sym) = match_unit_atom_at(slice, scope)?;
-    let first_after = first_len;
-    if slice.as_bytes().get(first_after) == Some(&b'(') {
+    let (mut pos, first_sym) = match_unit_atom_at(slice, scope, bound)?;
+    if slice[pos..].starts_with('(') {
         return None;
     }
     let mut encoded = format!("unit__{}", encode_unit_marker(&first_sym));
-    let mut pos = first_after;
-    let bytes = slice.as_bytes();
-    if bytes.get(pos) == Some(&b'^') {
-        let mut k = pos + 1;
-        if bytes.get(k) == Some(&b'-') {
-            k += 1;
-        }
-        let digit_start = k;
-        while k < bytes.len() && bytes[k].is_ascii_digit() {
-            k += 1;
-        }
-        if k > digit_start {
-            encoded.push_str(&slice[pos..k]);
-            pos = k;
-        }
-    }
     let mut is_compound = false;
-    // Greedily consume attached `/{unit_atom}[^k]` and `*{unit_atom}[^k]` (no whitespace, never numbers).
     loop {
-        let Some(&op) = bytes.get(pos) else { break };
-        if !matches!(op, b'/' | b'*') {
-            break;
-        }
-        let next_slice = &slice[pos + 1..];
-        let Some((atom_len, atom_sym)) = match_unit_atom_at(next_slice, scope) else {
+        let power = unit_power_end(&slice[pos..])?;
+        encoded.push_str(&slice[pos..pos + power]);
+        pos += power;
+        // Only attached chains are part of this quantity. A bound name
+        // ends the chain even when it also names a unit (e.g. t for tonne).
+        let Some(op @ (b'/' | b'*')) = slice.as_bytes().get(pos) else {
             break;
         };
-        let atom_after = pos + 1 + atom_len;
-        if bytes.get(atom_after) == Some(&b'(') {
+        let Some((len, sym)) = match_unit_atom_at(&slice[pos + 1..], scope, bound) else {
+            break;
+        };
+        if slice[pos + 1 + len..].starts_with('(') {
             break;
         }
-        encoded.push(op as char);
+        encoded.push(*op as char);
         encoded.push_str("unit__");
-        encoded.push_str(&encode_unit_marker(&atom_sym));
-        pos = atom_after;
+        encoded.push_str(&encode_unit_marker(&sym));
+        pos += len + 1;
         is_compound = true;
-        if bytes.get(pos) == Some(&b'^') {
-            let mut k = pos + 1;
-            if bytes.get(k) == Some(&b'-') {
-                k += 1;
-            }
-            let digit_start = k;
-            while k < bytes.len() && bytes[k].is_ascii_digit() {
-                k += 1;
-            }
-            if k > digit_start {
-                encoded.push_str(&slice[pos..k]);
-                pos = k;
-            }
-        }
     }
     if !allow_single_ctx
         && !is_compound
@@ -2733,17 +2697,43 @@ fn consume_unit_chain(
     {
         return None;
     }
-    let wrapped = if is_compound {
-        format!("({encoded})")
+    Some((pos, encoded))
+}
+
+// A quantity with only negative dimensions is printed with a leading
+// reciprocal, e.g. "2 1/m" or "2 1/(m*s)". Only consume actual unit
+// symbols here so this never turns two consecutive numbers into a product.
+fn consume_unit_suffix(
+    slice: &str,
+    scope: &Scope,
+    bound: &[String],
+    allow_single_ctx: bool,
+) -> Option<(usize, String)> {
+    let prefix = if slice.starts_with("1/(") {
+        "1/("
+    } else if slice.starts_with("1/") {
+        "1/"
     } else {
-        encoded
+        ""
     };
-    Some((pos, wrapped))
+    let (len, chain) = consume_unit_chain(
+        &slice[prefix.len()..],
+        scope,
+        bound,
+        allow_single_ctx || !prefix.is_empty(),
+    )?;
+    let end = prefix.len() + len;
+    if prefix == "1/(" {
+        slice[end..].strip_prefix(')')?;
+        Some((end + 1, format!("(1/({chain}))")))
+    } else {
+        Some((end, format!("({prefix}{chain})")))
+    }
 }
 
 /// Rewrite spaced number-or-paren + unit chain (`32 mi`, `100 km/h`, `100 degC`, `(5 + 3) km`)
 /// into explicit multiplication with unambiguous unit tokens `unit__<sym>`.
-pub fn desugar_spaced_units(input: &str, scope: &Scope) -> String {
+pub fn desugar_spaced_units(input: &str, scope: &Scope, bound: &[String]) -> String {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return String::new();
@@ -2760,79 +2750,54 @@ pub fn desugar_spaced_units(input: &str, scope: &Scope) -> String {
     let mut out = String::with_capacity(preprocessed.len() + 16);
     let mut i = 0usize;
     while i < bytes.len() {
-        // Detect `<number> <ws>+ <unit_chain>`
-        if bytes[i].is_ascii_digit() {
-            let num_start = i;
-            while i < bytes.len()
-                && (bytes[i].is_ascii_digit()
-                    || (bytes[i] == b'.' && !bytes[i..].starts_with(b"..")))
+        let start = i;
+        let number = number_len(&preprocessed[i..]);
+        if let Some(len) = number {
+            // A printed rational quantity such as 25/7 ms is one magnitude.
+            // In 10 m / 2 s each magnitude has its own suffix.
+            i += len;
+            if !preprocessed[..start].trim_end().ends_with('^')
+                && let Some(den) = preprocessed[i..].trim_start().strip_prefix('/')
+                && let Some(den_len) = number_len(den.trim_start())
             {
-                i += 1;
+                i = preprocessed.len() - den.trim_start().len() + den_len;
             }
-            if i < bytes.len() && matches!(bytes[i], b'e' | b'E') {
-                let mut j = i + 1;
-                if j < bytes.len() && matches!(bytes[j], b'+' | b'-') {
-                    j += 1;
-                }
-                if j < bytes.len() && bytes[j].is_ascii_digit() {
-                    while j < bytes.len() && bytes[j].is_ascii_digit() {
-                        j += 1;
-                    }
-                    i = j;
-                }
-            }
-            let num_str = &preprocessed[num_start..i];
-            let ws_start = i;
-            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-                i += 1;
-            }
-            if i > ws_start
-                && i < bytes.len()
-                && let Some((unit_len, encoded_chain)) =
-                    consume_unit_chain(&preprocessed[i..], scope, true)
-            {
-                out.push('(');
-                out.push_str(num_str);
-                out.push('*');
-                out.push_str(&encoded_chain);
-                out.push(')');
-                i += unit_len;
-                continue;
-            }
-            out.push_str(&preprocessed[num_start..i]);
-            continue;
-        }
-
-        // Detect `) <ws>+ <unit_chain>` such as `(5 + 3) km` or `(a + b) m/s`
-        if bytes[i] == b')' {
-            out.push(')');
+        } else if bytes[i] == b')' {
             i += 1;
-            let ws_start = i;
-            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-                i += 1;
-            }
-            if i > ws_start
-                && i < bytes.len()
-                && let Some((unit_len, encoded_chain)) =
-                    consume_unit_chain(&preprocessed[i..], scope, false)
-            {
-                out.push('*');
-                out.push_str(&encoded_chain);
-                i += unit_len;
-                continue;
-            }
-            out.push_str(&preprocessed[ws_start..i]);
+        } else {
+            let ch = preprocessed[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
             continue;
         }
 
-        let ch = preprocessed[i..].chars().next().unwrap();
-        out.push(ch);
-        i += ch.len_utf8();
+        let end = i;
+        while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
+            i += 1;
+        }
+        if i > end
+            && let Some((len, chain)) =
+                consume_unit_suffix(&preprocessed[i..], scope, bound, number.is_some())
+        {
+            // A parenthesized expression already has its own grouping.
+            if number.is_some() {
+                out.push('(');
+            }
+            out.push_str(&preprocessed[start..end]);
+            out.push('*');
+            out.push_str(&chain);
+            if number.is_some() {
+                out.push(')');
+            }
+            i += len;
+        } else {
+            out.push_str(&preprocessed[start..i]);
+        }
     }
     out
 }
 
-fn match_unit_atom_at(slice: &str, scope: &Scope) -> Option<(usize, String)> {
+fn match_unit_atom_at(slice: &str, scope: &Scope, bound: &[String]) -> Option<(usize, String)> {
     let first = slice.chars().next()?;
     if !(first.is_alphabetic()
         || first == 'Ω'
@@ -2858,7 +2823,8 @@ fn match_unit_atom_at(slice: &str, scope: &Scope) -> Option<(usize, String)> {
             .chars()
             .next()
             .is_some_and(|c| c.is_alphabetic());
-    if scope.vars.contains_key(token)
+    if bound.iter().any(|name| name == token)
+        || scope.vars.contains_key(token)
         || scope.funcs.contains_key(token)
         || is_in_keyword
         || matches!(
@@ -2981,6 +2947,64 @@ impl DimTerm {
             affine_warned: false,
         }
     }
+
+    // Scaling an absolute temperature changes its weight in an average.
+    // Scaling a fuel-consumption value keeps the reciprocal conversion to mpg.
+    fn preserves_kind_when_scaled(&self) -> bool {
+        self.kind == UnitKind::Reciprocal || !self.affine_weight.is_zero()
+    }
+
+    fn scaled(mut self, scalar: Self, op: &str, scalar_first: bool) -> Result<Self, String> {
+        if !self.affine_weight.is_zero() {
+            let mut weight = parse_small_rat_expr(&scalar.ast).filter(|r| !r.is_zero());
+            if op == "/" {
+                weight = weight.and_then(SmallRat::recip);
+            }
+            if let Some(weight) = weight {
+                self.affine_weight = self.affine_weight.mul(weight)?;
+                self.affine_direct_sum &= self.affine_weight != SmallRat::ONE;
+            } else {
+                self = finalize_affine_term(self)?;
+                self.affine_weight = SmallRat::ZERO;
+                self.affine_direct_sum = false;
+                self.affine_warned = true;
+            }
+        }
+        self.affine_warned |= scalar.affine_warned;
+        let args = if scalar_first {
+            vec![scalar.ast, self.ast]
+        } else {
+            vec![self.ast, scalar.ast]
+        };
+        self.ast = Expr(op.into(), args);
+        Ok(self)
+    }
+
+    fn warns_as_linear(&self) -> bool {
+        self.affine_warned || !self.affine_weight.is_zero()
+    }
+
+    fn product(self, op: &str, rhs: Self) -> Result<Self, String> {
+        if rhs.dim.is_dimensionless() && self.preserves_kind_when_scaled() {
+            return self.scaled(rhs, op, false);
+        }
+        if op == "*" && self.dim.is_dimensionless() && rhs.preserves_kind_when_scaled() {
+            return rhs.scaled(self, op, true);
+        }
+        let left = finalize_affine_term(self)?;
+        let right = finalize_affine_term(rhs)?;
+        let affine_warned = left.warns_as_linear() || right.warns_as_linear();
+        let dim = if op == "*" {
+            left.dim.checked_add(right.dim)?
+        } else {
+            left.dim.checked_sub(right.dim)?
+        };
+        let ast = Expr(op.into(), vec![left.ast, right.ast]);
+        Ok(Self {
+            affine_warned,
+            ..Self::linear(ast, dim, UnitKind::Linear)
+        })
+    }
 }
 
 /// Linear dimensional constraint `known + var_exp * dim(solve_var)` for equation solving.
@@ -2999,8 +3023,83 @@ impl DimPoly {
             is_affine,
         }
     }
-    fn is_constant(&self) -> bool {
-        self.var_exp.is_zero()
+    fn is_dimensionless(&self) -> bool {
+        self.var_exp.is_zero() && self.known.is_dimensionless()
+    }
+
+    fn dimension_at(&self, x: DimExp) -> Result<DimExp, &'static str> {
+        self.known.checked_add(x.checked_scale(self.var_exp)?)
+    }
+
+    // Both sides of a sum or equation must have the same dimension.
+    // With equal coefficients the unknown cancels out. Otherwise the
+    // difference determines its dimension, unless an earlier term did.
+    fn common_dimension(
+        self,
+        rhs: Self,
+        inferred: &mut Option<DimExp>,
+        operation: &str,
+    ) -> Result<Self, String> {
+        if inferred.is_none() && self.var_exp != rhs.var_exp {
+            let known = rhs.known.checked_sub(self.known)?;
+            let coefficient = self.var_exp.sub(rhs.var_exp)?;
+            *inferred = Some(known.div_rat(coefficient)?);
+        }
+        let (left, right) = match *inferred {
+            Some(x) => (self.dimension_at(x)?, rhs.dimension_at(x)?),
+            None => (self.known, rhs.known),
+        };
+        if left != right {
+            return Err(format!(
+                "Cannot {operation} {} and {}.",
+                left.display_name(),
+                right.display_name()
+            ));
+        }
+        Ok(if inferred.is_some() {
+            Self::constant(left, self.is_affine)
+        } else {
+            self
+        })
+    }
+
+    fn power(
+        mut self,
+        op: &str,
+        exponent: Option<SmallRat>,
+        warned: &mut bool,
+    ) -> Result<Self, String> {
+        if op != "^" || exponent != Some(SmallRat::ONE) {
+            *warned |= self.is_affine;
+            self.is_affine = false;
+        }
+        if let Some(r) = exponent {
+            self.known = self.known.checked_scale(r)?;
+            self.var_exp = self.var_exp.mul(r)?;
+        } else if !self.is_dimensionless() {
+            return Err(if op == "^" {
+                "Exponent on dimensional term must be rational."
+            } else {
+                "Physical quantity root index must be constant and nonzero."
+            }
+            .into());
+        }
+        Ok(self)
+    }
+
+    fn sum(self, op: &str, rhs: Self, inferred: &mut Option<DimExp>) -> Result<Self, String> {
+        if op == "+" && self.is_affine && rhs.is_affine {
+            return Err("Cannot add two absolute temperatures.".into());
+        }
+        let (verb, is_affine) = if op == "+" {
+            ("add", self.is_affine || rhs.is_affine)
+        } else {
+            ("subtract", self.is_affine && !rhs.is_affine)
+        };
+        Ok(Self {
+            is_affine,
+            ..self.common_dimension(rhs, inferred, verb)?
+        })
     }
 }
 
@@ -3244,6 +3343,24 @@ fn collect_factor_single_letter_units(expr: &Expr, scope: &Scope, out: &mut Vec<
     }
 }
 
+// Angles use dimensionless SI radians. Preserve the distinction from other
+// dimensionless quantities such as a percentage or a ratio of two masses.
+pub(super) fn is_angle(expr: &Expr, scope: &Scope) -> bool {
+    match (expr.0.as_str(), expr.1.as_slice()) {
+        (atom, []) => resolve_atom_as_unit(atom, scope, true).is_some_and(|u| {
+            matches!(
+                u.full_name.as_str(),
+                "degree" | "arcminute" | "arcsecond" | "gradian" | "turn" | "radian"
+            ) || u.full_name.ends_with("radian") && u.symbol.ends_with("rad")
+        }),
+        ("neg", [inner]) => is_angle(inner, scope),
+        ("+" | "-", [a, b]) => is_angle(a, scope) && is_angle(b, scope),
+        ("*" | "/", [a, b]) if !has_any_unit_syntax(b, scope) => is_angle(a, scope),
+        ("*", [a, b]) if !has_any_unit_syntax(a, scope) => is_angle(b, scope),
+        _ => false,
+    }
+}
+
 fn resolve_atom_as_unit(atom: &str, scope: &Scope, unit_context: bool) -> Option<UnitDef> {
     if let Some(sym) = decode_unit_marker(atom) {
         return lookup_unit(sym, true);
@@ -3475,8 +3592,8 @@ fn parse_target_spec(target_str: &str) -> Result<TargetMode, String> {
     let empty = HashMap::new();
     let custom = guard.as_deref().unwrap_or(&empty);
     // If target is a single registered unit token, preserve its UnitKind too.
-    if let Some(single) = lookup_in_table(&normalized, custom, true)
-        .or_else(|| lookup_in_table(&normalized, &BUILTIN_UNITS.by_symbol, true))
+    if let Some(single) = lookup_in_table(&normalized, &BUILTIN_UNITS.by_symbol, true)
+        .or_else(|| lookup_in_table(&normalized, custom, true))
     {
         return Ok(TargetMode::Explicit {
             latex: format_unit_latex(&trimmed),
@@ -3671,7 +3788,7 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
             Ok(DimTerm {
                 ast: Expr("neg".into(), vec![ta.ast]),
                 affine_weight: SmallRat {
-                    num: -ta.affine_weight.num,
+                    num: ta.affine_weight.num.checked_neg().ok_or(EXPONENT_RANGE)?,
                     den: ta.affine_weight.den,
                 },
                 ..ta
@@ -3751,143 +3868,12 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
             }
             let ta = lower_dim_expr(a, scope, unit_context)?;
             let tb = lower_dim_expr(b, scope, unit_context)?;
-            let combined_warned = ta.affine_warned || tb.affine_warned;
-            // Rational dimensionless scaling of an affine temperature preserves weight so weighted
-            // averages like `0.5 * (20 degC) + 0.5 * (30 degC)` stay clean, while standalone
-            // `20 degC * 2` warns at finalization.
-            if (!ta.affine_weight.is_zero() && tb.dim.is_dimensionless())
-                || (!tb.affine_weight.is_zero() && ta.dim.is_dimensionless())
-            {
-                let (aff, scalar, ast) = if !ta.affine_weight.is_zero() {
-                    let ast = Expr("*".into(), vec![ta.ast.clone(), tb.ast.clone()]);
-                    (ta, tb, ast)
-                } else {
-                    let ast = Expr("*".into(), vec![ta.ast.clone(), tb.ast.clone()]);
-                    (tb, ta, ast)
-                };
-                if let Some(r) = parse_small_rat_expr(&scalar.ast)
-                    && !r.is_zero()
-                {
-                    let new_w = aff.affine_weight.mul(r);
-                    let direct_sum = if new_w == SmallRat::ONE {
-                        false
-                    } else {
-                        aff.affine_direct_sum
-                    };
-                    return Ok(DimTerm {
-                        ast,
-                        dim: aff.dim,
-                        kind: aff.kind,
-                        affine_weight: new_w,
-                        affine_direct_sum: direct_sum,
-                        affine_scale: aff.affine_scale,
-                        affine_warned: combined_warned,
-                    });
-                }
-                let aff = finalize_affine_term(aff)?;
-                return Ok(DimTerm {
-                    ast,
-                    dim: aff.dim,
-                    kind: aff.kind,
-                    affine_weight: SmallRat::ZERO,
-                    affine_direct_sum: false,
-                    affine_scale: aff.affine_scale,
-                    affine_warned: true,
-                });
-            }
-            if !ta.affine_weight.is_zero() || !tb.affine_weight.is_zero() {
-                let ta = finalize_affine_term(ta)?;
-                let tb = finalize_affine_term(tb)?;
-                return Ok(DimTerm {
-                    ast: Expr("*".into(), vec![ta.ast, tb.ast]),
-                    dim: ta.dim.add(tb.dim),
-                    kind: UnitKind::Linear,
-                    affine_weight: SmallRat::ZERO,
-                    affine_direct_sum: false,
-                    affine_scale: None,
-                    affine_warned: true,
-                });
-            }
-            let kind = if tb.kind == UnitKind::Reciprocal && ta.dim.is_dimensionless() {
-                UnitKind::Reciprocal
-            } else if ta.kind == UnitKind::Reciprocal && tb.dim.is_dimensionless() {
-                UnitKind::Reciprocal
-            } else {
-                UnitKind::Linear
-            };
-            Ok(DimTerm {
-                ast: Expr("*".into(), vec![ta.ast, tb.ast]),
-                dim: ta.dim.add(tb.dim),
-                kind,
-                affine_weight: SmallRat::ZERO,
-                affine_direct_sum: false,
-                affine_scale: None,
-                affine_warned: combined_warned,
-            })
+            ta.product("*", tb)
         }
         ("/", [a, b]) => {
             let ta = lower_dim_expr(a, scope, unit_context)?;
             let tb = lower_dim_expr(b, scope, unit_context)?;
-            let combined_warned = ta.affine_warned || tb.affine_warned;
-            let tb = if tb.affine_direct_sum {
-                finalize_affine_term(tb)?
-            } else {
-                tb
-            };
-            if !ta.affine_weight.is_zero() && tb.dim.is_dimensionless() {
-                let ast = Expr("/".into(), vec![ta.ast.clone(), tb.ast.clone()]);
-                if let Some(r) = parse_small_rat_expr(&tb.ast)
-                    && let Some(inv_r) = r.recip()
-                {
-                    let new_w = ta.affine_weight.mul(inv_r);
-                    let direct_sum = if new_w == SmallRat::ONE || new_w.is_zero() {
-                        false
-                    } else {
-                        ta.affine_direct_sum
-                    };
-                    return Ok(DimTerm {
-                        ast,
-                        dim: ta.dim,
-                        kind: ta.kind,
-                        affine_weight: new_w,
-                        affine_direct_sum: direct_sum,
-                        affine_scale: ta.affine_scale,
-                        affine_warned: combined_warned,
-                    });
-                }
-                let ta = finalize_affine_term(ta)?;
-                return Ok(DimTerm {
-                    ast,
-                    dim: ta.dim,
-                    kind: ta.kind,
-                    affine_weight: SmallRat::ZERO,
-                    affine_direct_sum: false,
-                    affine_scale: ta.affine_scale,
-                    affine_warned: true,
-                });
-            }
-            if !ta.affine_weight.is_zero() || !tb.affine_weight.is_zero() {
-                let ta = finalize_affine_term(ta)?;
-                let tb = finalize_affine_term(tb)?;
-                return Ok(DimTerm {
-                    ast: Expr("/".into(), vec![ta.ast, tb.ast]),
-                    dim: ta.dim.sub(tb.dim),
-                    kind: UnitKind::Linear,
-                    affine_weight: SmallRat::ZERO,
-                    affine_direct_sum: false,
-                    affine_scale: None,
-                    affine_warned: true,
-                });
-            }
-            Ok(DimTerm {
-                ast: Expr("/".into(), vec![ta.ast, tb.ast]),
-                dim: ta.dim.sub(tb.dim),
-                kind: UnitKind::Linear,
-                affine_weight: SmallRat::ZERO,
-                affine_direct_sum: false,
-                affine_scale: None,
-                affine_warned: combined_warned,
-            })
+            ta.product("/", tb)
         }
         ("+", [a, b]) => {
             let ta = lower_dim_expr(a, scope, unit_context)?;
@@ -3961,7 +3947,7 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
                     tb.dim.display_name()
                 ));
             }
-            let w = ta.affine_weight.add(tb.affine_weight);
+            let w = ta.affine_weight.add(tb.affine_weight)?;
             let both_affine = !ta.affine_weight.is_zero() && !tb.affine_weight.is_zero();
             let direct_sum = if w == SmallRat::ONE || w.is_zero() {
                 false
@@ -4041,7 +4027,7 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
                     tb.dim.display_name()
                 ));
             }
-            let w = ta.affine_weight.sub(tb.affine_weight);
+            let w = ta.affine_weight.sub(tb.affine_weight)?;
             let direct_sum = if w == SmallRat::ONE || w.is_zero() {
                 false
             } else {
@@ -4081,7 +4067,7 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
             let dim = if tb.dim.is_dimensionless() {
                 DimExp::DIMENSIONLESS
             } else if let Some(r) = exp_rat {
-                tb.dim.scale(r)
+                tb.dim.checked_scale(r)?
             } else {
                 return Err("Physical quantity exponent must be a rational constant.".into());
             };
@@ -4109,10 +4095,10 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
         }
         ("sqrt", [a]) => {
             let ta = finalize_affine_term(lower_dim_expr(a, scope, unit_context)?)?;
-            let affine_warned = ta.affine_warned || !ta.affine_weight.is_zero();
+            let affine_warned = ta.warns_as_linear();
             Ok(DimTerm {
                 ast: Expr("sqrt".into(), vec![ta.ast]),
-                dim: ta.dim.scale(SmallRat::from_frac(1, 2).unwrap()),
+                dim: ta.dim.checked_scale(SmallRat::from_frac(1, 2).unwrap())?,
                 kind: UnitKind::Linear,
                 affine_weight: SmallRat::ZERO,
                 affine_direct_sum: false,
@@ -4129,11 +4115,11 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
             let dim = if ta.dim.is_dimensionless() {
                 DimExp::DIMENSIONLESS
             } else if let Some(r) = parse_small_rat_expr(&tn.ast).and_then(|r| r.recip()) {
-                ta.dim.scale(r)
+                ta.dim.checked_scale(r)?
             } else {
                 return Err("Physical quantity root index must be constant.".into());
             };
-            let affine_warned = ta.affine_warned || tn.affine_warned || !ta.affine_weight.is_zero();
+            let affine_warned = ta.warns_as_linear() || tn.affine_warned;
             Ok(DimTerm {
                 ast: Expr("nthroot".into(), vec![ta.ast, tn.ast]),
                 dim,
@@ -4341,44 +4327,18 @@ fn lower_dim_expr(expr: &Expr, scope: &Scope, unit_context: bool) -> Result<DimT
 }
 
 fn parse_small_rat_expr(expr: &Expr) -> Option<SmallRat> {
-    match (expr.0.as_str(), expr.1.as_slice()) {
-        ("neg", [a]) => parse_small_rat_expr(a).map(|r| SmallRat {
-            num: -r.num,
-            den: r.den,
-        }),
-        ("/", [a, b]) if a.1.is_empty() && b.1.is_empty() => {
-            SmallRat::from_frac(a.0.parse().ok()?, b.0.parse().ok()?)
-        }
-        (s, []) => {
-            let r = Rat::parse_decimal_or_frac(s)?;
-            let num = i32::try_from(r.num).ok()?;
-            let den = i32::try_from(r.den).ok()?;
-            SmallRat::from_frac(num, den)
-        }
-        _ => None,
-    }
-}
-
-fn unify_x_dim(inferred: &mut Option<DimExp>, cand: DimExp) -> Result<DimExp, String> {
-    if let Some(prev) = *inferred {
-        if prev != cand {
-            return Err(format!(
-                "Conflicting dimensions for unknown: {} vs {}.",
-                prev.display_name(),
-                cand.display_name()
-            ));
-        }
-        Ok(prev)
-    } else {
-        *inferred = Some(cand);
-        Ok(cand)
-    }
+    let value = super::expression::exact_constant(expr)?;
+    Some(SmallRat {
+        num: value.numer().to_i16()?,
+        den: value.denom().to_i16()?,
+    })
 }
 
 fn is_zero_literal(expr: &Expr) -> bool {
     match (expr.0.as_str(), expr.1.as_slice()) {
         ("neg", [inner]) => is_zero_literal(inner),
-        (s, []) => s.parse::<f64>().is_ok_and(|v| v == 0.0),
+        // A nonzero coefficient can underflow when parsed as f64.
+        (s, []) => Rat::parse_decimal_or_frac(s).is_some_and(|value| value.num == 0),
         _ => false,
     }
 }
@@ -4387,183 +4347,72 @@ fn lower_dim_poly(
     expr: &Expr,
     solve_var: Option<&str>,
     scope: &Scope,
-    inferred_x_dim: &mut Option<DimExp>,
-    affine_warned: &mut bool,
+    inferred: &mut Option<DimExp>,
+    warned: &mut bool,
 ) -> Result<(Expr, DimPoly), String> {
-    // Subexpressions without the unknown variable delegate directly to `lower_dim_expr` +
-    // `finalize_affine_term`, closing the equation loophole for affine temperature rules.
-    if solve_var.is_none_or(|v| !expr.has_free(v)) {
-        let t = finalize_affine_term(lower_dim_expr(expr, scope, true)?)?;
-        *affine_warned |= t.affine_warned;
-        return Ok((t.ast, DimPoly::constant(t.dim, !t.affine_weight.is_zero())));
-    }
-    if expr.1.is_empty() {
-        return Ok((
-            expr.clone(),
-            DimPoly {
-                known: DimExp::DIMENSIONLESS,
-                var_exp: SmallRat::ONE,
-                is_affine: false,
-            },
-        ));
-    }
-    match (expr.0.as_str(), expr.1.as_slice()) {
-        ("neg" | "abs", [a]) => {
-            let (la, pa) = lower_dim_poly(a, solve_var, scope, inferred_x_dim, affine_warned)?;
-            if expr.0 == "abs" && pa.is_affine {
-                *affine_warned = true;
-            }
-            Ok((
-                Expr(expr.0.clone(), vec![la]),
+    let has_unknown = solve_var.is_some_and(|v| expr.has_free(v));
+    let op = expr.0.as_str();
+    let (args, poly) = match (op, expr.1.as_slice()) {
+        (_, []) if has_unknown => {
+            return Ok((
+                expr.clone(),
                 DimPoly {
-                    is_affine: expr.0 != "abs" && pa.is_affine,
-                    ..pa
-                },
-            ))
-        }
-        ("*", [a, b]) => {
-            let (la, pa) = lower_dim_poly(a, solve_var, scope, inferred_x_dim, affine_warned)?;
-            let (lb, pb) = lower_dim_poly(b, solve_var, scope, inferred_x_dim, affine_warned)?;
-            if pa.is_affine || pb.is_affine {
-                *affine_warned = true;
-            }
-            Ok((
-                Expr("*".into(), vec![la, lb]),
-                DimPoly {
-                    known: pa.known.add(pb.known),
-                    var_exp: pa.var_exp.add(pb.var_exp),
+                    known: DimExp::DIMENSIONLESS,
+                    var_exp: SmallRat::ONE,
                     is_affine: false,
                 },
-            ))
+            ));
         }
-        ("/", [a, b]) => {
-            let (la, pa) = lower_dim_poly(a, solve_var, scope, inferred_x_dim, affine_warned)?;
-            let (lb, pb) = lower_dim_poly(b, solve_var, scope, inferred_x_dim, affine_warned)?;
-            if pa.is_affine || pb.is_affine {
-                *affine_warned = true;
+        ("neg" | "abs" | "sqrt", [arg]) if has_unknown => {
+            let (ast, mut poly) = lower_dim_poly(arg, solve_var, scope, inferred, warned)?;
+            if op == "sqrt" {
+                poly = poly.power(op, SmallRat::from_frac(1, 2), warned)?;
+            } else if op == "abs" {
+                *warned |= poly.is_affine;
+                poly.is_affine = false;
             }
-            Ok((
-                Expr("/".into(), vec![la, lb]),
-                DimPoly {
-                    known: pa.known.sub(pb.known),
-                    var_exp: pa.var_exp.sub(pb.var_exp),
-                    is_affine: false,
-                },
-            ))
+            (vec![ast], poly)
         }
-        ("+", [a, b]) | ("-", [a, b]) => {
-            let (la, pa) = lower_dim_poly(a, solve_var, scope, inferred_x_dim, affine_warned)?;
-            let (lb, pb) = lower_dim_poly(b, solve_var, scope, inferred_x_dim, affine_warned)?;
-            if expr.0 == "+" && pa.is_affine && pb.is_affine {
-                return Err("Cannot add two absolute temperatures.".into());
-            }
-            let out_affine = if expr.0 == "-" {
-                pa.is_affine && !pb.is_affine
-            } else {
-                pa.is_affine || pb.is_affine
-            };
-            if pa.var_exp == pb.var_exp {
-                if pa.known != pb.known {
-                    return Err(format!(
-                        "Cannot {} {} and {}.",
-                        if expr.0 == "+" { "add" } else { "subtract" },
-                        pa.known.display_name(),
-                        pb.known.display_name()
-                    ));
-                }
-                return Ok((
-                    Expr(expr.0.clone(), vec![la, lb]),
+        ("*" | "/" | "+" | "-" | "^" | "nthroot", [a, b]) if has_unknown => {
+            let (left, pa) = lower_dim_poly(a, solve_var, scope, inferred, warned)?;
+            let (right, pb) = lower_dim_poly(b, solve_var, scope, inferred, warned)?;
+            let poly = match op {
+                "+" | "-" => pa.sum(op, pb, inferred)?,
+                "*" | "/" => {
+                    *warned |= pa.is_affine || pb.is_affine;
+                    let (known, var_exp) = if op == "*" {
+                        (pa.known.checked_add(pb.known)?, pa.var_exp.add(pb.var_exp)?)
+                    } else {
+                        (pa.known.checked_sub(pb.known)?, pa.var_exp.sub(pb.var_exp)?)
+                    };
                     DimPoly {
-                        is_affine: out_affine,
-                        ..pa
-                    },
-                ));
-            }
-            if solve_var.is_none() {
-                return Err(format!("Incompatible dimensions in '{}'.", expr.0));
-            }
-            let diff_known = pb.known.sub(pa.known);
-            let diff_coeff = pa.var_exp.sub(pb.var_exp);
-            let cand_dim = diff_known
-                .div_rat(diff_coeff)
-                .ok_or_else(|| "Unable to infer dimension of unknown.".to_owned())?;
-            let x_dim = unify_x_dim(inferred_x_dim, cand_dim)?;
-            let common_dim = pa.known.add(x_dim.scale(pa.var_exp));
-            Ok((
-                Expr(expr.0.clone(), vec![la, lb]),
-                DimPoly::constant(common_dim, out_affine),
-            ))
-        }
-        ("^", [base, exp]) => {
-            let (lb, pb) = lower_dim_poly(base, solve_var, scope, inferred_x_dim, affine_warned)?;
-            let (le, pe) = lower_dim_poly(exp, solve_var, scope, inferred_x_dim, affine_warned)?;
-            if !pe.is_constant() || !pe.known.is_dimensionless() {
-                return Err("Exponent must be dimensionless.".into());
-            }
-            let exp_rat = parse_small_rat_expr(&le);
-            if pb.is_affine && exp_rat != Some(SmallRat::ONE) {
-                *affine_warned = true;
-            }
-            if let Some(r) = exp_rat {
-                return Ok((
-                    Expr("^".into(), vec![lb, le]),
-                    DimPoly {
-                        known: pb.known.scale(r),
-                        var_exp: pb.var_exp.mul(r),
-                        is_affine: pb.is_affine && r == SmallRat::ONE,
-                    },
-                ));
-            }
-            if pb.is_constant() && pb.known.is_dimensionless() {
-                return Ok((Expr("^".into(), vec![lb, le]), pb));
-            }
-            Err("Exponent on dimensional term must be rational.".into())
-        }
-        ("sqrt", [a]) => {
-            let (la, pa) = lower_dim_poly(a, solve_var, scope, inferred_x_dim, affine_warned)?;
-            if pa.is_affine {
-                *affine_warned = true;
-            }
-            let half = SmallRat::from_frac(1, 2).unwrap();
-            Ok((
-                Expr("sqrt".into(), vec![la]),
-                DimPoly {
-                    known: pa.known.scale(half),
-                    var_exp: pa.var_exp.mul(half),
-                    is_affine: false,
-                },
-            ))
-        }
-        ("nthroot", [a, n]) => {
-            let (la, pa) = lower_dim_poly(a, solve_var, scope, inferred_x_dim, affine_warned)?;
-            let (le, pe) = lower_dim_poly(n, solve_var, scope, inferred_x_dim, affine_warned)?;
-            if !pe.is_constant() || !pe.known.is_dimensionless() {
-                return Err("Root index must be dimensionless.".into());
-            }
-            if pa.is_affine {
-                *affine_warned = true;
-            }
-            if let Some(r) = parse_small_rat_expr(&le).and_then(|r| r.recip()) {
-                return Ok((
-                    Expr("nthroot".into(), vec![la, le]),
-                    DimPoly {
-                        known: pa.known.scale(r),
-                        var_exp: pa.var_exp.mul(r),
+                        known,
+                        var_exp,
                         is_affine: false,
-                    },
-                ));
-            }
-            if pa.is_constant() && pa.known.is_dimensionless() {
-                return Ok((Expr("nthroot".into(), vec![la, le]), pa));
-            }
-            Err("Physical quantity root index must be constant.".into())
+                    }
+                }
+                _ => {
+                    if !pb.is_dimensionless() {
+                        let name = if op == "^" { "Exponent" } else { "Root index" };
+                        return Err(format!("{name} must be dimensionless."));
+                    }
+                    let mut exponent = parse_small_rat_expr(&right);
+                    if op == "nthroot" {
+                        exponent = exponent.and_then(SmallRat::recip);
+                    }
+                    pa.power(op, exponent, warned)?
+                }
+            };
+            (vec![left, right], poly)
         }
+        // Constant subexpressions still need the ordinary affine temperature checks.
         _ => {
             let t = finalize_affine_term(lower_dim_expr(expr, scope, true)?)?;
-            *affine_warned |= t.affine_warned;
-            Ok((t.ast, DimPoly::constant(t.dim, !t.affine_weight.is_zero())))
+            *warned |= t.affine_warned;
+            return Ok((t.ast, DimPoly::constant(t.dim, !t.affine_weight.is_zero())));
         }
-    }
+    };
+    Ok((Expr(expr.0.clone(), args), poly))
 }
 
 fn lower_equation_with_unknown(
@@ -4572,64 +4421,19 @@ fn lower_equation_with_unknown(
     solve_var: Option<&str>,
     scope: &Scope,
 ) -> Result<(Expr, DimExp, bool), String> {
-    let mut inferred_x_dim: Option<DimExp> = None;
-    let mut affine_warned = false;
-    let (l_ast, l_poly) = lower_dim_poly(
-        lhs,
-        solve_var,
-        scope,
-        &mut inferred_x_dim,
-        &mut affine_warned,
-    )?;
-    let (r_ast, r_poly) = lower_dim_poly(
-        rhs,
-        solve_var,
-        scope,
-        &mut inferred_x_dim,
-        &mut affine_warned,
-    )?;
-
-    let lhs_is_zero = is_zero_literal(&l_ast);
-    let rhs_is_zero = is_zero_literal(&r_ast);
-
-    if lhs_is_zero || rhs_is_zero {
-        let x_dim = inferred_x_dim.unwrap_or(DimExp::DIMENSIONLESS);
-        return Ok((Expr("==".into(), vec![l_ast, r_ast]), x_dim, affine_warned));
+    let mut inferred = None;
+    let mut warned = false;
+    let (left, a) = lower_dim_poly(lhs, solve_var, scope, &mut inferred, &mut warned)?;
+    let (right, b) = lower_dim_poly(rhs, solve_var, scope, &mut inferred, &mut warned)?;
+    // A bare zero can balance any dimension in an equation.
+    if !is_zero_literal(&left) && !is_zero_literal(&right) {
+        a.common_dimension(b, &mut inferred, "equate")?;
     }
-
-    if let Some(prev_x) = inferred_x_dim {
-        let l_eff = l_poly.known.add(prev_x.scale(l_poly.var_exp));
-        let r_eff = r_poly.known.add(prev_x.scale(r_poly.var_exp));
-        if l_eff != r_eff {
-            return Err(format!(
-                "Cannot equate {} and {}.",
-                l_eff.display_name(),
-                r_eff.display_name()
-            ));
-        }
-        return Ok((Expr("==".into(), vec![l_ast, r_ast]), prev_x, affine_warned));
-    }
-
-    let diff_known = r_poly.known.sub(l_poly.known);
-    let diff_coeff = l_poly.var_exp.sub(r_poly.var_exp);
-    if diff_coeff.is_zero() {
-        if !diff_known.is_dimensionless() {
-            return Err(format!(
-                "Cannot equate {} and {}.",
-                l_poly.known.display_name(),
-                r_poly.known.display_name()
-            ));
-        }
-        return Ok((
-            Expr("==".into(), vec![l_ast, r_ast]),
-            DimExp::DIMENSIONLESS,
-            affine_warned,
-        ));
-    }
-    let x_dim = diff_known
-        .div_rat(diff_coeff)
-        .ok_or_else(|| "Unable to infer dimension of unknown.".to_owned())?;
-    Ok((Expr("==".into(), vec![l_ast, r_ast]), x_dim, affine_warned))
+    Ok((
+        Expr("==".into(), vec![left, right]),
+        inferred.unwrap_or(DimExp::DIMENSIONLESS),
+        warned,
+    ))
 }
 
 /// Choose a readable auto-prefixed unit `(symbol, si_scale_of_unit)` for `(dim, si_magnitude)`.
@@ -4741,7 +4545,7 @@ pub fn choose_auto_unit(dim: DimExp, mag: f64) -> (String, Scale) {
         return (base.into(), Scale::ONE);
     }
 
-    (format_compound_dim_unit(dim), Scale::ONE)
+    (format_compound_dim_unit(dim, ""), Scale::ONE)
 }
 
 fn select_si_prefix(abs: f64) -> (&'static str, i32) {
@@ -4764,27 +4568,25 @@ fn select_si_prefix(abs: f64) -> (&'static str, i32) {
     }
 }
 
-fn format_compound_dim_unit(dim: DimExp) -> String {
+fn format_compound_dim_unit(dim: DimExp, prefix: &str) -> String {
     let base_syms = ["m", "kg", "s", "A", "K", "mol", "cd", "bit"];
     let mut num = Vec::new();
     let mut den = Vec::new();
     for (exp, sym) in dim.0.iter().zip(base_syms) {
+        if exp.num == 0 {
+            continue;
+        }
+        let base = format!("{prefix}{sym}");
+        let power = exp.num.unsigned_abs();
+        let term = match (power, exp.den) {
+            (1, 1) => base,
+            (_, 1) => format!("{base}^{power}"),
+            (_, d) => format!("{base}^({power}/{d})"),
+        };
         if exp.num > 0 {
-            num.push(if *exp == SmallRat::ONE {
-                sym.to_owned()
-            } else {
-                format!("{sym}^{exp}")
-            });
-        } else if exp.num < 0 {
-            let pos = SmallRat {
-                num: -exp.num,
-                den: exp.den,
-            };
-            den.push(if pos == SmallRat::ONE {
-                sym.to_owned()
-            } else {
-                format!("{sym}^{pos}")
-            });
+            num.push(term);
+        } else {
+            den.push(term);
         }
     }
     let lhs = if num.is_empty() {
@@ -4802,15 +4604,42 @@ fn format_compound_dim_unit(dim: DimExp) -> String {
 }
 
 fn format_unit_latex(sym: &str) -> String {
-    if sym.is_empty() {
-        return String::new();
+    let mut tex = String::new();
+    let mut chars = sym.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '°' => tex.push_str(r"{}^{\circ}"),
+            'µ' | 'μ' => tex.push_str(r"\mu "),
+            'Ω' => tex.push_str(r"\Omega "),
+            '%' => tex.push_str(r"\%"),
+            '_' => tex.push_str(r"\_"),
+            '*' | '·' => tex.push_str(r"\cdot "),
+            '^' => {
+                let end = at + unit_power_end(&sym[at..]).unwrap_or(1);
+                let raw = sym[at + 1..end].trim();
+                let power = raw
+                    .strip_prefix('(')
+                    .and_then(|s| s.strip_suffix(')'))
+                    .unwrap_or(raw);
+                tex.push_str("^{");
+                tex.push_str(power);
+                tex.push('}');
+                while chars.next_if(|(i, _)| *i < end).is_some() {}
+            }
+            c if c.is_alphabetic() => {
+                tex.push_str(r"\mathrm{");
+                tex.push(c);
+                while let Some((_, ch)) =
+                    chars.next_if(|(_, c)| c.is_alphabetic() && !matches!(c, 'µ' | 'μ' | 'Ω'))
+                {
+                    tex.push(ch);
+                }
+                tex.push('}');
+            }
+            _ => tex.push(c),
+        }
     }
-    let escaped = sym
-        .replace('°', r"^\circ ")
-        .replace('%', r"\%")
-        .replace('µ', r"\mu ")
-        .replace('Ω', r"\Omega ");
-    format!(r"\text{{{escaped}}}")
+    tex
 }
 
 pub(super) fn format_rat(r: Rat) -> String {
@@ -4825,7 +4654,7 @@ pub(super) fn format_rat_latex(r: Rat) -> String {
     if r.den == 1 {
         r.num.to_string()
     } else if r.num < 0 {
-        format!(r"-\frac{{{}}}{{{}}}", -r.num, r.den)
+        format!(r"-\frac{{{}}}{{{}}}", r.num.unsigned_abs(), r.den)
     } else {
         format!(r"\frac{{{}}}{{{}}}", r.num, r.den)
     }
@@ -4864,8 +4693,30 @@ pub(super) fn extract_solve_rationals(plain: &str, var: &str) -> Option<Vec<Rat>
     (!out.is_empty()).then_some(out)
 }
 
-/// Format an engine answer (after `prepare_decimal`, `prepare_roots`, `check::test`)
-/// with exact rational scaling + readable prefixed or target units.
+/// Keep a single checked rational root in base units before the display
+/// conversion. A tape reference must never rerun an unfiltered equation.
+pub(super) fn solution_reference(
+    answer: &Answer,
+    variable: &str,
+    output: Option<&UnitOutput>,
+) -> Option<String> {
+    if answer.check != super::check::Check::Passed {
+        return None;
+    }
+    let roots = extract_solve_rationals(&answer.plain, variable)?;
+    let [root] = roots.as_slice() else {
+        return None;
+    };
+    let magnitude = format_rat(*root);
+    match output {
+        Some(o) if !o.quantity_dim.is_dimensionless() => {
+            let units = format_compound_dim_unit(o.quantity_dim, "unit__");
+            Some(format!("(({magnitude})*({units}))"))
+        }
+        _ => Some(magnitude),
+    }
+}
+
 fn expanded_unit_name(u: &UnitDef) -> &str {
     match u.symbol.as_str() {
         "J" => "Joule",
@@ -5096,7 +4947,7 @@ pub fn format_unit_answer_with_modifier(
             if output.quantity_dim.is_dimensionless() {
                 return;
             }
-            let unit_sym = format_compound_dim_unit(output.quantity_dim);
+            let unit_sym = format_compound_dim_unit(output.quantity_dim, "");
             let unit_tex = format_unit_latex(&unit_sym);
             answer.plain = format!("{} {unit_sym}", answer.plain.trim());
             if let Some(l) = &mut answer.latex {
@@ -5238,12 +5089,16 @@ pub fn format_unit_answer_with_modifier(
                 format_unit_answer(answer, output);
             }
         }
-        Some(OutputModifier::UnitOptimal) | None => format_unit_answer(answer, output),
+        Some(OutputModifier::UnitOptimal | OutputModifier::Fraction | OutputModifier::Decimal)
+        | None => format_unit_answer(answer, output),
         _ => {}
     }
 }
 
 fn format_clean_float(v: f64) -> String {
+    if v != 0. && v.abs() < 1e-6 {
+        return format!("{v:e}");
+    }
     if (v - v.round()).abs() < 1e-9 && v.abs() < 1e15 {
         return format!("{}", v.round() as i64);
     }
@@ -5286,7 +5141,7 @@ fn format_mixed_units(dim: DimExp, si_val: f64) -> Option<String> {
 }
 
 fn format_scaled_root_float(v: f64) -> String {
-    if (v - v.round()).abs() < 1e-11 && v.abs() < 1e15 {
+    if v.fract() == 0. && v.abs() < 1e15 {
         return format!("{}", v.round() as i64);
     }
     format!("{v}")
@@ -5376,6 +5231,7 @@ fn format_solved_unit_answer(
     }
 }
 
+/// Restore dimensions with exact rational scaling when available.
 pub fn format_unit_answer(answer: &mut Answer, output: &UnitOutput) {
     match &output.target {
         TargetMode::Explicit {
@@ -5477,8 +5333,121 @@ mod tests {
     static CUSTOM_UNIT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
+    fn worker_decimals_reduce_exactly_across_exponents_and_precision() {
+        for text in [
+            "1e-17",
+            "1.00000000000000e-17",
+            "0.10000000000000000E-16",
+            "0.00000000000000001",
+        ] {
+            assert_eq!(
+                Rat::parse_decimal_or_frac(text),
+                Rat::from_frac(1, 100_000_000_000_000_000)
+            );
+        }
+        assert_eq!(
+            Rat::parse_decimal_or_frac("-1.25e+4"),
+            Rat::from_frac(-12_500, 1)
+        );
+        assert_eq!(Rat::parse_decimal_or_frac(".0"), Some(Rat::ZERO));
+        for text in [
+            "1e-2147483648",
+            "1e2147483647",
+            "1e--3",
+            ".",
+            "-.",
+            ".-3",
+            "--5.0",
+            "1.2.3",
+        ] {
+            assert!(Rat::parse_decimal_or_frac(text).is_none(), "{text}");
+        }
+    }
+
+    #[test]
     fn unit_catalog_has_canonical_entries() {
         assert!(BUILTIN_UNITS.by_symbol.contains_key("m"));
+    }
+
+    #[test]
+    fn unit_exponents_do_not_wrap_or_lose_dimensions() {
+        let scope = Scope::default();
+        for text in [
+            "1/((1 m)^(-16384))^2",
+            "(1 m)^32767 * 1 m + 1",
+            "1 m^(1/300) * 1 m^(1/301)",
+            "x^32767*x=1 m",
+        ] {
+            assert_eq!(
+                scope.compile(text).err().as_deref(),
+                Some(EXPONENT_RANGE),
+                "{text}"
+            );
+            assert_eq!(
+                scope.interpret_plain(text).error.as_deref(),
+                Some(EXPONENT_RANGE),
+                "{text}"
+            );
+        }
+        // Subtracting two minimum exponents is valid even though negating
+        // either of them in i16 would overflow.
+        let ratio = scope
+            .compile("(1 m^(-16384))^2 / (1 m^(-16384))^2")
+            .unwrap();
+        assert!(ratio.unit_output.unwrap().quantity_dim.is_dimensionless());
+        assert_eq!(super::super::check::value(&ratio.expr, "", 0.), Some(1.));
+    }
+
+    #[test]
+    fn equations_reuse_inferred_dimensions_and_only_exempt_exact_zero() {
+        let scope = Scope::default();
+        for text in [
+            "x + 2 m = 0e-500",
+            "x + 2*x = 15 m",
+            "x + 1 m = x^2 / (1 m)",
+            "nthroot(x,3) = 2 m^(1/3)",
+        ] {
+            let result = scope.compile(text).unwrap();
+            assert_eq!(
+                result.unit_output.unwrap().quantity_dim,
+                DimExp::LENGTH,
+                "{text}"
+            );
+        }
+        for text in [
+            "x + 2 m = 1e-500",
+            "x + 2 m = 0 kg",
+            "(x + 1 m)*(x + 1 s) = 1 m*s",
+            "x*(1 m) = x*(2 s)",
+            "(x + 1 m)^16384 * x^16384 = 2 m",
+        ] {
+            assert!(scope.compile(text).is_err(), "{text}");
+            assert!(scope.interpret_plain(text).error.is_some(), "{text}");
+        }
+    }
+
+    #[test]
+    fn unit_formulas_check_scale_and_dimension_arithmetic() {
+        let custom = HashMap::new();
+        assert_eq!(
+            parse_unit_formula("((((m^12)^12)^12)^12)^12", &custom)
+                .err()
+                .as_deref(),
+            Some(EXPONENT_RANGE)
+        );
+        assert!(Scale::pow10(i32::MAX).mul(Scale::pow10(1)).is_none());
+        assert!(Scale::pow2(i32::MIN).div(Scale::pow2(1)).is_none());
+        assert!(
+            Scale::pow10(i32::MAX)
+                .mul(Scale::from_frac(10, 1))
+                .is_none()
+        );
+        assert!(Scale::pow2(127).into_exact_rat().is_none());
+        assert_eq!(
+            Scale::pow2(i32::MIN).to_expr().source(),
+            "(1/(2^2147483648))"
+        );
+        assert!(SmallRat::from_frac(i32::MIN, 1).is_none());
     }
 
     #[test]
@@ -5523,7 +5492,7 @@ mod tests {
     }
 
     #[test]
-    fn custom_units_layer_with_shadow_warning_and_json_roundtrip() {
+    fn custom_units_preserve_the_builtin_catalog_across_json_roundtrip() {
         let dir = std::env::temp_dir().join(format!("lsc-units-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("calculator_units.json");
@@ -5549,22 +5518,110 @@ mod tests {
         let (_, loaded) = CustomUnitStore::load_from_path(&path).unwrap();
         assert_eq!(loaded.units.len(), 2);
         let _ = saved;
-        assert!(builtin_shadows_warning("pt").is_some());
-        assert!(builtin_shadows_warning("smoot").is_none());
+        assert!(builtin_conflict("pt").is_some());
+        assert!(builtin_conflict("smoot").is_none());
 
         let warnings = {
             let _guard = CUSTOM_UNIT_TEST_LOCK
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            let warnings = set_custom_units(loaded.units);
+            let warnings = set_custom_units(&loaded.units);
             assert_eq!(warnings.len(), 1);
             let smoot = lookup_unit("smoot", true).unwrap();
             assert_eq!(smoot.dim, DimExp::LENGTH);
-            set_custom_units(Vec::new());
+            let mut conflicts = loaded.units.clone();
+            for sym in ["m", "cm", "kW", "KiB"] {
+                assert!(builtin_conflict(sym).is_some(), "{sym}");
+                conflicts.push(CustomUnitDef {
+                    symbol: sym.into(),
+                    definition: "2 * ft".into(),
+                    ..loaded.units[0].clone()
+                });
+            }
+            let skipped = set_custom_units(&conflicts);
+            assert_eq!(skipped.len(), 5, "{skipped:?}");
+            assert_eq!(Scope::default().preview("1 m to cm"), Some(100.));
+            assert_eq!(Scope::default().preview("1 km to m"), Some(1000.));
+            set_custom_units(&[]);
             warnings
         };
         assert_eq!(warnings.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn edits_preserve_custom_unit_dependencies_and_reject_invalid_replacements() {
+        let unit = |name: &str, definition: &str| CustomUnitDef {
+            symbol: name.into(),
+            name: name.into(),
+            definition: definition.into(),
+            allow_si_prefix: true,
+            allow_iec_prefix: false,
+        };
+        let mut store = CustomUnitStore::default();
+        store.upsert(unit("stride", "2 * m")).unwrap();
+        store.upsert(unit("course", "10 * stride")).unwrap();
+        store.upsert(unit("stride", "3 * m")).unwrap();
+        assert!(store.upsert(unit("stride", "2 * course")).is_err());
+        assert!(store.upsert(unit("cm", "3 * m")).is_err());
+        let (units, errors) = custom_catalog(&store.units);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(units["course"].scale.to_f64(), 30.);
+        assert_eq!(store.units.len(), 2);
+    }
+
+    #[test]
+    fn rational_quantities_and_parameters_keep_their_meaning() {
+        let mut scope = Scope::default();
+        for (text, expected) in [
+            ("25/7 ms to s", 1. / 280.),
+            ("25 / 7 ms to s", 1. / 280.),
+            ("1/2 kg to g", 500.),
+            ("-1/2 m to cm", -50.),
+            ("10 m / 2 s to m/s", 5.),
+            ("3 m ^ 2 to cm^2", 30_000.),
+            ("2 m^(2) to cm^2", 20_000.),
+            ("2 m^(-2) * 3 m^2", 6.),
+            ("2 m*s^(-1) to m/s", 2.),
+            ("2 m^(-1/2) * 3 m^0.5", 6.),
+            ("2 1/m^(1/2) * 3 m^(1/2)", 6.),
+            ("2 1/(m*s) * 3 m*s", 6.),
+            ("3 1/s to Hz", 3.),
+            ("(10 L/100km)/2 to mpg", 112_903. / 2_400.),
+            ("(3 m)^2 to cm^2", 90_000.),
+            ("1/2 * 9.81 m/s^2 * (2 s)^2 to m", 19.62),
+        ] {
+            let value = scope.preview(text).unwrap_or_else(|| panic!("{text}"));
+            assert!((value - expected).abs() < 1e-12, "{text}: {value}");
+        }
+        let (name, def) = scope.compile("d(t)=3 m/s*t").unwrap().func_binding.unwrap();
+        scope.funcs.insert(name, def);
+        assert_eq!(scope.preview("d(10 s) to m"), Some(30.));
+        assert_eq!(scope.preview("d(20 s) to m"), Some(60.));
+        assert_eq!(scope.preview("3 m/s*t where t=20 s to m"), Some(60.));
+        assert_eq!(format_unit_latex("cm^2"), r"\mathrm{cm}^{2}");
+        assert_eq!(format_unit_latex("m^(1/2)"), r"\mathrm{m}^{1/2}");
+        assert_eq!(format_unit_latex("1/m^(-2)"), r"1/\mathrm{m}^{-2}");
+        assert_eq!(format_unit_latex("°F"), r"{}^{\circ}\mathrm{F}");
+    }
+
+    #[test]
+    fn compound_units_round_trip_with_their_original_dimensions() {
+        let scope = Scope::default();
+        let half = SmallRat::from_frac(1, 2).unwrap();
+        for dim in [
+            DimExp::LENGTH.scale(half),
+            DimExp::LENGTH.scale(half).scale(SmallRat::from_int(-1)),
+            DimExp::DIMENSIONLESS.sub(DimExp::LENGTH.add(DimExp::TIME)),
+            DimExp::TIME.sub(DimExp::LENGTH),
+        ] {
+            let text = format!("2 {}", format_compound_dim_unit(dim, ""));
+            let output = scope.compile(&text).unwrap().unit_output.unwrap();
+            assert_eq!(output.quantity_dim, dim, "{text}");
+            assert_eq!(scope.preview(&text), Some(2.), "{text}");
+        }
+        assert_eq!(scope.preview("2 1/m*s to s/m"), Some(2.));
+        assert!(scope.compile("2 1/2 kg").is_err());
     }
 
     #[test]

@@ -39,7 +39,7 @@ impl Default for Programmer {
     }
 }
 
-fn parse(text: &str, radix: u32) -> Result<BigInt, String> {
+pub(in crate::tools) fn parse(text: &str, radix: u32) -> Result<BigInt, String> {
     let input = text.trim().replace('_', "");
     let negative = input.starts_with('-');
     let input = input.strip_prefix(['+', '-']).unwrap_or(&input);

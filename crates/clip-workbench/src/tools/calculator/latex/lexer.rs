@@ -16,6 +16,7 @@ pub(super) enum TokenKind {
     Underscore,
     Prime(usize),
     Bang,
+    Percent,
     Pipe,
     DoublePipe,
     Comma,
@@ -106,6 +107,13 @@ pub(super) fn tokenize(input: &str) -> LexResult {
                         i += 1;
                         tokens.push(Token {
                             kind: TokenKind::DoublePipe,
+                            span: start..i,
+                        });
+                    }
+                    '%' => {
+                        i += 1;
+                        tokens.push(Token {
+                            kind: TokenKind::Percent,
                             span: start..i,
                         });
                     }

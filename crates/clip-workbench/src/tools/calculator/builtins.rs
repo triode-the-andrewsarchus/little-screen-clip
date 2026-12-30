@@ -1,18 +1,27 @@
 //! Built-in Statistics, Distributions, Finance/Economics, and Number-Theory/Combinatorics
 //! function lowering into validated algebraic/native ASTs for multi-engine evaluation.
 
-use super::{Result, check, expression::Expr};
+use super::{
+    Result, check,
+    expression::{Expr, charge_node, decimal, exact_constant, parse, subst_params},
+};
+use num_rational::BigRational;
+use num_traits::{One, ToPrimitive, Zero};
+use std::{collections::HashMap, sync::LazyLock};
 
 fn num_expr(v: f64) -> Result<Expr> {
     if !v.is_finite() {
         return Err("Numerical calculation overflowed or produced an invalid value.".into());
     }
     let clean = if v == 0.0 { 0.0 } else { v };
-    Ok(Expr(format!("{clean:.15}"), vec![]))
+    // Fixed decimal places round small probabilities to zero before any worker sees them.
+    Ok(Expr(clean.to_string(), vec![]))
 }
 
 fn eval_const(e: &Expr, ctx: &str) -> Result<f64> {
     check::value(e, "", 0.0)
+        // A ratio can be representable even if its denominator exceeds f64.
+        .or_else(|| exact_constant(e)?.to_f64())
         .filter(|v| v.is_finite())
         .ok_or_else(|| format!("{ctx} requires finite numeric arguments."))
 }
@@ -268,254 +277,301 @@ fn solve_irr(cashflows: &[f64]) -> Result<f64> {
     Ok(0.5 * (lo + hi))
 }
 
+/// Sum successive probability masses. Fall back to log space if the first
+/// term is subnormal or zero, since later terms may still be representable.
+fn cumulative_probability(
+    k: i64,
+    first: f64,
+    log_first: f64,
+    ratio: impl Fn(i64) -> (f64, f64),
+) -> Result<Expr> {
+    let mut sum = 0.;
+    let logarithmic = !first.is_normal();
+    let mut mass = if logarithmic { log_first } else { first };
+    for i in 0..=k {
+        if i > 0 {
+            let (numerator, denominator) = ratio(i);
+            if logarithmic {
+                // A ratio itself can overflow while the final mass is tiny.
+                mass += numerator.ln() - denominator.ln();
+            } else {
+                mass *= numerator / denominator;
+            }
+        }
+        sum += if logarithmic { mass.exp() } else { mass };
+    }
+    if sum == 0. {
+        return Err("Probability is smaller than the supported numerical range.".into());
+    }
+    if !sum.is_finite() {
+        return Err("Probability exceeds the supported numerical range.".into());
+    }
+    num_expr(sum.clamp(0., 1.))
+}
+
+fn cdf_floor(arg: &Expr, name: &str) -> Result<i64> {
+    if let Some(k) = exact_constant(arg).and_then(|r| r.floor().to_i64()) {
+        return Ok(k);
+    }
+    Ok(eval_const(arg, name)?.floor() as i64)
+}
+
+fn poisson_cdf(k: i64, lambda: f64) -> Result<Expr> {
+    if lambda < 0. {
+        return Err("poissoncdf requires lambda >= 0.".into());
+    }
+    if k < 0 {
+        return num_expr(0.);
+    }
+    if k > 500 {
+        return Err("poissoncdf supports k <= 500.".into());
+    }
+    cumulative_probability(k, (-lambda).exp(), -lambda, |i| (lambda, i as f64))
+}
+
+fn rational_expr(r: &BigRational) -> Expr {
+    let numerator = Expr(r.numer().to_string(), vec![]);
+    if r.is_integer() {
+        numerator
+    } else {
+        Expr(
+            "/".into(),
+            vec![numerator, Expr(r.denom().to_string(), vec![])],
+        )
+    }
+}
+
+// Preserve decimal literals as exact ratios for bit operations and N(...).
+// An early conversion to a machine float loses digits before the engine
+// sees the requested precision, e.g. N(2.1 - 2, 30).
+fn normalize_decimal_literals(expr: &mut Expr, budget: &mut usize, depth: usize) -> Result<()> {
+    if !expr.1.is_empty() {
+        for child in &mut expr.1 {
+            normalize_decimal_literals(child, budget, depth + 1)?;
+        }
+        return Ok(());
+    }
+    if !expr.0.contains(['.', 'e', 'E'])
+        || super::expression::number_len(&expr.0) != Some(expr.0.len())
+    {
+        return Ok(());
+    }
+    let r =
+        decimal(&expr.0).ok_or("Decimal literal or exponent is outside the supported range.")?;
+    if !r.is_integer() {
+        charge_node(budget, depth + 1)?;
+        charge_node(budget, depth + 1)?;
+    }
+    *expr = rational_expr(&r);
+    Ok(())
+}
+
+// Decimal literals and ratios can round to an integer even when they aren't
+// integral. Keep the numeric sampler as a fallback for functions and symbols.
+fn integer_argument(arg: &Expr, error: &str) -> Result<Option<f64>> {
+    let invalid = || error.to_owned();
+    if let Some(r) = exact_constant(arg) {
+        return r.is_integer().then(|| r.to_f64()).ok_or_else(invalid);
+    }
+    let value = check::value(arg, "", 0.);
+    if value.is_some_and(|x| x.fract() != 0.) {
+        return Err(invalid());
+    }
+    Ok(value)
+}
+
+fn bitwise_arguments(op: &str, args: &mut [Expr], budget: &mut usize, depth: usize) -> Result<()> {
+    let arity = if op == "bitnot" { 1 } else { 2 };
+    if args.len() != arity {
+        return Err(format!("{op} needs {arity} integer operand(s)."));
+    }
+    let error = format!("{op} requires integer operands.");
+    for arg in args.iter_mut() {
+        integer_argument(arg, &error)?;
+        normalize_decimal_literals(arg, budget, depth + 1)?;
+    }
+    if matches!(op, "shl" | "shr")
+        && check::value(&args[1], "", 0.).is_some_and(|n| !(0.0..=4096.0).contains(&n))
+    {
+        return Err("Bit shift count must be between 0 and 4096.".into());
+    }
+    Ok(())
+}
+
+// Preserve 1-p even when p rounds to 1.0, e.g. 1 - 10^-20.
+// Symbolic arguments still go through the ordinary algebraic formula.
+fn binomial_complement(p: &Expr, name: &str) -> Result<Option<BigRational>> {
+    let invalid = || format!("{name} requires 0 <= p <= 1.");
+    if let Some(r) = exact_constant(p) {
+        if r < BigRational::zero() || r > BigRational::one() {
+            return Err(invalid());
+        }
+        return Ok(Some(BigRational::one() - r));
+    }
+    if check::value(p, "", 0.).is_some_and(|v| !(0.0..=1.0).contains(&v)) {
+        return Err(invalid());
+    }
+    Ok(None)
+}
+
+fn binomial_probability(args: &[Expr], budget: &mut usize, depth: usize) -> Result<Expr> {
+    static PDF: LazyLock<Expr> = LazyLock::new(|| parse("binomial(n,k)*p^k*q^(n-k)").unwrap());
+    static COMPLEMENT: LazyLock<Expr> = LazyLock::new(|| parse("1-p").unwrap());
+    static NONE: LazyLock<Expr> = LazyLock::new(|| parse("q^n").unwrap());
+    static ALL: LazyLock<Expr> = LazyLock::new(|| parse("p^n").unwrap());
+    let [k, n, p] = args else {
+        return Err("binompdf(k, n, p) expects 3 arguments.".into());
+    };
+    let q = binomial_complement(p, "binompdf")?;
+    let trials = integer_argument(n, "binompdf requires integer n >= 0.")?;
+    if trials.is_some_and(|n| n < 0.) {
+        return Err("binompdf requires integer n >= 0.".into());
+    }
+    let count = integer_argument(k, "binompdf requires integer k.")?;
+    // Avoid 0^0 at the endpoints without rounding p to 0 or 1.
+    let formula = match (count, trials) {
+        (Some(k), _) if k < 0. => return num_expr(0.),
+        (Some(k), Some(n)) if k > n => return num_expr(0.),
+        (Some(0.), Some(0.)) => return num_expr(1.),
+        (Some(0.), _) => &NONE,
+        (Some(k), Some(n)) if k == n => &ALL,
+        _ => &PDF,
+    };
+    let q = match q {
+        Some(r) => rational_expr(&r),
+        None => subst_params(&COMPLEMENT, &HashMap::from([("p", p)]), budget, depth)?,
+    };
+    let values = HashMap::from([("k", k), ("n", n), ("p", p), ("q", &q)]);
+    subst_params(formula, &values, budget, depth)
+}
+
+fn poisson_probability(args: &[Expr], budget: &mut usize, depth: usize) -> Result<Expr> {
+    static PDF: LazyLock<Expr> =
+        LazyLock::new(|| parse("lambda^k*exp(-lambda)/factorial(k)").unwrap());
+    static ZERO: LazyLock<Expr> = LazyLock::new(|| parse("exp(-lambda)").unwrap());
+    let [k, lambda] = args else {
+        return Err("poissonpdf(k, lambda) expects 2 arguments.".into());
+    };
+    if check::value(lambda, "", 0.).is_some_and(|v| v < 0.) {
+        return Err("poissonpdf requires lambda >= 0.".into());
+    }
+    let formula = match integer_argument(k, "poissonpdf requires integer k.")? {
+        Some(k) if k < 0. => return num_expr(0.),
+        Some(0.) => &ZERO,
+        _ => &PDF,
+    };
+    let values = HashMap::from([("k", k), ("lambda", lambda)]);
+    subst_params(formula, &values, budget, depth)
+}
+
 /// Recursively lower built-in statistics, distribution, finance, and number-theory aliases.
-pub(super) fn lower_builtins(expr: Expr) -> Result<Expr> {
+pub(super) fn lower_builtins(expr: Expr, budget: &mut usize, depth: usize) -> Result<Expr> {
+    charge_node(budget, depth)?;
     if expr.1.is_empty() {
-        return Ok(expr);
+        let mut literal = expr;
+        // Scientific notation outside the normal range must not silently
+        // become zero or infinity in a machine-precision engine.
+        if literal.0.parse::<f64>().is_ok_and(|n| !n.is_normal()) {
+            normalize_decimal_literals(&mut literal, budget, depth)?;
+        }
+        return Ok(literal);
     }
     let op = expr.0;
     let args: Vec<Expr> = expr
         .1
         .into_iter()
-        .map(lower_builtins)
+        .map(|child| lower_builtins(child, budget, depth + 1))
         .collect::<Result<Vec<_>>>()?;
 
+    let primitive = match op.as_str() {
+        "nPr" | "npr" | "perm" => Some(("perm", 2)),
+        "nCr" | "ncr" | "comb" => Some(("binomial", 2)),
+        "phi" => Some(("totient", 1)),
+        "primefactors" => Some(("factorint", 1)),
+        "isprime" | "nextprime" | "totient" => Some((op.as_str(), 1)),
+        "modpow" => Some(("modpow", 3)),
+        "modinv" => Some(("modinv", 2)),
+        _ => None,
+    };
+    if let Some((name, arity)) = primitive {
+        if args.len() != arity {
+            return Err(format!("{op} expects {arity} argument(s)."));
+        }
+        return Ok(Expr(name.into(), args));
+    }
     match op.as_str() {
-        // ---- Number Theory & Combinatorics ----
-        "nPr" | "npr" | "perm" => {
-            if args.len() != 2 {
-                return Err("perm(n, k) expects 2 arguments.".into());
-            }
-            Ok(Expr("perm".into(), args))
-        }
-        "nCr" | "ncr" | "comb" => {
-            if args.len() != 2 {
-                return Err("comb(n, k) expects 2 arguments.".into());
-            }
-            Ok(Expr("binomial".into(), args))
-        }
-        "phi" => {
-            if args.len() != 1 {
-                return Err("phi(n) expects 1 argument.".into());
-            }
-            Ok(Expr("totient".into(), args))
-        }
-        "primefactors" => {
-            if args.len() != 1 {
-                return Err("primefactors(n) expects 1 argument.".into());
-            }
-            Ok(Expr("factorint".into(), args))
-        }
-        "isprime" | "nextprime" | "totient" => {
-            if args.len() != 1 {
-                return Err(format!("{op}(n) expects 1 argument."));
-            }
+        "N" | "n" if !args.is_empty() => {
+            let mut args = args;
+            normalize_decimal_literals(&mut args[0], budget, depth + 1)?;
             Ok(Expr(op, args))
         }
-        "modpow" => {
-            if args.len() != 3 {
-                return Err("modpow(a, e, m) expects 3 arguments.".into());
-            }
-            Ok(Expr("modpow".into(), args))
+        "shl" | "shr" | "bitand" | "bitor" | "bitxor" | "bitnot" => {
+            let mut args = args;
+            bitwise_arguments(&op, &mut args, budget, depth)?;
+            Ok(Expr(op, args))
         }
-        "modinv" => {
-            if args.len() != 2 {
-                return Err("modinv(a, m) expects 2 arguments.".into());
-            }
-            Ok(Expr("modinv".into(), args))
-        }
-
-        // ---- Distributions (exact closed-form ASTs for 3-engine agreement) ----
-        "normpdf" => {
+        // Use the same simultaneous substitution as user functions. Every
+        // repeated argument counts toward the budget before it is copied.
+        "normpdf" | "normcdf" => {
+            static PDF: LazyLock<Expr> =
+                LazyLock::new(|| parse("exp(-(((x-mu)/sigma)^2/2))/(sigma*sqrt(2*pi))").unwrap());
+            static CDF: LazyLock<Expr> =
+                LazyLock::new(|| parse("(1+erf((x-mu)/(sigma*sqrt(2))))/2").unwrap());
+            let zero = Expr("0".into(), vec![]);
+            let one = Expr("1".into(), vec![]);
             let (x, mu, sigma) = match args.as_slice() {
-                [x] => (
-                    x.clone(),
-                    Expr("0".into(), vec![]),
-                    Expr("1".into(), vec![]),
-                ),
-                [x, mu, sigma] => {
-                    if let Some(s) = check::value(sigma, "", 0.0)
-                        && s <= 0.0
-                    {
-                        return Err("normpdf requires sigma > 0.".into());
-                    }
-                    (x.clone(), mu.clone(), sigma.clone())
-                }
-                _ => return Err("normpdf(x[, mu, sigma]) expects 1 or 3 arguments.".into()),
+                [x] => (x, &zero, &one),
+                [x, mu, sigma] => (x, mu, sigma),
+                _ => return Err(format!("{op}(x[, mu, sigma]) expects 1 or 3 arguments.")),
             };
-            let z = Expr(
-                "/".into(),
-                vec![Expr("-".into(), vec![x, mu]), sigma.clone()],
-            );
-            let exp_arg = Expr(
-                "neg".into(),
-                vec![Expr(
-                    "/".into(),
-                    vec![
-                        Expr("^".into(), vec![z, Expr("2".into(), vec![])]),
-                        Expr("2".into(), vec![]),
-                    ],
-                )],
-            );
-            let denom = Expr(
-                "*".into(),
-                vec![
-                    sigma,
-                    Expr(
-                        "sqrt".into(),
-                        vec![Expr(
-                            "*".into(),
-                            vec![Expr("2".into(), vec![]), Expr("pi".into(), vec![])],
-                        )],
-                    ),
-                ],
-            );
-            Ok(Expr(
-                "/".into(),
-                vec![Expr("exp".into(), vec![exp_arg]), denom],
-            ))
-        }
-        "normcdf" => {
-            let (x, mu, sigma) = match args.as_slice() {
-                [x] => (
-                    x.clone(),
-                    Expr("0".into(), vec![]),
-                    Expr("1".into(), vec![]),
-                ),
-                [x, mu, sigma] => {
-                    if let Some(s) = check::value(sigma, "", 0.0)
-                        && s <= 0.0
-                    {
-                        return Err("normcdf requires sigma > 0.".into());
-                    }
-                    (x.clone(), mu.clone(), sigma.clone())
-                }
-                _ => return Err("normcdf(x[, mu, sigma]) expects 1 or 3 arguments.".into()),
-            };
-            let denom = Expr(
-                "*".into(),
-                vec![sigma, Expr("sqrt".into(), vec![Expr("2".into(), vec![])])],
-            );
-            let z = Expr("/".into(), vec![Expr("-".into(), vec![x, mu]), denom]);
-            Ok(Expr(
-                "/".into(),
-                vec![
-                    Expr(
-                        "+".into(),
-                        vec![Expr("1".into(), vec![]), Expr("erf".into(), vec![z])],
-                    ),
-                    Expr("2".into(), vec![]),
-                ],
-            ))
-        }
-        "binompdf" => {
-            if args.len() != 3 {
-                return Err("binompdf(k, n, p) expects 3 arguments.".into());
+            if check::value(sigma, "", 0.).is_some_and(|s| s <= 0.) {
+                return Err(format!("{op} requires sigma > 0."));
             }
-            let (k, n, p) = (&args[0], &args[1], &args[2]);
-            if let Some(pv) = check::value(p, "", 0.0)
-                && !(0.0..=1.0).contains(&pv)
-            {
-                return Err("binompdf requires 0 <= p <= 1.".into());
-            }
-            if let Some(nv) = check::value(n, "", 0.0)
-                && nv < 0.0
-            {
-                return Err("binompdf requires n >= 0.".into());
-            }
-            let q = Expr("-".into(), vec![Expr("1".into(), vec![]), p.clone()]);
-            let bin = Expr("binomial".into(), vec![n.clone(), k.clone()]);
-            Ok(Expr(
-                "*".into(),
-                vec![
-                    Expr(
-                        "*".into(),
-                        vec![bin, Expr("^".into(), vec![p.clone(), k.clone()])],
-                    ),
-                    Expr(
-                        "^".into(),
-                        vec![q, Expr("-".into(), vec![n.clone(), k.clone()])],
-                    ),
-                ],
-            ))
+            let formula = if op == "normpdf" { &PDF } else { &CDF };
+            let values = HashMap::from([("x", x), ("mu", mu), ("sigma", sigma)]);
+            subst_params(formula, &values, budget, depth)
         }
+        "binompdf" => binomial_probability(&args, budget, depth),
         "binomcdf" => {
             if args.len() != 3 {
                 return Err("binomcdf(k, n, p) expects 3 arguments.".into());
             }
-            let kv = eval_const(&args[0], "binomcdf")?;
-            let nv = eval_const(&args[1], "binomcdf")?;
+            let k = cdf_floor(&args[0], "binomcdf")?;
+            let nv = integer_argument(&args[1], "binomcdf requires integer 0 <= n <= 500.")?
+                .ok_or("binomcdf requires a numeric n.")?;
             let pv = eval_const(&args[2], "binomcdf")?;
-            if !(0.0..=1.0).contains(&pv) {
-                return Err("binomcdf requires 0 <= p <= 1.".into());
-            }
-            let k = kv.floor() as i64;
-            let n = nv.round() as i64;
-            if !(0..=500).contains(&n) {
+            let complement = binomial_complement(&args[2], "binomcdf")?;
+            let qv = complement
+                .as_ref()
+                .and_then(ToPrimitive::to_f64)
+                .unwrap_or(1.0 - pv);
+            if !(0.0..=500.0).contains(&nv) {
                 return Err("binomcdf requires integer 0 <= n <= 500.".into());
             }
             if k < 0 {
                 return num_expr(0.0);
             }
-            let k_hi = k.min(n);
-            let mut sum = 0.0;
-            for i in 0..=k_hi {
-                let mut c = 1.0_f64;
-                let r = i.min(n - i);
-                for j in 0..r {
-                    c = c * (n - j) as f64 / (j + 1) as f64;
+            let n = nv as i64;
+            if k >= n || pv == 0. {
+                return num_expr(1.);
+            }
+            if qv == 0. {
+                if complement.is_some_and(|q| !q.is_zero()) {
+                    return Err("Probability is smaller than the supported numerical range.".into());
                 }
-                sum += c * pv.powi(i as i32) * (1.0 - pv).powi((n - i) as i32);
+                return num_expr(0.);
             }
-            num_expr(sum)
+            cumulative_probability(k, qv.powi(n as i32), nv * qv.ln(), |i| {
+                ((n - i + 1) as f64 * pv, i as f64 * qv)
+            })
         }
-        "poissonpdf" => {
-            if args.len() != 2 {
-                return Err("poissonpdf(k, lambda) expects 2 arguments.".into());
-            }
-            if let Some(lam) = check::value(&args[1], "", 0.0)
-                && lam < 0.0
-            {
-                return Err("poissonpdf requires lambda >= 0.".into());
-            }
-            let (k, lam) = (args[0].clone(), args[1].clone());
-            Ok(Expr(
-                "/".into(),
-                vec![
-                    Expr(
-                        "*".into(),
-                        vec![
-                            Expr("^".into(), vec![lam.clone(), k.clone()]),
-                            Expr("exp".into(), vec![Expr("neg".into(), vec![lam])]),
-                        ],
-                    ),
-                    Expr("factorial".into(), vec![k]),
-                ],
-            ))
-        }
+        "poissonpdf" => poisson_probability(&args, budget, depth),
         "poissoncdf" => {
             if args.len() != 2 {
                 return Err("poissoncdf(k, lambda) expects 2 arguments.".into());
             }
-            let kv = eval_const(&args[0], "poissoncdf")?;
-            let lam = eval_const(&args[1], "poissoncdf")?;
-            if lam < 0.0 {
-                return Err("poissoncdf requires lambda >= 0.".into());
-            }
-            let k = kv.floor() as i64;
-            if k < 0 {
-                return num_expr(0.0);
-            }
-            if k > 500 {
-                return Err("poissoncdf supports k <= 500.".into());
-            }
-            let mut sum = 0.0;
-            let mut term = (-lam).exp();
-            for i in 0..=k {
-                sum += term;
-                term *= lam / (i + 1) as f64;
-            }
-            num_expr(sum)
+            let k = cdf_floor(&args[0], "poissoncdf")?;
+            poisson_cdf(k, eval_const(&args[1], "poissoncdf")?)
         }
 
         // ---- Statistics ----
@@ -779,6 +835,134 @@ pub(super) fn lower_builtins(expr: Expr) -> Result<Expr> {
 mod tests {
     use super::*;
     use crate::tools::calculator::expression::Scope;
+
+    #[test]
+    fn decimal_literals_reach_precision_requests_without_float_rounding() {
+        let scope = Scope::default();
+        let input = scope.compile("N(2.1-2,30)").unwrap();
+        let difference = &input.expr.1[0];
+        assert_eq!(exact_constant(difference), decimal("0.1"));
+        assert_eq!(difference.1[0].0, "/");
+        for n in ["1.234567e-400", "1e400", "1e-320"] {
+            let expr = scope.compile(n).unwrap().expr;
+            assert_eq!(exact_constant(&expr), decimal(n));
+            assert_ne!(expr.0, n);
+        }
+        assert!(scope.compile("N(1e-900000,50)").is_err());
+    }
+
+    #[test]
+    fn nested_distribution_arguments_obey_the_expansion_limit() {
+        let scope = Scope::default();
+        let mut formula = "x".to_owned();
+        for _ in 0..12 {
+            formula = format!("poissonpdf(1,{formula})");
+        }
+        assert!(scope.compile(&formula).err().unwrap().contains("complex"));
+        assert!(scope.interpret_plain(&formula).error.is_some());
+    }
+
+    #[test]
+    fn small_probabilities_survive_lowering_and_trials_are_integral() {
+        let scope = Scope::default();
+        for (input, expected) in [
+            ("binomcdf(0,100,0.5)", 2_f64.powi(-100)),
+            ("binomcdf(0,1,1-10^-20)", 1e-20),
+            ("binomcdf(0,2,1-10^-50)", 1e-100),
+            ("binomcdf(1-10^-20,2,0.5)", 0.25),
+            ("poissoncdf(1-10^-20,1)", (-1_f64).exp()),
+            ("binompdf(0,1,1-10^-20)", 1e-20),
+            ("binompdf(0,1,0.99999999999999999999)", 1e-20),
+            ("poissoncdf(0,40)", (-40_f64).exp()),
+        ] {
+            let expr = scope.compile(input).unwrap().expr;
+            assert_eq!(check::value(&expr, "", 0.), Some(expected), "{input}");
+        }
+        for function in ["binompdf", "binomcdf"] {
+            for args in ["0,2.2,0.5", "0,2.00000000000000001,0.5", "0,1,1+10^-20"] {
+                assert!(scope.compile(&format!("{function}({args})")).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn discrete_probability_masses_respect_their_support_and_endpoints() {
+        let scope = Scope::default();
+        for (input, expected) in [
+            ("poissonpdf(0,0)", 1.),
+            ("poissonpdf(1,0)", 0.),
+            ("poissonpdf(-1,2)", 0.),
+            ("binompdf(0,0,0)", 1.),
+            ("binompdf(2,2,1)", 1.),
+            ("binompdf(3,2,0.5)", 0.),
+            ("binompdf(0,2,1)", 0.),
+        ] {
+            let expr = scope.compile(input).unwrap().expr;
+            assert_eq!(check::value(&expr, "", 0.), Some(expected), "{input}");
+        }
+        for input in ["binompdf(1.2,10,0.5)", "poissonpdf(1.5,2)"] {
+            assert!(scope.compile(input).is_err(), "{input}");
+        }
+    }
+
+    #[test]
+    fn cdf_accumulates_representable_tails_even_when_the_first_term_underflows() {
+        let scope = Scope::default();
+        // Reference sums evaluated independently with 80-digit decimal arithmetic.
+        for (input, expected) in [
+            ("poissoncdf(500,800)", 2.796425356971385e-30),
+            ("poissoncdf(500,1000)", 8.30383406699052e-69),
+            ("poissoncdf(500,500)", 0.5118911216987514),
+            ("binomcdf(250,500,0.95)", 1.8365915252399646e-182),
+            ("binomcdf(470,500,0.9999)", 1.380994588116683e-72),
+            ("binomcdf(1,2,1-10^-310)", 2e-310),
+            ("binomcdf(1,2,1-1e-310)", 2e-310),
+        ] {
+            let expr = scope.compile(input).unwrap().expr;
+            let actual = check::value(&expr, "", 0.).unwrap();
+            assert!(
+                (actual / expected - 1.).abs() < 1e-11,
+                "{input} gave {actual}"
+            );
+        }
+        for input in [
+            "poissoncdf(0,800)",
+            "poissoncdf(-1,-1)",
+            "binomcdf(0,500,0.99)",
+            "binomcdf(0,1,1-10^-400)",
+        ] {
+            assert!(scope.compile(input).is_err(), "{input}");
+        }
+    }
+
+    #[test]
+    fn bitwise_operations_require_integers_and_preview_without_wrapping() {
+        let scope = Scope::default();
+        for input in [
+            "2.9 << 2",
+            "-1.00000000000000001 >> 1",
+            "1 << (1+10^-20)",
+            "1 << (1+10^-100)",
+            "1.00000000000000001 & 1",
+            "5.5 & 3",
+            "1 >> -2",
+            "1 << 4097",
+            "~(1/2)",
+            "bitnot(1,2)",
+        ] {
+            assert!(scope.compile(input).is_err(), "{input}");
+            assert!(scope.interpret_plain(input).error.is_some(), "{input}");
+        }
+        for (input, expected) in [
+            ("3.0 >> 1", 1.),
+            ("(3.5 - 0.5) & 1", 1.),
+            ("-5 >> 1", -3.),
+            ("(2^45) << 40", 2_f64.powi(85)),
+        ] {
+            let expr = scope.compile(input).unwrap().expr;
+            assert_eq!(check::value(&expr, "", 0.), Some(expected), "{input}");
+        }
+    }
 
     #[test]
     fn statistics_distributions_and_edge_cases() {
