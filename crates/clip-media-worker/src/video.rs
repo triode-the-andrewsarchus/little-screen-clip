@@ -185,34 +185,15 @@ impl VideoSource {
             .disposition()
             .contains(format::stream::Disposition::ATTACHED_PIC);
         let matrix = stream_matrix(&stream)?;
-        let parameters = stream.parameters();
-        // SAFETY: parameters owns the live immutable codec-parameter allocation.
-        let (width, height) =
-            unsafe { ((*parameters.as_ptr()).width, (*parameters.as_ptr()).height) };
-        check_dimensions(
-            u32::try_from(width).map_err(message)?,
-            u32::try_from(height).map_err(message)?,
-            job.max_source_pixels,
-        )?;
-        let context = codec::Context::from_parameters(parameters).map_err(message)?;
-        let mut decoder = context.decoder();
-        decoder.set_packet_time_base(time_base);
         let sequential_mpeg =
             matches!(discard, ffmpeg::Discard::Default) && input.format().name() == "mpegvideo";
-        decoder.skip_frame(discard);
-        // Set only the count. Config::default() also disables libav's frame
-        // and slice threading. Keep the same codec selection as Decoder::video.
-        let codec = decoder
-            .codec()
-            .or_else(|| codec::decoder::find(decoder.id()))
-            .ok_or_else(|| message(ffmpeg::Error::DecoderNotFound))?;
-        let mut options = ffmpeg::Dictionary::new();
-        options.set("threads", &threads.to_string());
-        let decoder = decoder
-            .open_as_with(codec, options)
-            .and_then(|opened| opened.video())
-            .map_err(message)?;
-        check_dimensions(decoder.width(), decoder.height(), job.max_source_pixels)?;
+        let decoder = open_video_decoder(
+            stream.parameters(),
+            time_base,
+            discard,
+            threads,
+            job.max_source_pixels,
+        )?;
         // SAFETY: input owns this live format context throughout the read.
         let origin = unsafe { (*input.as_ptr()).start_time };
         let origin = if origin == ffmpeg::ffi::AV_NOPTS_VALUE {
@@ -325,6 +306,45 @@ impl VideoSource {
             .saturating_add(self.origin)
             .rescale(ffmpeg::rescale::TIME_BASE, self.time_base)
     }
+}
+
+// Check both the container's declaration and the opened codec's dimensions.
+// Individual decoded frames are checked again in case the stream changes size.
+fn open_video_decoder(
+    parameters: codec::Parameters,
+    time_base: ffmpeg::Rational,
+    discard: ffmpeg::Discard,
+    threads: u8,
+    pixel_budget: u64,
+) -> Result<codec::decoder::Video> {
+    // SAFETY: these parameters retain the demuxer that owns the selected
+    // stream's initialized AVCodecParameters. No demuxer writes occur between
+    // stream selection and these two reads. Copy the dimensions before moving
+    // the parameters into the new context.
+    let (width, height) = unsafe { ((*parameters.as_ptr()).width, (*parameters.as_ptr()).height) };
+    check_dimensions(
+        u32::try_from(width).map_err(message)?,
+        u32::try_from(height).map_err(message)?,
+        pixel_budget,
+    )?;
+    let context = codec::Context::from_parameters(parameters).map_err(message)?;
+    let mut decoder = context.decoder();
+    decoder.set_packet_time_base(time_base);
+    decoder.skip_frame(discard);
+    // Set only the count. Config::default() also disables libav's frame
+    // and slice threading. Keep the same codec selection as Decoder::video.
+    let codec = decoder
+        .codec()
+        .or_else(|| codec::decoder::find(decoder.id()))
+        .ok_or_else(|| message(ffmpeg::Error::DecoderNotFound))?;
+    let mut options = ffmpeg::Dictionary::new();
+    options.set("threads", &threads.to_string());
+    let decoder = decoder
+        .open_as_with(codec, options)
+        .and_then(|opened| opened.video())
+        .map_err(message)?;
+    check_dimensions(decoder.width(), decoder.height(), pixel_budget)?;
+    Ok(decoder)
 }
 
 fn check_dimensions(width: u32, height: u32, budget: u64) -> Result<()> {

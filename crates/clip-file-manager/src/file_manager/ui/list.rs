@@ -75,6 +75,26 @@ impl<'a> ListPreviews<'a> {
             file_row(ui, rect, entry, marked, self.columns, lines, colors)
         }
     }
+    fn register_video(
+        &mut self,
+        ui: &Ui,
+        rect: Rect,
+        entry: &'a Entry,
+    ) -> video_timeline::StripLayout {
+        let layout = video_timeline::StripLayout {
+            width: (rect.width() - 20.0).max(1.0),
+            height: (rect.height() - 42.0).max(1.0),
+            pixels_per_point: ui.ctx().pixels_per_point(),
+            decimation: self.decimation,
+        };
+        self.visible_videos.push((
+            entry,
+            (ui.is_enabled() && self.can_request).then_some(layout),
+        ));
+        self.paths.insert(entry.path.clone());
+        layout
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "Drawing keeps target, geometry, content and palette explicit at the rendering boundary"
@@ -143,17 +163,7 @@ impl<'a> ListPreviews<'a> {
                 self.play = Some((entry.path.clone(), time));
             }
         } else if entry.is_video() {
-            let layout = video_timeline::StripLayout {
-                width: (rect.width() - 20.0).max(1.0),
-                height: (rect.height() - 42.0).max(1.0),
-                pixels_per_point: ui.ctx().pixels_per_point(),
-                decimation: self.decimation,
-            };
-            self.visible_videos.push((
-                entry,
-                (ui.is_enabled() && self.can_request).then_some(layout),
-            ));
-            self.paths.insert(entry.path.clone());
+            let layout = self.register_video(ui, rect, entry);
             let (time, active) = video::preview_row(
                 ui,
                 rect,
