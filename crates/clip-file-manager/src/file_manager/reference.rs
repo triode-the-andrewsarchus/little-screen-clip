@@ -248,11 +248,66 @@ struct Strip {
 
 fn cacheable(ext: &str) -> bool {
     const FORMATS: &[&str] = &[
-        "afdesign", "afphoto", "afpub", "ai", "appimage", "arrow", "asm", "bpg", "cab", "cdr",
-        "cgm", "clip", "ddb", "deb", "djv", "djvu", "dmg", "dpx", "drw", "duckdb", "emf", "eps",
-        "feather", "grb", "grb2", "grib", "grib2", "h4", "h5", "hdf", "hdf4", "hdf5", "heics",
-        "heifs", "img", "jxr", "key", "lottie", "mat", "nc", "nc4", "oxps", "pages", "parquet",
-        "prt", "pxd", "pxm", "rpm", "sb3", "sqfs", "squashfs", "wdp", "wmf", "wpd", "xps", "zarr",
+        "afdesign",
+        "afphoto",
+        "afpub",
+        "ai",
+        "appimage",
+        "arrow",
+        "asm",
+        "bpg",
+        "cab",
+        "cdr",
+        "cgm",
+        "clip",
+        "ddb",
+        "deb",
+        "djv",
+        "djvu",
+        "dmg",
+        "dpx",
+        "drw",
+        "duckdb",
+        "emf",
+        "eps",
+        "feather",
+        "gguf",
+        "grb",
+        "grb2",
+        "grib",
+        "grib2",
+        "h4",
+        "h5",
+        "hdf",
+        "hdf4",
+        "hdf5",
+        "heics",
+        "heifs",
+        "img",
+        "iso",
+        "jxr",
+        "key",
+        "lottie",
+        "mat",
+        "nc",
+        "nc4",
+        "onnx",
+        "oxps",
+        "pages",
+        "parquet",
+        "prt",
+        "pxd",
+        "pxm",
+        "rpm",
+        "safetensors",
+        "sb3",
+        "sqfs",
+        "squashfs",
+        "wdp",
+        "wmf",
+        "wpd",
+        "xps",
+        "zarr",
     ];
     FORMATS.contains(&ext)
 }
@@ -389,11 +444,16 @@ mod cache_tests {
     fn only_self_contained_reports_can_reuse_their_source_revision() {
         let root =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../clip-file-formats/tests/fixtures");
-        let load = || cached_strip(&root.join("harbor.sb3"), &false.into()).unwrap();
-        assert!(Arc::ptr_eq(
-            load().reference().unwrap(),
-            load().reference().unwrap()
-        ));
+        for name in ["harbor.sb3", "harbor.iso"] {
+            let load = || cached_strip(&root.join(name), &false.into()).unwrap();
+            assert!(Arc::ptr_eq(
+                load().reference().unwrap(),
+                load().reference().unwrap()
+            ));
+        }
+        for ext in ["gguf", "safetensors", "onnx"] {
+            assert!(cacheable(ext));
+        }
         for name in [
             "zarr-directory",
             "pxd-directory",
