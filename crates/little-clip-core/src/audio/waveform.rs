@@ -601,9 +601,25 @@ pub fn compute_preview_waveform(
     max_duration: Option<f32>,
     cancelled: &AtomicBool,
 ) -> Result<(Vec<f32>, Vec<[u8; 3]>), String> {
-    use symphonia::core::errors::Error;
     let mut format =
         super::source::format_reader(file, path, cancelled, symphonia::default::get_probe())?;
+    summarize_preview(
+        &mut *format,
+        fallback_duration,
+        bars,
+        max_duration,
+        cancelled,
+    )
+}
+
+pub(super) fn summarize_preview(
+    format: &mut dyn symphonia::core::formats::FormatReader,
+    fallback_duration: f32,
+    bars: usize,
+    max_duration: Option<f32>,
+    cancelled: &AtomicBool,
+) -> Result<(Vec<f32>, Vec<[u8; 3]>), String> {
+    use symphonia::core::errors::Error;
     let track = format.default_track().ok_or("No audio track")?;
     let id = track.id;
     let duration_seconds = codec_duration_seconds(&track.codec_params);

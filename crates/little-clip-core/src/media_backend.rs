@@ -6,7 +6,8 @@ pub use clip_media_protocol::{
     AUDIO_FORMATS, AudioFilter, AudioInput, AudioRender, EncodedVideoFrame, VIDEO_FORMATS,
     VideoFrame, VideoPreview, VideoStream, VideoTimeline,
 };
-use std::path::PathBuf;
+use clip_media_protocol::{MAX_PCM_BYTES, MAX_PROBE_BYTES};
+use std::{fs::File, path::PathBuf, sync::atomic::AtomicBool, time::Duration};
 
 /// Builds a metadata request. The caller supplies a pinned content input and
 /// retains its existing timeout, cancellation and output-size policy.
@@ -16,7 +17,7 @@ pub fn probe_request(formats: &str) -> CommandRequest {
         .resource_limit(rustix::process::Resource::As, 2 * 1024 * 1024 * 1024)
         .resource_limit(rustix::process::Resource::Cpu, 30)
         .die_with_parent()
-        .max_output_bytes(64 * 1024)
+        .max_output_bytes(MAX_PROBE_BYTES)
 }
 
 /// Probes an already guarded media descriptor with the selected demuxers.
@@ -28,9 +29,48 @@ pub fn probe_request(formats: &str) -> CommandRequest {
 /// # Errors
 /// Returns a probe, cancellation, output-limit or source-validation error.
 pub fn probe_streams(
-    file: &std::fs::File,
+    file: &File,
     formats: &'static str,
-    cancel: &std::sync::atomic::AtomicBool,
+    cancel: &AtomicBool,
+) -> Result<serde_json::Value, String> {
+    cached_probe(file, formats, cancel, || {
+        run_probe(file, probe_request(formats), Duration::from_secs(3), cancel)
+    })
+}
+
+// The worker can return a probe and a decoded waveform input in one pass.
+// Only the small JSON header is shared with ordinary metadata readers. The
+// caller on a cache miss owns the payload until it has summarized the audio.
+pub(crate) struct PackedAudio {
+    pub bytes: Vec<u8>,
+    pub prefix: usize,
+}
+
+pub(crate) fn preview_audio(
+    file: &File,
+    formats: &'static str,
+    cancel: &AtomicBool,
+) -> Result<(serde_json::Value, Option<PackedAudio>), String> {
+    let mut fresh = None;
+    let value = cached_probe(file, formats, cancel, || {
+        let request = audio_request("preview-audio", formats)
+            .resource_limit(rustix::process::Resource::Cpu, 30)
+            .max_output_bytes(4 + MAX_PROBE_BYTES + MAX_PCM_BYTES);
+        let bytes = run_probe(file, request, Duration::from_secs(30), cancel)?;
+        let (header, pcm) = clip_media_protocol::audio_preview_parts(&bytes)?;
+        let prefix = bytes.len() - pcm.len();
+        let header = header.to_vec();
+        fresh = Some(PackedAudio { bytes, prefix });
+        Ok(header)
+    })?;
+    Ok((value, fresh))
+}
+
+fn cached_probe(
+    file: &File,
+    formats: &'static str,
+    cancel: &AtomicBool,
+    query: impl FnOnce() -> Result<Vec<u8>, String>,
 ) -> Result<serde_json::Value, String> {
     use crate::{file_source::FileSource, preview_cache::Cache};
     static REPLIES: Cache<&'static str, Vec<u8>> = Cache::new(4 << 20);
@@ -38,43 +78,47 @@ pub fn probe_streams(
     if source.check().is_err() {
         // A pinned, unlinked audio input can still be read by its owner.
         // Never remember it or reopen its old name.
-        return query_streams(file, formats, cancel).map(|(value, _)| value);
+        return parse_probe(&query()?);
     }
     let mut fresh = None;
     let bytes = REPLIES.load(&source, formats, cancel, || {
-        let (value, bytes) = query_streams(file, formats, cancel)?;
-        fresh = Some(value);
+        let bytes = query()?;
+        fresh = Some(parse_probe(&bytes)?);
         let charge = bytes.capacity();
         Ok((bytes, charge))
     })?;
     source.check_file(file)?;
     match fresh {
         Some(value) => Ok(value),
-        None => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+        None => parse_probe(&bytes),
     }
 }
 
-fn query_streams(
-    file: &std::fs::File,
-    formats: &str,
-    cancel: &std::sync::atomic::AtomicBool,
-) -> Result<(serde_json::Value, Vec<u8>), String> {
-    let output = probe_request(formats)
+fn run_probe(
+    file: &File,
+    request: CommandRequest,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, String> {
+    let output = request
         .preview_worker()
         .arg_owned_content_file(file.try_clone().map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?
-        .timeout(std::time::Duration::from_secs(3))
+        .timeout(timeout)
         .run_cancellable(cancel)
         .map_err(|e| e.to_string())?;
     if !output.status.success() || output.stdout_truncated {
         return Err("Cannot inspect media. Check the file or open externally.".to_owned());
     }
-    let parsed: serde_json::Value =
-        serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
+    Ok(output.stdout)
+}
+
+fn parse_probe(bytes: &[u8]) -> Result<serde_json::Value, String> {
+    let parsed: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     if !parsed["streams"].is_array() {
         return Err("Missing media streams".to_owned());
     }
-    Ok((parsed, output.stdout))
+    Ok(parsed)
 }
 
 /// Builds a bounded packed-float audio decoding request for native format bridges.
@@ -82,11 +126,14 @@ fn query_streams(
 /// The caller supplies a pinned input. Output is little-endian interleaved
 /// `f32` PCM at the source rate and channel count, capped at 256 MiB.
 pub fn decode_audio_request(formats: &str) -> CommandRequest {
+    audio_request("decode-audio", formats).max_output_bytes(MAX_PCM_BYTES)
+}
+
+fn audio_request(mode: &str, formats: &str) -> CommandRequest {
     CommandRequest::new(worker_path())
-        .args(["decode-audio", formats])
+        .args([mode, formats])
         .resource_limit(rustix::process::Resource::As, 2 * 1024 * 1024 * 1024)
         .die_with_parent()
-        .max_output_bytes(256 * 1024 * 1024)
 }
 
 /// Builds a library audio render request without opening input or output paths.

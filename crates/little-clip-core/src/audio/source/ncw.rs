@@ -59,7 +59,7 @@ pub(super) fn prepare(file: &File, token: &AtomicBool) -> Result<Vec<u8>, String
         .decode_samples()
         .map_err(|e| format!("NCW sample decode: {e}"))?;
     let pcm = float_pcm(values, format, expected.bits_per_sample, token)?;
-    pcm_wav(pcm, expected.sample_rate, expected.channels)
+    pcm_wav(pcm, 0, expected.sample_rate, expected.channels)
 }
 fn float_pcm(
     values: Vec<i32>,

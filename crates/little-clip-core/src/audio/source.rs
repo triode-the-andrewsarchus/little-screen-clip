@@ -14,7 +14,8 @@ use std::{
     time::Duration,
 };
 use symphonia::core::io::MediaSource;
-const MAX_PCM: usize = 256 * 1024 * 1024;
+const MAX_PCM: usize = clip_media_protocol::MAX_PCM_BYTES;
+const MAX_INPUT: u64 = 512 * 1024 * 1024;
 const PCM_WAV_HEADER_LEN: usize = 56;
 const ASF: &[u8] = b"\x30\x26\xb2\x75\x8e\x66\xcf\x11\xa6\xd9\x00\xaa\x00\x62\xce\x6c";
 fn container_format(header: &[u8]) -> Option<&'static str> {
@@ -134,6 +135,14 @@ pub(super) fn format_reader(
     if !file.metadata().map_err(|e| e.to_string())?.is_file() {
         return Err("Audio source is not a regular file".into());
     }
+    format_stream(from_file(file, cancelled)?.stream, path, probe)
+}
+
+fn format_stream(
+    stream: SeekableAudio,
+    path: &Path,
+    probe: &symphonia::core::probe::Probe,
+) -> Result<Box<dyn symphonia::core::formats::FormatReader>, String> {
     use symphonia::core::{
         formats::FormatOptions, io::MediaSourceStream, meta::MetadataOptions, probe::Hint,
     };
@@ -141,11 +150,10 @@ pub(super) fn format_reader(
     if let Some(extension) = path.extension().and_then(|e| e.to_str()) {
         hint.with_extension(extension);
     }
-    let input = from_file(file, cancelled)?;
     let format = probe
         .format(
             &hint,
-            MediaSourceStream::new(input.stream, Default::default()),
+            MediaSourceStream::new(stream, Default::default()),
             &FormatOptions {
                 enable_gapless: true,
                 ..Default::default()
@@ -267,24 +275,28 @@ fn prepared_snapshot(
     cancelled: &AtomicBool,
 ) -> Result<Arc<[u8]>, String> {
     let key = revision(&file)?;
-    if key.size > 512 * 1024 * 1024 {
+    if key.size > MAX_INPUT {
         return Err("Audio source exceeds the 512 MiB input budget".into());
     }
     let bytes = if let Some(bytes) = cached(key) {
         bytes
     } else {
-        let bytes: Arc<[u8]> = if container == "ncw" {
+        let bytes = if container == "ncw" {
             ncw::prepare(&file, cancelled)?
         } else {
             prepare(&file, container, cancelled)?
-        }
-        .into();
-        if revision(&file)? != key {
-            return Err("Audio source changed while decoding".into());
-        }
-        remember(key, file, bytes.clone());
-        bytes
+        };
+        store_snapshot(file, key, bytes)?
     };
+    Ok(bytes)
+}
+
+fn store_snapshot(file: File, key: Revision, bytes: Vec<u8>) -> Result<Arc<[u8]>, String> {
+    if revision(&file)? != key {
+        return Err("Audio source changed while decoding".into());
+    }
+    let bytes: Arc<[u8]> = bytes.into();
+    remember(key, file, bytes.clone());
     Ok(bytes)
 }
 
@@ -324,6 +336,10 @@ pub fn inspect_audio_streams(
 fn probe(file: &File, container: &'static str, cancelled: &AtomicBool) -> Result<Probe, String> {
     let demuxer = audio_demuxer(file, container)?;
     let value = crate::media_backend::probe_streams(file, demuxer, cancelled)?;
+    stream_info(&value, demuxer)
+}
+
+fn stream_info(value: &serde_json::Value, demuxer: &'static str) -> Result<Probe, String> {
     let stream = value["streams"]
         .as_array()
         .and_then(|streams| {
@@ -352,6 +368,57 @@ fn probe(file: &File, container: &'static str, cancelled: &AtomicBool) -> Result
         demuxer,
     })
 }
+/// A short-lived waveform input from the same worker pass as a header.
+/// Owned by a single preview job, independent of playback cache eviction.
+pub struct PreparedWaveform(Arc<[u8]>);
+
+impl PreparedWaveform {
+    /// Summarizes the prepared audio using the regular preview decoder.
+    ///
+    /// # Errors
+    /// Returns decoder, budget and cancellation errors.
+    pub fn summarize(
+        self,
+        duration: f32,
+        bars: usize,
+        cancelled: &AtomicBool,
+    ) -> Result<(Vec<f32>, Vec<[u8; 3]>), String> {
+        let mut format = format_stream(
+            Box::new(Cursor::new(self.0)),
+            Path::new("prepared.wav"),
+            symphonia::default::get_probe(),
+        )?;
+        super::waveform::summarize_preview(&mut *format, duration, bars, None, cancelled)
+    }
+}
+
+// A warm probe must not trigger another decode. A new preview job can keep
+// its freshly prepared samples even when other rows evict both playback slots.
+fn waveform_probe(
+    file: &File,
+    key: Revision,
+    container: &'static str,
+    cancelled: &AtomicBool,
+) -> Result<(Probe, Option<PreparedWaveform>), String> {
+    if key.size > MAX_INPUT {
+        return Ok((probe(file, container, cancelled)?, None));
+    }
+    let demuxer = audio_demuxer(file, container)?;
+    let Ok((value, fresh)) = crate::media_backend::preview_audio(file, demuxer, cancelled) else {
+        // Older workers and streams that fail to decode may still have tags.
+        return Ok((probe(file, container, cancelled)?, None));
+    };
+    let info = stream_info(&value, demuxer)?;
+    let prepared = if let Some(payload) = fresh {
+        let wav = pcm_wav(payload.bytes, payload.prefix, info.rate, info.channels)?;
+        let pin = file.try_clone().map_err(|e| e.to_string())?;
+        Some(PreparedWaveform(store_snapshot(pin, key, wav)?))
+    } else {
+        None
+    };
+    Ok((info, prepared))
+}
+
 /// Reads metadata for bridged formats, preparing PCM when duration is unavailable.
 ///
 /// # Errors
@@ -360,18 +427,31 @@ pub(super) fn read_prepared_audio_metadata(
     path: &Path,
     cancelled: &AtomicBool,
 ) -> Result<AudioMetadata, String> {
+    prepared_header(path, false, cancelled).map(|(metadata, _)| metadata)
+}
+
+pub(super) fn prepared_header(
+    path: &Path,
+    waveform: bool,
+    cancelled: &AtomicBool,
+) -> Result<(AudioMetadata, Option<PreparedWaveform>), String> {
     if cancelled.load(Ordering::Relaxed) {
         return Err("Audio metadata opening cancelled".into());
     }
     let file = crate::kernel_interface::open_content(path, true).map_err(|e| e.to_string())?;
+    let key = revision(&file)?;
     let container = read_container(&file)?.ok_or("Unrecognized audio input header")?;
     if container == "ncw" {
-        return ncw::metadata(&file);
+        return Ok((ncw::metadata(&file)?, None));
     }
-    let info = probe(&file, container, cancelled)?;
+    let (info, mut samples) = if waveform {
+        waveform_probe(&file, key, container, cancelled)?
+    } else {
+        (probe(&file, container, cancelled)?, None)
+    };
     let duration_ms = match info.duration {
         Some(duration) if container != "mpc8" => (duration * 1000.0) as u64,
-        _ => measured_duration(file, container, &info, cancelled)?,
+        _ => measured_duration(file, key, container, &info, cancelled, &mut samples)?,
     };
     let format = match container {
         "asf" => "WMA".into(),
@@ -380,28 +460,41 @@ pub(super) fn read_prepared_audio_metadata(
         "iff" => "DFF".into(),
         other => other.to_ascii_uppercase(),
     };
-    Ok(AudioMetadata {
-        duration_ms,
-        sample_rate: info.rate,
-        channels: info.channels,
-        format,
-    })
+    Ok((
+        AudioMetadata {
+            duration_ms,
+            sample_rate: info.rate,
+            channels: info.channels,
+            format,
+        },
+        samples,
+    ))
 }
 
 // The Musepack SV8 demuxer counts only full blocks. Keep the measured
 // duration including the final partial block after the PCM has been evicted.
 fn measured_duration(
     file: File,
+    expected: Revision,
     container: &'static str,
     info: &Probe,
     cancelled: &AtomicBool,
+    samples: &mut Option<PreparedWaveform>,
 ) -> Result<u64, String> {
     use crate::{file_source::FileSource, preview_cache::Cache};
     static DURATIONS: Cache<(&'static str, u32, u16), u64> = Cache::new(1024);
     let source = FileSource::capture_file(&file)?;
+    if revision(&file)? != expected {
+        return Err("Audio source changed while reading its header".into());
+    }
     let measure = || {
-        let pcm = prepared_snapshot(file, container, cancelled)?;
-        let frames = (pcm.len() - PCM_WAV_HEADER_LEN) as u64 / (u64::from(info.channels) * 4);
+        let pcm = match samples {
+            Some(pcm) => pcm,
+            None => samples.insert(PreparedWaveform(prepared_snapshot(
+                file, container, cancelled,
+            )?)),
+        };
+        let frames = (pcm.0.len() - PCM_WAV_HEADER_LEN) as u64 / (u64::from(info.channels) * 4);
         Ok(frames * 1000 / u64::from(info.rate))
     };
     if source.check().is_err() {
@@ -437,14 +530,15 @@ fn prepare(
             output.stderr_lossy().chars().take(512).collect::<String>()
         ));
     }
-    pcm_wav(output.stdout, info.rate, info.channels)
+    pcm_wav(output.stdout, 0, info.rate, info.channels)
 }
-fn pcm_wav(mut pcm: Vec<u8>, rate: u32, channels: u16) -> Result<Vec<u8>, String> {
+fn pcm_wav(mut pcm: Vec<u8>, prefix: usize, rate: u32, channels: u16) -> Result<Vec<u8>, String> {
     let align = channels * 4;
-    if pcm.is_empty() || !pcm.len().is_multiple_of(align as usize) || pcm.len() > MAX_PCM {
+    let length = pcm.len().saturating_sub(prefix);
+    if length == 0 || !length.is_multiple_of(align as usize) || length > MAX_PCM {
         return Err("Invalid or oversized float PCM output".into());
     }
-    let length = pcm.len() as u32;
+    let length = length as u32;
     let mut header = Vec::with_capacity(PCM_WAV_HEADER_LEN);
     header.extend_from_slice(b"RIFF");
     header.extend_from_slice(&(length + 48).to_le_bytes());
@@ -461,7 +555,7 @@ fn pcm_wav(mut pcm: Vec<u8>, rate: u32, channels: u16) -> Result<Vec<u8>, String
     header.extend_from_slice(&(length / u32::from(align)).to_le_bytes());
     header.extend_from_slice(b"data");
     header.extend_from_slice(&length.to_le_bytes());
-    pcm.splice(0..0, header);
+    pcm.splice(..prefix, header);
     Ok(pcm)
 }
 
@@ -639,6 +733,55 @@ mod tests {
         assert_eq!(peaks.len(), 100);
         assert_eq!(colors.len(), 100);
         assert!(peaks.iter().any(|p| *p > 0.2));
+    }
+
+    #[test]
+    fn combined_waveforms_match_separate_decoding_after_pcm_eviction() {
+        use super::super::{AudioHeader, compute_preview_waveform};
+        let _cache = TEST_CACHE.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let token = AtomicBool::new(false);
+        for name in ["tones.mpc", "mono.wma", "synthetic.it", "tones.dsf"] {
+            let clip = dir.path().join(name);
+            std::fs::copy(path(name), &clip).unwrap();
+            let (header, samples) = AudioHeader::for_waveform(&clip, &token).unwrap();
+            let samples = samples.unwrap_or_else(|| panic!("no combined result for {name}"));
+            let meta = header.metadata().unwrap();
+            let duration = meta.duration_ms as f32 / 1000.0;
+            let file = File::open(&clip).unwrap();
+            let key = revision(&file).unwrap();
+            cache()
+                .lock()
+                .unwrap()
+                .retain(|entry| entry.revision != key);
+            let (warm, second) = AudioHeader::for_waveform(&clip, &token).unwrap();
+            assert_eq!(warm.metadata(), Some(meta));
+            assert!(second.is_none() && cached(key).is_none());
+            let actual = samples.summarize(duration, 512, &token).unwrap();
+            let reference =
+                compute_preview_waveform(file, &clip, duration, 512, None, &token).unwrap();
+            assert_eq!(actual, reference, "combined waveform changed for {name}");
+        }
+    }
+
+    #[test]
+    fn metadata_only_does_not_decode_and_replacement_cannot_reuse_prepared_audio() {
+        use super::super::AudioHeader;
+        let _cache = TEST_CACHE.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let clip = dir.path().join("preview.wma");
+        let token = AtomicBool::new(false);
+        std::fs::copy(path("mono.wma"), &clip).unwrap();
+        let header = AudioHeader::read(&clip, &token).unwrap();
+        assert_eq!(header.metadata().unwrap().channels, 1);
+        assert!(cached(revision(&File::open(&clip).unwrap()).unwrap()).is_none());
+        let replacement = dir.path().join("stereo.wma");
+        std::fs::copy(path("tones.wma"), &replacement).unwrap();
+        std::fs::rename(replacement, &clip).unwrap();
+        let (header, samples) = AudioHeader::for_waveform(&clip, &token).unwrap();
+        assert_eq!(header.metadata().unwrap().channels, 2);
+        assert!(samples.unwrap().summarize(2.0, 512, &true.into()).is_err());
+        assert!(AudioHeader::for_waveform(&clip, &true.into()).is_err());
     }
 
     #[test]

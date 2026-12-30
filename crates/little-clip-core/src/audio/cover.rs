@@ -3,7 +3,7 @@
 use super::{
     AudioMetadata,
     decode::{metadata_from_header, probe_audio_header},
-    source::{needs_audio_preparation, read_prepared_audio_metadata},
+    source::{PreparedWaveform, needs_audio_preparation, prepared_header},
 };
 use crate::ImageThumbnail;
 use std::{
@@ -33,21 +33,47 @@ impl AudioHeader {
     /// Returns an error on cancellation. A failed native probe can still supply
     /// prepared metadata, and its error remains available during cover extraction.
     pub fn read(path: &Path, cancelled: &AtomicBool) -> Result<Self, String> {
+        Self::open(path, false, cancelled).map(|(header, _)| header)
+    }
+
+    /// Reads a waveform row's header, retaining samples if a worker decoded
+    /// them in the same pass. A header cache hit needs no eager decoding.
+    ///
+    /// # Errors
+    /// Returns an error on cancellation, just like [Self::read].
+    pub fn for_waveform(
+        path: &Path,
+        cancelled: &AtomicBool,
+    ) -> Result<(Self, Option<PreparedWaveform>), String> {
+        Self::open(path, true, cancelled)
+    }
+
+    fn open(
+        path: &Path,
+        waveform: bool,
+        cancelled: &AtomicBool,
+    ) -> Result<(Self, Option<PreparedWaveform>), String> {
         check_cancelled(cancelled)?;
         let probed = probe_audio_header(path, &ARTWORK_OPTIONS);
-        let metadata = if needs_audio_preparation(path) {
-            read_prepared_audio_metadata(path, cancelled).ok()
+        let (metadata, samples) = if needs_audio_preparation(path) {
+            prepared_header(path, waveform, cancelled)
+                .ok()
+                .map_or((None, None), |(meta, samples)| (Some(meta), samples))
         } else {
-            probed
+            let metadata = probed
                 .as_ref()
                 .ok()
-                .and_then(|(probe, size)| metadata_from_header(path, &*probe.format, *size))
+                .and_then(|(probe, size)| metadata_from_header(path, &*probe.format, *size));
+            (metadata, None)
         };
         check_cancelled(cancelled)?;
-        Ok(Self {
-            metadata,
-            probed: probed.map(|(probe, _)| probe),
-        })
+        Ok((
+            Self {
+                metadata,
+                probed: probed.map(|(probe, _)| probe),
+            },
+            samples,
+        ))
     }
 
     /// Returns the basic metadata captured during the header read.

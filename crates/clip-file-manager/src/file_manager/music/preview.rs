@@ -4,7 +4,7 @@ use crate::{
     file_source::{FileSource, ReadCheck},
     icons::Icon,
 };
-use little_clip_core::audio::{AudioHeader, AudioMetadata};
+use little_clip_core::audio::{AudioHeader, AudioMetadata, PreparedWaveform};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
@@ -60,7 +60,11 @@ fn load_visualization(
     );
     let result: Result<(), String> = (|| {
         let (input, source) = ReadCheck::default().open(path, None, cancelled)?;
-        let header = AudioHeader::read(path, cancelled)?;
+        let (header, prepared) = if !spectrum && dadaspec.is_none() {
+            AudioHeader::for_waveform(path, cancelled)?
+        } else {
+            (AudioHeader::read(path, cancelled)?, None)
+        };
         let metadata = basic_metadata(path, header.metadata());
         let interim = progress.map(|tx| (tx, header.metadata().cloned()));
         let duration = metadata.duration;
@@ -73,7 +77,9 @@ fn load_visualization(
                     });
                 (metadata, cover)
             });
-            let result = visualization(path, &source, duration, spectrum, dadaspec, cancelled);
+            let result = visualization(
+                path, &source, duration, spectrum, dadaspec, prepared, cancelled,
+            );
             if let (Some((tx, basic)), Ok(visual)) = (interim, &result)
                 && !visual.peaks.is_empty()
                 && !details.is_finished()
@@ -132,6 +138,7 @@ fn visualization(
     duration: f32,
     spectrum: bool,
     dadaspec: Option<u32>,
+    prepared: Option<PreparedWaveform>,
     cancel: &AtomicBool,
 ) -> Result<std::sync::Arc<Visual>, String> {
     use little_clip_core::preview_cache::Cache;
@@ -154,6 +161,8 @@ fn visualization(
                 )?);
             } else if spectrum {
                 visual.image = Some(super::spectrum::render(path, duration, cancel)?);
+            } else if let Some(samples) = prepared {
+                (visual.peaks, visual.colors) = samples.summarize(duration, 512, cancel)?;
             } else {
                 (visual.peaks, visual.colors) = waveform(path, duration, 512, None, cancel)?;
             }
@@ -639,7 +648,8 @@ mod tests {
         let (_dir, path) = crate::audio_preview::test_support::generate_fixture_wav("reuse", 1.0);
         let source = crate::file_source::FileSource::capture(&path).unwrap();
         let active = AtomicBool::new(false);
-        let load = |duration| super::visualization(&path, &source, duration, false, None, &active);
+        let load =
+            |duration| super::visualization(&path, &source, duration, false, None, None, &active);
         let first = load(1.0).unwrap();
         assert!(std::sync::Arc::ptr_eq(&first, &load(1.0).unwrap()));
         assert!(!std::sync::Arc::ptr_eq(&first, &load(0.5).unwrap()));
