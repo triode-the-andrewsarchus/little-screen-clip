@@ -145,6 +145,16 @@ fn android_text_and_invalid_binary_manifest_bounds() {
     ));
     let mut archive = zip_content::archive(apk).unwrap();
     let bytes = zip_content::entry(&mut archive, "AndroidManifest.xml", 1 << 20).unwrap();
+    let pool_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    let mut repeated = bytes[..8 + pool_len].to_vec();
+    repeated.extend_from_slice(&bytes[8..]);
+    let length = repeated.len() as u32;
+    repeated[4..8].copy_from_slice(&length.to_le_bytes());
+    let duplicate = zip(&[("AndroidManifest.xml", &repeated)]);
+    assert!(
+        matches!(inspect(&duplicate,"apk"),Err(reason) if reason.contains("Duplicate Android string pool"))
+    );
+
     // Root end, string pool size and count, pool start and first string offset.
     for at in [4, 12, 16, 28, 36] {
         let mut malformed = bytes.clone();

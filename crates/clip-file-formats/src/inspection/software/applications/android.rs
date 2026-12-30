@@ -91,26 +91,32 @@ fn chunk(data: &[u8]) -> Result<(&[u8], usize)> {
 fn binary(bytes: &[u8], package: &mut Package) -> Result<()> {
     let (root, header) = chunk(bytes)?;
     let mut chunks = &root[header..];
+    // Resource maps and namespace declarations can precede the manifest, but
+    // start elements are invalid until the first string pool has been read.
     let mut strings = None;
     let mut first = true;
-    // Repeated references to the same long string must not amplify work
-    // without bound even when the original manifest fits the byte limit.
     let mut budget = 8 << 20;
     for _ in 0..65536 {
-        if chunks.is_empty() && !first {
-            return Ok(());
+        if chunks.is_empty() {
+            return if first {
+                Err("Missing Android manifest".into())
+            } else {
+                Ok(())
+            };
         }
         let (block, header) = chunk(chunks)?;
+        chunks = &chunks[block.len()..];
         match word(block, 0)? {
-            1 => strings = Some(StringPool::new(block, header)?),
+            1 if strings.is_none() => strings = Some(StringPool::new(block, header)?),
+            1 => return Err("Duplicate Android string pool".into()),
             0x102 => {
+                // Repeated indices share a decoded byte budget across elements.
                 let pool = strings.as_ref().ok_or("Missing Android string pool")?;
                 pool.element(&block[header..], &mut budget, package, first)?;
                 first = false;
             }
             _ => {}
         }
-        chunks = &chunks[block.len()..];
     }
     Err("Too many Android XML blocks".into())
 }
