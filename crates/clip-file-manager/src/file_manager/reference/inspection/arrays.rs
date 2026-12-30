@@ -129,7 +129,10 @@ impl State {
     ) {
         if self.pending.is_some_and(|when| when <= now) {
             self.pending = None;
-            let reader = arrays.reader.clone();
+            let Some(reader) = arrays.reader.clone() else {
+                self.error = Some("Reopen the file to read another slice".into());
+                return;
+            };
             let indices = self.indices.clone();
             self.task = Some(Task::start(&JOBS, Duration::from_secs(28), move |cancel| {
                 reader.request(selected, &indices, cancel)

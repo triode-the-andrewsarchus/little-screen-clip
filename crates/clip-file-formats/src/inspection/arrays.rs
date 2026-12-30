@@ -166,22 +166,25 @@ pub struct Arrays {
     pub datasets: Vec<Dataset>,
     pub first: Option<Plane>,
     pub error: Option<String>,
-    pub reader: Arc<Reader>,
+    /// Only interactive readers need to keep the original file pinned.
+    pub reader: Option<Arc<Reader>>,
 }
 
 impl Arrays {
     pub fn heap_bytes(&self) -> usize {
         size_of::<Self>()
-            + size_of::<Reader>()
             + self.datasets.capacity() * size_of::<Dataset>()
             + self.datasets.iter().map(Dataset::heap_bytes).sum::<usize>()
             + self.first.as_ref().map_or(0, Plane::heap_bytes)
             + self.error.as_ref().map_or(0, String::capacity)
-            + self
-                .reader
-                .store
-                .as_ref()
-                .map_or(0, directory::Store::heap_bytes)
+            + self.reader.as_ref().map_or(0, |reader| {
+                size_of::<Reader>()
+                    + reader.ext.capacity()
+                    + reader
+                        .store
+                        .as_ref()
+                        .map_or(0, directory::Store::heap_bytes)
+            })
     }
 }
 
@@ -346,7 +349,7 @@ fn inspect(
         datasets: packet.items,
         first: packet.plane,
         error: packet.error,
-        reader: Arc::new(reader),
+        reader: Some(Arc::new(reader)),
     }));
     Ok(Inspection {
         report,

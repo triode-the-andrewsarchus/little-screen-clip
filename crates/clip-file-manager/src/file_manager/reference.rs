@@ -26,11 +26,13 @@ pub(super) fn identified(
     let ext = probe::recognize(&file, path, token)?;
     let result = if full && (ext.starts_with("boot-") || ext.starts_with("capture-")) {
         clip_file_formats::inspection::read(&mut file, ext, token).map(preview_data)
+    } else if !full && cacheable(ext) {
+        cached_report(&source, ext, token, || inspect(&mut file, ext, token, None))
     } else {
         inspect(&mut file, ext, token, None)
     };
     Some(result.and_then(|data| {
-        source.check()?;
+        source.check_file(&file)?;
         Ok(data)
     }))
 }
@@ -153,14 +155,35 @@ fn read(
     let (bytes, source) =
         little_clip_core::file_source::read_file_snapshot_with_source(path, 32 * 1024 * 1024)
             .map_err(|e| e.to_string())?;
+    let (data, engraving) = read_snapshot(path, bytes, &source, token, focus.is_some())?;
+    if token.load(Ordering::Relaxed) {
+        return Err("Preview cancelled".into());
+    }
+    source.check()?;
+    Ok((data, engraving))
+}
+
+fn read_snapshot(
+    path: &Path,
+    bytes: Vec<u8>,
+    source: &crate::file_source::FileSource,
+    token: &AtomicBool,
+    full: bool,
+) -> Result<(PreviewData, Option<engraving::Engraving>), String> {
     let sprite_file = path.extension().is_some_and(|e| {
         e.eq_ignore_ascii_case("aseprite")
             || e.eq_ignore_ascii_case("ase") && !bytes.starts_with(b"ASEF")
     });
-    let mut engraving = None;
-    let doc = if sprite_file {
-        sprite(bytes, token)?
-    } else if focus.is_some() && is_score(path) && bytes.len() <= 4 << 20 {
+    if sprite_file {
+        let render = || sprite(bytes, token).map(document_data);
+        let data = if full {
+            render()?
+        } else {
+            cached_report(source, "aseprite", token, render)?
+        };
+        return Ok((data, None));
+    }
+    if full && is_score(path) && bytes.len() <= 4 << 20 {
         let preview = reference::parse(path, &bytes).unwrap_or_else(|error| reference::Preview {
             title: "Score".to_owned(),
             content: Content::Lines(vec![(
@@ -169,16 +192,12 @@ fn read(
             )]),
             image: None,
         });
-        engraving = Some(engraving::Engraving::new(path, bytes));
-        preview
-    } else {
-        reference::parse(path, &bytes)?
-    };
-    if token.load(Ordering::Relaxed) {
-        return Err("Preview cancelled".into());
+        return Ok((
+            document_data(preview),
+            Some(engraving::Engraving::new(path, bytes)),
+        ));
     }
-    source.check()?;
-    Ok((document_data(doc), engraving))
+    Ok((document_data(reference::parse(path, &bytes)?), None))
 }
 
 fn document_data(doc: reference::Preview) -> PreviewData {
@@ -225,42 +244,66 @@ struct Strip {
     detail: String,
 }
 
-fn cached_inspection(path: &Path) -> Option<String> {
-    let ext = little_clip_core::file_format::inspection_extension(path)?;
-    match ext.as_ref() {
-        "ai" | "cdr" | "eps" | "emf" | "wmf" | "cgm" | "afphoto" | "afdesign" | "afpub" | "pxd"
-        | "pxm" | "bpg" | "jxr" | "wdp" | "clip" | "dpx" | "key" | "pages" | "wpd" | "djv"
-        | "djvu" | "xps" | "oxps" | "lottie" | "heics" | "heifs" | "hdf" | "h4" | "hdf4" | "h5"
-        | "hdf5" | "nc4" | "zarr" | "grib" | "grib2" | "grb" | "grb2" | "nc" | "mat"
-        | "parquet" | "arrow" | "feather" | "ddb" | "duckdb" => Some(ext.into_owned()),
-        _ => None,
-    }
+fn cacheable(ext: &str) -> bool {
+    const FORMATS: &[&str] = &[
+        "afdesign", "afphoto", "afpub", "ai", "appimage", "arrow", "asm", "bpg", "cab", "cdr",
+        "cgm", "clip", "ddb", "deb", "djv", "djvu", "dmg", "dpx", "drw", "duckdb", "emf", "eps",
+        "feather", "grb", "grb2", "grib", "grib2", "h4", "h5", "hdf", "hdf4", "hdf5", "heics",
+        "heifs", "img", "jxr", "key", "lottie", "mat", "nc", "nc4", "oxps", "pages", "parquet",
+        "prt", "pxd", "pxm", "rpm", "sb3", "sqfs", "squashfs", "wdp", "wmf", "wpd", "xps", "zarr",
+    ];
+    FORMATS.contains(&ext)
 }
 
 /// Cache only self-contained sources. Directory packages, external resources,
-/// full viewers and search-scoped reads retain their own resource lifetimes.
+/// and full viewers retain their own resource lifetimes.
 pub(super) fn cached_strip(path: &Path, token: &AtomicBool) -> Option<PreviewData> {
-    static CACHE: little_clip_core::preview_cache::Cache<String, Strip> =
-        little_clip_core::preview_cache::Cache::new(48 << 20);
     let optical = super::optical_view::media(path);
     let key = match optical {
-        Some(kind) => kind.details().1.to_owned(),
-        None => cached_inspection(path)?,
+        Some(kind) => std::borrow::Cow::Borrowed(kind.details().1),
+        None => little_clip_core::file_format::inspection_extension(path)
+            .filter(|ext| cacheable(ext))?,
     };
     let (mut file, source) = crate::file_source::ReadCheck::default()
         .open(path, None, token)
         .ok()?;
-    let result = CACHE.load(&source, key.clone(), token, || {
-        let mut data = match optical {
+    let result = cached_report(&source, &key, token, || {
+        let data = match optical {
             Some(kind) => document_data(super::optical_view::read_strip(&mut file, kind, token)?),
             None => inspect(&mut file, &key, token, None)?,
         };
         source.check_file(&file)?;
+        Ok(data)
+    });
+    Some(result.unwrap_or_else(|error| PreviewData::new(String::new(), error, Icon::Text)))
+}
+
+fn cached_report(
+    source: &crate::file_source::FileSource,
+    kind: &str,
+    token: &AtomicBool,
+    read: impl FnOnce() -> Result<PreviewData, String>,
+) -> Result<PreviewData, String> {
+    static CACHE: little_clip_core::preview_cache::Cache<String, Strip> =
+        little_clip_core::preview_cache::Cache::new(48 << 20);
+    let strip = CACHE.load(source, kind.to_owned(), token, || {
+        let mut data = read()?;
         discard_sheet_images(&mut data);
-        let bytes = data.buffer_bytes();
-        let PreviewPayload::Reference(content) = data.payload else {
+        // A cached report never pages or requests another slice. Keeping its
+        // reader alive would pin the original file after leaving the folder.
+        let PreviewPayload::Reference(content) = &mut data.payload else {
             return Err("Inspection did not return a summary".into());
         };
+        if let Content::Inspection(report) =
+            Arc::get_mut(content).ok_or("Expected an unpublished inspection")?
+        {
+            report.navigation = None;
+            if let clip_file_formats::inspection::Visual::Arrays(arrays) = &mut report.visual {
+                arrays.reader = None;
+            }
+        }
+        let content = Arc::clone(content);
+        let bytes = data.buffer_bytes();
         Ok((
             Strip {
                 content,
@@ -269,16 +312,94 @@ pub(super) fn cached_strip(path: &Path, token: &AtomicBool) -> Option<PreviewDat
             },
             bytes,
         ))
-    });
-    Some(match result {
-        Ok(strip) => {
-            let mut data = PreviewData::new(String::new(), strip.detail.clone(), Icon::Text);
-            data.image = strip.image.clone();
-            data.payload = PreviewPayload::Reference(strip.content.clone());
-            data
+    })?;
+    let mut data = PreviewData::new(String::new(), strip.detail.clone(), Icon::Text);
+    data.image = strip.image.clone();
+    data.payload = PreviewPayload::Reference(strip.content.clone());
+    Ok(data)
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    #[test]
+    fn cached_arrays_release_the_reader_but_keep_the_first_plane() {
+        use clip_file_formats::inspection::Visual;
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../clip-file-formats/tests/fixtures/tide.zarr");
+        let token = AtomicBool::new(false);
+        let strip = cached_strip(&path, &token).unwrap();
+        let full = read_inspection(&path, "zarr", &token, Some(CompanionScope::Local)).unwrap();
+        for (data, interactive) in [(&strip, false), (&full, true)] {
+            let Content::Inspection(report) = data.reference().unwrap().as_ref() else {
+                panic!("missing report");
+            };
+            let Visual::Arrays(arrays) = &report.visual else {
+                panic!("missing arrays");
+            };
+            assert!(arrays.first.is_some());
+            assert_eq!(arrays.reader.is_some(), interactive);
+            if let Some(reader) = &arrays.reader {
+                let second = reader.request(0, &[1], &token).unwrap();
+                assert_ne!(arrays.first.as_ref().unwrap().values, second.values);
+            }
         }
-        Err(error) => PreviewData::new(String::new(), error, Icon::Text),
-    })
+    }
+
+    #[test]
+    #[ignore = "requires bubblewrap and the optional table readers"]
+    fn cached_table_releases_page_navigation_only_in_the_strip() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../clip-file-formats/tests/fixtures/wide.parquet");
+        let token = AtomicBool::new(false);
+        let strip = cached_strip(&path, &token).unwrap();
+        let full = read_inspection(&path, "parquet", &token, Some(CompanionScope::Local)).unwrap();
+        for (data, interactive) in [(&strip, false), (&full, true)] {
+            let Content::Inspection(report) = data.reference().unwrap().as_ref() else {
+                panic!("missing report");
+            };
+            assert!(!report.rows.is_empty());
+            assert_eq!(report.navigation.is_some(), interactive);
+        }
+    }
+
+    #[test]
+    fn signature_routed_strips_recheck_the_file_and_keep_viewers_separate() {
+        let original = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../clip-file-formats/tests/fixtures/harbor.pxd");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("art.pxd");
+        std::fs::copy(original, &path).unwrap();
+        let token = AtomicBool::new(false);
+        let read = |full| identified(&path, &token, full).unwrap().unwrap();
+        let strip = read(false);
+        let content = strip.reference().unwrap();
+        assert!(Arc::ptr_eq(content, read(false).reference().unwrap()));
+        assert!(!Arc::ptr_eq(content, read(true).reference().unwrap()));
+        std::fs::write(&path, b"cdef extern int x").unwrap();
+        assert!(identified(&path, &token, false).is_none());
+    }
+
+    #[test]
+    fn only_self_contained_reports_can_reuse_their_source_revision() {
+        let root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../clip-file-formats/tests/fixtures");
+        let load = || cached_strip(&root.join("harbor.sb3"), &false.into()).unwrap();
+        assert!(Arc::ptr_eq(
+            load().reference().unwrap(),
+            load().reference().unwrap()
+        ));
+        for name in [
+            "zarr-directory",
+            "pxd-directory",
+            "pxm-directory",
+            "vmt",
+            "vpk",
+        ] {
+            assert!(!cacheable(name));
+        }
+    }
 }
 
 pub(super) fn paint(ui: &Ui, mut rect: Rect, ready: &Ready, c: WorkbenchColors) {

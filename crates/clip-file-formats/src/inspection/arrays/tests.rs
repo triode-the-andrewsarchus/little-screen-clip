@@ -121,12 +121,28 @@ fn tide_planes_change_and_dimension_bounds_are_checked() {
         let first = data.first.as_ref().unwrap();
         assert_eq!((first.width, first.height), (32, 18));
         assert_eq!(first.values[0], Some(0.));
-        let second = data.reader.request(0, &[1], &cancel).unwrap();
+        let second = data
+            .reader
+            .as_ref()
+            .unwrap()
+            .request(0, &[1], &cancel)
+            .unwrap();
         assert!((second.values[0].unwrap() - 1_f64.sin()).abs() < 0.00001);
     }
     let data = arrays(read(&fixture("tide.h5"), "h5", &cancel).unwrap());
-    assert!(data.reader.request(0, &[3], &cancel).is_err());
-    let scalar = data.reader.request(3, &[], &cancel).unwrap();
+    assert!(
+        data.reader
+            .as_ref()
+            .unwrap()
+            .request(0, &[3], &cancel)
+            .is_err()
+    );
+    let scalar = data
+        .reader
+        .as_ref()
+        .unwrap()
+        .request(3, &[], &cancel)
+        .unwrap();
     assert_eq!(scalar.values, vec![Some(271.)]);
 }
 
@@ -138,7 +154,12 @@ fn forecast_grids_have_coordinates_times_and_levels() {
         let data = arrays(read(&fixture(&format!("breeze.{ext}")), ext, &cancel).unwrap());
         assert_eq!(data.datasets.len(), 12);
         assert_ne!(data.datasets[0].weather, data.datasets[11].weather);
-        let last = data.reader.request(11, &[], &cancel).unwrap();
+        let last = data
+            .reader
+            .as_ref()
+            .unwrap()
+            .request(11, &[], &cancel)
+            .unwrap();
         assert!(!last.borders.is_empty());
         assert_eq!(last.lat[0], Some(60.));
         assert_eq!(last.lon[31], Some(62.));
@@ -161,11 +182,22 @@ fn directory_plans_read_only_selected_chunks_and_recheck_metadata() {
     assert!(first.width <= EDGE);
     assert_eq!(first.values[0], Some(17.));
     assert_eq!(first.values[first.width - 1], Some(4.));
-    let second = data.reader.request(0, &[1], &cancel).unwrap();
+    let second = data
+        .reader
+        .as_ref()
+        .unwrap()
+        .request(0, &[1], &cancel)
+        .unwrap();
     assert_eq!(second.values[0], Some(4.));
     assert_eq!(second.values[first.width - 1], Some(63.));
     fs::write(&header, "{}").unwrap();
-    assert!(data.reader.request(0, &[1], &cancel).is_err());
+    assert!(
+        data.reader
+            .as_ref()
+            .unwrap()
+            .request(0, &[1], &cancel)
+            .is_err()
+    );
 }
 
 #[test]
