@@ -61,8 +61,7 @@ impl Case {
         let start = Instant::now();
         let mut samples = Vec::new();
         let mut ready = None;
-        let mut first_content = vec![None; self.paths.len()];
-        let mut first_summary = vec![None; self.paths.len()];
+        let mut first = FirstPaint::new(self.paths.len());
         let mut peak = FramePeak::default();
         let mut frames = 0;
         let mut vertices = 0;
@@ -75,18 +74,7 @@ impl Case {
                 (self.paths.len() as f32 * 520.).max(720.),
             );
             let elapsed = start.elapsed().as_micros() as u64;
-            for ((time, summary), entry) in first_content
-                .iter_mut()
-                .zip(&mut first_summary)
-                .zip(&browser.directory.as_ref().unwrap().entries)
-            {
-                if time.is_none() && has_summary(&browser, entry) {
-                    summary.get_or_insert(elapsed);
-                    if browser.previews.benchmark_raster_ready(entry) {
-                        *time = Some(elapsed);
-                    }
-                }
-            }
+            first.observe(&browser, elapsed);
             frames += 1;
             peak.observe(frames, &frame);
             if start.elapsed() > Duration::from_secs(60) {
@@ -128,7 +116,8 @@ impl Case {
             .map(|entry| outcome(&browser, entry))
             .collect::<Vec<_>>();
         Ok(
-            json!({"ready_us":ready,"first_content_us":first_content,"first_summary_us":first_summary,"redraw_us":samples,
+            json!({"ready_us":ready,"first_content_us":first.content,"first_summary_us":first.summary,
+            "first_timeline_us":first.timeline,"redraw_us":samples,
             "peak_us":peak.wall_us,"peak_thread_us":peak.thread_us,"peak_frame":peak.frame,
             "max_thread_us":peak.max_thread_us,"frames":frames,
             "vertices":vertices,"rows":rows}),
@@ -178,6 +167,48 @@ impl Case {
         Ok(
             json!({"scroll_us":frame_us, "scroll_thread_us":thread_us, "offsets":offsets, "coverage":coverage}),
         )
+    }
+}
+
+/// A useful poster can arrive well before a single timeline column. Track
+/// the first timeline texture separately, including progressive updates.
+struct FirstPaint {
+    summary: Vec<Option<u64>>,
+    content: Vec<Option<u64>>,
+    timeline: Vec<Option<u64>>,
+}
+
+impl FirstPaint {
+    fn new(count: usize) -> Self {
+        Self {
+            summary: vec![None; count],
+            content: vec![None; count],
+            timeline: vec![None; count],
+        }
+    }
+
+    fn observe(&mut self, browser: &FileManager, elapsed: u64) {
+        for (i, entry) in browser
+            .directory
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .enumerate()
+        {
+            if self.content[i].is_none() && has_summary(browser, entry) {
+                self.summary[i].get_or_insert(elapsed);
+                if browser.previews.benchmark_raster_ready(entry) {
+                    self.content[i] = Some(elapsed);
+                }
+            }
+            if self.timeline[i].is_none()
+                && let Some(Ok(video)) = browser.video_previews.get(entry)
+                && video.texture.is_some()
+            {
+                self.timeline[i] = Some(elapsed);
+            }
+        }
     }
 }
 
