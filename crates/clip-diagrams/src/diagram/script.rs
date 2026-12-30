@@ -1,5 +1,12 @@
 //! Shared resource boundary for trusted diagram bundles and data-only calls.
-use rquickjs::{CatchResultExt, Context, Ctx, Exception, Function, Runtime, promise::MaybePromise};
+use rquickjs::{
+    CatchResultExt, Context, Ctx, Exception, Function, Runtime,
+    loader::{
+        Loader,
+        bundle::{Bundle, ScaBundleData},
+    },
+    promise::MaybePromise,
+};
 use rustix::time::{ClockId, Timespec, clock_gettime};
 use std::{cell::Cell, rc::Rc, time::Instant};
 
@@ -43,10 +50,35 @@ impl Deadline {
 
 type Setup = for<'js> fn(&Ctx<'js>, Rc<Deadline>) -> rquickjs::Result<()>;
 
+// Only build-time outputs are ever passed to QuickJS's bytecode reader.
+// Call Bundle directly without installing an import resolver on the runtime.
+const ENGINES: ScaBundleData<&[u8]> = &[
+    (
+        "vega",
+        include_bytes!(concat!(env!("OUT_DIR"), "/vega.qjs")),
+    ),
+    (
+        "vega-lite",
+        include_bytes!(concat!(env!("OUT_DIR"), "/vega-lite.qjs")),
+    ),
+    (
+        "nomnoml",
+        include_bytes!(concat!(env!("OUT_DIR"), "/nomnoml.qjs")),
+    ),
+    (
+        "bytefield",
+        include_bytes!(concat!(env!("OUT_DIR"), "/bytefield.qjs")),
+    ),
+    (
+        "wavedrom",
+        include_bytes!(concat!(env!("OUT_DIR"), "/wavedrom.qjs")),
+    ),
+];
+
 pub(super) struct Program<'a> {
     pub name: &'a str,
     pub stack_bytes: usize,
-    pub scripts: &'a [&'a str],
+    pub engines: &'static [&'static str],
     pub bridge: &'a str,
     pub entry: &'a str,
 }
@@ -71,6 +103,17 @@ impl Program<'_> {
         })
     }
 
+    fn install<'js>(&self, context: &Ctx<'js>) -> rquickjs::Result<Function<'js>> {
+        let mut engines = Bundle(ENGINES);
+        for name in self.engines {
+            let (_, ready) = engines.load(context, name, None)?.eval()?;
+            // The fixed libraries have no imports or top-level await.
+            ready.result::<()>().ok_or(rquickjs::Error::WouldBlock)??;
+        }
+        context.eval::<(), _>(self.bridge)?;
+        context.globals().get(self.entry)
+    }
+
     fn evaluate(&self, input: &str, setup: Setup) -> Result<String, String> {
         let runtime = Runtime::new().map_err(|error| error.to_string())?;
         runtime.set_memory_limit(128 * 1024 * 1024);
@@ -78,18 +121,14 @@ impl Program<'_> {
         let started = Rc::new(Deadline::start());
         let interrupt = Rc::clone(&started);
         runtime.set_interrupt_handler(Some(Box::new(move || interrupt.expired())));
-        // No module loader, libc, filesystem, network or native DOM.
+        // No runtime import resolver, libc, filesystem, network or native DOM.
         // Only pinned trusted bundles and our bridge are evaluated; untrusted
         // diagram source is always a string argument, never script source.
         let context = Context::full(&runtime).map_err(|error| error.to_string())?;
         let output: String = context.with(|context| {
             (|| -> rquickjs::Result<String> {
                 setup(&context, Rc::clone(&started))?;
-                for script in self.scripts {
-                    context.eval::<(), _>(*script)?;
-                }
-                context.eval::<(), _>(self.bridge)?;
-                let render: Function = context.globals().get(self.entry)?;
+                let render = self.install(&context)?;
                 finish_output(&context, render.call((input,))?, &started)
             })()
             .catch(&context)
@@ -175,7 +214,7 @@ mod tests {
         let program = Program {
             name: "fixture",
             stack_bytes: 512 * 1024,
-            scripts: &[],
+            engines: &[],
             entry: "render",
             bridge: r#"globalThis.render = input => {
                 if ([typeof require, typeof document, typeof fetch, typeof std, typeof os].some(x => x !== 'undefined')) throw Error('host installed');
@@ -190,11 +229,29 @@ mod tests {
         assert_eq!(program.call("next").unwrap(), "1:next");
     }
     #[test]
+    fn pinned_modules_do_not_enable_imports_or_share_engine_state() {
+        let program = Program {
+            name: "isolated library",
+            stack_bytes: 1024 * 1024,
+            engines: &["nomnoml"],
+            entry: "render",
+            bridge: r#"globalThis.render = async () => {
+                if (typeof nomnoml.renderSvg !== 'function') throw Error('missing renderer');
+                nomnoml.renderSvg = null;
+                try { await import('vega'); } catch { return 'isolated'; }
+                return 'unexpected import';
+            };"#,
+        };
+        assert_eq!(program.call("").unwrap(), "isolated");
+        assert_eq!(program.call("").unwrap(), "isolated");
+    }
+
+    #[test]
     fn interrupts_nonterminating_layout_and_bounds_generated_output() {
         let mut program = Program {
             name: "fixture",
             stack_bytes: 512 * 1024,
-            scripts: &[],
+            engines: &[],
             entry: "render",
             bridge: "globalThis.render = () => { while(true) {} };",
         };
@@ -212,7 +269,7 @@ mod tests {
         let mut program = Program {
             name: "async fixture",
             stack_bytes: 512 * 1024,
-            scripts: &[],
+            engines: &[],
             entry: "render",
             bridge: "globalThis.render = async input => { await Promise.resolve(); return input; };",
         };
@@ -242,7 +299,7 @@ mod tests {
         let program = Program {
             name: "microtask fixture",
             stack_bytes: 512 * 1024,
-            scripts: &[],
+            engines: &[],
             entry: "render",
             bridge: "globalThis.render = () => { const pump = () => { Promise.resolve().then(pump); }; pump(); return new Promise(() => {}); };",
         };

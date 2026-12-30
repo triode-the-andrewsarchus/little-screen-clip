@@ -46,6 +46,26 @@ fn build() -> Result<(), String> {
     println!("cargo:rerun-if-env-changed=LITTLE_CLIP_GO");
     println!("cargo:rerun-if-env-changed=LITTLE_CLIP_JAVAC");
     let out = PathBuf::from(env::var_os("OUT_DIR").ok_or("Cargo did not set OUT_DIR")?);
+    compile_engines(&root, &out)?;
+    build_goat(&root, &out)?;
+    for (family, directory) in [("DITAA", "ditaa"), ("UMLET", "umlet")] {
+        let companion = out.join(format!("clip-{directory}.jar"));
+        let mut python = Command::new("python3");
+        python
+            .arg(root.join(format!("vendor/{directory}/build.py")))
+            .arg(&companion);
+        run(
+            &mut python,
+            &format!(
+                "{family} (requires Python 3 and JDK 11+, configurable with LITTLE_CLIP_JAVAC)"
+            ),
+        )?;
+        publish(&companion, &out, &format!("clip-{directory}"), family)?;
+    }
+    Ok(())
+}
+
+fn build_goat(root: &Path, out: &Path) -> Result<(), String> {
     let target_os =
         env::var("CARGO_CFG_TARGET_OS").map_err(|error| format!("Cargo target OS: {error}"))?;
     let go_os = match target_os.as_str() {
@@ -93,20 +113,67 @@ fn build() -> Result<(), String> {
         &mut go,
         "GoAT (requires Go 1.25+, configurable with LITTLE_CLIP_GO)",
     )?;
-    publish(&binary, &out, "clip-goat", "GOAT")?;
-    for (family, directory) in [("DITAA", "ditaa"), ("UMLET", "umlet")] {
-        let companion = out.join(format!("clip-{directory}.jar"));
-        let mut python = Command::new("python3");
-        python
-            .arg(root.join(format!("vendor/{directory}/build.py")))
-            .arg(&companion);
-        run(
-            &mut python,
-            &format!(
-                "{family} (requires Python 3 and JDK 11+, configurable with LITTLE_CLIP_JAVAC)"
-            ),
-        )?;
-        publish(&companion, &out, &format!("clip-{directory}"), family)?;
+    publish(&binary, out, "clip-goat", "GOAT")
+}
+
+// Compile the pinned UMD libraries once. No document or path selected at
+// runtime can enter this bytecode. Build and target use the same QuickJS.
+fn compile_engines(root: &Path, out: &Path) -> Result<(), String> {
+    let endian = env::var("CARGO_CFG_TARGET_ENDIAN").map_err(|e| e.to_string())?;
+    let runtime = rquickjs::Runtime::new().map_err(|e| e.to_string())?;
+    runtime.set_max_stack_size(4 * 1024 * 1024);
+    let engines: &[(&str, &[&str])] = &[
+        ("vega", &["vega-js/build/vega.js"]),
+        ("vega-lite", &["vega-lite-js/build/vega-lite.min.js"]),
+        ("bytefield", &["bytefield-svg/lib.js"]),
+        (
+            "nomnoml",
+            &["graphre/dist/graphre.js", "nomnoml/dist/nomnoml.js"],
+        ),
+        (
+            "wavedrom",
+            &[
+                "wavedrom/wavedrom.unpkg.js",
+                "wavedrom/skins/narrow.js",
+                "wavedrom/skins/dark.js",
+                "wavedrom/skins/lowkey.js",
+                "wavedrom/skins/narrower.js",
+                "wavedrom/skins/narrowerer.js",
+            ],
+        ),
+    ];
+    for &(name, files) in engines {
+        // A UMD script expects the global object as its top-level `this`.
+        let mut source = String::from("(function() {\n");
+        for file in files {
+            let path = root.join("vendor").join(file);
+            println!("cargo:rerun-if-changed={}", path.display());
+            source.push_str(&fs::read_to_string(&path).map_err(|e| format!("{file}: {e}"))?);
+            source.push_str("\n;\n");
+        }
+        if name == "wavedrom" {
+            source.push_str("globalThis.WaveSkin = WaveSkin;\n");
+        }
+        source.push_str("}).call(globalThis);\n");
+        let context = rquickjs::Context::full(&runtime).map_err(|e| e.to_string())?;
+        let bytes = context.with(|ctx| {
+            use rquickjs::{CatchResultExt, Module, WriteOptions, WriteOptionsEndianness};
+            let options = WriteOptions {
+                endianness: if endian == "little" {
+                    WriteOptionsEndianness::Little
+                } else {
+                    WriteOptionsEndianness::Big
+                },
+                strip_source: true,
+                strip_debug: true,
+                ..Default::default()
+            };
+            Module::declare(ctx.clone(), name, source)
+                .and_then(|module| module.write(options))
+                .catch(&ctx)
+                .map_err(|e| format!("Could not compile {name}: {e}"))
+        })?;
+        fs::write(out.join(format!("{name}.qjs")), bytes).map_err(|e| e.to_string())?;
     }
     Ok(())
 }

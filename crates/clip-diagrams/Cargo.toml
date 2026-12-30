@@ -50,7 +50,7 @@ bpmnkit-render = { version = "=0.6.0", default-features = false }
 bpmnkit-layout = "=0.6.0"
 bpmnkit-spec = "=0.6.0"
 
-rquickjs = { version = "=0.14.0", default-features = false, features = ["std"] }
+rquickjs = { version = "=0.14.0", default-features = false, features = ["std", "loader"] }
 
 excalidraw-render = { version = "=0.1.0", default-features = false, features = ["cjk", "svg-text-outlines", "svg-source-groups"] }
 base64.workspace = true
@@ -64,6 +64,9 @@ structurizr-dsl = { path = "../../vendor/structurizr-rs/crates/structurizr-dsl" 
 structurizr-render = { path = "../../vendor/structurizr-rs/crates/structurizr-render" }
 
 tikra = { path = "../../vendor/tikra", default-features = false }
+
+[build-dependencies]
+rquickjs = { version = "=0.14.0", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 clip-diagram-protocol = { path = "../clip-diagram-protocol", features = ["test-support"] }

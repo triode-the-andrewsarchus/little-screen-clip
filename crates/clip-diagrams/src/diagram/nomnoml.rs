@@ -38,10 +38,7 @@ pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
     let svg = super::script::Program {
         name: "Nomnoml",
         stack_bytes: 512 * 1024,
-        scripts: &[
-            include_str!("../../../../vendor/graphre/dist/graphre.js"),
-            include_str!("../../../../vendor/nomnoml/dist/nomnoml.js"),
-        ],
+        engines: &["nomnoml"],
         bridge: BRIDGE,
         entry: "__renderNomnoml",
     }

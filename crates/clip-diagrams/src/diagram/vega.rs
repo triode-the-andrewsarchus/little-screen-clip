@@ -7,9 +7,6 @@ use clip_diagram_protocol::ChartFrame;
 use rquickjs::{Array, Ctx, Function, TypedArray, Value};
 use serde::Deserialize;
 
-const ENGINE: &str = include_str!("../../../../vendor/vega-js/build/vega.js");
-const LITE: &str = include_str!("../../../../vendor/vega-lite-js/build/vega-lite.min.js");
-
 #[derive(Deserialize)]
 struct Chart {
     svg: String,
@@ -59,13 +56,11 @@ fn chart(source: &str, lite: bool, frame: Option<ChartFrame>) -> Result<Chart, S
     let result = super::script::Program {
         name,
         stack_bytes: 2 * 1024 * 1024,
-        scripts: &[
-            include_str!("vega/prelude.js"),
-            include_str!("vega/canvas.js"),
-            include_str!("vega/clock.js"),
-            ENGINE,
-            if lite { LITE } else { "" },
-        ],
+        engines: if lite {
+            &["vega", "vega-lite"]
+        } else {
+            &["vega"]
+        },
         bridge: include_str!("vega/bridge.js"),
         entry: "__renderVega",
     }
@@ -96,6 +91,9 @@ fn install(
 ) -> rquickjs::Result<()> {
     canvas::install(context)?;
     datasets::install(context, deadline)?;
+    context.eval::<(), _>(include_str!("vega/prelude.js"))?;
+    context.eval::<(), _>(include_str!("vega/canvas.js"))?;
+    context.eval::<(), _>(include_str!("vega/clock.js"))?;
     context.globals().set(
         "__clipNumericOrder",
         Function::new(context.clone(), numeric_order)?,
@@ -145,7 +143,7 @@ mod tests {
         let result = super::super::script::Program {
             name: "Vega order",
             stack_bytes: 2 * 1024 * 1024,
-            scripts: &[ENGINE],
+            engines: &["vega"],
             bridge: r#"globalThis.checkOrder = () => {
                 const keys = Array.from({length: 8192}, (_, i) => [0, -0, -1.5, 2, 2, 0.25][i % 6]);
                 const expected = keys.map((_, i) => i).sort((a, b) => keys[a] - keys[b]);
@@ -200,7 +198,7 @@ mod tests {
         let output = super::super::script::Program {
             name: "Vega clone",
             stack_bytes: 512 * 1024,
-            scripts: &[include_str!("vega/prelude.js")],
+            engines: &[],
             bridge: r#"globalThis.checkClone = () => {
                 const buffer = new ArrayBuffer(4);
                 const source = {date: new Date(1234), missing: undefined, number: NaN,
@@ -216,7 +214,7 @@ mod tests {
                 return 'ok';
             };"#,
             entry: "checkClone",
-        }.call("").unwrap();
+        }.call_configured("", install).unwrap();
         assert_eq!(output, "ok");
     }
 

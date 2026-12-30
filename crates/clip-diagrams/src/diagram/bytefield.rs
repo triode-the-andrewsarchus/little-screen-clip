@@ -16,7 +16,7 @@ pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
     let svg = super::script::Program {
         name: "Bytefield",
         stack_bytes: 4 * 1024 * 1024,
-        scripts: &[include_str!("../../../../vendor/bytefield-svg/lib.js")],
+        engines: &["bytefield"],
         bridge: BRIDGE,
         entry: "__renderBytefield",
     }

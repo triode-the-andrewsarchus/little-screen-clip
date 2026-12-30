@@ -1,13 +1,5 @@
 //! Canonical WaveJSON layout in a bounded, hostless embedded interpreter.
 
-const ENGINE: &str = include_str!("../../../../vendor/wavedrom/wavedrom.unpkg.js");
-const SKINS: &[&str] = &[
-    include_str!("../../../../vendor/wavedrom/skins/narrow.js"),
-    include_str!("../../../../vendor/wavedrom/skins/dark.js"),
-    include_str!("../../../../vendor/wavedrom/skins/lowkey.js"),
-    include_str!("../../../../vendor/wavedrom/skins/narrower.js"),
-    include_str!("../../../../vendor/wavedrom/skins/narrowerer.js"),
-];
 const BRIDGE: &str = r#"
 globalThis.__renderWave = (() => {
     const render = wavedrom.renderAny;
@@ -139,7 +131,7 @@ pub(super) fn svg(source: &str) -> Result<(String, Vec<String>), String> {
     let output = super::script::Program {
         name: "WaveDrom",
         stack_bytes: 512 * 1024,
-        scripts: &[ENGINE, SKINS[0], SKINS[1], SKINS[2], SKINS[3], SKINS[4]],
+        engines: &["wavedrom"],
         bridge: BRIDGE,
         entry: "__renderWave",
     }
