@@ -261,11 +261,11 @@ impl Previews {
                 && let Some(Ok(ready)) = self.ready.get_mut(path).map(|cached| &mut cached.value)
             {
                 ready.refining = true;
-                let pixels = egui::ColorImage::from_rgba_premultiplied(
-                    [image.width as usize, image.height as usize],
-                    &image.premultiplied_rgba,
-                );
                 if let Some(texture) = &mut ready.texture {
+                    let pixels = egui::ColorImage::from_rgba_premultiplied(
+                        [image.width as usize, image.height as usize],
+                        &image.premultiplied_rgba,
+                    );
                     texture.set(pixels, egui::TextureOptions::LINEAR);
                 } else {
                     ready.texture = Some(texture(

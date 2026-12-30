@@ -1,5 +1,6 @@
 //! Read-only indexed/Timelens generation and frame extraction on workers.
 use super::super::{filesystem, media};
+use super::dispatch::StreamDecoder;
 use crate::file_source::FileSource;
 use little_clip_core::{
     ImageThumbnail,
@@ -152,12 +153,23 @@ fn generate(
     token: &AtomicBool,
     progress: &Progress<'_>,
 ) -> Result<Vec<u8>, String> {
-    // The library returns a bounded encoded image on stdout. No intermediate
-    // file, synchronous flush or second read is needed for these clips.
-    let library =
-        || generate_library_timeline(path, metadata, width, policy.decoder_threads, token);
-    if policy.stream == super::dispatch::StreamDecoder::Library
-        && let Ok(bytes) = library()
+    // Both library modes return the completed JPEG on stdout. The progressive
+    // mode also delivers bounded snapshots as the decoder reaches new columns.
+    let library = || {
+        let updates = (policy.stream == StreamDecoder::Progressive).then_some(progress);
+        generate_library_timeline(
+            path,
+            metadata,
+            width,
+            policy.decoder_threads,
+            token,
+            updates,
+        )
+    };
+    if matches!(
+        policy.stream,
+        StreamDecoder::Library | StreamDecoder::Progressive
+    ) && let Ok(bytes) = library()
     {
         return Ok(bytes);
     }
@@ -217,7 +229,7 @@ fn generate_timelens(
             "--decoder-threads",
             &policy.decoder_threads.to_string(),
         ]);
-    if policy.stream == super::dispatch::StreamDecoder::TimelensGpu {
+    if policy.stream == StreamDecoder::TimelensGpu {
         command = command.arg("--gpu");
     }
     let preview = output.with_extension("progress.ppm");
@@ -247,16 +259,30 @@ fn generate_library_timeline(
     width: u32,
     threads: u8,
     token: &AtomicBool,
+    progress: Option<&Progress<'_>>,
 ) -> Result<Vec<u8>, String> {
     // An explicit window includes non-key frames. Keep the existing
     // keyframe-only mode for long AV1 recordings.
-    let window = (metadata.duration_ms <= 30_000).then_some(0..metadata.duration_ms);
-    let timeout = if window.is_some() { 25 } else { 240 };
+    let window = (metadata.duration_ms <= 120_000).then_some(0..metadata.duration_ms);
+    let timeout = Duration::from_secs(if metadata.duration_ms <= 30_000 {
+        25
+    } else {
+        240
+    });
     let input = little_clip_core::kernel_interface::open_content(path, true)
         .map_err(|error| error.to_string())?;
     metadata.source.check_file(&input)?;
     let settings = timeline_settings(metadata, width, window, threads);
-    media_backend::video_timeline(input, &settings, Duration::from_secs(timeout), token)
+    let Some(progress) = progress else {
+        return media_backend::video_timeline(input, &settings, timeout, token);
+    };
+    media_backend::streaming_timeline(input, &settings, timeout, token, |bytes| {
+        if metadata.source.check().is_ok()
+            && let Ok(image) = decode(bytes, width, 64)
+        {
+            let _ = progress.try_send(image);
+        }
+    })
 }
 
 pub(super) fn detail_timeline(
@@ -401,8 +427,19 @@ mod tests {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../little-clip-core/tests/fixtures/video/timed-colors.gif");
         let metadata = media::inspect_video(&path).unwrap();
-        let bytes =
-            generate_library_timeline(&path, &metadata, 16, 4, &AtomicBool::new(false)).unwrap();
+        let cancel = AtomicBool::new(false);
+        let bytes = generate_library_timeline(&path, &metadata, 16, 4, &cancel, None).unwrap();
+        let (sender, _pending) = mpsc::sync_channel(1);
+        let progress = Progress {
+            sender,
+            context: &super::super::super::search::PreviewContext::default(),
+            path: &path,
+            cancel: &cancel,
+        };
+        assert_eq!(
+            generate_library_timeline(&path, &metadata, 16, 4, &cancel, Some(&progress)).unwrap(),
+            bytes
+        );
         let image = image::load_from_memory(&bytes).unwrap().to_rgb8();
 
         assert_eq!((image.width(), image.height()), (16, 64));
@@ -427,8 +464,19 @@ mod tests {
         let bytes = media_backend::video_timeline(input, &settings, Duration::from_secs(5), &token)
             .unwrap();
         assert_eq!(decode(&bytes, 16, 64).unwrap().width, 16);
-        let error = generate_library_timeline(&path, &metadata, 16, 2, &token).unwrap_err();
-        assert!(error.contains("source changed"), "{error}");
+        let (sender, frames) = mpsc::sync_channel(1);
+        let progress = Progress {
+            sender,
+            context: &super::super::super::search::PreviewContext::default(),
+            path: &path,
+            cancel: &token,
+        };
+        for updates in [None, Some(&progress)] {
+            let error =
+                generate_library_timeline(&path, &metadata, 16, 2, &token, updates).unwrap_err();
+            assert!(error.contains("source changed"), "{error}");
+        }
+        assert!(frames.try_recv().is_err());
     }
 
     #[test]

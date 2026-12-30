@@ -20,6 +20,7 @@ pub(super) struct Policy {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StreamDecoder {
     Library,
+    Progressive,
     Timelens,
     TimelensGpu,
 }
@@ -35,23 +36,26 @@ impl StreamDecoder {
     ) -> Self {
         let frames = duration.div_ceil(interval.max(1));
         let total = pixels.saturating_mul(frames);
-        // A six-second 1080p30 clip needs fewer decoded pixels than many
-        // short 720p sources. Avoid starting a second media framework here.
-        let short_hd =
-            matches!(codec, "h264" | "hevc") && pixels <= 1920 * 1080 && total <= 384_000_000;
-        if (1..=30_000).contains(&duration)
-            && bytes < 512 * 1024 * 1024
-            && pixels > 0
-            && (pixels <= 1280 * 720 || short_hd)
-        {
-            return Self::Library;
+        // HEVC captures at 24 fps favored CPU through about 60 UHD frames
+        // per thread. A busy folder reaches the GPU crossover much sooner.
+        if codec == "hevc" && (duration > 600_000 || total >= 512_000_000 * u64::from(threads)) {
+            return Self::TimelensGpu;
         }
-        // In 24 fps HEVC captures GPU startup broke even around 48 UHD
-        // frames per thread. Preserve keyframe seeks above ten minutes.
-        if codec == "hevc" && (duration > 600_000 || total >= 384_000_000 * u64::from(threads)) {
-            Self::TimelensGpu
+        // The library samples ordinary frames only through two minutes.
+        // Keep the existing codec set for small clips and use the measured
+        // H.264/HEVC path for larger sources within the worker pixel limit.
+        let small = duration <= 30_000 && pixels <= 1280 * 720;
+        if !(1..=120_000).contains(&duration)
+            || !(1..=4096 * 2160).contains(&pixels)
+            || bytes >= 512 * 1024 * 1024
+            || !(small || matches!(codec, "h264" | "hevc"))
+        {
+            return Self::Timelens;
+        }
+        if total <= 128_000_000 {
+            Self::Library
         } else {
-            Self::Timelens
+            Self::Progressive
         }
     }
 }
@@ -165,10 +169,10 @@ mod tests {
         let row = |size, duration, interval, peers| {
             Policy::choose("hevc", size, 1_000_000, duration, interval, peers, 16).stream
         };
-        assert_eq!(row((1920, 1080), 6_000, 42, 1), Library);
-        assert_eq!(row((3840, 2160), 8_000, 42, 1), Timelens);
-        assert_eq!(row((2160, 3840), 8_000, 42, 4), TimelensGpu);
-        assert_eq!(row((3840, 2160), 8_000, 17, 1), TimelensGpu);
+        assert_eq!(row((1920, 1080), 6_000, 42, 1), Progressive);
+        assert_eq!(row((3840, 2160), 20_000, 42, 1), Progressive);
+        assert_eq!(row((2160, 3840), 20_000, 42, 4), TimelensGpu);
+        assert_eq!(row((3840, 2160), 20_000, 17, 1), TimelensGpu);
         assert_eq!(row((320, 240), 610_000, 1_000, 1), TimelensGpu);
         assert_eq!(row((u32::MAX, u32::MAX), 2, 0, 1), TimelensGpu);
     }
@@ -178,12 +182,22 @@ mod tests {
         let route = |size, ms, interval| {
             Policy::choose("h264", size, 1_000_000, ms, interval, 1, 16).stream
         };
-        assert_eq!(route((720, 1280), 30_000, 40), Library);
-        assert_eq!(route((720, 1280), 30_001, 40), Timelens);
+        assert_eq!(route((720, 1280), 2_000, 40), Library);
+        assert_eq!(route((720, 1280), 30_000, 40), Progressive);
+        assert_eq!(route((720, 1280), 120_000, 40), Progressive);
+        assert_eq!(route((720, 1280), 120_001, 40), Timelens);
         assert_eq!(route((720, 1280), 0, 40), Timelens);
-        assert_eq!(route((1080, 1920), 6_000, 34), Library);
-        assert_eq!(route((1080, 1920), 6_000, 17), Timelens);
-        assert_eq!(route((3840, 2160), 1_000, 42), Timelens);
+        assert_eq!(route((1080, 1920), 6_000, 34), Progressive);
+        assert_eq!(route((3840, 2160), 1_000, 42), Progressive);
+        assert_eq!(route((4096, 2161), 1_000, 42), Timelens);
+        assert_eq!(
+            StreamDecoder::choose("vp8", 1280 * 720, 1_000_000, 27_000, 40, 4),
+            Progressive
+        );
+        assert_eq!(
+            StreamDecoder::choose("vp8", 1280 * 720, 1_000_000, 30_001, 40, 4),
+            Timelens
+        );
         assert_eq!(
             StreamDecoder::choose("vp9", 1920 * 1080, 1_000_000, 1_000, 40, 4),
             Timelens
