@@ -4,20 +4,20 @@ use crate::process::CommandRequest;
 pub use clip_media_protocol::playback;
 pub use clip_media_protocol::{
     AUDIO_FORMATS, AudioFilter, AudioInput, AudioRender, EncodedVideoFrame, VIDEO_FORMATS,
-    VideoFrame, VideoPreview, VideoStream, VideoTimeline,
+    VideoFrame, VideoPreview, VideoStream, VideoTimeline, playback_dimensions,
 };
-use clip_media_protocol::{MAX_PCM_BYTES, MAX_PROBE_BYTES};
-use std::{fs::File, path::PathBuf, sync::atomic::AtomicBool, time::Duration};
+use clip_media_protocol::{MAX_PCM_BYTES, MAX_POSTER_BYTES, MAX_PROBE_BYTES, POSTER_EDGE};
+use std::{
+    fs::File,
+    path::PathBuf,
+    sync::{Arc, atomic::AtomicBool},
+    time::Duration,
+};
 
 /// Builds a metadata request. The caller supplies a pinned content input and
 /// retains its existing timeout, cancellation and output-size policy.
 pub fn probe_request(formats: &str) -> CommandRequest {
-    CommandRequest::new(worker_path())
-        .args(["probe", formats])
-        .resource_limit(rustix::process::Resource::As, 2 * 1024 * 1024 * 1024)
-        .resource_limit(rustix::process::Resource::Cpu, 30)
-        .die_with_parent()
-        .max_output_bytes(MAX_PROBE_BYTES)
+    inspection_request("probe", formats).max_output_bytes(MAX_PROBE_BYTES)
 }
 
 /// Probes an already guarded media descriptor with the selected demuxers.
@@ -33,8 +33,51 @@ pub fn probe_streams(
     formats: &'static str,
     cancel: &AtomicBool,
 ) -> Result<serde_json::Value, String> {
-    cached_probe(file, formats, cancel, || {
-        run_probe(file, probe_request(formats), Duration::from_secs(3), cancel)
+    cached_probe(file, formats, cancel, || header_only(file, formats, cancel))
+        .map(|reply| reply.header)
+}
+
+/// Shared media header and optional encoded poster for the first ordinary
+/// video stream. Callers still enforce their thumbnail decoder limits.
+pub struct Reply<T = serde_json::Value> {
+    /// Bounded stream and container metadata.
+    pub header: T,
+    /// Absent for a cached header-only probe or a video without a usable frame.
+    pub poster_png: Option<Arc<[u8]>>,
+}
+
+fn header_only(file: &File, formats: &str, cancel: &AtomicBool) -> Result<Reply<Vec<u8>>, String> {
+    let header = run_probe(file, probe_request(formats), Duration::from_secs(3), cancel)?;
+    Ok(Reply {
+        header,
+        poster_png: None,
+    })
+}
+
+/// Requests the small first frame with a cold video probe. Both timeline
+/// and thumbnail workers can ask for this record without decoding twice.
+///
+/// # Errors
+/// Returns a metadata, source validation, limit or cancellation error.
+pub fn video_strip_probe(file: &File, cancel: &AtomicBool) -> Result<Reply, String> {
+    cached_probe(file, VIDEO_FORMATS, cancel, || {
+        let request = inspection_request("video-poster", VIDEO_FORMATS)
+            .max_output_bytes(4 + MAX_PROBE_BYTES + MAX_POSTER_BYTES);
+        let Ok(bytes) = run_probe(file, request, Duration::from_secs(3), cancel) else {
+            // An older worker may only support a standalone probe. Keep the
+            // original revision checks around both attempts.
+            return header_only(file, VIDEO_FORMATS, cancel);
+        };
+        let (header, frame) = clip_media_protocol::preview_parts(&bytes)?;
+        if frame.len() > MAX_POSTER_BYTES {
+            return Err("Video poster exceeds its budget".into());
+        }
+        let poster_png = clip_media_protocol::parse_video_frame(frame, POSTER_EDGE, POSTER_EDGE)?
+            .map(|frame| Arc::from(frame.png));
+        Ok(Reply {
+            header: header.to_vec(),
+            poster_png,
+        })
     })
 }
 
@@ -53,45 +96,55 @@ pub(crate) fn preview_audio(
 ) -> Result<(serde_json::Value, Option<PackedAudio>), String> {
     let mut fresh = None;
     let value = cached_probe(file, formats, cancel, || {
-        let request = audio_request("preview-audio", formats)
-            .resource_limit(rustix::process::Resource::Cpu, 30)
+        let request = inspection_request("preview-audio", formats)
             .max_output_bytes(4 + MAX_PROBE_BYTES + MAX_PCM_BYTES);
         let bytes = run_probe(file, request, Duration::from_secs(30), cancel)?;
         let (header, pcm) = clip_media_protocol::audio_preview_parts(&bytes)?;
         let prefix = bytes.len() - pcm.len();
         let header = header.to_vec();
         fresh = Some(PackedAudio { bytes, prefix });
-        Ok(header)
+        Ok(Reply {
+            header,
+            poster_png: None,
+        })
     })?;
-    Ok((value, fresh))
+    Ok((value.header, fresh))
 }
 
 fn cached_probe(
     file: &File,
     formats: &'static str,
     cancel: &AtomicBool,
-    query: impl FnOnce() -> Result<Vec<u8>, String>,
-) -> Result<serde_json::Value, String> {
+    query: impl FnOnce() -> Result<Reply<Vec<u8>>, String>,
+) -> Result<Reply, String> {
     use crate::{file_source::FileSource, preview_cache::Cache};
-    static REPLIES: Cache<&'static str, Vec<u8>> = Cache::new(4 << 20);
+    static REPLIES: Cache<&'static str, Reply<Vec<u8>>> = Cache::new(4 << 20);
     let source = FileSource::capture_file(file)?;
     if source.check().is_err() {
-        // A pinned, unlinked audio input can still be read by its owner.
+        // A pinned, unlinked media input can still be read by its owner.
         // Never remember it or reopen its old name.
-        return parse_probe(&query()?);
+        let reply = query()?;
+        return Ok(Reply {
+            header: parse_probe(&reply.header)?,
+            poster_png: reply.poster_png,
+        });
     }
     let mut fresh = None;
-    let bytes = REPLIES.load(&source, formats, cancel, || {
-        let bytes = query()?;
-        fresh = Some(parse_probe(&bytes)?);
-        let charge = bytes.capacity();
-        Ok((bytes, charge))
+    let reply = REPLIES.load(&source, formats, cancel, || {
+        let reply = query()?;
+        fresh = Some(parse_probe(&reply.header)?);
+        let charge = reply.header.capacity() + reply.poster_png.as_deref().map_or(0, <[u8]>::len);
+        Ok((reply, charge))
     })?;
     source.check_file(file)?;
-    match fresh {
-        Some(value) => Ok(value),
-        None => parse_probe(&bytes),
-    }
+    let header = match fresh {
+        Some(value) => value,
+        None => parse_probe(&reply.header)?,
+    };
+    Ok(Reply {
+        header,
+        poster_png: reply.poster_png.clone(),
+    })
 }
 
 fn run_probe(
@@ -126,10 +179,14 @@ fn parse_probe(bytes: &[u8]) -> Result<serde_json::Value, String> {
 /// The caller supplies a pinned input. Output is little-endian interleaved
 /// `f32` PCM at the source rate and channel count, capped at 256 MiB.
 pub fn decode_audio_request(formats: &str) -> CommandRequest {
-    audio_request("decode-audio", formats).max_output_bytes(MAX_PCM_BYTES)
+    media_request("decode-audio", formats).max_output_bytes(MAX_PCM_BYTES)
 }
 
-fn audio_request(mode: &str, formats: &str) -> CommandRequest {
+fn inspection_request(mode: &str, formats: &str) -> CommandRequest {
+    media_request(mode, formats).resource_limit(rustix::process::Resource::Cpu, 30)
+}
+
+fn media_request(mode: &str, formats: &str) -> CommandRequest {
     CommandRequest::new(worker_path())
         .args([mode, formats])
         .resource_limit(rustix::process::Resource::As, 2 * 1024 * 1024 * 1024)
@@ -266,6 +323,49 @@ fn worker_path() -> PathBuf {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn video_posters_share_only_the_verified_stream_probe_and_revision() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/video");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clip.mp4");
+        std::fs::copy(root.join("with-cover.mp4"), &path).unwrap();
+        let file = File::open(&path).unwrap();
+        let token = AtomicBool::new(false);
+        let first = video_strip_probe(&file, &token).unwrap();
+        let png = first.poster_png.unwrap();
+        assert_eq!(u32::from_be_bytes(png[20..24].try_into().unwrap()), 90);
+        assert_eq!(
+            probe_streams(&file, VIDEO_FORMATS, &token).unwrap(),
+            first.header
+        );
+        let again = video_strip_probe(&file, &token).unwrap();
+        assert!(Arc::ptr_eq(&png, &again.poster_png.unwrap()));
+        assert!(video_strip_probe(&file, &true.into()).is_err());
+        assert!(probe_streams(&file, "wav", &token).is_err());
+        std::fs::copy(root.join("synthetic.m2v"), &path).unwrap();
+        let other = video_strip_probe(&file, &token).unwrap();
+        assert_eq!(other.header["streams"][0]["codec_name"], "mpeg2video");
+        assert_ne!(other.poster_png.unwrap(), png);
+    }
+
+    #[test]
+    fn metadata_only_video_probes_do_not_eagerly_decode_posters() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clip.mp4");
+        std::fs::copy(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/video/with-cover.mp4"),
+            &path,
+        )
+        .unwrap();
+        let file = File::open(&path).unwrap();
+        let token = AtomicBool::new(false);
+        let header = probe_streams(&file, VIDEO_FORMATS, &token).unwrap();
+        let result = video_strip_probe(&file, &token).unwrap();
+        assert_eq!(header, result.header);
+        assert!(result.poster_png.is_none());
+    }
 
     #[test]
     fn a_cached_probe_cannot_widen_a_demuxer_allowlist_or_ignore_cancellation() {

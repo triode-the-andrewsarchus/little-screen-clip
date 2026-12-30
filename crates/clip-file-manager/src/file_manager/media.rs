@@ -1,6 +1,6 @@
 //! Shared bounded media inspection and preview data, independent of caches and playback.
 use crate::{file_source::FileSource, icons::Icon};
-use little_clip_core::ImageThumbnail;
+use little_clip_core::{ImageThumbnail, media_backend};
 use std::{sync::Arc, time::Duration};
 
 pub(in crate::file_manager) use little_clip_core::media_stream as timing;
@@ -424,17 +424,15 @@ pub(super) fn media_frame(
         .run_cancellable(cancel)
         .ok()?;
     let frame = little_clip_core::media_backend::decode_video_frame(&result, &settings).ok()??;
+    decode_poster(frame.png)
+}
+
+fn decode_poster(png: &[u8]) -> Option<ImageThumbnail> {
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(4 * 1024 * 1024);
     limits.max_image_width = Some(160);
     limits.max_image_height = Some(160);
-    little_clip_core::ImageThumbnail::generate_with_limits(
-        frame.png,
-        Some("image/png"),
-        160,
-        160,
-        limits,
-    )
+    little_clip_core::ImageThumbnail::generate_with_limits(png, Some("image/png"), 160, 160, limits)
 }
 
 pub(super) struct VideoMetadata {
@@ -452,14 +450,21 @@ pub(super) struct VideoMetadata {
 }
 
 pub(super) fn inspect_video(path: &std::path::Path) -> Result<VideoMetadata, String> {
-    inspect_video_cancellable(path, &std::sync::atomic::AtomicBool::new(false))
+    let metadata = inspect_video_header(path, &std::sync::atomic::AtomicBool::new(false))?;
+    check_playback(path, &metadata)?;
+    Ok(metadata)
 }
 
-pub(super) fn inspect_video_cancellable(
+pub(super) fn inspect_video_strip(
     path: &std::path::Path,
     cancel: &std::sync::atomic::AtomicBool,
-) -> Result<VideoMetadata, String> {
-    let metadata = inspect_video_header(path, cancel)?;
+) -> Result<media_backend::Reply<VideoMetadata>, String> {
+    let reply = read_video(path, cancel, true)?;
+    check_playback(path, &reply.header)?;
+    Ok(reply)
+}
+
+fn check_playback(path: &std::path::Path, metadata: &VideoMetadata) -> Result<(), String> {
     if let Err(error) = validate_video_dimensions(metadata.dimensions) {
         if path
             .extension()
@@ -472,7 +477,7 @@ pub(super) fn inspect_video_cancellable(
         }
         return Err(error);
     }
-    Ok(metadata)
+    Ok(())
 }
 
 // Header inspection is independent of the playback decoder's pixel budget.
@@ -480,6 +485,14 @@ pub(super) fn inspect_video_header(
     path: &std::path::Path,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<VideoMetadata, String> {
+    read_video(path, cancel, false).map(|reply| reply.header)
+}
+
+fn read_video(
+    path: &std::path::Path,
+    cancel: &std::sync::atomic::AtomicBool,
+    poster: bool,
+) -> Result<media_backend::Reply<VideoMetadata>, String> {
     let (input, source) = crate::file_source::ReadCheck::default().open(path, None, cancel)?;
     let size_bytes = input.metadata().map_err(|error| error.to_string())?.len();
     let camera = path
@@ -488,11 +501,17 @@ pub(super) fn inspect_video_header(
     let trailer = camera
         .then(|| timing::CameraTrailer::read(&input, size_bytes))
         .flatten();
-    let value = little_clip_core::media_backend::probe_streams(
-        &input,
-        little_clip_core::media_backend::VIDEO_FORMATS,
-        cancel,
-    )?;
+    let media_backend::Reply {
+        header: value,
+        poster_png,
+    } = if poster {
+        media_backend::video_strip_probe(&input, cancel)?
+    } else {
+        media_backend::Reply {
+            header: media_backend::probe_streams(&input, media_backend::VIDEO_FORMATS, cancel)?,
+            poster_png: None,
+        }
+    };
     let (stream, width, height, duration_ms) = stream_metadata(&value)?;
     if FileSource::capture(path)? != source {
         return Err("Video changed while opening; open it again.".into());
@@ -503,7 +522,7 @@ pub(super) fn inspect_video_header(
     if camera {
         video_details::camera_description(&mut description, &value, trailer);
     }
-    Ok(VideoMetadata {
+    let header = VideoMetadata {
         source,
         dimensions: (width, height),
         display_aspect: match video["display_rotation"].as_i64() {
@@ -525,7 +544,8 @@ pub(super) fn inspect_video_header(
             .flatten()
             .filter(|stream| stream["codec_type"].as_str() == Some("audio"))
             .count() as u32,
-    })
+    };
+    Ok(media_backend::Reply { header, poster_png })
 }
 
 pub(in crate::file_manager) fn video_preview(
@@ -534,11 +554,17 @@ pub(in crate::file_manager) fn video_preview(
 ) -> Option<ImageThumbnail> {
     static POSTERS: little_clip_core::preview_cache::Cache<usize, ImageThumbnail> =
         little_clip_core::preview_cache::Cache::new(12 << 20);
-    let prepared = inspect_video_cancellable(path, cancel).ok()?;
+    let media_backend::Reply {
+        header: prepared,
+        poster_png,
+    } = inspect_video_strip(path, cancel).ok()?;
     let image = POSTERS
         .load(&prepared.source, prepared.stream, cancel, || {
-            let mut image =
-                media_frame(path, prepared.stream, 0, cancel).ok_or("Missing video poster")?;
+            let mut image = poster_png
+                .as_deref()
+                .and_then(decode_poster)
+                .or_else(|| media_frame(path, prepared.stream, 0, cancel))
+                .ok_or("Missing video poster")?;
             let black = image
                 .premultiplied_rgba
                 .as_chunks::<4>()
@@ -574,12 +600,7 @@ fn stream_metadata(value: &serde_json::Value) -> Result<(usize, u32, u32, u64), 
 }
 
 pub(super) fn validate_video_dimensions((width, height): (u32, u32)) -> Result<(), String> {
-    if width == 0
-        || height == 0
-        || width > 4096
-        || height > 4096
-        || u64::from(width) * u64::from(height) > 4096 * 2160
-    {
+    if !media_backend::playback_dimensions(width.into(), height.into()) {
         return Err("Video dimensions are invalid or exceed the 4096×2160 pixel budget; use Open externally.".into());
     }
     Ok(())

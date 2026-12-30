@@ -69,7 +69,7 @@ pub(super) fn load(
 ) -> Result<Rendered, String> {
     filesystem::check_revision(path, revision)?;
     let metadata = Arc::new(progress.context.read(path, token, || {
-        media::inspect_video_cancellable(path, token)
+        media::inspect_video_strip(path, token).map(|reply| reply.header)
     })?);
     let _ = inspected.try_send(metadata.clone());
     let timeline = if metadata.duration_ms == 0 {
