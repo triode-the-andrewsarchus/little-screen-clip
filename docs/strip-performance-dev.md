@@ -1,26 +1,70 @@
 # Files strip timings
 
-This is a local Linux release-build snapshot on a Ryzen 9 5900XT (16 cores, 32 threads) with local NVMe storage. The [case table](strip-performance-dev.csv) is sorted by time to a settled List row. The [format inventory](file_types-dev.md) describes what the readers actually support.
+The [case table](strip-performance-dev.csv) lists the before and after times and speedups for each List preview, slowest first by time to first content. The [format inventory](file_types-dev.md) describes reader coverage. These are local Linux release builds on a Ryzen 9 5900XT (16 cores, 32 threads) with NVMe storage.
 
-## Where time went
+## What changed
 
-The sweep attempted 980 cases covering all 945 checked suffix entries in the inventory and every interactive strip example. The count includes aliases, containers, and several formats sharing a decoder or suffix. Of the 950 cases with a usable timing, **667 (70%) settled in under 16 ms on the first observation**. Their median was 1.78 ms and the 95th percentile was 338 ms. A separate three-trial run of the guide examples had 290 of 370 measured examples below 16 ms on first observation and 314 of 370 by the median of three trials.
+The matched sweep compares the browser at `9a106383e` with refreshed helpers to `0ccb5bab0` with its release helpers. Each row in the table below compares the same cases. Times are milliseconds. Speedup is the earlier time divided by the later time, calculated before rounding. A value below 1× means the later measurement was slower. The 95th percentile describes the long waits across examples, with each case weighted once.
 
-After loading, all 950 median single-row redraws took less than 0.3 ms. The 95th percentile of those medians was 0.102 ms. Eight measured cases had at least one frame longer than 16 ms during loading. Those included Office documents, MXF and a notebook. Recording a long wall-clock frame identifies a place to investigate. It cannot distinguish CPU work from OS scheduling delays.
+| One file, 950 cases | Median | 95th percentile | Under 16 ms | At least 100 ms |
+| --- | ---: | ---: | ---: | ---: |
+| First content | 1.556 → 1.016 (1.53×) | 281.28 → 92.82 (3.03×) | 672 → 816 | 156 → 42 |
+| Fully settled | 1.746 → 1.516 (1.15×) | 293.92 → 164.93 (1.78×) | 670 → 765 | 159 → 84 |
+| Reopened and settled | 0.963 → 0.774 (1.24×) | 180.80 → 2.22 (81.55×) | 733 → 950 | 90 → 0 |
+| Longest frame per case | 0.223 → 0.174 (1.28×) | 11.189 → 0.845 (13.24×) | 929 → 950 | 0 → 0 |
+| Loaded redraw | 0.045 → 0.045 (1.00×) | 0.093 → 0.090 (1.04×) | 950 → 950 | 0 → 0 |
 
-| Remaining cost | Example first observations | What to investigate |
-| --- | --- | --- |
-| Office conversion | ODP 1.75 s, ODT 1.67 s, DOCX 1.66 s | LibreOffice startup and conversion dominate. Reuse the saved PDF for the same source. Keep private profiles and isolation if experimenting with process reuse. |
-| GIMP composite | XCF 1.63 s | Even with fewer plug-ins, initializing the application costs more than painting a tiny composite. A repeat with a cached thumbnail took about 1 ms. |
-| Geometry and scenes | STEP 1.15 s, OpenSCAD 726 ms, Gaussian PLY 597 ms | Conversion, loading geometry and preparing multiple views. The ordinary mesh example took 1.9 ms. Measure by scene complexity and distinguish first visible view from all views ready. |
-| Camera RAW | FFF 988 ms, CR3 420 ms, NEF 372 ms | Header, embedded preview and metadata paths can involve separate helpers. Repeated CR3 and NEF took about 5 ms. Keep development of sensor pixels out of the thumbnail path. |
-| Imported graphics | CGM 954 ms, CDR 483 ms | Isolated vector conversion. EMF, WMF and CDR still took about 480 ms by guide median. Inkscape startup remains even if the wrapper moves to Rust. |
-| Scientific arrays | Weather data 653 ms, Zarr 537 ms | Isolated readers and Python library initialization. Separate import time from decompression before replacing a reader. |
-| Short movies | WebM 966 ms, MP4 188 ms | Stream probing, decoder startup and timeline sampling. Resolution, codec, length and seek costs matter. |
+| Ten copies, 947 matched batches | Median | 95th percentile | Under 16 ms | At least 100 ms |
+| --- | ---: | ---: | ---: | ---: |
+| All ten have content | 3.707 → 2.906 (1.28×) | 1,320.41 → 201.16 (6.56×) | 645 → 716 | 249 → 92 |
+| All settled | 4.334 → 3.892 (1.11×) | 1,626.78 → 420.85 (3.87×) | 642 → 693 | 249 → 125 |
+| All reopened and settled | 2.557 → 2.076 (1.23×) | 811.99 → 7.14 (113.68×) | 694 → 945 | 211 → 0 |
+| Longest frame per batch | 0.685 → 0.661 (1.04×) | 69.42 → 4.17 (16.65×) | 751 → 928 | 25 → 0 |
+| Loaded redraw | 0.240 → 0.242 (0.99×) | 0.677 → 0.671 (1.01×) | 947 → 947 | 0 → 0 |
 
-## Changes measured
+**Ten separate copies can share identical work.** Distinct inputs still need decoding. In alternating runs, ten copies of an OpenSCAD flange reached first content in 666 ms instead of 2,716 ms. With ten different diameters the same change measured 2,732 ms instead of 2,716 ms. Ten identical Ditaa diagrams went from 688 to 233 ms, while ten differently labeled diagrams went from 693 to 696 ms. The mixed scroll test below uses distinct files.
 
-Before runs used commit `6700ee69d` with the headless timing hooks. After runs include the changes in this pass. Times are milliseconds, rounded. The ten-row columns below use fast polling and the median of three batches of separate copies. First-open comparisons use the same files and independent temporary cache directories. Measurements from separate runs naturally vary.
+### Examples in milliseconds
+
+For 136 of the 950 cases, first content was at least 10× faster. For 68 cases, full settlement was at least 10× faster. In particular the bounded readers for common scientific layouts can skip interpreter and library startup. Complex variants can still require the isolated reader. One example cannot establish a speedup for an entire format.
+
+| Example | First content | Fully settled | Ten copies settled |
+| --- | ---: | ---: | ---: |
+| Zarr | 248.27 → 0.53 (469×) | 248.27 → 0.53 (469×) | 1,060.51 → 2.10 (505×) |
+| GRIB2 | 437.69 → 1.35 (323×) | 437.69 → 1.35 (323×) | 1,418.34 → 2.27 (626×) |
+| MATLAB | 210.71 → 0.67 (313×) | 210.71 → 0.67 (313×) | 836.45 → 2.40 (348×) |
+| Classic NetCDF | 125.40 → 1.11 (113×) | 125.40 → 1.11 (113×) | 321.10 → 2.51 (128×) |
+| UMLet UXF | 620.10 → 20.26 (30.61×) | 620.10 → 20.26 (30.61×) | 1,760.25 → 26.51 (66.41×) |
+| RAR | 68.26 → 2.20 (31.07×) | 138.21 → 6.65 (20.79×) | 886.30 → 35.43 (25.02×) |
+| Arrow IPC | 125.16 → 6.78 (18.45×) | 125.16 → 6.78 (18.45×) | 411.13 → 21.81 (18.85×) |
+| Parquet | 217.72 → 12.96 (16.80×) | 217.72 → 12.96 (16.80×) | 425.75 → 22.43 (18.98×) |
+| FLAC | 56.60 → 0.96 (58.78×) | 56.60 → 4.50 (12.57×) | 174.21 → 11.04 (15.78×) |
+| MP3 | 54.63 → 1.10 (49.62×) | 54.63 → 5.79 (9.44×) | 173.28 → 15.24 (11.37×) |
+| MP4 | 83.90 → 6.77 (12.39×) | 170.29 → 15.19 (11.21×) | 1,025.96 → 36.16 (28.37×) |
+| CR3 | 399.70 → 11.31 (35.35×) | 399.70 → 238.94 (1.67×) | 1,319.93 → 723.64 (1.82×) |
+| DOCX | 1,569.15 → 11.38 (138×) | 1,573.42 → 1,528.42 (1.03×) | 13,920 → 6,934 (2.01×) |
+| Rust source | 19.50 → 0.84 (23.32×) | 19.93 → 21.24 (0.94×) | 21.48 → 22.36 (0.96×) |
+| Gaussian PLY | 473.18 → 0.72 (653×) | 483.85 → 598.93 (0.81×) | 763.57 → 653.93 (1.17×) |
+| STEP assembly | 1,058.86 → 935.66 (1.13×) | 1,078.00 → 956.87 (1.13×) | 10,822.72 → 1,112.10 (9.73×) |
+| OpenSCAD | 530.36 → 525.08 (1.01×) | 553.65 → 546.34 (1.01×) | 5,431.33 → 679.94 (7.99×) |
+
+**What appears first matters.** Office files can show a saved preview or source summary while conversion runs. Code can show the text map before syntax colors arrive. Audio can show metadata before the waveform, video a poster before a timeline and splats a CPU projection before the final views. The Gaussian and Rust examples took longer to finish in this capture. The CSV includes slowdowns. In particular BPG went from 64 to 169 ms in the sweep, then measured 45–57 ms across ten fresh processes. Recheck single observations before attributing a regression.
+
+### Scrolling through different files
+
+For three 90-frame passes per list, the files, order and recorded offsets matched across builds. Coverage divides the total number of visible rows with content by all visible row observations. Each frame contributes its actual visible row count.
+
+| List | Coverage | 95th percentile frame time |
+| --- | ---: | ---: |
+| 14 light examples | 94.4% → 94.7% | 1.04 → 1.02 ms |
+| 13 media, RAW and PDF examples | 82.5% → 94.6% | 3.14 → 0.65 ms |
+| 15 heavy examples including CAD, vectors, arrays and diagrams | 20.7% → 72.9% | 3.45 → 2.10 ms |
+
+The heavy list still has empty rows during scrolling despite short frame times. The largest remaining first waits include geometry construction, external graphics imports, scientific readers and diagram engines. Office conversion is still prominent among completed previews. Measure these paths separately from the cost of redrawing a loaded row.
+
+## Earlier measurements
+
+The earlier pass compared `6700ee69d` with timing hooks against the initial optimization pass at `e667e2019`. These observations precede the matched sweep above. They use milliseconds and fast polling. Ten-row observations use the median of three batches of separate copies. First opens use the same files and independent temporary cache directories.
 
 | Work | Before | After |
 | --- | ---: | ---: |
@@ -63,14 +107,17 @@ Scrolling uses a 1200 × 520 point viewport. It requests offsets down through th
 
 ## Reading the case table
 
-Times use microseconds. `first_us` is the first settled observation, `redraw_us` the median of ten additional frames, and `peak_frame_us` the longest single frame including loading. `guide_median_us` is from three trials in the separate guide run. `ten_*` contains batch medians where sampled. The 60 Hz baseline used two trials. Blank fields are unmeasured. `timeout` denotes the 60-second limit. The TIFF, GenCAD and three-port Touchstone samples were rechecked individually after the main sweep. A missing suffix denotes a named file, directory or example outside the suffix list.
+The CSV includes 982 cases and all 945 checked suffix entries. Aliases, related containers and multiple samples of one suffix are separate cases. A missing suffix denotes a named file, directory or example outside the suffix list. This tracks observed routes and errors. It cannot certify pixel or semantic fidelity.
 
-Only `measured` cases contribute to the headline latency counts. This records completion of a usable route, including intended code, text, byte and saved-preview views. It cannot certify semantic fidelity. The other 30 cases are retained so that failures and incomplete previews stay visible.
+- `measured` marks the 950 matched single cases. In batches, three of these reached the 60-second limit in the earlier build. The `ten_baseline` column marks those timeouts. The newer build settled those groups in 113 ms (editors), 167 ms (SeqDiag) and 109 ms (Excalidraw JSON). Their ratios are blank.
+- `added` records 12 further usable observations without a comparable earlier route. These include DDS, six optical formats, multi-board EasyEDA Pro, MPEG elementary video, Xournal with all page textures and two more guide examples. Across all 962 currently timed cases, 827 showed content in under 16 ms, 776 settled in under 16 ms and all 962 reopened in under 16 ms.
+- The remaining 20 cases have no timing credit. Three raw I/Q examples reached generic strips, five RAW files offered metadata only, three package members opened separately as text and the analysis recipe offered a summary. Two partial samples lack reMarkable paper artwork or a 3DXML saved picture. Five related containers probed routing for IDW, PSM, DFT, PPS and EWPRJ. One system card is a mock. The sweep never reads a live device.
 
-- `generic` covers DDS, six optical formats and three raw I/Q examples that reached byte or text strips. Manual I/Q opening and optical viewers are separate operations.
-- `metadata` covers five RAW samples without embedded previews. `summary` marks the analysis recipe. `member-text` covers three package metadata files shown separately.
-- `partial` includes a Xournal file with 10 of 11 page textures, a reMarkable input missing paper artwork, and a 3DXML package without a saved picture. `error` marks an MPEG elementary stream with no duration. `rejected` marks a multi-board EasyEDA Pro project requiring a single-board export.
-- `related-file` indicates a related container used to probe routing for IDW, PSM, DFT, PPS and EWPRJ. Their native variants still need representative examples. `mock` is the documentation system card. The sweep never reads a live device.
+Every timed column ends in `_before_ms` or `_after_ms`. The adjacent `_speedup` is a ratio. The `ten_` prefix measures an entire batch of separate copies. Times within a batch overlap.
+
+- `content` records the first trial's time until every row has content. The newer harness also waits for required text, font, binary and MIDI rasters where the earlier harness could count a summary. With the earlier summary rule, the newer single median would be 0.946 ms and the number under 16 ms is unchanged.
+- `settled` is first-trial completion. `reopen` is the median completion time on trials two and three with new browser state and reusable caches.
+- `redraw` takes the median of ten loaded frames per trial, then the median across trials. `peak` is the longest frame across all three trials. Both measure wall time on the UI thread and can include scheduling waits.
 
 ## Repeating the captures
 
@@ -79,7 +126,7 @@ Build the usual native helpers and install the readers you want to exercise as d
 ```sh
 cargo build --release --locked -p clip-file-manager -p clip-preview-exec \
     -p clip-archive-worker -p clip-media-worker -p clip-diagrams -p little-clip-scene \
-    -p little-clip-core \
+    -p little-clip-core -p clip-table-worker \
     --features clip-file-manager/docs
 python3 scripts/strip_benchmark.py --repeat 3 > target/strips.jsonl
 python3 scripts/strip_benchmark.py --batch 10 --repeat 3 \
@@ -90,13 +137,13 @@ python3 scripts/strip_benchmark.py --manifest groups.json --batch 10 --repeat 3
 python3 scripts/strip_benchmark.py --batch 10 --scroll-frames 90 --select '^raster$'
 ```
 
-Use `--manifest samples.json --show-missing` to substitute a local JSON object mapping case names to ordinary file paths. Resolve relative paths from the working directory. Use trusted fixtures. The JSON lines may contain file metadata, paths and error messages. Keep captures private. The checked-in table excludes those strings, the local manifest and all media. A default run generates the 374 guide cases. The larger local corpus adds 337 sample files, 90 language aliases, 130 generated inputs and 49 targeted probes using local test files, installed sample documents, and small constructed examples. Some probes exercise only a format family's common container. Suffix coverage counts attempts, uses the longest matching suffix and treats the numeric Multisim and Touchstone families as wildcards. It cannot establish compatibility with every variant, ambiguous name, or file size.
+Use `--manifest samples.json --show-missing` to substitute a local JSON object mapping case names to ordinary file paths. Resolve relative paths from the working directory. Use trusted fixtures. The JSON lines may contain file metadata, paths and error messages. Keep captures private. The checked-in table excludes those strings, the local manifest and all media. A default run generates the guide cases. The later sweep used 376 guide cases, 337 sample files, 90 language aliases, 130 generated inputs and 49 targeted probes using local test files, installed sample documents, and small constructed examples. Some probes exercise only a format family's common container. Suffix coverage counts attempts, uses the longest matching suffix and treats the numeric Multisim and Touchstone families as wildcards. It cannot establish compatibility with every variant, ambiguous name, or file size.
 
 With `--manifest groups.json --batch N`, supply a JSON array of exactly N distinct file paths per key. For instance, `{"drawings": ["one/board.svg", "two/board.svg"]}` works with `--batch 2`. Put companions next to their respective files. The benchmark reads these paths in order, leaves their directories alone and rejects duplicate files, including hard links. For generated fixtures, `--batch` copies the private fixture directory per row to preserve companions. Mixed mode displays the selected distinct examples together.
 
 The process warms fonts and workers on one text row. Each trial starts with a new browser state and reuses the egui context. Temporary XDG directories reset per invocation. The first trial can reuse OS pages, earlier process initialization and shared helper caches. A repeat can additionally reuse saved artifacts for that source.
 
-`first_content_us` records the first frame with useful content per row. A null entry means none was observed. `ready_us` records the entire group settling. To test retirement and return, use `--scroll-frames` with a batch or a mixed list. This moves a short viewport down and back at a target of 60 Hz. Read `scroll_us` for time spent drawing each frame and `coverage` for pairs of loaded and visible row counts. Rows can leave the viewport before their workers finish. Scroll runs omit the settlement timer.
+`first_summary_us` records the earliest usable summary, `first_content_us` waits for the row's required raster, and `first_timeline_us` tracks video timeline textures separately from posters. A null entry means none was observed. `ready_us` records the entire group settling. To test retirement and return, use `--scroll-frames` with a batch or a mixed list. Read `scroll_us` for time spent drawing each frame and `coverage` for pairs of loaded and visible row counts. Rows can leave the viewport before their workers finish. Scroll runs omit the settlement timer.
 
 The timer starts after directory enumeration and row layout setup. It ends after the workers settle and List composes and tessellates the resulting rows. Fast polling waits 200 µs between busy frames, increasing to 2 ms after 50 ms. Timings include scheduling, polling and texture preparation. They exclude application launch, GPU submission and display presentation. `peak_us` is the longest wall time inside one frame. `peak_frame` counts from one and `peak_thread_us` reports the UI thread's CPU time during that same frame. A large gap can reflect waiting or preemption. `max_thread_us` is the maximum UI CPU time across all frames. Scroll traces pair each `scroll_us` measurement with its `scroll_thread_us` value. Inspect the `rows` objects, page counts and errors before comparing timings. The harness measures the observed route and worker outcome. It does not compare rendered pixels or measure full studios, Canvas pan speed, scroll latency or screen refresh.
 
