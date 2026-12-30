@@ -1,6 +1,7 @@
 //! Read-only artwork and layout projections shared by native and isolated readers.
 mod dreams;
 mod film;
+mod layout;
 mod office;
 use super::{AtomicBool, File, ImageThumbnail, Inspection, Report, Visual, sandbox};
 use serde::Deserialize;
@@ -144,12 +145,14 @@ pub(super) fn read(file: &File, ext: &str, cancel: &AtomicBool) -> Result<Inspec
         "dpx" => return film::read(file, cancel),
         "drm" => return dreams::read(file, cancel),
         "wpd" | "pages" | "key" => return office::read(file, ext, cancel),
-        _ => concat!(
+        "sketch" | "idml" => return layout::read(file, ext, cancel),
+        "clip" => concat!(
             include_str!("artwork_packet.py"),
-            include_str!("artwork.py")
+            include_str!("artwork/clip.py")
         ),
+        _ => return Err("Unsupported artwork type".into()),
     };
-    let result = sandbox::run(file, script, &[ext.to_owned()], true, cancel)?;
+    let result = sandbox::run(file, script, &[], true, cancel)?;
     decode(&result, cancel)
 }
 

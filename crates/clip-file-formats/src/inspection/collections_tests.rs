@@ -72,7 +72,7 @@ fn vpk_directory_checks_ranges_and_exposes_resource_folders() {
 
 #[test]
 #[ignore = "uses isolated Python design helpers"]
-fn designs_retain_saved_images_layer_names_and_frame_geometry() {
+fn clip_studio_retains_saved_images_and_layer_names() {
     let clip = inspect("harbor.clip");
     assert!(clip.report.summary.contains("300 dpi"));
     assert!(
@@ -82,6 +82,10 @@ fn designs_retain_saved_images_layer_names_and_frame_geometry() {
             .any(|r| r.name == "Reference" && r.value.contains("hidden"))
     );
     assert!(clip.image.is_some());
+}
+
+#[test]
+fn designs_retain_saved_images_layer_names_and_frame_geometry() {
     let sketch = inspect("harbor.sketch");
     let Visual::Artwork(art) = &sketch.report.visual else {
         panic!()
@@ -110,7 +114,10 @@ fn designs_retain_saved_images_layer_names_and_frame_geometry() {
             .iter()
             .any(|e| e.bounds == Some([480., 0., 480., 650.]))
     );
-    assert!(layout.report.rows.iter().any(|r| r.value == "Linked asset"));
+    let &(index, ref path) = layout.report.media.first().unwrap();
+    let link = &layout.report.rows[index];
+    assert_eq!(link.value, "Linked asset");
+    assert_eq!(&link.name, path);
 }
 
 #[test]
@@ -182,7 +189,6 @@ BO_ 3 Empty: 8 Node
 }
 
 #[test]
-#[ignore = "uses the isolated layout reader"]
 fn grouped_indesign_frames_preserve_parent_coordinates_and_story_breaks() {
     use std::io::{Seek, Write};
     let source = tempfile::NamedTempFile::new().unwrap();
