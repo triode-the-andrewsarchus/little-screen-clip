@@ -24,6 +24,7 @@ fn inline_midi_data(note_count: usize) -> Arc<MidiData> {
                 duration_sec: 0.15,
             })
             .collect(),
+        metadata: Default::default(),
     })
 }
 
@@ -282,6 +283,7 @@ fn independent_midi_views_share_score_and_keep_transport_separate() {
             start_sec: 0.5,
             duration_sec: 1.0,
         }],
+        metadata: Default::default(),
     });
     let mut first =
         MidiViewerState::from_shared(Arc::clone(&source), None, "First score view".to_owned());
@@ -338,6 +340,7 @@ fn midi_space_runs_the_render_handler_and_sets_selected_region_bounds() {
         min_key: 60,
         max_key: 60,
         notes: Vec::new(),
+        metadata: Default::default(),
     };
     let mut state = MidiViewerState::from_data(data, None, "Space test".to_string());
     // This empty cache is too short for the selected-region offset, so
@@ -388,6 +391,7 @@ fn midi_space_pauses_active_transport_without_player_or_sink() {
         min_key: 60,
         max_key: 60,
         notes: Vec::new(),
+        metadata: Default::default(),
     };
     let mut state = MidiViewerState::from_data(data, None, "Space pause test".to_string());
     state.is_playing = true;
@@ -436,6 +440,7 @@ fn midi_escape_clears_selected_region_before_closing_viewer() {
         min_key: 60,
         max_key: 60,
         notes: Vec::new(),
+        metadata: Default::default(),
     };
     let mut state = MidiViewerState::from_data(data, None, "Escape selection test".to_string());
     state.selected_region = Some((0.5, 2.5));
@@ -635,6 +640,7 @@ fn midi_viewer_tracks_selection_and_solo_for_export() {
                 duration_sec: 1.5,
             },
         ],
+        metadata: Default::default(),
     };
 
     let mut state = MidiViewerState {
@@ -714,6 +720,7 @@ fn midi_export_worker_writes_selected_solo_slice_with_original_timing_and_name()
                 duration_sec: 1.25,
             },
         ],
+        metadata: Default::default(),
     };
     let test_dir = std::env::temp_dir().join(format!(
         "little-screen-clip-midi-test-{}",
@@ -786,6 +793,7 @@ fn midi_full_score_copy_uses_injected_job_directory_and_handoff() {
             start_sec: 0.25,
             duration_sec: 0.5,
         }],
+        metadata: Default::default(),
     };
     let output_dir = tempfile::tempdir().unwrap();
     let jobs = BackgroundJobs::new(1, 1);
@@ -864,6 +872,7 @@ fn rendered_full_score_copy_shortcut_exports_parseable_midi_to_left_hand() {
             start_sec: 0.25,
             duration_sec: 0.5,
         }],
+        metadata: Default::default(),
     };
     let expected_bytes = data.to_midi_bytes().expect("serialize fixture score");
     let mut state = MidiViewerState::from_data(data, None, "Rendered full score".to_string());
@@ -1099,6 +1108,7 @@ fn midi_export_worker_honors_cancellation_before_writing() {
         min_key: 0,
         max_key: 127,
         notes: Vec::new(),
+        metadata: Default::default(),
     };
     let test_dir = std::env::temp_dir().join(format!(
         "little-screen-clip-midi-cancel-test-{}",
@@ -1207,6 +1217,7 @@ fn test_midi_viewer_render_ui_tracks_and_legend() {
                 duration_sec: 1.0,
             },
         ],
+        metadata: Default::default(),
     };
 
     let mut state = MidiViewerState {

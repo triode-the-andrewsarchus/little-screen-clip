@@ -133,6 +133,7 @@ fn midi_completion_waits_for_foreground_and_startup_viewers() {
                 min_key: 0,
                 max_key: 0,
                 notes: Vec::new(),
+                metadata: Default::default(),
             },
             PathBuf::from("fixture.mid"),
         ))))
@@ -446,6 +447,7 @@ fn midi_escape_retains_accepted_export_and_handles_its_completion() {
         min_key: 60,
         max_key: 60,
         notes: Vec::new(),
+        metadata: Default::default(),
     };
     let mut midi = MidiViewerState::from_shared(Arc::new(data), None, "fixture".into());
     let complete = clip_studios::midi_view::hold_export_for_test(&mut midi);

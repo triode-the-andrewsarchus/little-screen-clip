@@ -440,6 +440,7 @@ fn midi_escape_after_region_clear_returns_to_source_view_and_preserves_slots() {
         min_key: 60,
         max_key: 60,
         notes: Vec::new(),
+        metadata: Default::default(),
     };
     let mut midi = MidiViewerState::from_parsed_file(PathBuf::from("synthetic.mid"), data);
     midi.selected_region = Some((0.5, 2.5));

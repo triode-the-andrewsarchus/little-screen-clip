@@ -735,7 +735,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
 - [ ] Music and sound design
   - [ ] MIDI and notation
     - [x] `.mid`, `.midi` — piano-roll strip, playback and track controls. Files supports MIDI range export and Canvas offers focused playback.
-      - [ ] Track names, copyright notices, tempo events, time signature, and lyric meta-events
+      - [x] Track names, copyright notices, tempo events, time signature, and lyric meta-events
     - [x] `.musicxml`, `.mxl` — MusicXML score excerpts and optional paginated engraving
       - [ ] Work, movement, and score identification metadata (composer, lyricist, rights, encoding software)
     - [x] `.abc`, `.ly`, `.ily` — ABC and LilyPond excerpts. Files and Canvas can engrave these and MusicXML sources up to 4 MiB using isolated LilyPond and its converters. External includes are unavailable.

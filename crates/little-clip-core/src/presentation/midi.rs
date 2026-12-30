@@ -8,6 +8,17 @@ use midly::{MetaMessage, MidiMessage, Smf, Timing, TrackEventKind};
 use std::collections::HashMap;
 use std::path::Path;
 
+fn clean_midi_text(bytes: &[u8], max_chars: usize) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let cleaned: String = text
+        .trim()
+        .chars()
+        .filter(|ch| !ch.is_control() || *ch == ' ')
+        .take(max_chars)
+        .collect();
+    cleaned.trim().to_owned()
+}
+
 const MIDI_SYNTH_SAMPLE_RATE: u32 = 44_100;
 const MAX_MIDI_SYNTH_SAMPLES: usize = 32 * 1024 * 1024;
 
@@ -70,6 +81,23 @@ impl MidiNote {
     }
 }
 
+/// Supplementary MIDI meta-event metadata extracted from Standard MIDI Files.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MidiMetadata {
+    /// Copyright notice meta-event (0x02), if present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copyright: Option<String>,
+    /// Chronological tempo events as `(time_sec, bpm)` pairs (capped at 256).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tempo_changes: Vec<(f32, f32)>,
+    /// Chronological time signature events as `(time_sec, numerator, denominator)` (capped at 64).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub time_signatures: Vec<(f32, u8, u8)>,
+    /// Chronological lyric meta-events as `(time_sec, text)` pairs (capped at 512).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lyrics: Vec<(f32, String)>,
+}
+
 /// Parsed MIDI score containing metadata, track names, and note sequences.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct MidiData {
@@ -92,6 +120,9 @@ pub struct MidiData {
     pub max_key: u8,
     /// Chronologically ordered list of all parsed notes.
     pub notes: Vec<MidiNote>,
+    /// Copyright, tempo changes, time signatures, and lyrics from meta-events.
+    #[serde(default)]
+    pub metadata: MidiMetadata,
 }
 
 /// Internal instrument class used for software sound synthesis.
@@ -125,11 +156,14 @@ impl MidiData {
         let smf = Smf::parse(bytes).map_err(|e| format!("Failed to parse MIDI: {}", e))?;
 
         let mut tempo_events: Vec<(u64, f64)> = Vec::new();
+        let mut raw_time_sigs: Vec<(u64, u8, u8)> = Vec::new();
+        let mut raw_lyrics: Vec<(u64, String)> = Vec::new();
+        let mut copyright: Option<String> = None;
         let mut title = default_title;
 
         let mut track_names: Vec<String> = Vec::with_capacity(smf.tracks.len());
 
-        // First pass: look for tempo & track names in meta events
+        // First pass: look for tempo, track names, copyright, time signatures, and lyrics in meta events
         for (t_idx, track) in smf.tracks.iter().enumerate() {
             let mut t_name = String::new();
             let mut current_tick: u64 = 0;
@@ -143,16 +177,32 @@ impl MidiData {
                                 tempo_events.push((current_tick, us_val as f64));
                             }
                         }
+                        MetaMessage::Copyright(text_bytes) if copyright.is_none() => {
+                            let cleaned = clean_midi_text(text_bytes, 256);
+                            if !cleaned.is_empty() {
+                                copyright = Some(cleaned);
+                            }
+                        }
+                        MetaMessage::TimeSignature(num, den_pow, _, _)
+                            if raw_time_sigs.len() < 64 =>
+                        {
+                            let den = 1u8.checked_shl(u32::from(den_pow)).unwrap_or(4);
+                            raw_time_sigs.push((current_tick, num, den));
+                        }
+                        MetaMessage::Lyric(lyric_bytes) if raw_lyrics.len() < 512 => {
+                            let cleaned = clean_midi_text(lyric_bytes, 128);
+                            if !cleaned.is_empty() {
+                                raw_lyrics.push((current_tick, cleaned));
+                            }
+                        }
                         MetaMessage::TrackName(name_bytes) => {
-                            if let Ok(name_str) = std::str::from_utf8(name_bytes) {
-                                let trimmed = name_str.trim();
-                                if !trimmed.is_empty() {
-                                    if t_name.is_empty() {
-                                        t_name = trimmed.to_string();
-                                    }
-                                    if title == "MIDI" {
-                                        title = trimmed.to_string();
-                                    }
+                            let cleaned = clean_midi_text(name_bytes, 128);
+                            if !cleaned.is_empty() {
+                                if t_name.is_empty() {
+                                    t_name = cleaned.clone();
+                                }
+                                if title == "MIDI" {
+                                    title = cleaned;
                                 }
                             }
                         }
@@ -181,7 +231,7 @@ impl MidiData {
             }
         };
         let mut tempo_segments = vec![(0, 0.0, seconds_per_tick)];
-        for (tick, us_per_beat) in tempo_events {
+        for &(tick, us_per_beat) in &tempo_events {
             let sec_per_tick = seconds_per_tick * us_per_beat / 500_000.0;
             let &(last_tick, last_sec, last_spt) =
                 tempo_segments.last().expect("tempo map is non-empty");
@@ -199,6 +249,21 @@ impl MidiData {
             let (seg_tick, seg_sec, seg_spt) = tempo_segments[idx];
             (seg_sec + (tick - seg_tick) as f64 * seg_spt) as f32
         };
+        let tempo_changes: Vec<(f32, f32)> = tempo_events
+            .iter()
+            .take(256)
+            .map(|&(tick, us)| (tick_to_sec(tick), (60_000_000.0 / us) as f32))
+            .collect();
+        raw_time_sigs.sort_by_key(|&(tick, _, _)| tick);
+        let time_signatures: Vec<(f32, u8, u8)> = raw_time_sigs
+            .into_iter()
+            .map(|(tick, num, den)| (tick_to_sec(tick), num, den))
+            .collect();
+        raw_lyrics.sort_by_key(|&(tick, _)| tick);
+        let lyrics: Vec<(f32, String)> = raw_lyrics
+            .into_iter()
+            .map(|(tick, text)| (tick_to_sec(tick), text))
+            .collect();
 
         let mut all_notes: Vec<MidiNote> = Vec::new();
         let mut max_end_sec: f32 = 0.0;
@@ -362,6 +427,12 @@ impl MidiData {
             min_key: min_k,
             max_key: max_k,
             notes: all_notes,
+            metadata: MidiMetadata {
+                copyright,
+                tempo_changes,
+                time_signatures,
+                lyrics,
+            },
         })
     }
 
@@ -523,6 +594,10 @@ impl MidiData {
             min_key: min_k,
             max_key: max_k,
             notes: sliced_notes,
+            metadata: MidiMetadata {
+                copyright: self.metadata.copyright.clone(),
+                ..Default::default()
+            },
         }
     }
 
@@ -1128,6 +1203,7 @@ mod tests {
                     duration_sec: 0.2,
                 },
             ],
+            metadata: Default::default(),
         };
         let wav = midi.synthesize_to_wav().unwrap();
         assert!(wav.len() > 44);
@@ -1197,6 +1273,7 @@ mod tests {
                     duration_sec: 1.5,
                 },
             ],
+            metadata: Default::default(),
         };
 
         // 1. Slice all tracks between 1.0s and 3.0s
@@ -1372,5 +1449,84 @@ mod tests {
         assert!((parsed.notes[2].start_sec - 0.5).abs() < 1e-4);
         assert!((parsed.notes[2].duration_sec - 1.0).abs() < 1e-4);
         assert!((parsed.duration_sec - 1.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn parses_copyright_tempo_time_signature_and_lyric_meta_events() {
+        use midly::num::{u4, u7, u15, u24, u28};
+        use midly::{Format, Header, TrackEvent};
+
+        let smf = Smf {
+            header: Header::new(Format::SingleTrack, Timing::Metrical(u15::new(480))),
+            tracks: vec![vec![
+                TrackEvent {
+                    delta: u28::new(0),
+                    kind: TrackEventKind::Meta(MetaMessage::TrackName(b"Lead")),
+                },
+                TrackEvent {
+                    delta: u28::new(0),
+                    kind: TrackEventKind::Meta(MetaMessage::Copyright(b"(C) 2026 Test")),
+                },
+                TrackEvent {
+                    delta: u28::new(0),
+                    kind: TrackEventKind::Meta(MetaMessage::TimeSignature(3, 2, 24, 8)),
+                },
+                TrackEvent {
+                    delta: u28::new(0),
+                    kind: TrackEventKind::Meta(MetaMessage::Tempo(u24::new(500_000))),
+                },
+                TrackEvent {
+                    delta: u28::new(0),
+                    kind: TrackEventKind::Meta(MetaMessage::Lyric(b"La")),
+                },
+                TrackEvent {
+                    delta: u28::new(480),
+                    kind: TrackEventKind::Meta(MetaMessage::Tempo(u24::new(1_000_000))),
+                },
+                TrackEvent {
+                    delta: u28::new(0),
+                    kind: TrackEventKind::Meta(MetaMessage::Lyric(b"di")),
+                },
+                TrackEvent {
+                    delta: u28::new(0),
+                    kind: TrackEventKind::Midi {
+                        channel: u4::new(0),
+                        message: MidiMessage::NoteOn {
+                            key: u7::new(60),
+                            vel: u7::new(80),
+                        },
+                    },
+                },
+                TrackEvent {
+                    delta: u28::new(480),
+                    kind: TrackEventKind::Midi {
+                        channel: u4::new(0),
+                        message: MidiMessage::NoteOff {
+                            key: u7::new(60),
+                            vel: u7::new(0),
+                        },
+                    },
+                },
+                TrackEvent {
+                    delta: u28::new(0),
+                    kind: TrackEventKind::Meta(MetaMessage::EndOfTrack),
+                },
+            ]],
+        };
+
+        let mut bytes = Vec::new();
+        smf.write(&mut bytes).unwrap();
+        let parsed = MidiData::parse_bytes(&bytes, "MIDI".into()).unwrap();
+        assert_eq!(parsed.track_names, vec!["Lead"]);
+        assert_eq!(parsed.metadata.copyright.as_deref(), Some("(C) 2026 Test"));
+        assert_eq!(parsed.metadata.time_signatures, vec![(0.0, 3, 4)]);
+        assert_eq!(parsed.metadata.tempo_changes.len(), 2);
+        assert!((parsed.metadata.tempo_changes[0].1 - 120.0).abs() < 0.01);
+        assert!((parsed.metadata.tempo_changes[1].0 - 0.5).abs() < 1e-4);
+        assert!((parsed.metadata.tempo_changes[1].1 - 60.0).abs() < 0.01);
+        assert_eq!(parsed.metadata.lyrics.len(), 2);
+        assert_eq!(parsed.metadata.lyrics[0].1, "La");
+        assert_eq!(parsed.metadata.lyrics[1].1, "di");
+        assert!((parsed.metadata.lyrics[1].0 - 0.5).abs() < 1e-4);
     }
 }

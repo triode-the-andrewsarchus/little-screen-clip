@@ -155,9 +155,16 @@ impl MidiViewerState {
                 let mut toggled_solo_track = None;
                 let mut zoom_action = None;
 
+                let time_sig = self
+                    .data
+                    .metadata
+                    .time_signatures
+                    .first()
+                    .map(|&(_, num, den)| format!(" • {num}/{den}"))
+                    .unwrap_or_default();
                 let info_text = format!(
-                    "{} notes • {:.1}s • {:.0} BPM • {} tracks",
-                    total_notes, duration_sec, bpm, track_count
+                    "{} notes • {:.1}s • {:.0} BPM{} • {} tracks",
+                    total_notes, duration_sec, bpm, time_sig, track_count
                 );
 
                 let mut shell = StudioShell::new(&self.title, Icon::Midi, palette, close)
@@ -168,6 +175,53 @@ impl MidiViewerState {
                         "Open MIDI composition in MuseScore",
                     ).with_icon(Icon::Midi))
                     .with_footer_hints("Click grid: Seek | Drag: Select region | [Ctrl+C]: Copy slice | Space: Play | Esc: Clear/Close");
+
+                let meta_details = {
+                    let mut lines = Vec::new();
+                    if !self.data.track_names.is_empty() {
+                        lines.push(format!("Tracks: {}", self.data.track_names.join(", ")));
+                    }
+                    if let Some(copyright) = &self.data.metadata.copyright {
+                        lines.push(format!("Copyright: {copyright}"));
+                    }
+                    if self.data.metadata.tempo_changes.len() > 1 {
+                        let summary = self
+                            .data
+                            .metadata
+                            .tempo_changes
+                            .iter()
+                            .take(6)
+                            .map(|(t, b)| format!("{t:.1}s={b:.0} BPM"))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        lines.push(format!("Tempo events: {summary}"));
+                    }
+                    if !self.data.metadata.time_signatures.is_empty() {
+                        let summary = self
+                            .data
+                            .metadata
+                            .time_signatures
+                            .iter()
+                            .take(6)
+                            .map(|(t, n, d)| format!("{t:.1}s={n}/{d}"))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        lines.push(format!("Time signatures: {summary}"));
+                    }
+                    if !self.data.metadata.lyrics.is_empty() {
+                        let excerpt = self
+                            .data
+                            .metadata
+                            .lyrics
+                            .iter()
+                            .take(12)
+                            .map(|(_, text)| text.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        lines.push(format!("Lyrics: {excerpt}"));
+                    }
+                    lines.join("\n")
+                };
 
                 if let Some((s, e)) = self.selected_region {
                     let min_s = s.min(e);
@@ -197,6 +251,9 @@ impl MidiViewerState {
 
                 let zoom_in_header = ui.available_width() >= 760.0;
                 let clicked_hatch = shell.render_header(ui, |ui| {
+                    if !meta_details.is_empty() {
+                        ui.weak("Meta").on_hover_text(&meta_details);
+                    }
                     if zoom_in_header {
                         zoom_action = ui_ext::zoom_control_bar(ui, zoom_pct, palette);
                     }

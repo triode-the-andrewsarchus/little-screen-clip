@@ -242,6 +242,7 @@ mod tests {
                 min_key: 60,
                 max_key: 60,
                 notes: Vec::new(),
+                metadata: Default::default(),
             }),
             Some(PathBuf::from("fixture.mid")),
             "Feedback fixture".into(),

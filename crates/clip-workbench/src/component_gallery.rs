@@ -106,6 +106,7 @@ impl ComponentGalleryState {
                     duration_sec: 0.5,
                 })
                 .collect(),
+            metadata: Default::default(),
         });
         let model3d_source = gallery_model3d_source();
         let (audio_source, audio_source_path, audio_file_guard) = gallery_audio_source()
