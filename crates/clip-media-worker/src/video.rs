@@ -38,7 +38,7 @@ pub(super) fn poster(file: File, output: &mut impl Write) -> Result<()> {
         input = crate::probe::open_input(file, VIDEO_FORMATS)?;
     }
     let mut frame = Vec::new();
-    let result = VideoSource::from_input(input, &job, ffmpeg::Discard::Default)
+    let result = VideoSource::from_input(input, &job, ffmpeg::Discard::Default, 2)
         .and_then(|source| snapshot_from_source(source, &job, &mut frame));
     if result.is_ok() && frame.len() <= MAX_POSTER_BYTES {
         output.write_all(&frame).map_err(message)?;
@@ -52,6 +52,7 @@ pub(super) fn snapshot(file: File, job: &VideoFrame, output: &mut impl Write) ->
         file,
         job,
         ffmpeg::Discard::Default,
+        2,
         std::time::Duration::from_secs(30),
     )?;
     snapshot_from_source(source, job, output)
@@ -148,6 +149,7 @@ impl VideoSource {
         file: File,
         job: &VideoFrame,
         discard: ffmpeg::Discard,
+        threads: u8,
         timeout: std::time::Duration,
     ) -> Result<Self> {
         let input = crate::probe::open_input_with_deadline(
@@ -155,13 +157,14 @@ impl VideoSource {
             &job.formats,
             Some(std::time::Instant::now() + timeout),
         )?;
-        Self::from_input(input, job, discard)
+        Self::from_input(input, job, discard, threads)
     }
 
     fn from_input(
         mut input: format::context::Input,
         job: &VideoFrame,
         discard: ffmpeg::Discard,
+        threads: u8,
     ) -> Result<Self> {
         // SAFETY: this dedicated process has finished its one-time library init.
         // Still/video frames may need larger planes than audio/probing jobs.
@@ -191,19 +194,24 @@ impl VideoSource {
             u32::try_from(height).map_err(message)?,
             job.max_source_pixels,
         )?;
-        let mut context = codec::Context::from_parameters(parameters).map_err(message)?;
-        // SAFETY: context is exclusively owned before codec opening. Set only
-        // the count: Config::default() would also disable libav's default frame/
-        // slice threading, defeating the requested decoder parallelism.
-        unsafe {
-            (*context.as_mut_ptr()).thread_count = 2;
-        }
+        let context = codec::Context::from_parameters(parameters).map_err(message)?;
         let mut decoder = context.decoder();
         decoder.set_packet_time_base(time_base);
         let sequential_mpeg =
             matches!(discard, ffmpeg::Discard::Default) && input.format().name() == "mpegvideo";
         decoder.skip_frame(discard);
-        let decoder = decoder.video().map_err(message)?;
+        // Set only the count. Config::default() also disables libav's frame
+        // and slice threading. Keep the same codec selection as Decoder::video.
+        let codec = decoder
+            .codec()
+            .or_else(|| codec::decoder::find(decoder.id()))
+            .ok_or_else(|| message(ffmpeg::Error::DecoderNotFound))?;
+        let mut options = ffmpeg::Dictionary::new();
+        options.set("threads", &threads.to_string());
+        let decoder = decoder
+            .open_as_with(codec, options)
+            .and_then(|opened| opened.video())
+            .map_err(message)?;
         check_dimensions(decoder.width(), decoder.height(), job.max_source_pixels)?;
         // SAFETY: input owns this live format context throughout the read.
         let origin = unsafe { (*input.as_ptr()).start_time };
@@ -536,22 +544,27 @@ mod tests {
     fn bounded_decoder_threads_remain_active_and_drain_delayed_frames() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../little-clip-core/tests/fixtures/video/with-cover.mp4");
-        let mut source = VideoSource::open(
-            File::open(path).unwrap(),
-            &VideoFrame::new("mov", 160, 160),
-            ffmpeg::Discard::Default,
-            std::time::Duration::from_secs(30),
-        )
-        .unwrap();
-        assert_eq!(source.decoder.threading().count, 2);
-        assert_ne!(
-            source.decoder.threading().kind,
-            codec::threading::Type::None
-        );
-        let mut frames = 0;
-        while source.next_frame().unwrap().is_some() {
-            frames += 1;
+        for threads in [1, 2, 4, 8] {
+            let mut source = VideoSource::open(
+                File::open(&path).unwrap(),
+                &VideoFrame::new("mov", 160, 160),
+                ffmpeg::Discard::Default,
+                threads,
+                std::time::Duration::from_secs(30),
+            )
+            .unwrap();
+            assert_eq!(source.decoder.threading().count, usize::from(threads));
+            if threads > 1 {
+                assert_ne!(
+                    source.decoder.threading().kind,
+                    codec::threading::Type::None
+                );
+            }
+            let mut frames = 0;
+            while source.next_frame().unwrap().is_some() {
+                frames += 1;
+            }
+            assert_eq!(frames, 2);
         }
-        assert_eq!(frames, 2);
     }
 }

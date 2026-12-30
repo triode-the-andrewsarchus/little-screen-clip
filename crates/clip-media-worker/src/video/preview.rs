@@ -8,6 +8,7 @@ pub(crate) fn render(file: File, job: &VideoPreview, output: &mut impl Write) ->
         file,
         &job.frame,
         ffmpeg::Discard::Default,
+        2,
         std::time::Duration::from_secs(30),
     )?;
     let Some(first) = source.next_frame()? else {

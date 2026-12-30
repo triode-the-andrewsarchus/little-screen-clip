@@ -5,7 +5,13 @@ use clip_media_protocol::VideoTimeline;
 pub(crate) fn render(file: File, job: &VideoTimeline, output: &mut impl Write) -> Result<()> {
     let (frame, discard) = sampling(job)?;
     let fps = sampling_rate(job.columns, job.duration_ms)?;
-    let mut source = VideoSource::open(file, &frame, discard, std::time::Duration::from_secs(240))?;
+    let mut source = VideoSource::open(
+        file,
+        &frame,
+        discard,
+        job.decoder_threads.unwrap_or(2),
+        std::time::Duration::from_secs(240),
+    )?;
     let Some(first) = source.next_frame()? else {
         return Err("No timeline frames".into());
     };
@@ -74,6 +80,9 @@ fn sampling(job: &VideoTimeline) -> Result<(VideoFrame, ffmpeg::Discard)> {
     let start = job.start_ms.unwrap_or(0);
     if job.frame.seconds != 0.0
         || !(1..=16384).contains(&job.columns)
+        || job
+            .decoder_threads
+            .is_some_and(|count| !(1..=8).contains(&count))
         || job.duration_ms == 0
         || start.saturating_add(job.duration_ms) > 9_000_000_000_000
     {
@@ -123,11 +132,28 @@ mod tests {
             columns: 1078,
             start_ms: Some(0),
             duration_ms: 800,
+            decoder_threads: Some(2),
         };
         let mut image = Vec::new();
         render(File::open(path).unwrap(), &job, &mut image).unwrap();
         assert!(image.starts_with(&[0xff, 0xd8]));
         assert!(image.ends_with(&[0xff, 0xd9]));
+    }
+
+    #[test]
+    fn timeline_checks_decoder_budget_before_opening_input() {
+        let mut job = VideoTimeline {
+            frame: VideoFrame::new("mov", 1, 64),
+            columns: 320,
+            start_ms: Some(0),
+            duration_ms: 8000,
+            decoder_threads: None,
+        };
+        assert!(sampling(&job).is_ok());
+        for count in [0, 1, 8, 9, 255] {
+            job.decoder_threads = Some(count);
+            assert_eq!(sampling(&job).is_ok(), (1..=8).contains(&count));
+        }
     }
 
     #[test]

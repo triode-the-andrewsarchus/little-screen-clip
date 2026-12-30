@@ -188,7 +188,9 @@ fn generate(
 ) -> Result<(), String> {
     // On short clips, sample ordinary frames in a single decoder pass. Keep
     // timelens as a fallback for unsupported containers and matrix transforms.
-    if policy.sequential && generate_library_timeline(path, metadata, width, output, token).is_ok()
+    if policy.sequential
+        && generate_library_timeline(path, metadata, width, output, policy.decoder_threads, token)
+            .is_ok()
     {
         return Ok(());
     }
@@ -201,7 +203,14 @@ fn generate(
     // Preserve the measured sequential keyframe path for long AV1 files;
     // thousands of per-column decoder flushes were substantially slower.
     if metadata.codec == "av1" && metadata.duration_ms > 600_000 {
-        return generate_library_timeline(path, metadata, width, output, token);
+        return generate_library_timeline(
+            path,
+            metadata,
+            width,
+            output,
+            policy.decoder_threads,
+            token,
+        );
     }
     let mut command = CommandRequest::new(helper().into_os_string())
         .arg_content_file(path)
@@ -255,13 +264,14 @@ fn generate_library_timeline(
     metadata: &media::VideoMetadata,
     width: u32,
     output: &TimelineOutput,
+    threads: u8,
     token: &AtomicBool,
 ) -> Result<(), String> {
     // An explicit window includes non-key frames. Keep the existing
     // keyframe-only mode for long AV1 recordings.
     let window = (metadata.duration_ms <= 30_000).then_some(0..metadata.duration_ms);
     let timeout = if window.is_some() { 25 } else { 240 };
-    let request = library_timeline_request(metadata, width, window)?
+    let request = library_timeline_request(metadata, width, window, threads)?
         .arg_content_file(path)
         .map_err(|error| error.to_string())?
         .timeout(Duration::from_secs(timeout));
@@ -277,7 +287,7 @@ pub(super) fn detail_timeline(
     window: Range<u64>,
     token: &AtomicBool,
 ) -> Result<ImageThumbnail, String> {
-    let request = library_timeline_request(metadata, width, Some(window))?
+    let request = library_timeline_request(metadata, width, Some(window), 2)?
         .arg_owned_content_file(input)
         .map_err(|error| error.to_string())?
         .timeout(Duration::from_secs(25));
@@ -288,6 +298,7 @@ fn library_timeline_request(
     metadata: &media::VideoMetadata,
     width: u32,
     window: Option<Range<u64>>,
+    threads: u8,
 ) -> Result<CommandRequest, String> {
     use little_clip_core::media_backend::{VideoFrame, VideoStream, VideoTimeline};
     let mut frame = VideoFrame::new(little_clip_core::media_backend::VIDEO_FORMATS, 1, 64);
@@ -296,6 +307,7 @@ fn library_timeline_request(
     little_clip_core::media_backend::video_timeline_request(&VideoTimeline {
         frame,
         columns: width,
+        decoder_threads: (threads != 2).then_some(threads),
         start_ms: window.as_ref().map(|range| range.start),
         duration_ms: window.map_or(metadata.duration_ms, |range| range.end - range.start),
     })
@@ -436,7 +448,8 @@ mod tests {
             directory: little_clip_core::kernel_interface::pin_content_directory(temporary.path())
                 .unwrap(),
         };
-        generate_library_timeline(&path, &metadata, 16, &output, &AtomicBool::new(false)).unwrap();
+        generate_library_timeline(&path, &metadata, 16, &output, 4, &AtomicBool::new(false))
+            .unwrap();
         let image = image::load_from_memory(&std::fs::read(&output.path).unwrap())
             .unwrap()
             .to_rgb8();

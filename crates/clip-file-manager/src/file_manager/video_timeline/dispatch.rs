@@ -12,6 +12,7 @@ pub(super) static FILE_LIMIT: LazyLock<usize> = LazyLock::new(|| {
 pub(super) struct Policy {
     pub prefer_gpu: bool,
     pub sequential: bool,
+    pub decoder_threads: u8,
     cpu_workers: usize,
     gpu_workers: usize,
 }
@@ -39,13 +40,22 @@ impl Policy {
         let pixels = u64::from(dimensions.0) * u64::from(dimensions.1);
         let budget = cores.clamp(1, 16);
         let heavy = bytes >= 512 * 1024 * 1024 || duration >= 1_800_000 || pixels >= 2_000_000;
-        let cpu_workers = (budget / peers).clamp(1, if heavy { 8 } else { 4 });
+        // A sequential decoder can work on several frames at once. Indexed
+        // timelines divide the same share among independent keyframe readers.
+        let share = (budget / peers).clamp(1, 8);
+        let cpu_workers = if heavy { share } else { share.min(4) };
+        let decoder_threads = if duration <= 1_000 && !heavy {
+            share.min(2)
+        } else {
+            share
+        };
         // Large HEVC includes cropped/portrait 4K pictures, not just width >=3840.
         let prefer_gpu =
             (codec == "h264" && pixels >= 2_000_000) || (codec == "hevc" && pixels >= 4_000_000);
         let gpu_workers = if peers == 1 { 4 } else { 2 }.min(cpu_workers);
         Self {
             prefer_gpu,
+            decoder_threads: decoder_threads as u8,
             sequential: !heavy
                 && (1..=30_000).contains(&duration)
                 && (1..=1280 * 720).contains(&pixels),
@@ -83,6 +93,18 @@ mod tests {
         assert!(gpu.prefer_gpu);
         assert_eq!(gpu.workers(true), 2);
     }
+    #[test]
+    fn sequential_decoders_share_the_cpu_budget_and_skip_tiny_batches() {
+        let clip = |peers, cores, duration| {
+            Policy::choose("vp8", (1280, 720), 1_000_000, duration, peers, cores)
+        };
+        assert_eq!(clip(1, 32, 27_000).decoder_threads, 8);
+        assert_eq!(clip(4, 32, 27_000).decoder_threads, 4);
+        assert_eq!(clip(3, 8, 27_000).decoder_threads, 2);
+        assert_eq!(clip(4, 2, 27_000).decoder_threads, 1);
+        assert_eq!(clip(1, 16, 800).decoder_threads, 2);
+    }
+
     #[test]
     fn sequential_sampling_is_limited_to_short_small_clips() {
         let policy = |size, ms| Policy::choose("h264", size, 1_000_000, ms, 1, 16);

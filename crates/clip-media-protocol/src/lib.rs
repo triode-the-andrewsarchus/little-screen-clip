@@ -334,6 +334,9 @@ pub struct VideoTimeline {
     pub start_ms: Option<u64>,
     /// Length of the sampled interval or the full source, in milliseconds.
     pub duration_ms: u64,
+    /// Share of the visible-row decoder budget, 1 through 8. Defaults to two.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decoder_threads: Option<u8>,
 }
 
 pub mod playback;

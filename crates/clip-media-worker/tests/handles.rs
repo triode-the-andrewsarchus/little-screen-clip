@@ -659,6 +659,7 @@ fn executable_timeline_reduces_each_column_at_the_requested_resolution() {
         .unwrap();
     let settings = VideoTimeline {
         frame: VideoFrame::new("gif", 1, 64),
+        decoder_threads: None,
         columns: 16,
         start_ms: None,
         duration_ms: 1000,
@@ -678,6 +679,7 @@ fn localized_timeline_starts_at_the_requested_source_time() {
     .unwrap();
     let settings = VideoTimeline {
         frame: VideoFrame::new("mov", 1, 16),
+        decoder_threads: Some(4),
         columns: 32,
         start_ms: Some(1100),
         duration_ms: 1700,
@@ -769,6 +771,7 @@ fn library_av1_timeline_matches_the_existing_sequential_reference() {
     );
     let settings = VideoTimeline {
         frame: VideoFrame::new("matroska", 1, 16),
+        decoder_threads: None,
         columns: 48,
         start_ms: None,
         duration_ms: 3000,
