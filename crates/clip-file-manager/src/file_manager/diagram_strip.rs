@@ -114,9 +114,7 @@ impl Document {
     }
 
     fn drawing(&self, cancel: &AtomicBool) -> Result<Arc<Drawing>, String> {
-        static CACHE: little_clip_core::preview_cache::Cache<Format, Drawing> =
-            little_clip_core::preview_cache::Cache::new(48 << 20);
-        CACHE.load(&self.guard, self.format, cancel, || {
+        self.cached_drawing(cancel, || {
             let rendered = little_clip_render::diagram::render_strip(
                 self.format,
                 &self.preview_source()?,
@@ -144,6 +142,30 @@ impl Document {
                 + drawing.warnings.capacity();
             Ok((drawing, bytes))
         })
+    }
+
+    fn cached_drawing(
+        &self,
+        cancel: &AtomicBool,
+        build: impl FnOnce() -> Result<(Drawing, usize), String>,
+    ) -> Result<Arc<Drawing>, String> {
+        static CACHE: little_clip_core::preview_cache::Cache<Format, Drawing> =
+            little_clip_core::preview_cache::Cache::new(48 << 20);
+        // Only share the output of self-contained grammars. In particular,
+        // charts with optional data tables and engines with time-dependent
+        // expressions must keep their own source revision. The format is
+        // part of the key even for syntaxes that accept the same input.
+        use Format::*;
+        match self.format {
+            Blockdiag | Seqdiag | Actdiag | Nwdiag | Packetdiag | Rackdiag | Symbolator
+            | Wavedrom | Ditaa | Umlet | Svgbob | Goat | Pikchr | Erd | Dbml | Lini | Bpmn => {
+                self.guard.check()?;
+                let drawing = CACHE.render(self.source.as_bytes(), self.format, cancel, build)?;
+                self.guard.check()?;
+                Ok(drawing)
+            }
+            _ => CACHE.load(&self.guard, self.format, cancel, build),
+        }
     }
 
     pub fn render(&self, data: &mut Data, cancel: &AtomicBool) {
@@ -522,6 +544,54 @@ mod tests {
         assert_eq!(passive["signal"][0]["name"], "clock");
         assert_eq!(&*diagram.source, source);
     }
+    #[test]
+    fn identical_waveforms_share_a_render_but_each_file_keeps_its_guard() {
+        let root = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(false);
+        let source = "{signal:[{name:'test_clock',wave:'p...'}]}";
+        let read = |name: &str, data: &str| {
+            let path = root.path().join(name);
+            std::fs::write(&path, data).unwrap();
+            super::super::text_strip::load(&path, &cancel)
+                .unwrap()
+                .diagram
+                .clone()
+                .unwrap()
+        };
+        let first = read("first.wavejson", source);
+        let other = read("other.wavejson", source);
+        let build = || {
+            Ok((
+                Drawing {
+                    image: ImageThumbnail {
+                        width: 1,
+                        height: 1,
+                        premultiplied_rgba: vec![255; 4],
+                    },
+                    svg: String::new(),
+                    warnings: String::new(),
+                },
+                4,
+            ))
+        };
+        let drawing = first.cached_drawing(&cancel, build).unwrap();
+        let hit = || panic!("unexpected render");
+        assert!(Arc::ptr_eq(
+            &drawing,
+            &other.cached_drawing(&cancel, hit).unwrap()
+        ));
+        let changed = read("other.wavejson", "{signal:[{name:'reset',wave:'1.0.'}]}");
+        assert!(other.cached_drawing(&cancel, hit).is_err());
+        assert!(!Arc::ptr_eq(
+            &drawing,
+            &changed.cached_drawing(&cancel, build).unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            &drawing,
+            &first.cached_drawing(&cancel, hit).unwrap()
+        ));
+    }
+
     #[test]
     fn replaced_diagram_source_is_rejected_before_rendering() {
         let root = tempfile::tempdir().unwrap();
