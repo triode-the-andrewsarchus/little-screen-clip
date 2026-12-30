@@ -951,10 +951,28 @@ impl Model3d {
             ModelFormat::Ply => ply::parse(buffer)?.mesh(default_name, format),
             ModelFormat::Vrm => vrm::parse(buffer)?.mesh(default_name, format),
             ModelFormat::Stl => {
-                let geom = scenix_loader::stl::load_bytes(buffer)
-                    .map_err(|e| format!("Failed to parse STL bytes: {:?}", e))?;
+                let geom = if stl_is_binary(buffer)
+                    && buffer
+                        .get(..5)
+                        .is_some_and(|p| p.eq_ignore_ascii_case(b"solid"))
+                {
+                    let mut sanitized = buffer.to_vec();
+                    sanitized[..5].copy_from_slice(b"STL\0\0");
+                    scenix_loader::stl::load_bytes(&sanitized)
+                } else {
+                    scenix_loader::stl::load_bytes(buffer)
+                }
+                .map_err(|e| format!("Failed to parse STL bytes: {:?}", e))?;
                 let triangles = geometry_to_triangles(&geom, None);
-                Self::build_mesh(default_name, ModelFormat::Stl, triangles)
+                Self::from_geometry(
+                    default_name,
+                    ModelFormat::Stl,
+                    import::Geometry {
+                        triangles,
+                        details: stl_details(buffer),
+                    },
+                    preview_triangle_limit(),
+                )
             }
             ModelFormat::Obj | ModelFormat::Gltf | ModelFormat::Fbx => {
                 Self::import_temporary(buffer, ext)
@@ -1010,7 +1028,19 @@ impl Model3d {
             let tris = geometry_to_triangles(geom, None);
             all_triangles.extend(tris);
         }
-        Self::build_mesh(name, ModelFormat::Gltf, all_triangles)
+        let mut details = import::Details::default();
+        for (key, value) in input.metadata() {
+            details.add(key, value);
+        }
+        Self::from_geometry(
+            name,
+            ModelFormat::Gltf,
+            import::Geometry {
+                triangles: all_triangles,
+                details,
+            },
+            preview_triangle_limit(),
+        )
     }
 
     /// Computes bounding box and geometric center for a set of triangles,
@@ -1170,6 +1200,47 @@ impl Model3d {
             max_dimension,
         })
     }
+}
+
+fn stl_is_binary(buffer: &[u8]) -> bool {
+    buffer.len() >= 84
+        && u32::from_le_bytes([buffer[80], buffer[81], buffer[82], buffer[83]])
+            .checked_mul(50)
+            .and_then(|bytes| u64::from(bytes).checked_add(84))
+            == Some(buffer.len() as u64)
+}
+
+fn stl_details(buffer: &[u8]) -> import::Details {
+    let mut details = import::Details::default();
+    if stl_is_binary(buffer) {
+        details.add("Format", "Binary STL");
+        let text: String = String::from_utf8_lossy(&buffer[..80])
+            .trim_end_matches('\0')
+            .chars()
+            .filter(|ch| !ch.is_control())
+            .collect();
+        let header = text.trim();
+        if !header.is_empty() {
+            details.add("Header", header);
+        }
+    } else {
+        details.add("Format", "ASCII STL");
+        if let Some(first_line) = buffer.split(|&b| b == b'\n' || b == b'\r').next() {
+            let line = String::from_utf8_lossy(first_line);
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed
+                .get(..5)
+                .filter(|p| p.eq_ignore_ascii_case("solid"))
+                .and_then(|_| trimmed.get(5..))
+            {
+                let name: String = rest.trim().chars().filter(|ch| !ch.is_control()).collect();
+                if !name.is_empty() {
+                    details.add("Solid", name);
+                }
+            }
+        }
+    }
+    details
 }
 
 fn geometry_to_triangles(geom: &scenix_mesh::Geometry, color: Option<[f32; 4]>) -> Vec<Triangle> {
@@ -1875,5 +1946,122 @@ endsolid test_cache
                 .unwrap();
         assert_eq!(mesh_high.triangles.len(), 10_000);
         assert_eq!(mesh_high.thumbnail_triangles.len(), 10_000);
+    }
+
+    #[test]
+    fn stl_details_extracts_binary_and_ascii_headers_safely() {
+        let mut binary = vec![0u8; 84 + 50];
+        let label = b"solid bracket rev 2";
+        binary[..label.len()].copy_from_slice(label);
+        binary[80..84].copy_from_slice(&1u32.to_le_bytes());
+        // Valid non-degenerate triangle (normal + 3 vertices)
+        binary[92..96].copy_from_slice(&1.0f32.to_le_bytes());
+        binary[108..112].copy_from_slice(&1.0f32.to_le_bytes());
+        binary[124..128].copy_from_slice(&1.0f32.to_le_bytes());
+        let model = Model3d::load_bytes(&binary, "stl", "part".into()).unwrap();
+        assert!(
+            model
+                .details
+                .properties
+                .contains(&("Format".into(), "Binary STL".into()))
+        );
+        assert!(
+            model
+                .details
+                .properties
+                .contains(&("Header".into(), "solid bracket rev 2".into()))
+        );
+
+        let ascii = b"solid gear_wheel\n  facet normal 0 0 1\n    outer loop\n      vertex 0 0 0\n      vertex 1 0 0\n      vertex 0 1 0\n    endloop\n  endfacet\nendsolid gear_wheel\n";
+        let ascii_model = Model3d::load_bytes(ascii, "stl", "gear".into()).unwrap();
+        assert!(
+            ascii_model
+                .details
+                .properties
+                .contains(&("Format".into(), "ASCII STL".into()))
+        );
+        assert!(
+            ascii_model
+                .details
+                .properties
+                .contains(&("Solid".into(), "gear_wheel".into()))
+        );
+    }
+
+    #[test]
+    fn gltf_and_glb_load_extract_asset_metadata_and_extensions() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<_>>();
+        let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bin);
+        let json = serde_json::json!({
+            "asset": {
+                "version": "2.0",
+                "generator": "LittleClipTest",
+                "copyright": "MIT"
+            },
+            "extensionsUsed": ["KHR_materials_unlit"],
+            "extensionsRequired": ["KHR_materials_unlit"],
+            "buffers": [{
+                "uri": format!("data:application/octet-stream;base64,{encoded}"),
+                "byteLength": bin.len()
+            }],
+            "bufferViews": [{ "buffer": 0, "byteOffset": 0, "byteLength": bin.len() }],
+            "accessors": [{
+                "bufferView": 0,
+                "componentType": 5126,
+                "count": 3,
+                "type": "VEC3",
+                "min": [0.0, 0.0, 0.0],
+                "max": [1.0, 1.0, 0.0]
+            }],
+            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 } }] }],
+            "nodes": [{ "mesh": 0 }],
+            "scenes": [{ "nodes": [0] }],
+            "scene": 0
+        });
+        let gltf_path = dir.path().join("sample.gltf");
+        std::fs::write(&gltf_path, serde_json::to_vec(&json).unwrap()).unwrap();
+        let loaded = Model3d::load_file(&gltf_path).unwrap();
+        for pair in [
+            ("glTF version", "2.0"),
+            ("Generator", "LittleClipTest"),
+            ("Copyright", "MIT"),
+            ("Extensions used", "KHR_materials_unlit"),
+            ("Extensions required", "KHR_materials_unlit"),
+        ] {
+            assert!(
+                loaded
+                    .details
+                    .properties
+                    .contains(&(pair.0.into(), pair.1.into())),
+                "missing {pair:?} in {:?}",
+                loaded.details.properties
+            );
+        }
+
+        let mut glb_json = json;
+        glb_json["buffers"] = serde_json::json!([{ "byteLength": bin.len() }]);
+        let glb = gltf::binary::Glb {
+            header: gltf::binary::Header {
+                magic: *b"glTF",
+                version: 2,
+                length: 0,
+            },
+            json: std::borrow::Cow::Owned(serde_json::to_vec(&glb_json).unwrap()),
+            bin: Some(std::borrow::Cow::Owned(bin)),
+        };
+        let glb_path = dir.path().join("sample.glb");
+        glb.to_writer(std::fs::File::create(&glb_path).unwrap())
+            .unwrap();
+        let loaded_glb = Model3d::load_file(&glb_path).unwrap();
+        assert!(
+            loaded_glb
+                .details
+                .properties
+                .contains(&("Generator".into(), "LittleClipTest".into()))
+        );
     }
 }

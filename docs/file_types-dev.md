@@ -520,13 +520,13 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] Mesh models
     - [x] `.glb` — glTF binary; mesh or splat content is detected when opened
     - [x] `.gltf`
-      - [ ] Asset metadata (`asset.copyright`, `asset.generator`, `asset.version`)
-      - [ ] Khronos extension declarations (`extensionsUsed`, `extensionsRequired`)
+      - [x] Asset metadata (`asset.copyright`, `asset.generator`, `asset.version`)
+      - [x] Khronos extension declarations (`extensionsUsed`, `extensionsRequired`)
     - [x] `.vrm` — VRM 0.x and 1.x embedded meshes in their saved bind pose, license, author, bone and expression summaries.
       - [ ] Expression controls, skin animation and spring simulation.
     - [x] `.obj`
     - [x] `.stl`
-      - [ ] Solid header title / 80-byte binary header text
+      - [x] Solid header title / 80-byte binary header text
     - [x] `.ply` — ordinary ASCII and binary polygon meshes, RGB points and point clouds. Gaussian PLY uses the separate splat viewer.
     - [x] `.wrl` — static VRML 2 shapes, diffuse colors and supported textures through VTK.
     - [x] `.x3d`, `.3ds`, `.dae` — static XML X3D, 3D Studio and COLLADA geometry, transforms, selectable parts, material colors and supported local textures through Assimp.

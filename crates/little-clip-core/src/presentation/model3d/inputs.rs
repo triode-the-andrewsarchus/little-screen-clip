@@ -18,6 +18,7 @@ pub(super) struct Prepared {
     directory: DocumentResources,
     resources: HashMap<PathBuf, File>,
     material_order: Vec<PathBuf>,
+    metadata: Vec<(String, String)>,
 }
 fn descriptor(file: &File) -> PathBuf {
     format!("/proc/self/fd/{}", file.as_raw_fd()).into()
@@ -39,7 +40,11 @@ impl Prepared {
             directory: DocumentResources::new(path).map_err(error)?,
             resources: HashMap::new(),
             material_order: Vec::new(),
+            metadata: Vec::new(),
         })
+    }
+    pub fn metadata(&self) -> &[(String, String)] {
+        &self.metadata
     }
     pub fn path(&self) -> PathBuf {
         descriptor(&self.source)
@@ -109,6 +114,7 @@ impl Prepared {
     }
     fn rewrite_json(&mut self, bytes: &[u8]) -> Result<Vec<u8>, String> {
         let mut document: serde_json::Value = serde_json::from_slice(bytes).map_err(error)?;
+        self.metadata = extract_gltf_metadata(&document);
         for group in ["buffers", "images"] {
             if let Some(entries) = document
                 .get_mut(group)
@@ -150,6 +156,43 @@ impl Prepared {
         }
         serde_json::to_vec(&document).map_err(error)
     }
+}
+
+fn extract_gltf_metadata(document: &serde_json::Value) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    if let Some(asset) = document.get("asset").and_then(serde_json::Value::as_object) {
+        for (field, label) in [
+            ("version", "glTF version"),
+            ("minVersion", "Min version"),
+            ("generator", "Generator"),
+            ("copyright", "Copyright"),
+        ] {
+            if let Some(val) = asset.get(field).and_then(serde_json::Value::as_str) {
+                let trimmed = val.trim();
+                if !trimmed.is_empty() {
+                    out.push((label.to_owned(), trimmed.to_owned()));
+                }
+            }
+        }
+    }
+    for (field, label) in [
+        ("extensionsUsed", "Extensions used"),
+        ("extensionsRequired", "Extensions required"),
+    ] {
+        if let Some(items) = document.get(field).and_then(serde_json::Value::as_array) {
+            let names: Vec<&str> = items
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .take(64)
+                .collect();
+            if !names.is_empty() {
+                out.push((label.to_owned(), names.join(", ")));
+            }
+        }
+    }
+    out
 }
 pub(super) fn resource_path(uri: &str) -> Result<PathBuf, String> {
     let decoded = percent_encoding::percent_decode_str(uri)
