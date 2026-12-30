@@ -111,22 +111,22 @@ fn text(node: Node<'_, '_>) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
-/// Resolves an EPUB resource URL inside the container, without fetching any resource.
-fn resource(base: &str, href: &str) -> Result<String, String> {
+/// Resolves a document resource URL inside the container without fetching it.
+pub(crate) fn resource(base: &str, href: &str) -> Result<String, String> {
     let root = url::Url::parse("https://epub.invalid/").unwrap();
     let target = root
         .join(base)
         .and_then(|base| base.join(href))
         .map_err(|e| e.to_string())?;
     if target.origin() != root.origin() || target.query().is_some() || href.contains('\\') {
-        return Err("EPUB resource is not an archive-local URL".into());
+        return Err("Resource is not an archive-local URL".into());
     }
     let path = percent_encoding::percent_decode_str(target.path().trim_start_matches('/'))
         .decode_utf8()
         .map_err(|e| e.to_string())?
         .into_owned();
     if path.split('/').any(|p| p == ".." || p == ".") || path.contains(['\0', '\\']) {
-        return Err("Invalid EPUB resource path".into());
+        return Err("Invalid archive resource path".into());
     }
     Ok(path)
 }

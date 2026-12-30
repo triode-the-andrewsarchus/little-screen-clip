@@ -1,13 +1,11 @@
-"""Render a single isolated document page or a bounded animation window."""
+"""Render a bounded dotLottie animation window."""
 
 import ctypes as c
 import json
-from pathlib import Path
-import subprocess
 import sys
 import zipfile
 
-kind, page, section, large = sys.argv[1:]
+_, page, section, large = sys.argv[1:]
 page, section = int(page), int(section)
 source = "/input"
 edge = 1600 if large == "large" else 320
@@ -25,90 +23,6 @@ def emit(w, h, pages, *, sections=(), count=1, first=0, total=1, fps=0):
         sections=sections,
     )
     print(json.dumps(header), flush=True)
-
-
-def xps_pages(z):
-    from xml.etree import ElementTree as ET
-    import posixpath
-    from urllib.parse import unquote
-
-    # Respect the reference order in the fixed document sequence. A package
-    # can contain stale parts or names whose sort order differs from reading order.
-    names = {unquote(name).lower(): name for name in z.namelist()}
-
-    def xml(name):
-        part = names[unquote(name).lstrip("/").lower()]
-        if z.getinfo(part).file_size > 8 << 20:
-            raise ValueError("Oversized XPS index")
-        return ET.fromstring(z.read(part))
-
-    rels = xml("_rels/.rels")
-    sequence = next(
-        e.attrib["Target"] for e in rels if e.get("Type", "").endswith("/fixedrepresentation")
-    )
-    counts = []
-    for ref in xml(sequence):
-        if ref.tag.endswith("}DocumentReference"):
-            doc = posixpath.normpath(
-                posixpath.join(posixpath.dirname(sequence), ref.attrib["Source"])
-            )
-            counts.append(sum(page.tag.endswith("}PageContent") for page in xml(doc)))
-    return counts
-
-
-def xps():
-    with zipfile.ZipFile(source) as z:
-        counts = xps_pages(z)
-    index = page + 1
-    for doc, length in enumerate(counts, 1):
-        if index <= length:
-            break
-        index -= length
-    else:
-        raise ValueError("Page outside document")
-    subprocess.run(
-        [
-            "xpstopng",
-            "-d",
-            str(doc),
-            "-f",
-            str(index),
-            "-l",
-            str(index),
-            "-r",
-            "140" if edge > 320 else "32",
-            source,
-            "page",
-        ],
-        check=True,
-        stdout=subprocess.DEVNULL,
-    )
-    return sum(counts)
-
-
-def document():
-    from PIL import Image
-
-    if kind in ("djvu", "djv"):
-        pages = int(subprocess.check_output(["djvused", source, "-e", "n"]))
-        target = "page.ppm"
-        subprocess.run(
-            ["ddjvu", "-format=ppm", f"-size={edge}x{edge}", f"-page={page + 1}", source, target],
-            check=True,
-        )
-    else:
-        pages = xps()
-        target = next(Path(".").glob("page*.png"))
-    if page >= pages:
-        raise ValueError("Page outside document")
-    with Image.open(target) as im:
-        if im.width * im.height > 32000000:
-            raise ValueError("Page exceeds pixel budget")
-        im.thumbnail((edge, edge))
-        emit(*im.size, pages)
-        sys.stdout.buffer.write(
-            im.convert("RGBa").tobytes() if im.mode == "RGBA" else im.convert("RGBA").tobytes()
-        )
 
 
 def archive_json(z, name):
@@ -195,6 +109,6 @@ def animation():
 
 
 try:
-    animation() if kind == "lottie" else document()
+    animation()
 except Exception as e:
     sys.exit(str(e)[:500])

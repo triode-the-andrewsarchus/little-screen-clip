@@ -1,6 +1,7 @@
 //! Read further pages from the same pinned file. Never resolve the filename again.
 use super::*;
 use std::sync::Arc;
+mod documents;
 #[path = "heif.rs"]
 mod heif;
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -143,6 +144,8 @@ fn render(
 ) -> Result<Report, String> {
     let (header, mut out) = if matches!(ext, "heics" | "heifs") {
         heif::render(file, at, large, token)?
+    } else if matches!(ext, "djv" | "djvu" | "xps" | "oxps") {
+        documents::render(file, ext, at.page, large, token)?
     } else {
         let mut out = sandbox::run(
             file,
@@ -217,7 +220,7 @@ mod tests {
         f
     }
     #[test]
-    #[ignore = "requires bubblewrap, Pillow, libgxps and DjVuLibre"]
+    #[ignore = "requires bubblewrap, libgxps and DjVuLibre"]
     fn documents_reopen_the_requested_page() {
         let cancel = AtomicBool::new(false);
         for (ext, name, n) in [
