@@ -158,7 +158,8 @@ def inspect_drawing(ext):
         raise ValueError("Drawing exceeds 64 MiB")
     os.environ.update(PATH="/usr/bin", FONTCONFIG_FILE="/tmp/fonts.conf")
     Path("/tmp/fonts.conf").write_text(
-        "<fontconfig><dir>/usr/share/fonts</dir><cachedir>/tmp/cache</cachedir></fontconfig>")
+        "<fontconfig><dir>/usr/share/fonts</dir><cachedir>/var/cache/fontconfig</cachedir>"
+        "<cachedir>/tmp/cache</cachedir></fontconfig>")
     try:
         if ext == "ai" and raw.startswith(b"%PDF-"):
             pdf(d, raw)

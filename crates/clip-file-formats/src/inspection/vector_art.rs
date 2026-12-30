@@ -20,7 +20,14 @@ pub(super) fn read(
     // Ten square RGBA rows fit in 40 MiB, with room left for their reports.
     // Render at the target size before encoding or transferring pixels.
     let edge = if strip { "1024" } else { "1440" };
-    let result = sandbox::run(file, READER, &[ext.to_owned(), edge.into()], true, cancel)?;
+    // The isolated converter otherwise scans every installed system font
+    // for each drawing. Leave personal fonts and host configuration out.
+    let request = sandbox::input(file)?.args([
+        "--ro-bind-try",
+        "/var/cache/fontconfig",
+        "/var/cache/fontconfig",
+    ]);
+    let result = sandbox::python(request, READER, &[ext.to_owned(), edge.into()], cancel)?;
     artwork::decode(&result, cancel)
 }
 
