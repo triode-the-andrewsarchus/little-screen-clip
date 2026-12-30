@@ -25,10 +25,9 @@ pub(super) fn poster(file: File, output: &mut impl Write) -> Result<()> {
         return Ok(());
     };
     let metadata = &value["streams"][stream.index()];
-    if !clip_media_protocol::playback_dimensions(
-        metadata["width"].as_u64().unwrap_or_default(),
-        metadata["height"].as_u64().unwrap_or_default(),
-    ) {
+    let width = metadata["width"].as_u64().unwrap_or_default();
+    let height = metadata["height"].as_u64().unwrap_or_default();
+    if !clip_media_protocol::playback_dimensions(width, height) {
         return Ok(());
     }
     // Measuring an elementary MPEG stream consumes its packets. Only this
@@ -38,7 +37,10 @@ pub(super) fn poster(file: File, output: &mut impl Write) -> Result<()> {
         input = crate::probe::open_input(file, VIDEO_FORMATS)?;
     }
     let mut frame = Vec::new();
-    let result = VideoSource::from_input(input, &job, ffmpeg::Discard::Default, 2)
+    // For a single small still, frame threading decodes extra packets before
+    // the first frame can be returned. Larger sources benefit from two threads.
+    let threads = if width * height <= 640 * 360 { 1 } else { 2 };
+    let result = VideoSource::from_input(input, &job, ffmpeg::Discard::Default, threads)
         .and_then(|source| snapshot_from_source(source, &job, &mut frame));
     if result.is_ok() && frame.len() <= MAX_POSTER_BYTES {
         output.write_all(&frame).map_err(message)?;
@@ -519,6 +521,12 @@ fn image_encoder(
     encoder.set_height(image.height());
     encoder.set_format(image.format());
     encoder.set_time_base((1, 1000));
+    // Small previews cross a local pipe. Preserve the pixels without spending
+    // a large part of the first-frame budget searching for smaller PNG blocks.
+    if id == codec::Id::PNG && image.width().max(image.height()) <= clip_media_protocol::POSTER_EDGE
+    {
+        encoder.set_compression(Some(1));
+    }
     if let Some(quality) = quality {
         encoder.set_flags(codec::Flags::QSCALE);
         encoder.set_global_quality(quality);
