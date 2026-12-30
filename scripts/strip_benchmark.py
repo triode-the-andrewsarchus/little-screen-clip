@@ -24,7 +24,27 @@ def prepare(root, binary):
     if 'analysis' in paths:
         subprocess.run([binary, '--internal-doc-strip', paths['analysis']],
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True)
-    return paths
+    return {key: [path] for key, path in paths.items()}
+
+
+def read_manifest(manifest, batch):
+    """External inputs are explicit. Never copy an arbitrary fixture's parent."""
+    entries = json.loads(manifest.read_text())
+    if not isinstance(entries, dict):
+        raise ValueError('Expected a JSON object mapping case names to files')
+    groups = {}
+    for key, value in entries.items():
+        values = [value] if isinstance(value, str) else value
+        if (not isinstance(values, list) or len(values) != batch
+                or not all(isinstance(v, str) and v for v in values)):
+            raise ValueError(f'{key} requires exactly {batch} explicit paths')
+        files = [Path(v).absolute() for v in values]
+        if batch > 1:
+            identities = {(info.st_dev, info.st_ino) for info in map(Path.stat, files)}
+            if len(identities) != batch:
+                raise ValueError(f'{key} requires {batch} distinct files')
+        groups[key] = files
+    return groups
 
 
 def capture(child, paths, args):
@@ -42,19 +62,20 @@ def capture(child, paths, args):
 
 
 def cases(paths, args, root):
-    selected = [(key, path) for key, path in paths.items() if re.search(args.select, key)]
+    selected = [(key, files) for key, files in paths.items() if re.search(args.select, key)]
     if not selected:
         raise ValueError('No matching fixtures')
     if args.mixed:
         if len(selected) > 16:
             raise ValueError('Select at most 16 samples for one mixed list')
-        yield '+'.join(key for key, _ in selected), [path for _, path in selected]
+        yield '+'.join(key for key, _ in selected), [files[0] for _, files in selected]
         return
-    for key, path in selected:
-        if args.batch == 1:
-            yield key, [path]
+    for key, files in selected:
+        if args.manifest or args.batch == 1:
+            yield key, files
         else:
-            # Clone the whole sample directory to preserve relative resources.
+            # Only generated docs fixtures have a private directory to clone.
+            path = files[0]
             batch = []
             for i in range(args.batch):
                 folder = root / 'batch' / key / str(i)
@@ -91,7 +112,7 @@ def measure(paths, args, root):
         for key, files in cases(paths, args, root):
             labels = [suffix_for(p, suffixes) for p in files]
             missing.difference_update(labels)
-            suffix = labels if args.mixed else labels[0]
+            suffix = labels if args.mixed or len(set(labels)) > 1 else labels[0]
             for trial in range(args.repeat):
                 result = capture(child, files, args)
                 print(json.dumps(dict(key=key, suffix=suffix, trial=trial, batch=len(files),
@@ -116,13 +137,14 @@ def main():
     parser.add_argument('--mixed', action='store_true', help='Display selected keys together')
     parser.add_argument('--scroll-frames', type=int, default=0,
                         help='Scroll a mixed list or batch down and back in 3–600 frames at 60 Hz')
-    parser.add_argument('--manifest', type=Path, help='Local JSON object mapping keys to paths')
+    parser.add_argument('--manifest', type=Path,
+                        help='JSON mapping keys to paths, or lists of N distinct paths with --batch N')
     parser.add_argument('--show-missing', action='store_true', help='List untested suffixes on stderr')
     args = parser.parse_args()
     if args.repeat < 1 or not 0 <= args.interval_us <= 100000 or not 2 <= args.redraws <= 500:
         parser.error('Require positive repeats, 0–100000 µs intervals, and 2–500 redraws')
-    if args.batch != 1 and (args.manifest or args.mixed):
-        parser.error('Only individual generated fixtures may be duplicated')
+    if args.batch != 1 and args.mixed:
+        parser.error('Use --batch or --mixed separately')
     if args.scroll_frames and (not 3 <= args.scroll_frames <= 600
                                or (args.batch == 1 and not args.mixed)):
         parser.error('Use --scroll-frames 3–600 with --mixed or a batch of at least two')
@@ -131,7 +153,10 @@ def main():
         for var in ('CACHE', 'DATA', 'CONFIG'):
             os.environ['XDG_' + var + '_HOME'] = str(root / var.lower())
         if args.manifest:
-            paths = {k: Path(v).absolute() for k, v in json.loads(args.manifest.read_text()).items()}
+            try:
+                paths = read_manifest(args.manifest, args.batch)
+            except (OSError, ValueError) as error:
+                parser.error(str(error))
         else:
             paths = prepare(root / 'samples', args.binary)
         measure(paths, args, root)
