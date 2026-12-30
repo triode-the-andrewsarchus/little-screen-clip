@@ -37,7 +37,6 @@ mod projects;
 mod resin;
 mod sandbox;
 mod tables;
-mod vector_art;
 
 use little_clip_core::{ImageThumbnail, file_source::FileSource};
 use std::{
@@ -417,7 +416,9 @@ fn decode(
         "dts" | "dtsi" | "dtb" | "svd" => hardware::read(file, ext, cancel),
         "map" | "svf" | "bit" | "sof" => engineering::read(file, ext, cancel),
         "torrent" => torrent::read(file, cancel),
-        "ai" | "cdr" | "eps" | "emf" | "wmf" | "cgm" => vector_art::read(file, ext, cancel, strip),
+        "ai" | "cdr" | "eps" | "emf" | "wmf" | "cgm" => {
+            artwork::vector::read(file, ext, cancel, strip)
+        }
         "prt" | "drw" | "sat" | "sab" | "rvt" | "rfa" | "ipt" | "iam" | "idw" | "slddrw"
         | "par" | "asm" | "psm" | "dft" | "skp" | "f3d" | "f3z" | "dwf" | "dwfx" | "3dxml"
         | "catpart" | "catdrawing" | "catproduct" | "pln" | "pla" => {

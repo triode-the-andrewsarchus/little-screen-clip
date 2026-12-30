@@ -81,15 +81,6 @@ pub(super) fn run(
         }
         bind_input(request, file)?
     };
-    python(request, script, args, token)
-}
-
-pub(super) fn python(
-    request: CommandRequest,
-    script: &str,
-    args: &[String],
-    token: &AtomicBool,
-) -> Result<Vec<u8>, String> {
     let request = request
         .args(["/usr/bin/python3", "-I", "-B", "-c", script])
         .args(args.iter().map(String::as_str));

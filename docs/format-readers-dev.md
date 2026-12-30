@@ -12,6 +12,7 @@ This audit covers loading files in Files, the shared readers used by Canvas, and
 
 | Path | What runs now |
 | --- | --- |
+| [Vector drawings](../crates/clip-file-formats/src/inspection/artwork/vector.rs) | Rust reads AI, EPS, CDR, EMF and WMF headers and records. Saved CorelDRAW previews need no converter. For a single page, libcdr's `cdr2xhtml` can skip Inkscape. Poppler, Ghostscript, Inkscape and librsvg run in separate sandboxes as needed. |
 | [Packed archives](../crates/clip-archive-worker/src/main.rs) | The disposable Rust worker uses [rs-libarchive](https://docs.rs/rs-libarchive/0.1.0/archive/) for RAR, 7z and Cabinet members, including CBR and CB7 pages. It opens only the pinned input, enables only the requested format and streams ordinal headers and selected bytes to Files. The host still checks names, duplicates and snapshot limits. |
 | [Search text](../crates/clip-search/src/reader/documents.rs) | The disposable Rust search reader handles plain text, Markdown, CSV, logs, source code and HTML. It checks BOMs and embedded NULs, bounds UTF-8 output and reports partial coverage. |
 | [Office search](../crates/clip-search/src/reader/documents/office.rs) | DOCX, ODT, PPTX and XLSX share a bounded extraction. The reader returns up to 512 parts within one 8 MiB text budget. Indexing, literal search and answers keep separate part locations and consume subsequent cursors from that result. A fresh request still validates the source. |
@@ -30,9 +31,9 @@ This audit covers loading files in Files, the shared readers used by Canvas, and
 
 | Path | Reason and next step |
 | --- | --- |
+| [Binary CGM](../crates/clip-file-formats/src/inspection/artwork/vector/metafile.rs) | The record list and picture counts run in Rust. Inkscape launches its own `cgm_input.py` extension to convert drawing commands to SVG. Metadata stays available when the extension is missing. |
 | [Package inventories](../crates/clip-file-formats/src/inspection/software.rs) | DEB, RPM and the Cabinet software report use system libarchive. A standalone build missing the adjacent `clip-archive-worker` can also [read packed archives](../crates/clip-file-manager/src/file_manager/container_preview/inventory/packed.rs) with Python and libarchive. Build the worker alongside Files to avoid this fallback. A failed native read never retries in Python. |
 | Clip Studio Paint and Pixelmator | The isolated SQLite reader deserializes untrusted databases into memory and enables query-only mode with trusted schemas disabled. Keep this isolation when moving to a Rust worker. Pixelmator also uses Pillow for saved images. |
-| AI, EPS, CDR, EMF, WMF and CGM | Poppler, Ghostscript, Inkscape and librsvg do the heavy conversion work. Prefer saved previews and time the converter separately before replacing the adapter. |
 | dotLottie | Python bundles archive-local images and calls libtlottie. A replacement must keep the native animation library and its frame buffers isolated. |
 | DAE, 3DS, X3D, JT and IFC | [Scene import](../crates/little-clip-core/src/presentation/model3d/scene.rs) uses Assimp, NumPy and intermediate representations. Reduce redundant conversions while preserving groups, materials and transforms. |
 | Editable PDF pages | [The PDF studio](../crates/clip-studios/src/pdf_view/document_tools.rs) uses PyMuPDF and Pillow for layout. Cache by document revision and page if repeated calls dominate. PDF thumbnail strips use a separate path. |

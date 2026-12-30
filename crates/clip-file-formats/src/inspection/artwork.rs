@@ -3,6 +3,7 @@ mod dreams;
 mod film;
 mod layout;
 mod office;
+pub(super) mod vector;
 use super::{AtomicBool, File, ImageThumbnail, Inspection, Report, Visual, sandbox};
 use serde::Deserialize;
 use std::io::Cursor;

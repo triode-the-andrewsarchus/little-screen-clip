@@ -1,28 +1,29 @@
-use super::super::Visual;
 use super::*;
+use crate::inspection::Visual;
 use std::io::{Cursor, Write};
 use tempfile::NamedTempFile;
 
-fn inspect(ext: &str, data: &[u8]) -> Result<Inspection, String> {
+fn inspect(ext: &str, data: &[u8]) -> Result<Inspection> {
     let mut source = NamedTempFile::new().unwrap();
     source.write_all(data).unwrap();
-    super::super::read(source.as_file_mut(), ext, &AtomicBool::new(false))
+    crate::inspection::read(source.as_file_mut(), ext, &AtomicBool::new(false))
 }
 
 #[test]
 fn oversized_drawing_is_rejected_before_import() {
-    let mut source = NamedTempFile::new().unwrap();
+    let source = NamedTempFile::new().unwrap();
     source.as_file().set_len((64 << 20) + 1).unwrap();
-    let error = read(source.as_file_mut(), "eps", &AtomicBool::new(false), true)
+    let error = read(source.as_file(), "eps", &AtomicBool::new(false), true)
         .err()
         .unwrap();
     assert!(error.contains("64 MiB"));
 }
 
 #[test]
-#[ignore = "requires bubblewrap and Python"]
 fn wrong_signatures_and_partial_metafile_records_are_rejected() {
     assert!(inspect("ai", b"%PDF-1.4\n%%EOF").is_err());
+    assert!(inspect("ai", b"%PDF-1.40\nstartxref\n21\n%%EOF").is_err());
+    assert!(inspect("eps", b"\xc5\xd0\xd3\xc6\xff\xff\xff\xff\xff\xff\xff\xff").is_err());
     for ext in ["wmf", "emf", "cgm", "cdr", "ai", "eps"] {
         assert!(inspect(ext, b"Not a vector drawing").is_err(), "{ext}");
     }
@@ -31,10 +32,68 @@ fn wrong_signatures_and_partial_metafile_records_are_rejected() {
     wmf[..8].copy_from_slice(&[1, 0, 9, 0, 0, 3, 12, 0]);
     wmf[18] = 4;
     assert!(inspect("wmf", &wmf).is_err());
+    wmf[18..22].fill(255);
+    assert!(inspect("wmf", &wmf).is_err());
+    assert!(inspect("wmf", b"\xd7\xcd\xc6\x9a").is_err());
 }
 
 #[test]
-#[ignore = "requires bubblewrap and Python"]
+fn eps_uses_the_trailer_box_and_rejects_nonfinite_or_reversed_extents() {
+    let mut source = NamedTempFile::new().unwrap();
+    source
+        .write_all(b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: (atend)\n%%Title: Port\n")
+        .unwrap();
+    source.write_all(&[b' '; 132_000]).unwrap();
+    source
+        .write_all(b"\n%%Trailer\n%%BoundingBox: 10 -5 410 195\n%%EOF\n")
+        .unwrap();
+    let render = Render {
+        file: source.as_file(),
+        edge: 1024,
+        cancel: &AtomicBool::new(false),
+        deadline: Instant::now(),
+    };
+    let mut doc = Drawing::new("EPS");
+    let meta = source.as_file().metadata().unwrap();
+    assert!(matches!(
+        postscript::inspect(&mut doc, &render, "eps", meta.len()).unwrap(),
+        Import::PostScript([1024, 512])
+    ));
+    assert!(
+        doc.report
+            .rows
+            .iter()
+            .any(|r| r.name == "Title" && r.value == "Port")
+    );
+    for bounds in [
+        "10 0 10 100",
+        "20 40 10 50",
+        "0 0 nan 1",
+        "1 2 3 inf",
+        "0 1 2",
+    ] {
+        let bad = format!("%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: {bounds}\n");
+        assert!(inspect("eps", bad.as_bytes()).is_err(), "{bounds}");
+    }
+}
+
+#[test]
+fn ambiguous_package_names_are_rejected() {
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for name in ["content/root.dat", "Content/Root.dat"] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"RIFF\x04\0\0\0CDRX").unwrap();
+    }
+    assert!(
+        inspect("cdr", &zip.finish().unwrap().into_inner())
+            .err()
+            .unwrap()
+            .contains("Ambiguous")
+    );
+}
+
+#[test]
 fn packaged_coreldraw_uses_the_named_preview() {
     let mut image = Cursor::new(Vec::new());
     image::RgbaImage::from_pixel(24, 12, image::Rgba([30, 60, 90, 255]))
@@ -42,8 +101,8 @@ fn packaged_coreldraw_uses_the_named_preview() {
         .unwrap();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (name, bytes) in [
-        ("content/root.dat", b"RIFF\x04\0\0\0CDRX".as_slice()),
-        ("previews/thumbnail.png", image.get_ref().as_slice()),
+        ("Content/Root.dat", b"RIFF\x04\0\0\0CDRX".as_slice()),
+        ("Previews/Thumbnail.png", image.get_ref().as_slice()),
     ] {
         zip.start_file(name, zip::write::SimpleFileOptions::default())
             .unwrap();
@@ -57,9 +116,9 @@ fn packaged_coreldraw_uses_the_named_preview() {
 }
 
 #[test]
-#[ignore = "requires bubblewrap, Python and Ghostscript"]
+#[ignore = "requires bubblewrap and Ghostscript"]
 fn eps_preview_keeps_bounds_and_ink() {
-    let source = b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 360 180\n%%Title: Pier\n0 1 0 setrgbcolor 20 20 180 110 rectfill showpage\n%%EOF\n";
+    let source = b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 360 180\n%%Title: Pier\n(log) print\n0 1 0 setrgbcolor 20 20 180 110 rectfill showpage\n%%EOF\n";
     let doc = inspect("eps", source).unwrap();
     assert!(
         doc.report
@@ -86,8 +145,8 @@ fn harbor_drawings_keep_a_landscape_preview_and_visible_ink() {
     for ext in ["ai", "eps", "cdr", "wmf", "emf", "cgm"] {
         let path = root.join(format!("harbor.{ext}"));
         let mut file = little_clip_core::kernel_interface::open_content(&path, true).unwrap();
-        let doc = super::super::read(&mut file, ext, &AtomicBool::new(false)).unwrap();
-        let strip = super::super::read_strip(&mut file, ext, &AtomicBool::new(false)).unwrap();
+        let doc = crate::inspection::read(&mut file, ext, &AtomicBool::new(false)).unwrap();
+        let strip = crate::inspection::read_strip(&mut file, ext, &AtomicBool::new(false)).unwrap();
         assert_eq!(strip.report.rows.len(), doc.report.rows.len());
         assert_eq!(strip.report.summary, doc.report.summary);
         for (view, edge) in [(doc, 1440), (strip, 1024)] {

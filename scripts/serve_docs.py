@@ -20,11 +20,13 @@ from time import monotonic
 ARTWORK_READERS = {
     'bpg': ('ffmpeg',),
     **dict.fromkeys(('jxr', 'wdp'), ('JxrDecApp',)),
-    'illustrator': ('python3', 'pdfinfo', 'pdftocairo', 'gs'),
-    'eps': ('python3', 'gs'),
+    'illustrator': ('pdfinfo', 'pdftocairo', 'gs'),
+    'eps': ('gs',),
     'cab': ('python3',),
     **dict.fromkeys(('disk-image', 'apple-disk'), ('7zz', '7z')),
-    **dict.fromkeys(('coreldraw', 'emf', 'wmf', 'cgm'), ('python3', 'inkscape', 'rsvg-convert')),
+    'coreldraw': ('cdr2xhtml', 'inkscape', 'rsvg-convert'),
+    **dict.fromkeys(('emf', 'wmf'), ('inkscape', 'rsvg-convert')),
+    'cgm': ('inkscape', 'python3', 'rsvg-convert'),  # Inkscape's cgm_input extension.
     **dict.fromkeys(('pixelmator-pro', 'pixelmator'), ('python3',)),
     'film': ('ffmpeg',),
     **dict.fromkeys(('heics', 'heifs'), ('ffmpeg', 'ffprobe')),
