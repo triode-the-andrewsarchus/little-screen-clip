@@ -1,5 +1,7 @@
 //! Inspect package and disk inventories without mounting images or invoking
 //! installers, scripts, binaries from packages or commands in desktop entries.
+mod applications;
+
 use super::{ImageThumbnail, Inspection, Report, sandbox};
 use little_clip_core::file_inventory::format_size;
 use std::{fs::File, io::Cursor, sync::atomic::AtomicBool};
@@ -7,7 +9,7 @@ use std::{fs::File, io::Cursor, sync::atomic::AtomicBool};
 /// Shared with Files' read-only RAR, Cabinet and 7-Zip stream worker.
 pub const LIBARCHIVE_READER: &str = include_str!("libarchive.py");
 
-#[derive(serde::Deserialize)]
+#[derive(Default, serde::Deserialize)]
 struct Package {
     ranges: Vec<(u64, u64, usize, String)>,
     fields: Vec<(String, String)>,
@@ -16,9 +18,24 @@ struct Package {
 }
 
 pub(super) fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
+    let (package, image) = match ext {
+        "jar" | "war" | "ear" | "crx" | "xpi" | "apk" | "appx" | "msix" => {
+            applications::read(file, ext, cancel)?
+        }
+        _ => isolated(file, ext, cancel)?,
+    };
+    let packed = file.metadata().map_err(|e| e.to_string())?.len();
+    let report = package.report(packed, ext)?;
+    Ok(Inspection { image, report })
+}
+
+fn isolated(
+    file: &File,
+    ext: &str,
+    cancel: &AtomicBool,
+) -> Result<(Package, Option<ImageThumbnail>), String> {
     let script = format!(
-        "{LIBARCHIVE_READER}\n{}\n{}\n{}\n{}",
-        include_str!("applications.py"),
+        "{LIBARCHIVE_READER}\n{}\n{}\n{}",
         include_str!("windows.py"),
         include_str!("disk.py"),
         include_str!("software.py")
@@ -29,10 +46,7 @@ pub(super) fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<In
         .position(|b| *b == b'\n')
         .ok_or("Missing package inventory")?;
     let package: Package = serde_json::from_slice(&out[..split]).map_err(|e| e.to_string())?;
-    let image = icon(&out[split + 1..]);
-    let packed = file.metadata().map_err(|e| e.to_string())?.len();
-    let report = package.report(packed, ext)?;
-    Ok(Inspection { image, report })
+    Ok((package, icon(&out[split + 1..])))
 }
 
 fn icon(data: &[u8]) -> Option<ImageThumbnail> {

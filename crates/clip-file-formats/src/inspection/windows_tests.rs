@@ -32,7 +32,7 @@ fn inspect_package(bytes: &[u8], ext: &str) -> Result<Inspection, String> {
 }
 
 #[test]
-#[ignore = "requires bubblewrap and libarchive"]
+#[ignore = "guide fixture generation requires bubblewrap and Python"]
 fn windows_packages_resolve_qualified_logos_and_namespaced_capabilities() {
     for (ext, title) in [("msix", "Atlas Tide Log"), ("appx", "Atlas Pocket Guide")] {
         let bytes = windows_sample(ext);
@@ -57,7 +57,6 @@ fn windows_packages_resolve_qualified_logos_and_namespaced_capabilities() {
 }
 
 #[test]
-#[ignore = "requires bubblewrap and libarchive"]
 fn windows_packages_reject_duplicate_oversized_and_dtd_manifests() {
     use std::io::Write;
 

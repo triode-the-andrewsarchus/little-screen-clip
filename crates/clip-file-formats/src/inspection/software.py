@@ -1,5 +1,5 @@
 """Read package metadata and bytes on stdout. The host prepends libarchive.py,
-applications.py, windows.py and disk.py.
+windows.py and disk.py.
 No executable is invoked from the package and no archive path is written.
 """
 
@@ -425,9 +425,7 @@ def filesystem(inv, fmt):
 def main(ext):
     inv = Inventory(ext)
     with open("/input", "rb", buffering=0) as f:
-        if ext in ("jar", "war", "ear", "crx", "xpi", "apk", "appx", "msix"):
-            application(inv, f)
-        elif ext == "cab":
+        if ext == "cab":
             cabinet(inv, f)
         elif ext == "msi":
             installer(inv, f)
@@ -452,5 +450,5 @@ def main(ext):
 
 try:
     main(sys.argv[1])
-except (ValueError, IndexError, struct.error, zipfile.BadZipFile, OSError, ET.ParseError) as exc:
+except (ValueError, IndexError, struct.error, OSError) as exc:
     sys.exit(str(exc))

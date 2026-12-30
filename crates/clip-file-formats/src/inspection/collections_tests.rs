@@ -114,35 +114,38 @@ fn designs_retain_saved_images_layer_names_and_frame_geometry() {
 }
 
 #[test]
-#[ignore = "uses isolated archive readers and 7-Zip"]
-fn applications_and_volumes_have_metadata_and_trees() {
-    for (ext, field, value, art) in [
-        (
-            "apk",
-            "uses-permission",
-            "android.permission.INTERNET",
-            true,
-        ),
-        ("jar", "Main-Class", "org.harbor.Main", true),
-        ("war", "Implementation-Version", "1.0", true),
-        ("ear", "Bundled dependency", "lib/harbor.jar", true),
-        ("crx", "permissions", "tabs", true),
-        ("xpi", "host_permissions", "https://example.org/*", true),
-        ("iso", "Name", "HARBOR", false),
-        ("squashfs", "Compression", "zstd", false),
+fn applications_have_metadata_and_trees() {
+    for (ext, field, value) in [
+        ("apk", "uses-permission", "android.permission.INTERNET"),
+        ("jar", "Main-Class", "org.harbor.Main"),
+        ("war", "Implementation-Version", "1.0"),
+        ("ear", "Bundled dependency", "lib/harbor.jar"),
+        ("crx", "permissions", "tabs"),
+        ("xpi", "host_permissions", "https://example.org/*"),
     ] {
-        let doc = inspect(&format!("harbor.{ext}"));
-        assert!(matches!(doc.report.visual, Visual::Graph(_)));
-        assert!(
-            doc.report
-                .rows
-                .iter()
-                .any(|r| r.name == field && r.value == value),
-            "{ext}"
-        );
-        assert!(doc.report.rows.iter().any(|r| r.name == "Storage"), "{ext}");
-        assert_eq!(doc.image.is_some(), art, "{ext}");
+        assert_inventory(ext, field, value, true);
     }
+}
+
+#[test]
+#[ignore = "uses isolated archive readers and 7-Zip"]
+fn volumes_have_metadata_and_trees() {
+    assert_inventory("iso", "Name", "HARBOR", false);
+    assert_inventory("squashfs", "Compression", "zstd", false);
+}
+
+fn assert_inventory(ext: &str, field: &str, value: &str, art: bool) {
+    let doc = inspect(&format!("harbor.{ext}"));
+    assert!(matches!(doc.report.visual, Visual::Graph(_)));
+    assert!(
+        doc.report
+            .rows
+            .iter()
+            .any(|r| r.name == field && r.value == value),
+        "{ext}"
+    );
+    assert!(doc.report.rows.iter().any(|r| r.name == "Storage"), "{ext}");
+    assert_eq!(doc.image.is_some(), art, "{ext}");
 }
 
 #[test]
