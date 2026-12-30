@@ -1736,6 +1736,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
+name = "clip-archive-worker"
+version = "0.1.0"
+dependencies = [
+ "rs-libarchive",
+ "serde_json",
+]
+
+[[package]]
 name = "clip-calc-engines"
 version = "0.1.0"
 dependencies = [
@@ -11707,6 +11715,71 @@ checksum = "cee271d0eeba64f0915b846cb7ae02e16faf3dfdffdca91731101d9d30fe3423"
 dependencies = [
  "cc",
 ]
+
+[[package]]
+name = "rs-charset"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b5771d6855a4ac68701c12b9e57227a7b10d287cffa2a98b02236431163aca96"
+
+[[package]]
+name = "rs-digest"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "027fb6205eb8fde5187877f797134e6351e7b50b8c8e9302fe39836ebc01300b"
+
+[[package]]
+name = "rs-libarchive"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cdb33c6a956c694f15b59ef0d104ac29f9c5028a17e834809a75406dc7f5c6fb"
+dependencies = [
+ "libc",
+ "rs-charset",
+ "rs-digest",
+ "rs-libarchive-bzip2",
+ "rs-libarchive-zlib",
+ "rs-lz4",
+ "rs-lzma",
+ "rs-xml",
+ "rs-zstd",
+]
+
+[[package]]
+name = "rs-libarchive-bzip2"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "985412714b1f05203742288d36448e85d2842d7c4906b6ddedf64a01e0c8f9e3"
+
+[[package]]
+name = "rs-libarchive-zlib"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3d58b98e051302a9c7bcd13472e3633b22ed2937bf7838633ded38299c1ee149"
+
+[[package]]
+name = "rs-lz4"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "03e8f6d4aa285a9d3da4ba77ff862c9968ae7363147a61f274f73ce429af55ca"
+
+[[package]]
+name = "rs-lzma"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1a1f46760825665c8fee9cd603c1cc8c29a651ff39afd1633099c6df5421bf85"
+
+[[package]]
+name = "rs-xml"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8a36550d9f7eb23e2e1b9d42b22d4ce799c43c3b7f64c661716bdfea798c965b"
+
+[[package]]
+name = "rs-zstd"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a12994c42392ecf6fa171be0627013bad53418b52ab40b65afec7dddeb811e2c"
 
 [[package]]
 name = "rsqlite-vfs"

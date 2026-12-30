@@ -12,6 +12,7 @@ This audit covers loading files in Files, the shared readers used by Canvas, and
 
 | Path | What runs now |
 | --- | --- |
+| [Packed archives](../crates/clip-archive-worker/src/main.rs) | The disposable Rust worker uses [rs-libarchive](https://docs.rs/rs-libarchive/0.1.0/archive/) for RAR, 7z and Cabinet members, including CBR and CB7 pages. It opens only the pinned input, enables only the requested format and streams ordinal headers and selected bytes to Files. The host still checks names, duplicates and snapshot limits. |
 | [Search text](../crates/clip-search/src/reader/documents.rs) | The disposable Rust search reader handles plain text, Markdown, CSV, logs, source code and HTML. It checks BOMs and embedded NULs, bounds UTF-8 output and reports partial coverage. |
 | [Office search](../crates/clip-search/src/reader/documents/office.rs) | DOCX, ODT, PPTX and XLSX share a bounded extraction. The reader returns up to 512 parts within one 8 MiB text budget. Indexing, literal search and answers keep separate part locations and consume subsequent cursors from that result. A fresh request still validates the source. |
 | [Application packages](../crates/clip-file-formats/src/inspection/software/applications.rs) | JAR, WAR, EAR, XPI, CRX, APK, AppX and MSIX use a bounded ZIP index, manifest parsers and Rust icons. Fixed single-volume ZIP64 is supported for package indexes. Signature presence does not establish trust. |
@@ -29,7 +30,7 @@ This audit covers loading files in Files, the shared readers used by Canvas, and
 
 | Path | Reason and next step |
 | --- | --- |
-| [Packed members](../crates/clip-file-manager/src/file_manager/container_preview/inventory/packed.rs) and [package inventories](../crates/clip-file-formats/src/inspection/software.rs) | RAR, 7z, CAB, RPM and DEB use libarchive. Keep ordinal selection, duplicate-name handling, link and encryption checks, bounded expansion and read-only isolation. Replacing the bridge needs a small isolated worker. The debug Files executable alone exceeds the packed reader's 384 MiB address-space limit. A text listing cannot supply all these checks. |
+| [Package inventories](../crates/clip-file-formats/src/inspection/software.rs) | DEB, RPM and the Cabinet software report use system libarchive. A standalone build missing the adjacent `clip-archive-worker` can also [read packed archives](../crates/clip-file-manager/src/file_manager/container_preview/inventory/packed.rs) with Python and libarchive. Build the worker alongside Files to avoid this fallback. A failed native read never retries in Python. |
 | Clip Studio Paint and Pixelmator | The isolated SQLite reader deserializes untrusted databases into memory and enables query-only mode with trusted schemas disabled. Keep this isolation when moving to a Rust worker. Pixelmator also uses Pillow for saved images. |
 | AI, EPS, CDR, EMF, WMF and CGM | Poppler, Ghostscript, Inkscape and librsvg do the heavy conversion work. Prefer saved previews and time the converter separately before replacing the adapter. |
 | dotLottie | Python bundles archive-local images and calls libtlottie. A replacement must keep the native animation library and its frame buffers isolated. |

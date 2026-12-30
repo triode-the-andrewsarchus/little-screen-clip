@@ -78,7 +78,7 @@ Build the usual native helpers and install the readers you want to exercise as d
 
 ```sh
 cargo build --release --locked -p clip-file-manager -p clip-preview-exec \
-    -p clip-media-worker -p clip-diagrams -p little-clip-scene \
+    -p clip-archive-worker -p clip-media-worker -p clip-diagrams -p little-clip-scene \
     --features clip-file-manager/docs
 python3 scripts/strip_benchmark.py --repeat 3 > target/strips.jsonl
 python3 scripts/strip_benchmark.py --batch 10 --repeat 3 \

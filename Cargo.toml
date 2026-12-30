@@ -5,6 +5,7 @@ members = [
     "crates/clip-font-assets",
     "crates/clip-kernels",
     "crates/clip-preview-exec",
+    "crates/clip-archive-worker",
     "crates/clip-optics",
     "crates/little-clip-core",
     "crates/little-clip-driver",

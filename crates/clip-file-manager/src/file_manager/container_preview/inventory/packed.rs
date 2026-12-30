@@ -1,8 +1,8 @@
-//! Read-only RAR, Cabinet and 7-Zip access with the system libarchive in a disposable
-//! process. The child emits one JSON header per entry followed immediately by
+//! Read-only RAR, Cabinet and 7-Zip access in a disposable process.
+//! The child emits one JSON header per entry followed immediately by
 //! that entry's requested bytes. Only the host can install a browsing snapshot.
 use super::{ARCHIVE_ENTRIES, Inventory, Members, checkpoint};
-use little_clip_core::CommandRequest;
+use little_clip_core::{CommandRequest, process::bundled_worker};
 use rustix::process::Resource;
 use std::{fs::File, io::Read, sync::atomic::AtomicBool, time::Duration};
 
@@ -45,24 +45,26 @@ fn run_reader(
     budget: usize,
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>, String> {
-    let script = format!(
-        "{}\n{}",
-        clip_file_formats::inspection::LIBARCHIVE_READER,
-        include_str!("packed.py")
-    );
-    let result = CommandRequest::new("python3")
+    // Standalone cargo runs and older installations may lack the helper.
+    // Select one reader before parsing. Never retry a rejected archive.
+    let request = match std::env::current_exe()
+        .ok()
+        .and_then(|host| bundled_worker(&host, "clip-archive-worker"))
+    {
+        Some(worker) => CommandRequest::new(worker),
+        None => CommandRequest::new("python3")
+            .args(["-I", "-S", "-c"])
+            .arg(format!(
+                "{}\n{}",
+                clip_file_formats::inspection::LIBARCHIVE_READER,
+                include_str!("packed.py")
+            )),
+    };
+    let result = request
         .preview_worker()
         .clear_environment()
         .env("LC_ALL", "C.UTF-8")
-        .args([
-            "-I",
-            "-S",
-            "-c",
-            script.as_str(),
-            kind,
-            selection,
-            &budget.to_string(),
-        ])
+        .args([kind, selection, &budget.to_string()])
         .arg_owned_content_file(file.try_clone().map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?
         .resource_limit(Resource::As, 384 * 1024 * 1024)
@@ -72,7 +74,7 @@ fn run_reader(
         .max_output_bytes(budget + 4 * 1024 * 1024)
         .max_stderr_bytes(1024)
         .run_cancellable(cancel)
-        .map_err(|e| format!("Archive reader requires Python 3 and libarchive: {e}"))?;
+        .map_err(|e| format!("Could not start the archive reader: {e}"))?;
     if !result.status.success() || result.stdout_truncated {
         return Err(format!(
             "Archive reader failed: {}",
