@@ -67,7 +67,7 @@ fn optical_strip_cache_tracks_replacements_and_rejects_cancelled_reads() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("wave.lscfield");
     let grid = Grid::new(32, 0.012, 610.).unwrap();
-    let wave = Field::generate(grid, |x, y| C::new(x, y));
+    let wave = Field::generate(grid, C::new);
     let bytes = archive::encode_field(&wave, None, "Source").unwrap();
     std::fs::write(&path, &bytes).unwrap();
     let load = || cached_strip(&path, &false.into()).unwrap();
