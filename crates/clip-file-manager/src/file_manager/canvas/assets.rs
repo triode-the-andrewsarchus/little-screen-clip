@@ -429,14 +429,9 @@ pub(super) fn color_image(pixels: ImageThumbnail, edge: u32) -> Option<ColorImag
 fn poster(file: File, edge: u32, cancel: &AtomicBool) -> Option<ImageThumbnail> {
     let settings = media_backend::VideoFrame::new(media_backend::VIDEO_FORMATS, edge, edge);
     let source = crate::file_source::FileSource::capture_file(&file).ok()?;
-    let output = media_backend::video_frame_request(&settings)
-        .ok()?
-        .arg_owned_content_file(file)
-        .ok()?
-        .timeout(Duration::from_secs(4))
-        .max_output_bytes(1024 * 1024)
-        .run_cancellable(cancel)
-        .ok()?;
+    let output =
+        media_backend::preview_frame(file, &settings, Duration::from_secs(4), 1024 * 1024, cancel)
+            .ok()?;
     let frame = media_backend::decode_video_frame(&output, &settings).ok()??;
     source.check().ok()?;
     let mut limits = image::Limits::default();

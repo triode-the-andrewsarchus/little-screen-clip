@@ -240,7 +240,29 @@ pub fn render_audio_to_request(
 /// # Errors
 /// Returns a serialization or request-budget error.
 pub fn video_frame_request(settings: &VideoFrame) -> Result<CommandRequest, String> {
-    Ok(settings_request("video-frame", settings)?.max_output_bytes(32 * 1024 * 1024 + 1028))
+    Ok(settings_request("video-frame", settings)?.max_output_bytes(MAX_FRAME_REPLY))
+}
+
+const MAX_FRAME_REPLY: usize = 32 * 1024 * 1024 + 1028;
+
+/// Decode a single preview from an already guarded input. The returned record
+/// borrows no file handles. Validate it with [`decode_video_frame`] before use.
+///
+/// # Errors
+/// Returns a request, source, cancellation or process error.
+pub fn preview_frame(
+    input: File,
+    settings: &VideoFrame,
+    timeout: Duration,
+    byte_limit: usize,
+    cancel: &AtomicBool,
+) -> Result<CommandOutput, String> {
+    let request = video_frame_request(settings)?
+        .arg_owned_content_file(input)
+        .map_err(|e| e.to_string())?
+        .timeout(timeout)
+        .max_output_bytes(byte_limit.min(MAX_FRAME_REPLY));
+    run_preview(request, cancel)
 }
 
 /// Builds a sampled MJPEG preview request retaining one source decoder.

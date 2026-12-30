@@ -414,16 +414,11 @@ pub(super) fn media_frame(
     );
     settings.stream = VideoStream::Ordinal(stream);
     settings.seconds = time_ms as f64 / 1000.0;
-    let result = little_clip_core::media_backend::video_frame_request(&settings)
-        .ok()?
-        .preview_worker()
-        .arg_content_file(path)
-        .ok()?
-        .timeout(std::time::Duration::from_secs(3))
-        .max_output_bytes(256 * 1024)
-        .run_cancellable(cancel)
-        .ok()?;
-    let frame = little_clip_core::media_backend::decode_video_frame(&result, &settings).ok()??;
+    let input = little_clip_core::kernel_interface::open_content(path, true).ok()?;
+    let result =
+        media_backend::preview_frame(input, &settings, Duration::from_secs(3), 256 * 1024, cancel)
+            .ok()?;
+    let frame = media_backend::decode_video_frame(&result, &settings).ok()??;
     decode_poster(frame.png)
 }
 
