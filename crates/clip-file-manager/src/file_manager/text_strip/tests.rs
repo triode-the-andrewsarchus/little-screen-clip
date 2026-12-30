@@ -68,6 +68,35 @@ fn page_metadata_survives_long_descriptions_and_does_not_grow_the_preview_row() 
 }
 
 #[test]
+fn shared_minimaps_keep_file_identity_and_syntax_separate() {
+    let body = b"fn shared_minimap() { let number = 417; }\n";
+    let left = document("one.rs", body);
+    let right = document("two.rs", body);
+    let plain = document("three.txt", body);
+    assert!(std::sync::Arc::ptr_eq(&left.minimap, &right.minimap));
+    assert_ne!(left.source.path(), right.source.path());
+    assert!(!std::sync::Arc::ptr_eq(&left.minimap, &plain.minimap));
+    assert_ne!(left.minimap.bins[0].cells, plain.minimap.bins[0].cells);
+}
+
+#[test]
+fn same_length_edits_after_the_prefix_invalidate_streamed_minimaps() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("long.txt");
+    let write = |tail: &str| {
+        let text = format!("{}\n{tail}\n", "n".repeat((1 << 20) + 1));
+        std::fs::write(&path, text).unwrap();
+        load(&path, &AtomicBool::new(false)).unwrap()
+    };
+    let a = write("last");
+    let b = load(&path, &AtomicBool::new(false)).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&a.minimap, &b.minimap));
+    let c = write("next");
+    assert_eq!(a.minimap.bins.last().unwrap().last_line, "last");
+    assert_eq!(c.minimap.bins.last().unwrap().last_line, "next");
+}
+
+#[test]
 fn common_syntax_definitions_produce_colored_whole_file_summaries() {
     let examples = [
         ("rs", "// comment\nfn main() { let s = \"hello\"; }\n"),
@@ -106,13 +135,14 @@ fn common_syntax_definitions_produce_colored_whole_file_summaries() {
         let doc = document(&format!("example.{extension}"), source.as_bytes());
         assert_eq!(doc.lines, source.lines().count() as u64, "{extension}");
         assert!(
-            doc.bins
+            doc.minimap
+                .bins
                 .iter()
                 .flat_map(|bin| &bin.cells)
                 .any(|cell| cell[2..].iter().any(|count| *count > 0)),
             "{extension}: no syntax colors"
         );
-        assert_eq!(doc.bins.last().unwrap().end, doc.lines);
+        assert_eq!(doc.minimap.bins.last().unwrap().end, doc.lines);
     }
 }
 
@@ -132,7 +162,8 @@ fn named_configuration_files_and_shebangs_select_syntax_without_extensions() {
         let doc = document(name, source.as_bytes());
         assert_ne!(doc.language, "Text", "{name}: syntax was not detected");
         assert!(
-            doc.bins
+            doc.minimap
+                .bins
                 .iter()
                 .flat_map(|bin| &bin.cells)
                 .any(|cell| cell[1..].iter().any(|count| *count > 0)),
@@ -183,12 +214,12 @@ fn unicode_tabs_and_all_line_endings_have_matching_structure() {
     for doc in &docs {
         assert_eq!(doc.lines, 4);
         assert!(
-            doc.bins[2]
+            doc.minimap.bins[2]
                 .cells
                 .iter()
                 .all(|cell| cell.iter().all(|count| *count == 0))
         );
-        let line = &doc.bins[1];
+        let line = &doc.minimap.bins[1];
         assert!(
             line.cells[..4]
                 .iter()
@@ -208,8 +239,8 @@ fn unicode_tabs_and_all_line_endings_have_matching_structure() {
             "    界x"
         );
     }
-    assert_eq!(docs[0].bins[1].cells, docs[1].bins[1].cells);
-    assert_eq!(docs[0].bins[1].cells, docs[2].bins[1].cells);
+    assert_eq!(docs[0].minimap.bins[1].cells, docs[1].minimap.bins[1].cells);
+    assert_eq!(docs[0].minimap.bins[1].cells, docs[2].minimap.bins[1].cells);
 }
 
 #[test]
@@ -241,6 +272,7 @@ fn binary_unknown_and_lossy_known_sources_have_explicit_fallbacks() {
     assert_eq!(plain.language, "Text");
     assert!(
         plain
+            .minimap
             .bins
             .iter()
             .flat_map(|bin| &bin.cells)
@@ -255,9 +287,9 @@ fn small_empty_files_long_lines_and_cancellation_are_bounded() {
     let doc = document("long.rs", long.as_bytes());
     assert_eq!(doc.lines, 2);
     assert!(doc.note.contains("Monochrome"));
-    assert_eq!(doc.bins[1].excerpt[0].number, 2);
+    assert_eq!(doc.minimap.bins[1].excerpt[0].number, 2);
     assert!(
-        doc.bins[0].excerpt[0]
+        doc.minimap.bins[0].excerpt[0]
             .runs
             .iter()
             .map(|(text, _)| text.chars().count())
@@ -268,7 +300,7 @@ fn small_empty_files_long_lines_and_cancellation_are_bounded() {
     assert!(render(&doc, 500, 66, [[200; 3]; 9], &AtomicBool::new(true)).is_none());
     let combining = format!("a{}end\n", "\u{301}".repeat(10_000));
     let doc = document("combining.txt", combining.as_bytes());
-    let excerpt = &doc.bins[0].excerpt[0].runs;
+    let excerpt = &doc.minimap.bins[0].excerpt[0].runs;
     assert!(
         excerpt
             .iter()
@@ -281,8 +313,9 @@ fn small_empty_files_long_lines_and_cancellation_are_bounded() {
 
 #[test]
 fn raster_aggregates_empty_density_and_indentation_before_downsampling() {
-    let mut doc = document("notes.txt", b" x\n\n   xxx\n\n");
-    std::sync::Arc::get_mut(&mut doc).unwrap().columns = COLUMNS;
+    let wide = format!(" x\n\n   xxx{}x\n\n", " ".repeat(COLUMNS - 7));
+    let doc = document("notes.txt", wide.as_bytes());
+    assert_eq!(doc.minimap.columns, COLUMNS);
     let cancelled = AtomicBool::new(false);
     let image = render(&doc, 2, 96, [[200; 3]; 9], &cancelled).unwrap();
     let alpha = |x: usize, y: usize| image.premultiplied_rgba[(y * 2 + x) * 4 + 3];
@@ -292,6 +325,7 @@ fn raster_aggregates_empty_density_and_indentation_before_downsampling() {
     assert_eq!(alpha(1, 2), 0);
     assert_eq!(alpha(1, 3), 127);
     assert_eq!(alpha(1, 5), 127);
+    assert_eq!(alpha(1, COLUMNS - 1), 127);
     assert_eq!(doc.display_range(0.0, 2), 0..2);
     assert_eq!(doc.display_range(1.0, 2), 2..4);
     assert_eq!(
@@ -321,7 +355,7 @@ fn sparse_documents_expand_strokes_with_two_pixel_gaps() {
 #[test]
 fn raster_uses_document_width_to_fit_strokes_to_available_height() {
     let doc = document("notes.txt", b"short\n              end\n");
-    assert_eq!(doc.columns, 17);
+    assert_eq!(doc.minimap.columns, 17);
     let image = render(&doc, 2, 68, [[200; 3]; 9], &AtomicBool::new(false)).unwrap();
     let alpha = |x: usize, y: usize| image.premultiplied_rgba[(y * 2 + x) * 4 + 3];
     assert_eq!(alpha(0, 0), 255);
@@ -347,10 +381,22 @@ fn million_line_file_keeps_whole_document_with_bounded_retained_data() {
     let start = std::time::Instant::now();
     let doc = load(&path, &AtomicBool::new(false)).unwrap();
     assert_eq!(doc.lines, 1_000_001);
-    assert_eq!(doc.bins.len(), BINS);
-    assert_eq!(doc.bins.last().unwrap().end, doc.lines);
-    assert!(doc.bins.last().unwrap().cells[25].iter().sum::<u32>() > 0);
-    assert!(doc.bins.iter().map(|bin| bin.excerpt.len()).sum::<usize>() <= BINS * EXCERPT_LINES);
+    assert_eq!(doc.minimap.bins.len(), BINS);
+    assert_eq!(doc.minimap.bins.last().unwrap().end, doc.lines);
+    assert!(
+        doc.minimap.bins.last().unwrap().cells[25]
+            .iter()
+            .sum::<u32>()
+            > 0
+    );
+    assert!(
+        doc.minimap
+            .bins
+            .iter()
+            .map(|bin| bin.excerpt.len())
+            .sum::<usize>()
+            <= BINS * EXCERPT_LINES
+    );
     let raster_start = std::time::Instant::now();
     let image = render(&doc, 1000, 66, [[200; 3]; 9], &AtomicBool::new(false)).unwrap();
     eprintln!(
@@ -370,10 +416,10 @@ fn shadowed_extensions_resolve_via_core_language_detection_and_highlight_c_block
     );
     assert_eq!(header.language, "C");
     // All three lines of /* ... */ should share the comment color category, distinct from `int`.
-    let opener_cat = header.bins[0].excerpt[0].runs[0].1;
-    let middle_cat = header.bins[1].excerpt[0].runs[0].1;
-    let closer_cat = header.bins[2].excerpt[0].runs[0].1;
-    let keyword_cat = header.bins[3].excerpt[0].runs[0].1;
+    let opener_cat = header.minimap.bins[0].excerpt[0].runs[0].1;
+    let middle_cat = header.minimap.bins[1].excerpt[0].runs[0].1;
+    let closer_cat = header.minimap.bins[2].excerpt[0].runs[0].1;
+    let keyword_cat = header.minimap.bins[3].excerpt[0].runs[0].1;
     assert_eq!(middle_cat, opener_cat);
     assert_eq!(closer_cat, opener_cat);
     assert_ne!(keyword_cat, opener_cat);

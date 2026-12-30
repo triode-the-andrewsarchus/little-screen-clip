@@ -1,5 +1,5 @@
 use super::{
-    BINS, Bin, COLORS, COLUMNS, Document, EXCERPT_COLUMNS, EXCERPT_LINES, ExcerptLine,
+    BINS, Bin, COLORS, COLUMNS, Document, EXCERPT_COLUMNS, EXCERPT_LINES, ExcerptLine, Minimap,
     stream::{self, Lines},
 };
 use crate::{
@@ -7,11 +7,11 @@ use crate::{
     text_preview::{SYNTAX_SET, THEME_SET},
 };
 use std::{
-    io::{BufReader, Seek, SeekFrom},
+    io::{BufRead, BufReader, Seek},
     path::Path,
     sync::{Arc, atomic::AtomicBool},
 };
-use syntect::{easy::HighlightLines, highlighting::Color};
+use syntect::{easy::HighlightLines, highlighting::Color, parsing::SyntaxReference};
 use unicode_width::UnicodeWidthChar;
 
 pub(in crate::file_manager) use little_clip_core::text_format::{is_typescript_source, known_text};
@@ -20,20 +20,17 @@ pub(in crate::file_manager) fn load(
     path: &Path,
     cancelled: &AtomicBool,
 ) -> Result<Arc<Document>, String> {
-    let source = FileSource::capture(path)?;
-    let (mut file, _) =
-        crate::file_source::ReadCheck::default().open(path, Some(&source), cancelled)?;
-    let bytes = file.metadata().map_err(|e| e.to_string())?.len();
+    let (mut file, source) =
+        crate::file_source::ReadCheck::default().open(path, None, cancelled)?;
+    let bytes = source.observed_size();
     if bytes > 256 * 1024 * 1024 {
         return Err("Structural preview limited to 256 MiB; open to inspect".into());
     }
-    let shape = stream::scan(&mut file, cancelled).map_err(|e| e.to_string())?;
-    if shape.lossy && !known_text(path) {
+    let scan = stream::Scan::read(&mut file, &source, cancelled)?;
+    if scan.shape.lossy && !known_text(path) {
         return Err("Unrecognized non-UTF-8 file".into());
     }
-    let neutral =
-        bytes > 16 * 1024 * 1024 || shape.lines > 250_000 || shape.longest > stream::LINE_LIMIT;
-    let (mut document, syntax, markdown) = prepare(path, source.clone(), &shape, neutral);
+    let mut document = prepare(path, source, &scan, &mut file, cancelled)?;
     document.workflow =
         clip_file_formats::workflow::Graph::read_json(path, &mut file, bytes, cancelled)
             .map(Arc::new);
@@ -42,14 +39,14 @@ pub(in crate::file_manager) fn load(
         &mut file,
         bytes,
         cancelled,
-        &source,
-        shape.lossy,
+        &document.source,
+        scan.shape.lossy,
         &mut document.note,
     )?;
-    document.markdown = (markdown && document.diagram.is_none()).then(|| source.clone());
-    file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
-    summarize(&mut document, file, syntax, neutral, cancelled)?;
-    source.check()?;
+    if document.diagram.is_some() {
+        document.markdown = None;
+    }
+    document.source.check_file(&file)?;
     Ok(Arc::new(document))
 }
 
@@ -60,7 +57,7 @@ fn select_syntax(
     detected: &str,
     explicit_plain_ext: bool,
     prefix: &str,
-) -> &'static syntect::parsing::SyntaxReference {
+) -> &'static SyntaxReference {
     if path.extension().is_none()
         && let Some(syntax) = SYNTAX_SET.find_syntax_by_extension(filename)
     {
@@ -83,12 +80,38 @@ fn select_syntax(
         .unwrap_or_else(|| crate::text_preview::find_syntax(detected))
 }
 
+fn labels(
+    syntax: &SyntaxReference,
+    extension: &str,
+    detected: &str,
+    explicit_plain_ext: bool,
+) -> (String, String) {
+    let language = little_clip_core::syntax::language_display_name(detected);
+    let name = match syntax.name.as_str() {
+        "Plain Text" => "Text",
+        "Configuration" if language != "Text" => language,
+        _ if detected != "txt" && language != "Text" => language,
+        other => other,
+    };
+    let badge = if extension.len() <= 5
+        && (detected != "txt"
+            || (!explicit_plain_ext && SYNTAX_SET.find_syntax_by_extension(extension).is_some()))
+    {
+        extension
+    } else {
+        detected
+    };
+    (name.to_owned(), badge.to_uppercase())
+}
+
 fn prepare(
     path: &Path,
     source: FileSource,
-    shape: &stream::Shape,
-    neutral: bool,
-) -> (Document, &'static syntect::parsing::SyntaxReference, bool) {
+    scan: &stream::Scan,
+    file: &mut std::fs::File,
+    cancelled: &AtomicBool,
+) -> Result<Document, String> {
+    let shape = &scan.shape;
     let filename = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -111,34 +134,16 @@ fn prepare(
         explicit_plain_ext,
         &shape.prefix,
     );
-    let bins = shape.lines.clamp(1, BINS as u64) as usize;
+    let neutral = source.observed_size() > 16 * 1024 * 1024
+        || shape.lines > 250_000
+        || shape.longest > stream::LINE_LIMIT;
     let markdown = little_clip_core::syntax::map_extension_to_language(&extension) == Some("md")
         && little_clip_core::diagram::Format::from_source_extension(&extension, prefix).is_none();
-    let document = Document {
+    let (language, badge) = labels(syntax, &extension, detected, explicit_plain_ext);
+    Ok(Document {
         lines: shape.lines,
-        language: if syntax.name == "Configuration"
-            || (detected != "txt" && syntax.name != "Plain Text")
-        {
-            let language = little_clip_core::syntax::language_display_name(detected);
-            if language == "Text" {
-                syntax.name.clone()
-            } else {
-                language.into()
-            }
-        } else if syntax.name == "Plain Text" {
-            "Text".into()
-        } else {
-            syntax.name.clone()
-        },
-        badge: if extension.len() <= 5
-            && (detected != "txt"
-                || (!explicit_plain_ext
-                    && SYNTAX_SET.find_syntax_by_extension(&extension).is_some()))
-        {
-            extension.to_uppercase()
-        } else {
-            detected.to_uppercase()
-        },
+        language,
+        badge,
         note: match (neutral, shape.lossy) {
             (true, true) => "Monochrome overview · lossy UTF-8".into(),
             (true, false) => "Monochrome overview (large file or long lines)".into(),
@@ -150,43 +155,68 @@ fn prepare(
         license: (!shape.lossy && shape.prefix.len() as u64 == source.observed_size())
             .then(|| clip_file_formats::license::recognize(path, &shape.prefix))
             .flatten(),
-        markdown: None,
+        markdown: markdown.then(|| source.clone()),
+        minimap: minimap(file, &source, scan, (!neutral).then_some(syntax), cancelled)?,
         source,
         metadata: markdown
             .then(|| super::metadata::Summary::parse(&shape.prefix))
             .flatten(),
-        columns: COLUMNS,
-        bins: (0..bins)
-            .map(|_| Bin {
-                start: 0,
-                end: 0,
-                bytes: 0..0,
-                last_line: String::new(),
-                cells: vec![[0; COLORS.len()]; COLUMNS],
-                excerpt: Vec::new(),
-            })
-            .collect(),
-    };
-    (document, syntax, markdown)
+    })
+}
+
+// The fixed geometry and default theme here are independent of file identity,
+// directory, classification and UI palette. Keep those on the per-file document.
+fn minimap(
+    file: &mut std::fs::File,
+    source: &FileSource,
+    scan: &stream::Scan,
+    syntax: Option<&'static SyntaxReference>,
+    cancelled: &AtomicBool,
+) -> Result<Arc<Minimap>, String> {
+    static MAPS: little_clip_core::preview_cache::Cache<Option<usize>, Minimap> =
+        little_clip_core::preview_cache::Cache::new(16 << 20);
+    // Syntax references are from one immutable process-lifetime inventory.
+    // Even two grammars with the same name can have different rules.
+    let key = syntax.map(|s| std::ptr::from_ref(s).addr());
+    if let Some(text) = scan.contents.as_deref() {
+        return MAPS.render(text, key, cancelled, || {
+            summarize(text, scan.shape.lines, syntax, cancelled)
+        });
+    }
+    MAPS.load(source, key, cancelled, || {
+        file.rewind().map_err(|e| e.to_string())?;
+        let reader = BufReader::with_capacity(64 * 1024, file);
+        summarize(reader, scan.shape.lines, syntax, cancelled)
+    })
 }
 
 fn summarize(
-    document: &mut Document,
-    file: std::fs::File,
-    syntax: &'static syntect::parsing::SyntaxReference,
-    neutral: bool,
+    reader: impl BufRead,
+    lines: u64,
+    syntax: Option<&SyntaxReference>,
     cancelled: &AtomicBool,
-) -> Result<(), String> {
-    let bins = document.bins.len();
-    let mut highlighter = HighlightLines::new(syntax, &THEME_SET.themes["base16-eighties.dark"]);
-    let mut reader = Lines::new(BufReader::with_capacity(64 * 1024, file));
+) -> Result<(Minimap, usize), String> {
+    let bins = lines.clamp(1, BINS as u64) as usize;
+    let mut data: Vec<_> = (0..bins)
+        .map(|_| Bin {
+            start: 0,
+            end: 0,
+            bytes: 0..0,
+            last_line: String::new(),
+            cells: vec![[0; COLORS.len()]; COLUMNS],
+            excerpt: Vec::new(),
+        })
+        .collect();
+    let mut highlighter =
+        syntax.map(|s| HighlightLines::new(s, &THEME_SET.themes["base16-eighties.dark"]));
+    let mut reader = Lines::new(reader);
     let mut number = 0;
     let mut line_offset = 0;
     while let Some(line) = reader.next(cancelled).map_err(|e| e.to_string())? {
-        if number >= document.lines {
+        if number >= lines {
             return Err("Source changed while reading".into());
         }
-        let bin = &mut document.bins[(number * bins as u64 / document.lines.max(1)) as usize];
+        let bin = &mut data[(number * bins as u64 / lines) as usize];
         if bin.end == 0 {
             bin.start = number;
             bin.bytes.start = line_offset;
@@ -195,23 +225,22 @@ fn summarize(
         bin.bytes.end = reader.offset;
         line_offset = reader.offset;
         let expanded = expand_tabs(&line);
-        let tokens = if neutral {
-            vec![(COLORS[0], expanded.as_str())]
-        } else {
+        let tokens = if let Some(highlighter) = &mut highlighter {
             highlighter
                 .highlight_line(&expanded, &SYNTAX_SET)
                 .map_err(|error| error.to_string())?
                 .into_iter()
                 .map(|(style, text)| (style.foreground, text))
                 .collect()
+        } else {
+            vec![(COLORS[0], expanded.as_str())]
         };
         let keep_excerpt = bin.excerpt.len() < EXCERPT_LINES;
         let excerpt = add_line(bin, &tokens, number + 1, keep_excerpt);
         if keep_excerpt {
             bin.excerpt.push(excerpt);
         }
-        if number + 1 == document.lines
-            || (number + 1) * bins as u64 / document.lines != number * bins as u64 / document.lines
+        if number + 1 == lines || (number + 1) * bins as u64 / lines != number * bins as u64 / lines
         {
             bin.last_line = expanded.chars().take(EXCERPT_COLUMNS).collect::<String>();
             if bin.last_line.ends_with('\n') {
@@ -220,11 +249,10 @@ fn summarize(
         }
         number += 1;
     }
-    if number != document.lines {
+    if number != lines {
         return Err("Source changed while reading".into());
     }
-    document.columns = document
-        .bins
+    let columns = data
         .iter()
         .filter_map(|bin| {
             bin.cells
@@ -235,7 +263,17 @@ fn summarize(
         .max()
         .unwrap_or(0)
         .clamp(16, COLUMNS);
-    Ok(())
+    let bytes = size_of::<Minimap>()
+        + data.capacity() * size_of::<Bin>()
+        + data.iter().map(Bin::heap_bytes).sum::<usize>();
+    Ok((
+        Minimap {
+            bins: data,
+            columns,
+            bytes,
+        },
+        bytes,
+    ))
 }
 
 pub(in crate::file_manager) fn expand_tabs(line: &str) -> String {

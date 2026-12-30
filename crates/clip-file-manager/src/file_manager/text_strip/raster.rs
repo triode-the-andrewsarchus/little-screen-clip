@@ -12,13 +12,13 @@ pub(in crate::file_manager) fn render(
 ) -> Option<ImageThumbnail> {
     let width = width.clamp(1, 2048);
     let height = height.clamp(1, 128);
-    let columns = (width as usize).min(document.bins.len());
+    let columns = (width as usize).min(document.minimap.bins.len());
     let mut pixels = vec![0_u8; width as usize * height as usize * 4];
     for x in 0..columns {
         super::stream::check_cancel(cancelled).ok()?;
-        let start = x * document.bins.len() / columns;
-        let end = ((x + 1) * document.bins.len() / columns).max(start + 1);
-        let bins = &document.bins[start..end];
+        let start = x * document.minimap.bins.len() / columns;
+        let end = ((x + 1) * document.minimap.bins.len() / columns).max(start + 1);
+        let bins = &document.minimap.bins[start..end];
         let count = bins.last()?.end.saturating_sub(bins[0].start).max(1);
         let slot_start = x * width as usize / columns;
         let slot_end = ((x + 1) * width as usize / columns).max(slot_start + 1);
@@ -29,9 +29,9 @@ pub(in crate::file_manager) fn render(
         let x0 = slot_start + (slot_end - slot_start - stroke_width) / 2;
         let x1 = x0 + stroke_width;
         for y in 0..height as usize {
-            let c0 = y * document.columns / height as usize;
-            let c1 =
-                (((y + 1) * document.columns / height as usize).max(c0 + 1)).min(document.columns);
+            let c0 = y * document.minimap.columns / height as usize;
+            let c1 = (((y + 1) * document.minimap.columns / height as usize).max(c0 + 1))
+                .min(document.minimap.columns);
             let mut categories = [0_u64; COLORS.len()];
             for bin in bins {
                 for cell in &bin.cells[c0..c1] {

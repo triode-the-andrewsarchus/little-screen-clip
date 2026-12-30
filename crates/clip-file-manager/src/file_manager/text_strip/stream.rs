@@ -1,6 +1,9 @@
-//! Two streaming passes, with bounded line storage even for minified documents.
+//! Bounded text scans and line storage, including minified documents.
+use crate::file_source::FileSource;
 use std::{
+    fs::File,
     io::{self, BufRead, Read},
+    sync::Arc,
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -10,6 +13,42 @@ pub(super) struct Shape {
     pub longest: usize,
     pub lossy: bool,
     pub prefix: String,
+}
+
+pub(super) struct Scan {
+    pub shape: Arc<Shape>,
+    pub contents: Option<Vec<u8>>,
+}
+
+impl Scan {
+    pub fn read(file: &mut File, source: &FileSource, cancel: &AtomicBool) -> Result<Self, String> {
+        const SNAPSHOT: usize = 1 << 20;
+        static SHAPES: little_clip_core::preview_cache::Cache<(), Shape> =
+            little_clip_core::preview_cache::Cache::new(4 << 20);
+        if source.observed_size() <= SNAPSHOT as u64 {
+            // The worker drops these bytes as soon as it has a minimap. The
+            // metadata prefix stays bounded even for a complete snapshot.
+            let (contents, revision) = crate::file_source::read_held_snapshot(file, SNAPSHOT)
+                .map_err(|e| e.to_string())?;
+            if &revision != source {
+                return Err("Source changed while reading".into());
+            }
+            let shape = scan(&mut contents.as_slice(), cancel).map_err(|e| e.to_string())?;
+            return Ok(Self {
+                shape: Arc::new(shape),
+                contents: Some(contents),
+            });
+        }
+        let shape = SHAPES.load(source, (), cancel, || {
+            let shape = scan(file, cancel).map_err(|e| e.to_string())?;
+            let bytes = size_of::<Shape>() + shape.prefix.capacity();
+            Ok((shape, bytes))
+        })?;
+        Ok(Self {
+            shape,
+            contents: None,
+        })
+    }
 }
 
 #[derive(Default)]

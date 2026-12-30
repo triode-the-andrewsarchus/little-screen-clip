@@ -84,6 +84,10 @@ pub(in crate::file_manager) struct Document {
     pub license: Option<clip_file_formats::license::Match>,
     pub markdown: Option<crate::file_source::FileSource>,
     source: crate::file_source::FileSource,
+    minimap: std::sync::Arc<Minimap>,
+}
+struct Minimap {
+    bytes: usize,
     columns: usize,
     bins: Vec<Bin>,
 }
@@ -137,9 +141,27 @@ impl ExcerptLine {
     }
 }
 
+impl Bin {
+    fn heap_bytes(&self) -> usize {
+        let mut bytes = self.last_line.capacity()
+            + self.cells.capacity() * size_of::<[u32; COLORS.len()]>()
+            + self.excerpt.capacity() * size_of::<ExcerptLine>();
+        for line in &self.excerpt {
+            bytes += line.runs.capacity() * size_of::<(String, usize)>()
+                + line
+                    .runs
+                    .iter()
+                    .map(|(text, _)| text.capacity())
+                    .sum::<usize>();
+        }
+        bytes
+    }
+}
+
 impl Document {
     pub(super) fn excerpt(&self, count: usize) -> Vec<ExcerptLine> {
-        self.bins
+        self.minimap
+            .bins
             .iter()
             .flat_map(|bin| &bin.excerpt)
             .take(count)
@@ -148,41 +170,27 @@ impl Document {
     }
 
     pub(super) fn retained_bytes(&self) -> usize {
-        let mut bytes = size_of::<Self>()
+        size_of::<Self>()
             + self.workflow.as_ref().map_or(0, |g| g.heap_bytes())
             + self.language.capacity()
             + self.badge.capacity()
             + self.note.capacity()
-            + self.bins.capacity() * size_of::<Bin>();
-        for bin in &self.bins {
-            bytes += bin.last_line.capacity()
-                + bin.cells.capacity() * size_of::<[u32; COLORS.len()]>()
-                + bin.excerpt.capacity() * size_of::<ExcerptLine>();
-            for line in &bin.excerpt {
-                bytes += line.runs.capacity() * size_of::<(String, usize)>()
-                    + line
-                        .runs
-                        .iter()
-                        .map(|(text, _)| text.capacity())
-                        .sum::<usize>();
-            }
-        }
-        bytes
+            + self.minimap.bytes
     }
 
     pub(super) fn line_at(&self, fraction: f32, width: usize) -> usize {
-        self.bins[self.display_range(fraction, width).start].start as usize + 1
+        self.minimap.bins[self.display_range(fraction, width).start].start as usize + 1
     }
     fn display_range(&self, fraction: f32, width: usize) -> std::ops::Range<usize> {
         let width = width.clamp(1, 2048);
-        let columns = width.min(self.bins.len());
+        let columns = width.min(self.minimap.bins.len());
         let pixel = ((fraction.clamp(0.0, 1.0) * width as f32) as usize).min(width - 1);
         let x = ((pixel + 1) * columns).div_ceil(width) - 1;
-        x * self.bins.len() / columns..(x + 1) * self.bins.len() / columns
+        x * self.minimap.bins.len() / columns..(x + 1) * self.minimap.bins.len() / columns
     }
     fn display_extent(&self, bins: &std::ops::Range<usize>, width: usize) -> (f32, f32) {
-        let columns = width.min(self.bins.len());
-        let slot = |bin: usize| ((bin + 1) * columns).div_ceil(self.bins.len()) - 1;
+        let columns = width.min(self.minimap.bins.len());
+        let slot = |bin: usize| ((bin + 1) * columns).div_ceil(self.minimap.bins.len()) - 1;
         let edge = |x| (x * width / columns) as f32 / width as f32;
         (edge(slot(bins.start)), edge(slot(bins.end - 1) + 1))
     }
@@ -195,13 +203,13 @@ impl Document {
     ) {
         let short_file = self.lines <= SHORT_FILE_LINES;
         let range = if short_file {
-            0..self.bins.len()
+            0..self.minimap.bins.len()
         } else {
             self.display_range(fraction, width)
         };
         let start = range.start;
-        let first = self.bins[start].start + 1;
-        let last = self.bins[range.end - 1].end;
+        let first = self.minimap.bins[start].start + 1;
+        let last = self.minimap.bins[range.end - 1].end;
         if self.lines == 0 {
             ui.label("Empty text file");
             return;
@@ -231,7 +239,10 @@ impl Document {
         } else {
             EXCERPT_LINES
         };
-        for line in self.bins[start..].iter().flat_map(|bin| &bin.excerpt) {
+        for line in self.minimap.bins[start..]
+            .iter()
+            .flat_map(|bin| &bin.excerpt)
+        {
             if remaining == 0 {
                 break;
             }

@@ -83,8 +83,8 @@ impl Selected {
         bins: Range<usize>,
         context: &PreviewContext,
     ) -> Self {
-        let first = &document.bins[bins.start];
-        let last = &document.bins[bins.end - 1];
+        let first = &document.minimap.bins[bins.start];
+        let last = &document.minimap.bins[bins.end - 1];
         Self {
             path: entry.path.clone(),
             revision: entry.revision,
@@ -122,14 +122,14 @@ impl Selected {
                 ui.close();
             }
             ui.separator();
-            let first_line = document.bins[self.bins.start]
+            let first_line = document.minimap.bins[self.bins.start]
                 .excerpt
                 .first()
                 .into_iter()
                 .flat_map(|line| &line.runs)
                 .map(|(text, _)| text.as_str())
                 .collect::<String>();
-            let last_line = &document.bins[self.bins.end - 1].last_line;
+            let last_line = &document.minimap.bins[self.bins.end - 1].last_line;
             ui.label(format!("Start · {first}  {}", first_line.trim_end()));
             ui.label(format!("End · {last}  {last_line}"));
         });
