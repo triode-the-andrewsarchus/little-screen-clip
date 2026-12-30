@@ -13,8 +13,7 @@ use clip_file_formats::vcv::{
     build_rack_rail_layout, clear_downloaded_panel_cache, count_missing_local_screenshot_plugins,
     download_viewer_panels, ensure_local_screenshots_for_patch,
     generate_all_local_rack_screenshots, inspect_path_bytes_cancellable, load_viewer_panels,
-    local_rack_available, read_patch_path, render_full_strip_rgba, render_rack_rgba,
-    render_strip_rgba,
+    local_rack_available, read_patch_path, render_rack_rgba,
 };
 use egui::{Color32, Pos2, Rect, TextureHandle, TextureOptions, Ui, pos2, vec2};
 use little_clip_core::{BackgroundJobs, ImageThumbnail, jobs::task::Task, palette::AppPalette};
@@ -73,12 +72,18 @@ impl RasterRequest {
         if token.load(Ordering::Relaxed) {
             return data;
         }
+        let strip = |lineup| {
+            self.summary
+                .render_lineup(lineup, STRIP_RASTER_SCALE, self.dark, token)
+        };
         let rendered = match self.artwork {
-            Artwork::RankedStrip => render_strip_rgba(&self.summary, STRIP_RASTER_SCALE, self.dark),
-            Artwork::FullStrip => {
-                render_full_strip_rgba(&self.summary, STRIP_RASTER_SCALE, self.dark)
-                    .unwrap_or_else(|| Err("Patch has no single-row strip".into()))
-            }
+            Artwork::RankedStrip => strip(&self.summary.ranked_strip),
+            Artwork::FullStrip => self
+                .summary
+                .full_strip
+                .as_ref()
+                .ok_or_else(|| String::from("Patch has no single-row strip"))
+                .and_then(strip),
             Artwork::Rack(scale) => render_rack_rgba(&self.summary, scale, self.dark),
         };
         match rendered {

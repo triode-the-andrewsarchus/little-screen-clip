@@ -66,6 +66,30 @@ pub struct PatchSummary {
 }
 
 impl PatchSummary {
+    /// Renders a preview worker's lineup, sharing identical strips across
+    /// patches. The drawing contains the actual panel artwork and cables.
+    ///
+    /// # Errors
+    /// Returns cancellation, invalid scale or rasterization errors.
+    pub fn render_lineup(
+        &self,
+        lineup: &StripLineup,
+        scale: f32,
+        dark: bool,
+        cancel: &AtomicBool,
+    ) -> Result<RenderedDiagram, String> {
+        use little_clip_core::preview_cache::Cache;
+        static STRIPS: Cache<u32, RenderedDiagram> = Cache::new(24 << 20);
+        let svg = render_ranked_strip_svg(lineup, &self.assets, dark);
+        STRIPS
+            .render(svg.as_bytes(), scale.to_bits(), cancel, || {
+                let pixels = render::rasterize_svg_rgba(&svg, scale)?;
+                let bytes = pixels.rgba.capacity();
+                Ok((pixels, bytes))
+            })
+            .map(std::sync::Arc::unwrap_or_clone)
+    }
+
     /// Builds the signal-flow overview on its first explicit request.
     pub fn signal_flow(&self) -> &DiagramLayout {
         self.signal_flow
@@ -443,6 +467,53 @@ mod tests {
         assert_eq!(
             hover_img.rgba.len(),
             hover_img.width as usize * hover_img.height as usize * 4
+        );
+    }
+
+    #[test]
+    fn shared_lineups_match_direct_renders_and_track_changed_panel_pixels() {
+        let temp = tempfile::tempdir().unwrap();
+        let plugin = temp.path().join("TestModule");
+        std::fs::create_dir_all(&plugin).unwrap();
+        let cancel = AtomicBool::new(false);
+        let load = |color| {
+            image::RgbaImage::from_pixel(60, 160, image::Rgba(color))
+                .save(plugin.join("VCO.png"))
+                .unwrap();
+            let doc = archive::parse_patch_value(&serde_json::json!({
+                "modules": [{"id": 1, "plugin": "TestModule", "model": "VCO", "pos":[0,0]}]
+            }))
+            .unwrap();
+            let assets = panels::load_panels_with_dirs(
+                &doc.panel_keys(),
+                false,
+                &[],
+                Some(temp.path()),
+                &cancel,
+            );
+            summarize("test", analyze_patch(doc).unwrap(), assets)
+        };
+        let show = |patch: &PatchSummary, scale, dark| {
+            let cached = patch
+                .render_lineup(&patch.ranked_strip, scale, dark, &cancel)
+                .unwrap();
+            let direct = render_strip_rgba(patch, scale, dark).unwrap();
+            assert_eq!((cached.width, cached.height), (direct.width, direct.height));
+            assert!(cached.rgba == direct.rgba);
+            cached.rgba
+        };
+        let first = load([100, 20, 40, 255]);
+        let pixels = show(&first, 1.0, true);
+        assert!(pixels == show(&first, 1.0, true));
+        assert!(pixels != show(&first, 1.0, false));
+        assert!(pixels.len() < show(&first, 2.0, true).len());
+        let changed = load([70, 50, 150, 255]);
+        assert!(pixels != show(&changed, 1.0, true));
+        cancel.store(true, Ordering::Relaxed);
+        assert!(
+            changed
+                .render_lineup(&changed.ranked_strip, 1.0, true, &cancel)
+                .is_err()
         );
     }
 

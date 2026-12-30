@@ -790,7 +790,10 @@ fn plugin_panel_palette(plugin: &str) -> PanelPalette {
 
 fn append_panel_defs(svg: &mut String, assets: &PanelAssets) {
     svg.push_str("<defs>");
-    for (index, uri) in assets.thumbnails() {
+    // Keep standalone drawings deterministic across independently built maps.
+    let mut thumbnails = assets.thumbnails().collect::<Vec<_>>();
+    thumbnails.sort_unstable_by_key(|&(index, _)| index);
+    for (index, uri) in thumbnails {
         let _ = writeln!(
             svg,
             r#"<image id="vcv-panel-{index}" width="1" height="1" xlink:href="{uri}" preserveAspectRatio="none"/>"#
@@ -1248,7 +1251,7 @@ fn escape_xml(s: &str) -> String {
     out
 }
 
-fn rasterize_svg_rgba(svg: &str, scale: f32) -> Result<RenderedDiagram, String> {
+pub(super) fn rasterize_svg_rgba(svg: &str, scale: f32) -> Result<RenderedDiagram, String> {
     if !scale.is_finite() || scale <= 0.0 {
         return Err("Invalid VCV render scale".into());
     }

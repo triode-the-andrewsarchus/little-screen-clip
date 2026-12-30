@@ -15,9 +15,14 @@ use std::{
 const MAX_ENTRIES: usize = 128;
 type Slot<T> = Arc<Mutex<Option<Arc<T>>>>;
 
+#[derive(Eq, PartialEq)]
+enum Input {
+    File(PathBuf, Vec<u8>),
+    Drawing([u8; 32]),
+}
+
 struct Entry<K, T> {
-    path: PathBuf,
-    revision: Vec<u8>,
+    input: Input,
     variant: K,
     slot: Slot<T>,
     bytes: usize,
@@ -39,17 +44,15 @@ impl<K: Eq, T> Cache<K, T> {
         }
     }
 
-    fn touch(&self, source: &FileSource, variant: K) -> Slot<T> {
-        let revision = source.revision_key();
+    fn touch(&self, input: Input, variant: K) -> Slot<T> {
         let mut entries = self.entries.lock().unwrap_or_else(|p| p.into_inner());
-        let found = entries.iter().position(|entry| {
-            entry.revision == revision && entry.variant == variant && entry.path == source.path()
-        });
+        let found = entries
+            .iter()
+            .position(|entry| entry.input == input && entry.variant == variant);
         let entry = found
             .and_then(|index| entries.remove(index))
             .unwrap_or_else(|| Entry {
-                path: source.path().to_owned(),
-                revision,
+                input,
                 variant,
                 slot: Arc::default(),
                 bytes: 0,
@@ -105,10 +108,42 @@ impl<K: Eq, T> Cache<K, T> {
         current: impl Fn(&T) -> bool,
         build: impl FnOnce() -> Result<(T, usize), String>,
     ) -> Result<Arc<T>, String> {
+        let input = Input::File(source.path().to_owned(), source.revision_key());
+        self.resolve(input, variant, cancel, || source.check(), current, build)
+    }
+
+    /// Shares the raster of a fully materialized drawing. Generate the drawing
+    /// after guarded input reads, embedding every resource. Rendering must be
+    /// a pure function of these bytes and the variant (e.g. display scale).
+    /// No source files, external references or input handles are retained.
+    ///
+    /// # Errors
+    /// Propagates cancellation or rendering failure without caching it.
+    pub fn render(
+        &self,
+        drawing: &[u8],
+        variant: K,
+        cancel: &AtomicBool,
+        build: impl FnOnce() -> Result<(T, usize), String>,
+    ) -> Result<Arc<T>, String> {
+        use sha2::{Digest, Sha256};
+        let input = Input::Drawing(Sha256::digest(drawing).into());
+        self.resolve(input, variant, cancel, || Ok(()), |_| true, build)
+    }
+
+    fn resolve(
+        &self,
+        input: Input,
+        variant: K,
+        cancel: &AtomicBool,
+        check: impl Fn() -> Result<(), String>,
+        current: impl Fn(&T) -> bool,
+        build: impl FnOnce() -> Result<(T, usize), String>,
+    ) -> Result<Arc<T>, String> {
         if cancel.load(Ordering::Relaxed) {
             return Err("Preview cancelled".into());
         }
-        let slot = self.touch(source, variant);
+        let slot = self.touch(input, variant);
         let mut value = loop {
             if cancel.load(Ordering::Relaxed) {
                 return Err("Preview cancelled".into());
@@ -119,7 +154,7 @@ impl<K: Eq, T> Cache<K, T> {
                 Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(4)),
             }
         };
-        source.check()?;
+        check()?;
         if let Some(hit) = value.as_ref()
             && current(hit)
         {
@@ -129,7 +164,7 @@ impl<K: Eq, T> Cache<K, T> {
         if !current(&result) {
             return Err("Preview resource changed during rendering".into());
         }
-        source.check()?;
+        check()?;
         if cancel.load(Ordering::Relaxed) {
             return Err("Preview cancelled".into());
         }
@@ -146,6 +181,24 @@ impl<K: Eq, T> Cache<K, T> {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn rendered_pixels_require_identical_drawing_and_scale() {
+        let cache = Cache::new(10);
+        let cancel = AtomicBool::new(false);
+        let get = |drawing: &[u8], scale, value| {
+            cache
+                .render(drawing, scale, &cancel, || Ok((value, 4)))
+                .unwrap()
+        };
+        let original = get(b"ink", 1, 4);
+        assert!(Arc::ptr_eq(&original, &get(b"ink", 1, 5)));
+        assert_eq!(*get(b"ink", 2, 6), 6);
+        assert_eq!(*get(b"sky", 1, 7), 7);
+        assert_eq!(*get(b"ink", 1, 8), 8);
+        cancel.store(true, Ordering::Relaxed);
+        assert!(cache.render(b"ink", 1, &cancel, || unreachable!()).is_err());
+    }
 
     #[test]
     fn changing_resources_invalidate_hits_and_reject_stale_builds() {
