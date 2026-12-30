@@ -73,7 +73,7 @@ pub(in crate::file_manager) struct Viewer {
 }
 impl Viewer {
     pub fn load(path: &Path, token: &AtomicBool) -> Result<Self, String> {
-        let document = Arc::new(inspect(path, token)?);
+        let document = inspect(path, token)?;
         let description = document.description.clone();
         Ok(Self {
             details: None,

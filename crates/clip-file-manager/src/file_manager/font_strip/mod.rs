@@ -53,17 +53,30 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
         Ok(document) => {
             data.detail = document.detail.clone();
             data.image = raster::thumbnail(&document, token);
-            data.payload = crate::file_manager::media::PreviewPayload::Font(Arc::new(document));
+            data.payload = crate::file_manager::media::PreviewPayload::Font(document);
         }
         Err(error) => data.detail = error,
     }
     data
 }
-fn inspect(path: &Path, token: &AtomicBool) -> Result<Document, String> {
+fn inspect(path: &Path, token: &AtomicBool) -> Result<Arc<Document>, String> {
+    use little_clip_core::preview_cache::Cache;
+    static OUTLINES: Cache<String, Document> = Cache::new(8 << 20);
     let (mut file, source) = crate::file_source::ReadCheck::default().open(path, None, token)?;
-    let document = from_file(path, &mut file, token)?;
+    let ext = little_clip_core::file_format::lowercase_extension(path).unwrap_or_default();
+    // Keep normalized outlines for the slow legacy converters and compressed
+    // web fonts. Raster size and color still belong to the visible request.
+    let document = if matches!(ext.as_ref(), "pfa" | "pfb" | "sfd" | "woff" | "woff2") {
+        OUTLINES.load(&source, ext.into_owned(), token, || {
+            let doc = from_file(path, &mut file, token)?;
+            source.check_file(&file)?;
+            let cost = size_of::<Document>() + doc.heap_bytes();
+            Ok((doc, cost))
+        })?
+    } else {
+        Arc::new(from_file(path, &mut file, token)?)
+    };
     source.check_file(&file)?;
-    source.check()?;
     Ok(document)
 }
 pub(super) fn from_file(
@@ -255,6 +268,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn web_font_rows_reuse_normalized_outlines_until_source_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("latin.woff2");
+        let original =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fonts/latin.woff2");
+        std::fs::copy(original, &path).unwrap();
+        let first = inspect(&path, &false.into()).unwrap();
+        let second = inspect(&path, &false.into()).unwrap();
+        assert!(Arc::ptr_eq(&first, &second));
+        assert!(inspect(&path, &true.into()).is_err());
+        let replacement = dir.path().join("other");
+        std::fs::write(&replacement, b"invalid").unwrap();
+        std::fs::rename(replacement, &path).unwrap();
+        assert!(inspect(&path, &false.into()).is_err());
+    }
+
+    #[test]
     #[ignore = "Requires bubblewrap and Python fontTools"]
     fn fontforge_foreground_components_are_translated_and_cycles_rejected() {
         let dir = tempfile::tempdir().unwrap();
@@ -265,6 +295,8 @@ mod tests {
         std::fs::write(&path, source).unwrap();
         let token = AtomicBool::new(false);
         let doc = inspect(&path, &token).unwrap();
+        assert!(Arc::ptr_eq(&doc, &inspect(&path, &token).unwrap()));
+        assert!(inspect(&path, &true.into()).is_err());
         let face = ttf_parser::Face::parse(&doc.bytes, 0).unwrap();
         let b = face.glyph_index('B').unwrap();
         assert_eq!(face.glyph_hor_advance(b), Some(520));
