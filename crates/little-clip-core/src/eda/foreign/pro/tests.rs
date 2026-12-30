@@ -128,7 +128,7 @@ fn project_tiles_keep_layer_roles_and_selected_import_has_one_layout() {
         manifest["boards"],
         serde_json::json!({"shell":{"pcb":"two"}})
     );
-    assert_eq!(layouts(&manifest).unwrap(), [layout.clone()]);
+    assert_eq!(layouts(&manifest).unwrap(), std::slice::from_ref(layout));
     assert!(layout.isolate(&bytes, &true.into()).is_err());
 }
 
