@@ -560,3 +560,63 @@ fn shadowed_extensions_resolve_via_core_language_detection_and_highlight_c_block
     let multimarkdown = document("notes.mmd", b"# Notes\n\nPlain markdown paragraph.\n");
     assert_eq!(multimarkdown.language, "Markdown");
 }
+
+#[test]
+fn detects_bom_and_line_endings_across_buffer_boundaries() {
+    let bom_crlf = b"\xef\xbb\xbfhello\r\nworld\r\n";
+    let doc = document("notes.txt", bom_crlf);
+    assert!(doc.note.contains("UTF-8 BOM"), "note={}", doc.note);
+    assert!(doc.note.contains("CRLF"), "note={}", doc.note);
+    let metadata = doc.metadata.as_ref().unwrap();
+    assert_eq!(metadata.fields[0], ("BOM".into(), "UTF-8 BOM".into()));
+    assert_eq!(metadata.fields[1], ("line endings".into(), "CRLF".into()));
+
+    let plain_lf = document("plain.txt", b"line one\nline two\n");
+    assert!(plain_lf.metadata.is_none());
+    assert!(plain_lf.note.is_empty());
+
+    let mixed = document("mixed.txt", b"a\r\nb\nc\rd");
+    assert!(mixed.note.contains("Mixed"), "note={}", mixed.note);
+
+    let cr_only = document("old.txt", b"a\rb\rc");
+    assert!(cr_only.note.contains("CR"), "note={}", cr_only.note);
+
+    // Split a CRLF sequence across the 64 KiB read buffer boundary.
+    let mut split = vec![b'x'; 64 * 1024 - 1];
+    split.extend_from_slice(b"\r\ntail\r\n");
+    let shape = stream::scan(&mut Cursor::new(split), &AtomicBool::new(false)).unwrap();
+    assert_eq!(shape.line_endings, stream::LineEndings::Crlf);
+    assert_eq!(shape.lines, 2);
+}
+
+#[test]
+fn extracts_python_and_shell_header_metadata() {
+    let py = b"#!/usr/bin/env python3\n# -*- coding: utf-8 -*-\n\"\"\"Summary line.\n\nDetails.\n\"\"\"\nx = 1\n";
+    let py_doc = document("tool.py", py);
+    let py_meta = py_doc.metadata.as_ref().unwrap();
+    assert_eq!(
+        py_meta.fields,
+        vec![
+            ("shebang".into(), "#!/usr/bin/env python3".into()),
+            ("encoding".into(), "utf-8".into()),
+            ("doc".into(), "Summary line.".into()),
+        ]
+    );
+
+    let sh = b"#!/usr/bin/env -S bash -eu\necho ok\n";
+    let sh_doc = document("run.sh", sh);
+    let sh_meta = sh_doc.metadata.as_ref().unwrap();
+    assert_eq!(
+        sh_meta.fields,
+        vec![
+            ("shebang".into(), "#!/usr/bin/env -S bash -eu".into()),
+            ("interpreter".into(), "bash".into()),
+        ]
+    );
+
+    let direct_sh = document("script.sh", b"#!/bin/sh\necho ok\n");
+    assert_eq!(
+        direct_sh.metadata.as_ref().unwrap().fields[1],
+        ("interpreter".into(), "sh".into())
+    );
+}

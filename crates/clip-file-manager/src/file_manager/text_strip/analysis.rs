@@ -208,17 +208,50 @@ fn prepare(
         cancelled,
         progressive,
     )?;
+    let mut note = match (neutral, shape.lossy) {
+        (true, true) => "Monochrome overview · lossy UTF-8".into(),
+        (true, false) => "Monochrome overview (large file or long lines)".into(),
+        (false, true) => "Lossy UTF-8 preview".into(),
+        _ => String::new(),
+    };
+    let is_plain_text = matches!(extension.as_str(), "txt" | "text");
+    let unusual_endings = matches!(
+        shape.line_endings,
+        stream::LineEndings::Crlf | stream::LineEndings::Cr | stream::LineEndings::Mixed
+    );
+    if is_plain_text && (shape.bom.is_some() || unusual_endings) {
+        let mut parts = Vec::new();
+        if let Some(bom) = shape.bom {
+            parts.push(bom.label());
+        }
+        if shape.line_endings != stream::LineEndings::None {
+            parts.push(shape.line_endings.label());
+        }
+        let extra = parts.join(" · ");
+        if note.is_empty() {
+            note = extra;
+        } else {
+            note.push_str(" · ");
+            note.push_str(&extra);
+        }
+    }
+    let metadata = if markdown {
+        super::metadata::Summary::parse(&shape.prefix)
+    } else if detected == "py" {
+        super::metadata::Summary::parse_python(&shape.prefix)
+    } else if matches!(detected, "sh" | "fish" | "nu" | "csh" | "elv" | "xsh") {
+        super::metadata::Summary::parse_shell(&shape.prefix)
+    } else if is_plain_text {
+        super::metadata::Summary::parse_text_info(shape.bom, shape.line_endings)
+    } else {
+        None
+    };
     Ok((
         Document {
             lines: shape.lines,
             language,
             badge,
-            note: match (neutral, shape.lossy) {
-                (true, true) => "Monochrome overview · lossy UTF-8".into(),
-                (true, false) => "Monochrome overview (large file or long lines)".into(),
-                (false, true) => "Lossy UTF-8 preview".into(),
-                _ => String::new(),
-            },
+            note,
             workflow: None,
             diagram: None,
             license: (!shape.lossy && shape.prefix.len() as u64 == source.observed_size())
@@ -227,9 +260,7 @@ fn prepare(
             markdown: markdown.then(|| source.clone()),
             minimap: map,
             source,
-            metadata: markdown
-                .then(|| super::metadata::Summary::parse(&shape.prefix))
-                .flatten(),
+            metadata,
         },
         deferred,
     ))

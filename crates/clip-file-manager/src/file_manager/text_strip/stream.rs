@@ -9,10 +9,63 @@ use std::{
 };
 
 pub(super) const LINE_LIMIT: usize = 16 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Bom {
+    Utf8,
+    Utf16Le,
+    Utf16Be,
+}
+
+impl Bom {
+    pub fn detect(bytes: &[u8]) -> Option<Self> {
+        if bytes.starts_with(&[0xef, 0xbb, 0xbf]) {
+            Some(Self::Utf8)
+        } else if bytes.starts_with(&[0xff, 0xfe]) {
+            Some(Self::Utf16Le)
+        } else if bytes.starts_with(&[0xfe, 0xff]) {
+            Some(Self::Utf16Be)
+        } else {
+            None
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Utf8 => "UTF-8 BOM",
+            Self::Utf16Le => "UTF-16 LE BOM",
+            Self::Utf16Be => "UTF-16 BE BOM",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LineEndings {
+    None,
+    Lf,
+    Crlf,
+    Cr,
+    Mixed,
+}
+
+impl LineEndings {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "No line breaks",
+            Self::Lf => "LF",
+            Self::Crlf => "CRLF",
+            Self::Cr => "CR",
+            Self::Mixed => "Mixed",
+        }
+    }
+}
+
 pub(super) struct Shape {
     pub lines: u64,
     pub longest: usize,
     pub lossy: bool,
+    pub bom: Option<Bom>,
+    pub line_endings: LineEndings,
     pub prefix: String,
 }
 
@@ -82,9 +135,24 @@ struct LineCounts {
     longest: usize,
     current: usize,
     after_cr: bool,
+    lf: u64,
+    crlf: u64,
+    cr: u64,
 }
 
 impl LineCounts {
+    fn endings(&self) -> LineEndings {
+        let kinds =
+            usize::from(self.lf > 0) + usize::from(self.crlf > 0) + usize::from(self.cr > 0);
+        match kinds {
+            0 => LineEndings::None,
+            1 if self.lf > 0 => LineEndings::Lf,
+            1 if self.crlf > 0 => LineEndings::Crlf,
+            1 => LineEndings::Cr,
+            _ => LineEndings::Mixed,
+        }
+    }
+
     fn update(&mut self, bytes: &[u8]) -> io::Result<()> {
         // A fixed-width minimum lets LLVM skip whole runs with no controls.
         // Dense delimiters still take one linear pass. UTF-8 is checked separately.
@@ -98,9 +166,19 @@ impl LineCounts {
             }
             for &byte in chunk {
                 match byte {
-                    b'\n' if self.after_cr => {}
-                    b'\r' | b'\n' => {
+                    b'\n' if self.after_cr => {
+                        self.cr = self.cr.saturating_sub(1);
+                        self.crlf += 1;
+                    }
+                    b'\r' => {
                         self.breaks += 1;
+                        self.cr += 1;
+                        self.longest = self.longest.max(self.current);
+                        self.current = 0;
+                    }
+                    b'\n' => {
+                        self.breaks += 1;
+                        self.lf += 1;
                         self.longest = self.longest.max(self.current);
                         self.current = 0;
                     }
@@ -139,6 +217,8 @@ pub(super) fn scan(reader: &mut impl Read, cancelled: &AtomicBool) -> io::Result
         lines: lines.breaks + u64::from(lines.current != 0),
         longest: lines.longest.max(lines.current),
         lossy: utf8.lossy || !utf8.pending.is_empty(),
+        bom: Bom::detect(&prefix),
+        line_endings: lines.endings(),
         prefix: String::from_utf8_lossy(&prefix).into_owned(),
     })
 }

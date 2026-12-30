@@ -239,7 +239,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] Recurrence expansion, embedded time-zone rule evaluation/conversion, task/journal views and calendar editing (declarations remain inspectable in source)
   - [ ] Plain text
     - [x] `.txt`, `.text`
-      - [ ] Byte order mark (BOM) detection and line-ending normalization
+      - [x] Byte order mark (BOM) and line-ending detection (line-ending normalization pending)
     - [x] `.log` — plain text logs
       - [ ] Timestamp prefix parsing, log level classification, and stack trace folding
   - [ ] Markup and structured data
@@ -319,8 +319,8 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [x] `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hxx`, `.c++` — C++
       - [x] `.rs` — Rust
       - [x] `.py`, `.pyw`, `.python` — Python (also used by MicroPython and CircuitPython)
-        - [ ] Shebang line (`#!`) and file encoding declarations (`# -*- coding: ... -*-`)
-        - [ ] Module docstrings (`"""..."""`)
+        - [x] Shebang line (`#!`) and file encoding declarations (`# -*- coding: ... -*-`)
+        - [x] Module docstrings (`"""..."""`)
       - [x] `.asm`, `.s` — Assembly (processor/toolchain dialects)
       - [x] `.zig` — Zig
       - [x] `.nim` — Nim
@@ -378,7 +378,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [x] `.groovy`, `.gradle`, `.gvy` — Groovy / Gradle scripts
     - [x] Shell languages
       - [x] `.sh`, `.bash`, `.zsh`, `.ksh` — POSIX-style shell / Bash / Zsh / KornShell
-        - [ ] Shebang line interpretation (`#!/usr/bin/env ...`)
+        - [x] Shebang line interpretation (`#!/usr/bin/env ...`)
       - [x] `.fish` — Fish
       - [x] `.nu` — Nushell
       - [x] `.xsh` — Xonsh
