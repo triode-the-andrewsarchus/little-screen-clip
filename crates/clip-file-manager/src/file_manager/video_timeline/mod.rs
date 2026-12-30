@@ -34,10 +34,33 @@ struct Cached {
 }
 struct Pending {
     revision: u64,
-    width: u32,
+    layout: StripLayout,
     task: Task<Result<backend::Rendered, String>>,
     inspected: mpsc::Receiver<Arc<VideoMetadata>>,
     progress: mpsc::Receiver<ImageThumbnail>,
+}
+
+/// Share the physical column calculation between the row and the worker.
+/// The source aspect is known after inspection, before the poster is decoded.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct StripLayout {
+    pub width: f32,
+    pub height: f32,
+    pub pixels_per_point: f32,
+    pub decimation: u8,
+}
+
+impl StripLayout {
+    pub fn poster_width(self, aspect: f32) -> f32 {
+        (self.height * aspect).min((self.width - 1.0).max(0.0))
+    }
+
+    fn columns(self, aspect: f32) -> u32 {
+        let pixels = (self.width - self.poster_width(aspect)) * self.pixels_per_point;
+        (pixels.ceil() as u32)
+            .div_ceil(u32::from(self.decimation.max(1)))
+            .clamp(1, 16384)
+    }
 }
 #[derive(Clone, PartialEq, Eq)]
 struct FrameKey {
@@ -135,20 +158,24 @@ impl Previews {
             self.clear_hover();
         }
     }
-    pub fn request(&mut self, entry: &Entry, width: u32) {
-        let width = width.clamp(1, 16384);
+    pub fn request(&mut self, entry: &Entry, layout: StripLayout) {
         if self
-            .ready
+            .pending
             .get(&entry.path)
-            .is_some_and(|r| r.width >= width)
-            || self
-                .pending
-                .get(&entry.path)
-                .is_some_and(|r| r.width >= width)
+            .is_some_and(|pending| pending.revision == entry.revision && pending.layout == layout)
         {
             return;
         }
         self.pending.remove(&entry.path);
+        if let Some(cached) = self.ready.get(&entry.path) {
+            if cached.revision != entry.revision {
+                self.ready.remove(&entry.path);
+            } else if cached.value.as_ref().map_or(true, |ready| {
+                cached.width >= layout.columns(ready.metadata.display_aspect)
+            }) {
+                return;
+            }
+        }
         if self.pending.len() >= *dispatch::FILE_LIMIT {
             return;
         }
@@ -162,14 +189,14 @@ impl Previews {
             entry.path.clone(),
             Pending {
                 revision,
-                width,
+                layout,
                 inspected: metadata,
                 progress: images,
                 task: Task::start(&TIMELINES, Duration::from_secs(370), move |token| {
                     backend::load(
                         &path,
                         revision,
-                        width,
+                        layout,
                         peers,
                         token,
                         inspected,
@@ -271,7 +298,9 @@ impl Previews {
                 path,
                 Cached {
                     revision: pending.revision,
-                    width: pending.width,
+                    width: value.as_ref().map_or(0, |ready| {
+                        pending.layout.columns(ready.metadata.display_aspect)
+                    }),
                     value,
                 },
             );
@@ -387,12 +416,28 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     #[test]
+    fn columns_follow_the_painted_poster_physical_scale_and_decimation() {
+        let mut layout = StripLayout {
+            width: 818.0,
+            height: 90.0,
+            pixels_per_point: 1.5,
+            decimation: 2,
+        };
+        assert_eq!(layout.columns(16.0 / 9.0), 494);
+        assert_eq!(layout.columns(9.0 / 16.0), 576);
+        layout.width = 0.0;
+        assert_eq!(layout.columns(1.0), 1);
+        layout.width = 100_000.0;
+        assert_eq!(layout.columns(1.0), 16_384);
+    }
+    #[test]
     fn partial_textures_update_before_completion_and_retire_with_the_job() {
         let source = tempfile::NamedTempFile::new().unwrap();
         let path = source.path().to_path_buf();
         let metadata = Arc::new(VideoMetadata {
             source: FileSource::capture(&path).unwrap(),
             dimensions: (640, 360),
+            display_aspect: 16.0 / 9.0,
             duration_ms: 1000,
             stream: 0,
             codec: "h264".into(),
@@ -416,7 +461,12 @@ mod tests {
             path.clone(),
             Pending {
                 revision: 1,
-                width: 2,
+                layout: StripLayout {
+                    width: 2.0,
+                    height: 0.0,
+                    pixels_per_point: 1.0,
+                    decimation: 1,
+                },
                 task,
                 inspected: inspection,
                 progress,

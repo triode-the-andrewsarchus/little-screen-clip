@@ -439,6 +439,7 @@ pub(super) fn media_frame(
 pub(super) struct VideoMetadata {
     pub(super) source: FileSource,
     pub(super) dimensions: (u32, u32),
+    pub(super) display_aspect: f32,
     pub(super) duration_ms: u64,
     pub(super) stream: usize,
     pub(super) codec: String,
@@ -504,6 +505,10 @@ pub(super) fn inspect_video_header(
     Ok(VideoMetadata {
         source,
         dimensions: (width, height),
+        display_aspect: match video["display_rotation"].as_i64() {
+            Some(90 | 270) => height as f32 / width as f32,
+            _ => width as f32 / height as f32,
+        },
         duration_ms,
         stream,
         size_bytes,

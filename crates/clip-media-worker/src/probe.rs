@@ -200,6 +200,11 @@ fn stream_metadata(stream: ffmpeg::Stream<'_>) -> serde_json::Value {
     } else if medium == "video" {
         value["width"] = raw.width.into();
         value["height"] = raw.height.into();
+        if let Ok(Some(matrix)) = crate::video::stream_matrix(&stream)
+            && let Ok(angle) = crate::video::clockwise_rotation(&matrix)
+        {
+            value["display_rotation"] = angle.into();
+        }
         // Conservative formats accepted before initializing CUDA playback.
         // Unknown/4:2:2/4:4:4 formats retain the software path.
         value["cuda_420"] = [

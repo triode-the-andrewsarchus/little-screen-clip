@@ -61,7 +61,7 @@ impl Progress<'_> {
 pub(super) fn load(
     path: &Path,
     revision: u64,
-    width: u32,
+    layout: super::StripLayout,
     peers: usize,
     token: &AtomicBool,
     inspected: mpsc::SyncSender<Arc<media::VideoMetadata>>,
@@ -71,12 +71,14 @@ pub(super) fn load(
     let metadata = Arc::new(progress.context.read(path, token, || {
         media::inspect_video_cancellable(path, token)
     })?);
-    if metadata.duration_ms == 0 {
-        return Err("Video duration is unavailable".into());
-    }
     let _ = inspected.try_send(metadata.clone());
-    let policy = super::dispatch::Policy::for_video(&metadata, peers);
-    let timeline = timeline(path, &metadata, width, policy, token, &progress);
+    let timeline = if metadata.duration_ms == 0 {
+        Err("Duration unavailable · no timeline".into())
+    } else {
+        let width = layout.columns(metadata.display_aspect);
+        let policy = super::dispatch::Policy::for_video(&metadata, peers);
+        timeline(path, &metadata, width, policy, token, &progress)
+    };
     metadata.source.check()?;
     filesystem::check_revision(path, revision)?;
     progress.context.read(path, token, || Ok(()))?;
@@ -608,7 +610,12 @@ mod format_tests {
             let rendered = load(
                 &path,
                 entry.revision,
-                48,
+                super::super::StripLayout {
+                    width: 48.0,
+                    height: 0.0,
+                    pixels_per_point: 1.0,
+                    decimation: 1,
+                },
                 1,
                 &AtomicBool::new(false),
                 inspected,

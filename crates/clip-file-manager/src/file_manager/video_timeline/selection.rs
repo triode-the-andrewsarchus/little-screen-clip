@@ -556,6 +556,7 @@ mod tests {
         let metadata = Arc::new(VideoMetadata {
             source: crate::file_source::FileSource::capture(&path).unwrap(),
             dimensions: (640, 360),
+            display_aspect: 16.0 / 9.0,
             duration_ms: 3_600_000,
             stream: 0,
             codec: "h264".into(),

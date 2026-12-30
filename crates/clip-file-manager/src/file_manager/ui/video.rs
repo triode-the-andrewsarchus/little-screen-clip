@@ -6,7 +6,7 @@ use super::super::{
     filesystem::Entry,
     preview_copy,
     video_timeline::{
-        Ready,
+        Ready, StripLayout,
         selection::{Clip, CopyKind, FrameCopy, Selection, focus_id, timestamp},
     },
 };
@@ -49,20 +49,24 @@ pub(super) fn preview_row(
     actions: &mut ListActions,
 ) -> (Option<u64>, bool) {
     let thumbnail = if entry.is_video() {
-        let thumbnail = previews.show_video(
-            ui,
-            rect.min + vec2(6.0, 32.0),
-            (rect.height() - 42.0).max(1.0),
-            entry,
-        );
+        let layout = StripLayout {
+            width: (rect.width() - 20.0).max(1.0),
+            height: (rect.height() - 42.0).max(1.0),
+            pixels_per_point: ui.ctx().pixels_per_point(),
+            decimation,
+        };
         if ui.is_enabled() && can_request {
-            video_previews.request(
-                entry,
-                (((rect.right() - thumbnail.right() - 14.0).max(1.0) * ui.ctx().pixels_per_point())
-                    .ceil() as u32)
-                    .div_ceil(u32::from(decimation)),
-            );
+            video_previews.request(entry, layout);
         }
+        let aspect = video_previews
+            .get(entry)
+            .and_then(|result| result.as_ref().ok())
+            .map_or(16.0 / 9.0, |ready| ready.metadata.display_aspect);
+        let thumbnail = Rect::from_min_size(
+            rect.min + vec2(6.0, 32.0),
+            vec2(layout.poster_width(aspect), layout.height),
+        );
+        previews.show(ui, thumbnail, entry);
         Some(thumbnail)
     } else {
         None
@@ -71,6 +75,7 @@ pub(super) fn preview_row(
     let timeline = video_card(ui, rect, thumbnail, entry, columns, ready, colors);
     let metadata = ready
         .and_then(|ready| ready.as_ref().ok())
+        .filter(|ready| ready.metadata.duration_ms > 0)
         .map(|ready| ready.metadata.clone());
     let (active, click_time) = match (timeline, &metadata) {
         (Some(timeline), Some(metadata)) => timeline_interaction(

@@ -144,11 +144,7 @@ impl VideoSource {
         let attached = stream
             .disposition()
             .contains(format::stream::Disposition::ATTACHED_PIC);
-        let matrix = stream
-            .side_data()
-            .find(|side| side.kind() == ffmpeg::packet::side_data::Type::DisplayMatrix)
-            .map(|side| display_matrix(side.data()))
-            .transpose()?;
+        let matrix = stream_matrix(&stream)?;
         let parameters = stream.parameters();
         // SAFETY: parameters owns the live immutable codec-parameter allocation.
         let (width, height) =
@@ -299,6 +295,14 @@ fn check_dimensions(width: u32, height: u32, budget: u64) -> Result<()> {
     }
 }
 
+pub(super) fn stream_matrix(stream: &ffmpeg::Stream<'_>) -> Result<Option<[i32; 9]>> {
+    stream
+        .side_data()
+        .find(|side| side.kind() == ffmpeg::packet::side_data::Type::DisplayMatrix)
+        .map(|side| display_matrix(side.data()))
+        .transpose()
+}
+
 fn display_matrix(bytes: &[u8]) -> Result<[i32; 9]> {
     let bytes = bytes.get(..36).ok_or("Invalid video display matrix")?;
     let mut matrix = [0; 9];
@@ -308,18 +312,22 @@ fn display_matrix(bytes: &[u8]) -> Result<[i32; 9]> {
     Ok(matrix)
 }
 
-fn orientation(matrix: Option<&[i32; 9]>) -> Result<String> {
-    let Some(matrix) = matrix else {
-        return Ok(String::new());
-    };
+pub(super) fn clockwise_rotation(matrix: &[i32; 9]) -> Result<i32> {
     // SAFETY: the owned, aligned array contains the nine native matrix entries.
     let angle = unsafe { ffmpeg::ffi::av_display_rotation_get(matrix.as_ptr()) };
     if !angle.is_finite() {
         return Err("Singular video display matrix".into());
     }
-    // libav's reported angle is counterclockwise; display transforms use its
-    // inverse. Reflection signs distinguish the two possible transpositions.
-    let clockwise = (-(angle.round() as i32)).rem_euclid(360);
+    // libav's reported angle is counterclockwise.
+    Ok((-(angle.round() as i32)).rem_euclid(360))
+}
+
+fn orientation(matrix: Option<&[i32; 9]>) -> Result<String> {
+    let Some(matrix) = matrix else {
+        return Ok(String::new());
+    };
+    // Reflection signs distinguish the two possible transpositions.
+    let clockwise = clockwise_rotation(matrix)?;
     let filters = match clockwise {
         90 if matrix[3] > 0 => "transpose=cclock_flip,".into(),
         90 => "transpose=clock,".into(),
