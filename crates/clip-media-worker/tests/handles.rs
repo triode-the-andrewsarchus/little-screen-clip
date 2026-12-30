@@ -693,6 +693,31 @@ fn localized_timeline_starts_at_the_requested_source_time() {
     assert!(*g > 100 && *r < 30 && *b < 30);
     let [r, g, b] = at(29) else { unreachable!() };
     assert!(*b > 200 && *r < 30 && *g < 30);
+
+    // This window intersects just the last millisecond of the blue frame.
+    // Frame-count padding used to round down to zero and leave a black tail.
+    let mut tail = settings;
+    tail.start_ms = Some(2999);
+    tail.duration_ms = 2;
+    let rgba = reference_rgba(&timeline_jpeg(&source, &tail));
+    assert_eq!(rgba.len(), pixels.len());
+    assert!(
+        rgba.as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| p[2] > 200 && p[0] < 30 && p[1] < 30)
+    );
+
+    tail.start_ms = Some(3100);
+    let result = command(
+        &[&source],
+        "video-timeline",
+        &serde_json::to_string(&tail).unwrap(),
+    )
+    .output()
+    .unwrap();
+    assert!(!result.status.success());
+    assert!(result.stdout.is_empty());
 }
 
 fn timeline_jpeg(source: &File, settings: &clip_media_protocol::VideoTimeline) -> Vec<u8> {

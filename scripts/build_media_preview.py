@@ -26,7 +26,7 @@ OPTIONS = [
     '--disable-programs', '--disable-doc', '--disable-debug', '--disable-autodetect',
     '--disable-network', '--disable-protocols', '--disable-avdevice', '--disable-iconv',
     '--disable-muxers', '--disable-encoders', '--enable-encoder=png,mjpeg',
-    '--disable-filters', '--enable-filter=transpose,hflip,vflip,rotate,scale,tpad,fps,tile,trim,setpts,format',
+    '--disable-filters', '--enable-filter=transpose,hflip,vflip,rotate,scale,fps,trim,setpts,format',
     '--enable-bzlib', '--enable-lzma', '--enable-zlib', '--enable-libdav1d',
     '--enable-libopenmpt', '--enable-libopus', '--enable-libvorbis',
     '--extra-cflags=-fstack-protector-strong -ffunction-sections -fdata-sections -D_FORTIFY_SOURCE=2',

@@ -15,36 +15,122 @@ pub(crate) fn render(file: File, job: &VideoTimeline, output: &mut impl Write) -
     let Some(first) = source.next_frame()? else {
         return Err("No timeline frames".into());
     };
-    let duration = job.duration_ms as f64 / 1000.0;
     let origin = source.origin as f64 / 1_000_000.0 + frame.seconds;
-    // A localized seek can deliver frames before its start. Align its first
-    // output column with the requested origin and hold the last sample at EOF.
-    let alignment = if job.start_ms.is_some() {
-        ":start_time=0"
-    } else {
-        ""
-    };
     let spec = format!(
-        "setpts=PTS-{origin:.9}/TB,{}scale=1:{}:flags=area,tpad=stop_mode=clone:stop_duration={duration:.9},fps={fps}{alignment},tile={}x1,format=pix_fmts=yuvj444p",
+        "setpts=PTS-{origin:.9}/TB,{}scale=1:{}:flags=area,format=pix_fmts=yuvj444p",
         orientation(first.matrix.as_ref())?,
         job.frame.height,
-        job.columns
     );
     let mut graph = FrameFilter::new(&first.image, &source, &spec)?;
-    let mut current = Some(first);
-    while let Some(decoded) = current {
-        graph.source.source().add(&decoded.image).map_err(message)?;
-        if let Some(image) = drain(&mut graph)? {
-            return write(image, output);
-        }
-        current = source.next_frame()?;
+    let first = scaled_column(&mut graph, first)?;
+    let image = pack_columns(&mut source, &mut graph, first, job, fps)?;
+    // A seek can return a preceding keyframe even beyond EOF. Do not invent
+    // content for a window that starts after the last source frame.
+    // Rescale the decoded end instead of rounding a sub-frame request to
+    // coarse container ticks. Keyframe-only decoding cannot prove the end.
+    if let Some(start @ 1..) = job.start_ms
+        && matches!(discard, ffmpeg::Discard::Default)
+        && let Some(end) = source.last_end
+        && end
+            .rescale(source.time_base, ffmpeg::rescale::TIME_BASE)
+            .saturating_sub(source.origin)
+            <= (start * 1000) as i64
+    {
+        return Err("No video frames in the requested window".into());
     }
-    let end = source.last_end.ok_or("Timeline source end unavailable")?;
-    graph.source.source().close(end).map_err(message)?;
-    write(
-        drain(&mut graph)?.ok_or("No sampled timeline image")?,
-        output,
-    )
+    write(image, output)
+}
+
+fn pack_columns(
+    source: &mut VideoSource,
+    graph: &mut FrameFilter,
+    mut held: frame::Video,
+    job: &VideoTimeline,
+    fps: ffmpeg::Rational,
+) -> Result<frame::Video> {
+    let mut image = frame::Video::new(
+        ffmpeg::format::Pixel::YUVJ444P,
+        job.columns,
+        job.frame.height,
+    );
+    if image.planes() != 3 {
+        return Err("Cannot allocate video timeline planes".into());
+    }
+    // Match FFmpeg's fps filter. Local windows have an explicit origin even
+    // when a seek returns a preceding frame. Keyframe streams start at the
+    // first rounded presentation timestamp. Equal timestamps keep the last.
+    let time_base = source.time_base;
+    let tick = |column: &frame::Video| {
+        column
+            .pts()
+            .map(|pts| pts.rescale(time_base, fps.invert()))
+            .ok_or("Missing timeline timestamp")
+    };
+    let offset = if job.start_ms.is_some() {
+        0
+    } else {
+        tick(&held)?
+    };
+    let width = job.columns as usize;
+    let mut start = 0;
+    while let Some(decoded) = source.next_frame()? {
+        let next = scaled_column(graph, decoded)?;
+        let boundary = tick(&next)?.saturating_sub(offset);
+        let end = boundary.clamp(0, width as i64) as usize;
+        if end > start {
+            fill_columns(&mut image, &held, start..end)?;
+            start = end;
+        }
+        if start == width {
+            break;
+        }
+        held = next;
+    }
+    // Hold the last sample through the end of the window, even when the
+    // window is shorter than a single frame and ends just past EOF.
+    if start < width {
+        fill_columns(&mut image, &held, start..width)?;
+    }
+    image.set_pts(Some(0));
+    Ok(image)
+}
+
+fn scaled_column(graph: &mut FrameFilter, decoded: DecodedVideoFrame) -> Result<frame::Video> {
+    graph.source.source().add(&decoded.image).map_err(message)?;
+    let mut column = frame::Video::empty();
+    graph.sink.sink().frame(&mut column).map_err(message)?;
+    Ok(column)
+}
+
+// A 25-frame video can occupy thousands of columns on a high-DPI display.
+// Copy runs of the same color without cloning a frame for each screen pixel.
+fn fill_columns(
+    image: &mut frame::Video,
+    column: &frame::Video,
+    span: std::ops::Range<usize>,
+) -> Result<()> {
+    if column.width() != 1
+        || column.height() != image.height()
+        || column.format() != image.format()
+        || column.planes() != 3
+    {
+        return Err("Unexpected timeline column format".into());
+    }
+    for plane in 0..3 {
+        let input = column.stride(plane);
+        let output = image.stride(plane);
+        if input > i32::MAX as usize || output < span.end {
+            return Err("Invalid timeline plane stride".into());
+        }
+        for (row, value) in image
+            .data_mut(plane)
+            .chunks_exact_mut(output)
+            .zip(column.data(plane).chunks_exact(input))
+        {
+            row[span.clone()].fill(value[0]);
+        }
+    }
+    Ok(())
 }
 
 fn sampling_rate(columns: u32, duration_ms: u64) -> Result<ffmpeg::Rational> {
@@ -96,16 +182,6 @@ fn sampling(job: &VideoTimeline) -> Result<(VideoFrame, ffmpeg::Discard)> {
         ffmpeg::Discard::NonKey
     };
     Ok((frame, discard))
-}
-
-fn drain(graph: &mut FrameFilter) -> Result<Option<frame::Video>> {
-    let mut image = frame::Video::empty();
-    match graph.sink.sink().frame(&mut image) {
-        Ok(()) => Ok(Some(image)),
-        Err(ffmpeg::Error::Eof) => Ok(None),
-        Err(ffmpeg::Error::Other { errno }) if errno == libc::EAGAIN => Ok(None),
-        Err(error) => Err(message(error)),
-    }
 }
 
 fn write(mut image: frame::Video, output: &mut impl Write) -> Result<()> {
