@@ -102,7 +102,7 @@ fn open_file(
 }
 
 fn validate_source(file: &mut std::fs::File, max_bytes: u64, prefix: u64) -> Result<u64, String> {
-    if crate::kernel_interface::classify_handle(&file)
+    if crate::kernel_interface::classify_handle(file)
         .map_err(|e| e.to_string())?
         .protected()
     {

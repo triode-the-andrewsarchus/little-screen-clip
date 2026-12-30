@@ -303,6 +303,22 @@ pub struct Inspection {
     pub image: Option<ImageThumbnail>,
 }
 
+fn field_at<const N: usize>(bytes: &[u8], offset: usize) -> Result<[u8; N], String> {
+    bytes
+        .get(offset..)
+        .and_then(|s| s.first_chunk())
+        .copied()
+        .ok_or_else(|| format!("Truncated field at byte {offset}"))
+}
+
+fn le16_at(bytes: &[u8], offset: usize) -> Result<usize, String> {
+    Ok(usize::from(u16::from_le_bytes(field_at(bytes, offset)?)))
+}
+
+fn le32_at(bytes: &[u8], offset: usize) -> Result<u32, String> {
+    Ok(u32::from_le_bytes(field_at(bytes, offset)?))
+}
+
 fn bytes(file: &mut File, limit: u64) -> Result<Vec<u8>, String> {
     if file.metadata().map_err(|e| e.to_string())?.len() > limit {
         return Err("File exceeds the preview limit".into());

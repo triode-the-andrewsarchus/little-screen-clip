@@ -9,7 +9,7 @@ pub use program::Pad;
 pub use tuning::{Scale, recognizes_scale};
 mod texture;
 
-use super::{Inspection, Report, Visual, bytes};
+use super::{Inspection, Report, Visual, bytes, field_at as at, le16_at as word, le32_at};
 use little_clip_core::ImageThumbnail;
 use std::{
     fs::File,
@@ -135,16 +135,6 @@ fn check(token: &AtomicBool) -> Result<()> {
     }
 }
 
-fn at<const N: usize>(bytes: &[u8], offset: usize) -> Result<[u8; N]> {
-    bytes
-        .get(offset..)
-        .and_then(|s| s.first_chunk())
-        .copied()
-        .ok_or_else(|| "Truncated asset header".into())
-}
-fn word(bytes: &[u8], offset: usize) -> Result<usize> {
-    Ok(u16::from_le_bytes(at(bytes, offset)?) as usize)
-}
 fn dword(bytes: &[u8], offset: usize) -> Result<usize> {
-    Ok(u32::from_le_bytes(at(bytes, offset)?) as usize)
+    Ok(le32_at(bytes, offset)? as usize)
 }

@@ -1,6 +1,7 @@
 //! APK manifests may contain plain XML or Android's chunked binary XML.
 //! Read only the string pool and start elements, never load resource references.
 use super::{Contents, Package, Result};
+use crate::inspection::{field_at as number, le16_at as word, le32_at as uint};
 
 pub(super) fn read(data: &mut Contents, package: &mut Package) -> Result<Vec<String>> {
     let bytes = data.member("AndroidManifest.xml")?;
@@ -75,28 +76,21 @@ fn record(package: &mut Package, first: bool, tag: &str, attrs: &[(&str, &str)])
     Ok(())
 }
 
-fn number<const N: usize>(bytes: &[u8], offset: usize) -> Result<[u8; N]> {
-    bytes
-        .get(offset..)
-        .and_then(|s| s.first_chunk())
-        .copied()
-        .ok_or_else(|| "Truncated Android XML".into())
-}
-
-fn word(bytes: &[u8], offset: usize) -> Result<usize> {
-    Ok(usize::from(u16::from_le_bytes(number(bytes, offset)?)))
-}
-
-fn uint(bytes: &[u8], offset: usize) -> Result<u32> {
-    Ok(u32::from_le_bytes(number(bytes, offset)?))
+// Both the outer XML container and its children begin with ResChunk_header.
+// Keep each declared extent inside the enclosing chunk before indexing fields.
+fn chunk(data: &[u8]) -> Result<(&[u8], usize)> {
+    let header = word(data, 2)?;
+    let size = uint(data, 4)? as usize;
+    let block = data
+        .get(..size)
+        .filter(|_| (8..=size).contains(&header))
+        .ok_or("Invalid Android XML block")?;
+    Ok((block, header))
 }
 
 fn binary(bytes: &[u8], package: &mut Package) -> Result<()> {
-    let header = word(bytes, 2)?;
-    let mut chunks = bytes
-        .get(header..uint(bytes, 4)? as usize)
-        .filter(|_| header >= 8)
-        .ok_or("Invalid Android binary XML")?;
+    let (root, header) = chunk(bytes)?;
+    let mut chunks = &root[header..];
     let mut strings = None;
     let mut first = true;
     // Repeated references to the same long string must not amplify work
@@ -106,12 +100,7 @@ fn binary(bytes: &[u8], package: &mut Package) -> Result<()> {
         if chunks.is_empty() && !first {
             return Ok(());
         }
-        let header = word(chunks, 2)?;
-        let size = uint(chunks, 4)? as usize;
-        let block = chunks
-            .get(..size)
-            .filter(|_| (8..=size).contains(&header))
-            .ok_or("Invalid Android XML block")?;
+        let (block, header) = chunk(chunks)?;
         match word(block, 0)? {
             1 => strings = Some(StringPool::new(block, header)?),
             0x102 => {
@@ -121,7 +110,7 @@ fn binary(bytes: &[u8], package: &mut Package) -> Result<()> {
             }
             _ => {}
         }
-        chunks = &chunks[size..];
+        chunks = &chunks[block.len()..];
     }
     Err("Too many Android XML blocks".into())
 }

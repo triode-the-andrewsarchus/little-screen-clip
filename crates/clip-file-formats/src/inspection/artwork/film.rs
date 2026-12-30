@@ -267,6 +267,9 @@ fn preview(file: &File, token: &AtomicBool) -> Option<ImageThumbnail> {
 }
 
 pub(super) fn read(file: &File, token: &AtomicBool) -> Result<Inspection, String> {
+    if token.load(Ordering::Relaxed) {
+        return Err("DPX inspection cancelled".into());
+    }
     let size = file.metadata().map_err(|err| err.to_string())?.len();
     let (mut report, pixels) = Header::read(file, size)?.inspect(size)?;
     let image = if pixels <= 67_108_864 && size <= 512 << 20 {
