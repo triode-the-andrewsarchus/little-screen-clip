@@ -39,6 +39,28 @@ impl Artwork {
     }
 }
 
+/// Attach one saved image to every metadata row, or retain the header list if
+/// the source has no usable preview.
+pub(super) fn single(mut report: Report, sheet: &str, image: Option<ImageThumbnail>) -> Inspection {
+    if let Some(picture) = &image {
+        let elements = report
+            .rows
+            .iter()
+            .map(|_| Element {
+                sheet: Some(0),
+                bounds: None,
+                color: None,
+            })
+            .collect();
+        report.visual = Visual::Artwork(Box::new(Artwork {
+            elements,
+            sheets: vec![sheet.to_owned()],
+            previews: vec![(0, picture.clone())],
+        }));
+    }
+    Inspection { report, image }
+}
+
 pub(super) fn thumbnail(bytes: &[u8]) -> Option<ImageThumbnail> {
     let format = image::guess_format(bytes).ok()?;
     if !matches!(

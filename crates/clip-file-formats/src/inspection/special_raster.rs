@@ -2,7 +2,7 @@
 mod bpg;
 mod jxr;
 
-use super::{AtomicBool, File, ImageThumbnail, Inspection, Report, Visual, artwork, sandbox};
+use super::{AtomicBool, File, ImageThumbnail, Inspection, Report, artwork, sandbox};
 use std::os::unix::fs::FileExt;
 use std::sync::atomic::Ordering;
 
@@ -53,35 +53,20 @@ fn finish(
         return Err("Image preview cancelled".into());
     }
     let image = match preview {
-        Ok(image) => {
-            report.visual = Visual::Artwork(Box::new(artwork::Artwork {
-                elements: report
-                    .rows
-                    .iter()
-                    .map(|_| artwork::Element {
-                        sheet: Some(0),
-                        bounds: None,
-                        color: None,
-                    })
-                    .collect(),
-                sheets: vec!["Image".to_owned()],
-                previews: vec![(0, image.clone())],
-            }));
-            Some(image)
-        }
+        Ok(image) => Some(image),
         Err(reason) => {
             report.row("Header only", reason, "");
             report.limited = true;
             None
         }
     };
-    Ok(Inspection { report, image })
+    Ok(artwork::single(report, "Image", image))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inspection::fixture;
+    use crate::inspection::{Visual, fixture};
 
     #[test]
     fn reject_short_and_mismatched_files_before_decoder_launch() {

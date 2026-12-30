@@ -52,6 +52,18 @@ pub(super) fn request(images: bool) -> CommandRequest {
         ])
 }
 
+fn bind_input(request: CommandRequest, file: &File) -> Result<CommandRequest, String> {
+    let (request, fd) = request.inherit_handle(file).map_err(|e| e.to_string())?;
+    Ok(request
+        .arg("--ro-bind-fd")
+        .arg(fd.to_string())
+        .arg("/input"))
+}
+
+pub(super) fn input(file: &File) -> Result<CommandRequest, String> {
+    bind_input(request(true), file)
+}
+
 pub(super) fn run(
     file: &File,
     script: &str,
@@ -59,15 +71,17 @@ pub(super) fn run(
     images: bool,
     token: &AtomicBool,
 ) -> Result<Vec<u8>, String> {
-    let mut request = request(images);
-    if !images && let Some(dir) = little_clip_core::process::python_packages() {
-        request = request.arg("--ro-bind").arg(dir).arg("/packages");
-    }
-    let (request, fd) = request.inherit_handle(file).map_err(|e| e.to_string())?;
+    let request = if images {
+        input(file)?
+    } else {
+        let mut request = request(false);
+        if let Some(dir) = little_clip_core::process::python_packages() {
+            request = request.arg("--ro-bind").arg(dir).arg("/packages");
+        }
+        bind_input(request, file)?
+    };
     let request = request
-        .arg("--ro-bind-fd")
-        .arg(fd.to_string())
-        .args(["/input", "/usr/bin/python3", "-I", "-B", "-c", script])
+        .args(["/usr/bin/python3", "-I", "-B", "-c", script])
         .args(args.iter().map(String::as_str));
     output(request, token)
 }
