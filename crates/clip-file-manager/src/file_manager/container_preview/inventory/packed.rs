@@ -51,6 +51,7 @@ fn run_reader(
         include_str!("packed.py")
     );
     let result = CommandRequest::new("python3")
+        .preview_worker()
         .clear_environment()
         .env("LC_ALL", "C.UTF-8")
         .args([

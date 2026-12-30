@@ -59,6 +59,7 @@ pub fn get_pdf_info_cancellable(
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<PdfInfo, String> {
     let output = CommandRequest::new("pdfinfo")
+        .preview_worker()
         .die_with_parent()
         .arg_content_file(path)
         .map_err(|error| error.to_string())?
@@ -145,6 +146,7 @@ pub fn thumbnail_group(
     // Without a prefix, pdftoppm emits concatenated P6 images on stdout.
     // Use the fixed Poppler encoding to avoid a PNG round trip for every page.
     let output = CommandRequest::new("pdftoppm")
+        .preview_worker()
         .die_with_parent()
         .arg("-f")
         .arg(first.to_string())
@@ -295,6 +297,7 @@ pub fn render_pdf_page_region(
 fn pdf_png_command(page: usize) -> CommandRequest {
     let page = page.to_string();
     CommandRequest::new("pdftoppm")
+        .preview_worker()
         .die_with_parent()
         .arg("-png")
         .arg("-singlefile")

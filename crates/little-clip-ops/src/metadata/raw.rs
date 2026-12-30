@@ -159,6 +159,7 @@ fn metadata_request(inputs: &[Input], with_header: bool) -> Option<CommandReques
     // A single process per uncached photograph, including all sidecars. Disable
     // local Perl configuration and request only the tags used in the inspector.
     let mut command = CommandRequest::new("exiftool")
+        .preview_worker()
         .die_with_parent()
         .args([
             "-config",
@@ -187,7 +188,13 @@ fn metadata_request(inputs: &[Input], with_header: bool) -> Option<CommandReques
     for (tag, _) in FIELDS {
         command = command.arg(format!("-{tag}"));
     }
-    for (_, file) in inputs {
+    // The grouped and primary queries both open the same pinned photograph.
+    let ((source, file), sidecars) = inputs.split_first()?;
+    source.check_file(file).ok()?;
+    let (request, descriptor) = command.inherit_handle(file).ok()?;
+    let primary = format!("/proc/self/fd/{descriptor}");
+    command = request.arg(&primary);
+    for (_, file) in sidecars {
         command = command
             .arg_owned_content_file(file.try_clone().ok()?)
             .ok()?;
@@ -195,12 +202,10 @@ fn metadata_request(inputs: &[Input], with_header: bool) -> Option<CommandReques
     // The grouped inspector tags do not have the gallery's primary-dimension
     // semantics. Run its ungrouped query on the RAW alone in this process.
     if with_header {
-        let (_, file) = inputs.first()?;
         command = command
             .arg("-execute")
             .args(RAW_HEADER_ARGUMENTS)
-            .arg_owned_content_file(file.try_clone().ok()?)
-            .ok()?;
+            .arg(primary);
     }
     Some(command)
 }

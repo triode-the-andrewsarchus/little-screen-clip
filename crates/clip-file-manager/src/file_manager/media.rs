@@ -416,6 +416,7 @@ pub(super) fn media_frame(
     settings.seconds = time_ms as f64 / 1000.0;
     let result = little_clip_core::media_backend::video_frame_request(&settings)
         .ok()?
+        .preview_worker()
         .arg_content_file(path)
         .ok()?
         .timeout(std::time::Duration::from_secs(3))

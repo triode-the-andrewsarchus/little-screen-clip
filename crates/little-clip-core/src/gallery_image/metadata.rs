@@ -314,6 +314,7 @@ fn exiftool_metadata(
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<serde_json::Value, String> {
     let output = crate::process::CommandRequest::new("exiftool")
+        .preview_worker()
         .args(["-config", ""])
         .args(RAW_HEADER_ARGUMENTS)
         .arg_content_file(path)

@@ -303,6 +303,7 @@ fn library_timeline_request(
 
 fn collect_timeline(request: CommandRequest, token: &AtomicBool) -> Result<Vec<u8>, String> {
     let result = request
+        .preview_worker()
         .run_cancellable(token)
         .map_err(|error| error.to_string())?;
     if !result.status.success() || result.stdout_truncated || result.stdout.is_empty() {
@@ -390,6 +391,7 @@ fn run_progressive(
     let mut modified = None;
     command
         .max_output_bytes(16 * 1024)
+        .preview_worker()
         .run_cancellable_with_progress(token, || {
             poll_progress(preview, metadata, width, &mut modified, progress);
         })

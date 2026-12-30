@@ -487,6 +487,7 @@ fn exiftool_preview(file: &File, tag: &str, cancelled: &AtomicBool) -> Option<Ve
         return None;
     }
     let output = CommandRequest::new("exiftool")
+        .preview_worker()
         .die_with_parent()
         .args(["-config", "", "-b", tag])
         .arg_owned_content_file(file.try_clone().ok()?)

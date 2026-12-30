@@ -175,6 +175,7 @@ pub(crate) fn sandbox(work_dir: &str) -> Result<CommandRequest, String> {
         return Err("CAD conversion requires an unprivileged session".into());
     }
     let mut request = CommandRequest::helper("/usr/bin/bwrap")
+        .preview_worker()
         .current_dir("/")
         .timeout(Duration::from_secs(18))
         .max_output_bytes(OUTPUT)

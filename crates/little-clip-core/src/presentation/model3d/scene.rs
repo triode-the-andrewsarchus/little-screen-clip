@@ -256,6 +256,7 @@ fn resource_name(value: &[u8], format: SceneFormat) -> Option<String> {
 
 fn sandbox(format: SceneFormat) -> CommandRequest {
     let mut request = CommandRequest::helper("/usr/bin/bwrap")
+        .preview_worker()
         .current_dir("/")
         .resource_limit(Resource::Cpu, 14)
         .resource_limit(Resource::As, 3 << 30)

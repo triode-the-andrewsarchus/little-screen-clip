@@ -6,6 +6,7 @@ use std::time::Duration;
 /// Isolate native decoders from project files and network resources.
 pub(super) fn request(images: bool) -> CommandRequest {
     CommandRequest::new("bwrap")
+        .preview_worker()
         .resource_limit(Resource::Cpu, 8)
         .resource_limit(Resource::As, 3 << 30)
         .resource_limit(Resource::Fsize, if images { 32 << 20 } else { 0 })
