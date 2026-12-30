@@ -39,7 +39,7 @@ fn native_dense_slices_come_from_the_selected_field_and_leave_the_handle_positio
 #[ignore = "compare native output to isolated scientific Python readers"]
 fn native_packets_match_the_specialist_reader_across_slices() {
     let cancel = AtomicBool::new(false);
-    for (name, ext) in [("tide.mat", "mat")] {
+    for (name, ext) in [("tide.mat", "mat"), ("tide.nc", "nc")] {
         let file = fixture(name);
         for (row, fixed) in [(0, &[][..]), (0, &[2][..]), (1, &[][..])] {
             let native = native::read(&file, ext, row, fixed, "read", &cancel).unwrap();

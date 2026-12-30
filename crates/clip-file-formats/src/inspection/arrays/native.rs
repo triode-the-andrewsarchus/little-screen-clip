@@ -2,6 +2,7 @@
 //! unsupported types, layouts or metadata so row indices, units and slice
 //! semantics always come from one reader. The specialist reader handles the rest.
 mod matlab;
+mod netcdf;
 
 use super::{AtomicBool, Dataset, EDGE, File, Ordering, Packet, Plane};
 use std::os::unix::fs::FileExt;
@@ -17,7 +18,7 @@ pub(super) fn read(
     _mode: &str,
     cancel: &AtomicBool,
 ) -> Option<Packet> {
-    if ext != "mat" || cancel.load(Ordering::Relaxed) {
+    if !matches!(ext, "mat" | "nc" | "nc4") || cancel.load(Ordering::Relaxed) {
         return None;
     }
     let n = usize::try_from(file.metadata().ok()?.len()).ok()?;
@@ -35,7 +36,10 @@ pub(super) fn read(
         }
         file.read_exact_at(block, (i as u64) << 20).ok()?;
     }
-    matlab::read(&bytes, row, fixed, cancel)
+    match ext {
+        "mat" => matlab::read(&bytes, row, fixed, cancel),
+        _ => netcdf::read(&bytes, row, fixed, cancel),
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
