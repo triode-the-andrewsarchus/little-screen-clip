@@ -40,6 +40,9 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.rwl` — Leica. Embedded images and sensor development verified on D-LUX 6 and 7.
     - [x] `.x3f` — Sigma
     - [x] `.crw`, `.sr2`, `.mos`, `.mdc` — additional RAW preview candidates. Camera and embedded preview support varies.
+  - [ ] Photographic projects and sidecars
+    - [ ] Hugin `.pto` and PTGui `.pts` — panorama projection, camera alignment, exposure, control points and linked originals. Identify the project header before treating `.pts` as a panorama.
+    - [ ] Capture One `.cos` and `.eip`, Apple Photos `.aae` and optical/photographic sidecar interchange — associate originals and compare saved lens, exposure, crop and adjustment metadata without applying edits.
   - [ ] Raster and vector images
     - [x] `.avif`
       - [ ] ISOBMFF metadata items (`meta` box, EXIF, XMP) and HDR color profiles
@@ -47,6 +50,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.dds` — Native GPU texture strips, viewer and Canvas cards for legacy and DX10 files. Supports packed RGB, selected 8-bit channels, DXT1–5, unsigned BC4/5, BC6H, BC7, mip chains, arrays and complete cubemaps. Unsupported encodings show metadata. Volume textures and partial cubes remain unsupported. See Microsoft's [DDS layout](https://learn.microsoft.com/en-us/windows/win32/direct3ddds/dx-graphics-dds-pguide) and [cube face order](https://learn.microsoft.com/en-us/windows/win32/direct3ddds/dds-file-layout-for-cubic-environment-maps).
     - [x] `.exr`
       - [ ] Multi-part / multi-channel layer names (cryptomatte, AOVs) and chromaticity / display window metadata
+      - [ ] OpenEXR layer and arbitrary output variable (AOV) selection, channel isolation and comparison across parts.
     - [x] `.ff` — Farbfeld
     - [x] `.gif` — still and animated
       - [ ] Frame delay, loop count, disposal methods, and comment extension blocks
@@ -129,6 +133,13 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.gpl` — labeled RGB swatches from GIMP-style palettes.
     - [x] `.ase` — Adobe Swatch Exchange colors from ASEF data, distinguished from Aseprite animation.
     - [x] `.act`, `.pal` — Adobe color tables, RIFF and text palettes.
+    - [ ] Photoshop Large Document `.psb`, PaintShop Pro `.pspimage`, Corel Painter `.rif` and Corel Photo-Paint `.cpt` — saved composites, dimensions and layer inventories.
+    - [ ] Apple `.icns` and Windows `.cur` / `.ani` — available sizes, hotspots, frame order and timing.
+    - [ ] Amiga IFF/ILBM, MNG and Autodesk FLI/FLC — palettes, bitplanes, animation frames and timing.
+    - [ ] Photoshop curves `.acv` and Adobe color books and swatches `.acb` / `.aco` — channel curves and named color samples.
+  - [ ] Color pipelines and look development
+    - [ ] OpenColorIO (OCIO), CLF, CTF and ASC CDL — compare transforms on a reference image, inspect curves and gamut alongside ICC and CUBE.
+    - [ ] MaterialX — material swatches, node graphs and referenced textures.
 - [x] Fonts — Files strips, read-only viewers, Canvas cards and focused views, decoded field comparison and byte diff.
   - [x] `.ttf`, `.ttc`, `.otf`, `.otc` — outline specimens with editable sample text, character coverage and collection face selection. Samples draw individual glyphs. The layout tables describe available features without applying them.
     - [x] Per-face naming records include family, subfamily, designer, version, copyright, license and URLs when present.
@@ -178,6 +189,12 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [x] 360-degree camera media — display the recorded image or first non-cover video stream. Stitching, stabilization and companion lens pairing are outside the preview.
     - [x] `.insv` — timeline, player, track count, validated camera trailer and track header comparison. Oversized streams retain a header inspector in Files.
     - [x] `.insp` — JPEG image strips, full image viewer, camera footer metadata and pixel comparison.
+  - [ ] Film and video projects
+    - [ ] OpenTimelineIO `.otio` / `.otioz`, FCPXML, EDL, AAF, Kdenlive / MLT and legacy Final Cut `.fcp` — tracks, cuts, transitions, missing media and thumbnails from accessible footage.
+    - [ ] After Effects `.aep`, DaVinci Resolve `.drp` / `.drt` and Camtasia `.camproj` / `.camrec` — recover compositions, timelines, linked assets and saved effects where possible.
+    - [ ] Media Hash List `.mhl` and FFmpeg `.framemd5` — compare expected files or frames with local media and identify missing or mismatched transfers.
+  - [ ] Bink and Smacker game video, RED `.r3d` and Phantom `.cine` camera recordings — stream or camera parameters and frame previews.
+  - [ ] Flash `.swf` — passive timeline, asset and metadata inspection by default. Consider [Ruffle](https://github.com/ruffle-rs/ruffle) for explicitly requested sandboxed playback.
   - [ ] Subtitle and caption files
     - [x] `.srt` — SubRip; UTF-8 cue timeline and list strip with gaps/overlaps, cue/source navigation, and guarded text editing (2 MiB edit / 8 MiB preview limits; formatting retained as literal text)
     - [x] `.ass` — Advanced SubStation Alpha v4+; UTF-8 cue timeline/list strip, speaker and style metadata, cue/source navigation and guarded source editing; styles, override tags, comments and attachments remain passive and preserved in source
@@ -227,6 +244,8 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [x] `.mka` — Matroska audio; Audio Studio, playback, waveform strips and region export for FLAC, PCM, AAC-LC, Vorbis, MP3 and mono/stereo Opus tracks
     - [ ] Matroska audio tags, track headers, and chapter markers
   - [x] `.mp2` — MPEG Audio Layer II; Audio Studio, playback, waveform strips and region export
+  - [ ] AMR voice recordings — duration, encoding mode and waveform.
+  - [ ] Common Loudspeaker Format `.cf1` / `.cf2` — inspect frequency-dependent radiation and directivity patterns. [Example measurements](https://odeon.dk/downloads/directivity-files/).
 - [ ] Documents and text
   - [x] `.pdf`
     - [ ] Document information dictionary (`/Info`: Title, Author, Subject, Keywords, Creator)
@@ -314,6 +333,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `.wsdl`, `.wadl` — Web Services / Application Description Language
     - [ ] `.xaml` — Extensible Application Markup Language
     - [ ] `.xlf`, `.xliff` — XML Localization Interchange File Format
+    - [ ] Translation memories `.tmx`, termbases `.tbx`, gettext `.po` / `.pot` and Qt Linguist `.ts` — alongside XLIFF, compare source and translation, completion, plural forms, missing placeholders and terminology. Identify Qt XML separately from TypeScript and MPEG transport streams.
   - [ ] Code (language families follow the [programming language guide](https://opguides.info/engineering/programming/languages/))
     - [x] Low-level and systems languages
       - [x] `.c`, `.h` — C
@@ -480,6 +500,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] Presentation properties, slide titles, and presentation notes
   - [x] `.pptm`, `.potx`, `.potm`, `.ppsx`, `.ppsm`, `.pps`, `.otp` — paginated presentations, templates and slide shows using headless LibreOffice with macros disabled. The viewer works on the converted PDF.
   - [ ] `.mpp` — Microsoft Project plan (task hierarchy outline, Gantt chart milestones, start/finish dates, dependencies, percent complete, and resource allocations)
+  - [ ] Primavera `.xer` and XML, GanttProject `.gan` and Microsoft Project MSPDI XML — share a task view with MPP showing dependencies, critical path, resource utilization and milestones.
   - [x] `.pages` — packaged Pages XML and IWA documents with saved previews, extracted paragraphs and format metadata via sandboxed libetonyek.
   - [x] Identified `.key` — packaged Keynote slides, text and available saved thumbnails. Requires an iWork index and successful Keynote import. Folder packages, encrypted documents and layout reconstruction remain unsupported.
   - [ ] `.one`, `.onepkg` — Microsoft OneNote notebook / package
@@ -491,7 +512,12 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] Offline Chromium layout with saved styles and supported raster images by location or Content-ID. The 1 MiB reconstruction budget can leave larger pages in text view.
   - [x] `.ris` — tagged references, multiple authors, continuation lines and copyable citations.
   - [x] `.bib` — entry keys and types, authors, nested titles, venue, DOI, raw fields and copyable citations. UTF-8, without TeX expansion.
+  - [ ] Library and museum records — MARC21, MARCXML, MODS, METS and EAD. Browse bibliographic records, archival hierarchies, object metadata and linked images.
+  - [ ] Linguistics and speech — Praat TextGrid, ELAN EAF, CHAT and FLEx LIFT. Link speakers, phonetic tiers and timed annotations to audio, lexicon entries and cross-references.
+  - [ ] OPML outlines and feed lists, EndNote libraries, Lotus Notes databases and Windows Address Book files — hierarchy, searchable records and local links.
+  - [ ] AbiWord, Microsoft Works, Lotus 1-2-3 and Hangul HWP — pages, sheets, text, formulas and embedded objects.
   - [ ] UI/UX design, publishing, and visual canvases
+    - [ ] Microsoft Publisher `.pub`, Scribus `.sla`, QuarkXPress `.qxp` / `.qxd`, PageMaker `.pmd` / `.p65` and FrameMaker `.mif` / `.fm` — page and frame layout, saved previews, fonts and external assets.
     - [ ] `.fig` — Figma offline design file
       - [ ] Canvas node hierarchy, frame count, component definitions, and style catalog
     - [x] `.sketch` — Sketch ZIP documents with layer geometry, saved artboards, fonts and swatches.
@@ -517,7 +543,16 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] `.iif` — Intuit Interchange Format (QuickBooks plain-text tab-delimited transaction, chart of accounts, and invoice import/export)
   - [ ] `.accdb`, `.mdb` — Microsoft Access database (Jet / ACE database engine header, table catalogs, column data types, row counts, and relationship definitions)
   - [ ] `.numbers` — Apple Numbers spreadsheet
+- [ ] Business records and data storage
+  - [ ] GnuCash, Beancount, Ledger, hledger and financial QIF — browse accounts, transactions, splits and balances by period alongside OFX and QuickBooks imports. Distinguish financial QIF from metrology QIF.
+  - [ ] UBL XML, CII / Factur-X, EDIFACT and X12 — readable invoices and line items, purchase-order and shipment links, and schema validation.
+  - [ ] Apache Avro `.avro`, ORC `.orc`, SIARD `.siard`, OpenDocument Base `.odb` and FileMaker `.fmp12` — schemas, relationships and paged tables.
 - [ ] 3D and CAD
+  - [ ] 3D authoring and animation
+    - [ ] Maya `.ma` / `.mb`, Cinema 4D `.c4d` and 3ds Max `.max` — recover scene hierarchies, saved geometry and materials.
+    - [ ] Animated scenes and rigs in supported containers — select clips, scrub keyframes, inspect bone hierarchies and compare evaluated poses with bind poses.
+    - [ ] MagicaVoxel `.vox` and Binvox `.binvox` — voxel volumes, palettes and cross-sections. Draco `.drc` — compressed geometry and attributes. Ptex `.ptx` — per-face textures, distinguished from Pro Tools sessions.
+    - [ ] Tilt Brush / Open Brush `.tilt` — inspect brush strokes, colors and drawing order in space. [Open Brush tools](https://github.com/icosa-foundation/open-brush-toolkit).
   - [ ] Mesh models
     - [x] `.glb` — glTF binary; mesh or splat content is detected when opened
     - [x] `.gltf`
@@ -572,6 +607,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [x] `.ifc` — static IFC meshes and selectable building storeys where available through Assimp.
         - [x] Schema, project name, building storey and space counts, total entity count.
         - [ ] Full BIM property sets and semantic relationships.
+      - [ ] BCF / BCFZIP — list coordination issues and referenced components, then restore saved camera viewpoints on the matching IFC model.
       - [x] `.sldprt`, `.sldasm` — orbit saved SolidWorks display meshes, including recoverable cached assembly parts. Missing caches or external-only parts can leave a partial or unavailable preview.
       - [x] `.slddrw` — saved drawing preview and document fields.
         - [ ] Parametric features, mass properties and configurations.
@@ -605,6 +641,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] Photogrammetry and Structure from Motion (SfM)
       - [x] COLMAP sparse reconstruction from matching `cameras`, `images` and `points3D` files in text or binary form. Bounded to 1,024 camera definitions, 2,048 poses and up to 240,000 sampled points. Inspect poses and approximate frustums without opening photographs.
         - [ ] Dense reconstruction and lens distortion correction.
+      - [ ] OpenMVG projects and richer COLMAP reconstruction directories — link aligned photographs to camera frustums and sparse points, inspect intrinsics and compare reprojection statistics.
     - [ ] Robotics and simulation description
       - [x] `.urdf` — Robot link trees with joint limits, axis controls, mass and inertia. Files and Canvas show box, cylinder, sphere and local STL or PLY wireframes. Toggle visual and collision layers independently in the viewer.
       - [x] `.sdf` — Embedded robot models in SDF worlds, link poses, sensor types and the same geometry and joint controls as URDF. Revolute, continuous and prismatic joints move. Other joints retain their rest poses.
@@ -670,7 +707,21 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.drl`, `.xln` — Excellon drill file
       - [x] Tool count, hole count, coordinates format
     - [x] `.plt`, `.hpgl` — plotter / HPGL
+- [ ] Engineering simulation, design and measurement
+  - [ ] Finite elements — VTK, VTU, PVTU, Gmsh MSH, Exodus and XDMF. Select mesh elements, overlay scalar fields, show deformation and label stress or temperature scales.
+  - [ ] CFD and multiphysics — OpenFOAM case folders, CGNS and PVD time collections. Inspect mesh quality, choose fields and times, and display flow vectors, slices and streamlines.
+  - [ ] Model exchange — FMI `.fmu`, Modelica `.mo` and Simulink `.slx` / `.mdl`. Inspect components, signals, parameters and equations without executing packaged code.
+  - [ ] Structural engineering — Nastran BDF and OP2, CalculiX / Abaqus INP. Inspect materials, element connections, boundary conditions, load cases and result fields. Distinguish Nastran decks from bitmap fonts and EEG recordings.
+  - [ ] Optical design — Zemax `.zmx`, CODE V `.seq` and RayOptics `.roa`. Show surfaces, sequential parameters, optical axis layout and ray overlays.
+  - [ ] Acquisition — NI TDMS, LabVIEW LVM and ASAM MDF / MF4. Browse channel hierarchies, units and sample clocks with synchronized graphs, triggers and event markers.
+  - [ ] Robotics and sensor fusion — MCAP, ROS bag recordings and ROS 2 bag directories. Browse topics with synchronized images, point clouds, joints, transforms and timestamps.
+  - [ ] Industrial control — PLCopen XML and IEC 61131-3 exports. Inspect ladder logic, function blocks, variable references and sequential charts passively.
+  - [ ] Dimensional metrology — QIF, DMIS and CMM reports. Compare nominal and measured geometry, deviations, tolerances and inspection results.
+  - [ ] Motion capture and biomechanics — C3D, TRC and OpenSim MOT / STO. Synchronize 3D marker trajectories, skeletons, force plates and joint-angle plots.
+  - [ ] Building systems — EnergyPlus IDF / epJSON, OpenStudio OSM and gbXML. Inspect zones, HVAC connections, energy inputs and results. Distinguish building models from OpenStreetMap XML.
 - [ ] 3D printing and fabrication
+  - [ ] Laser cutting and engraving in LightBurn `.lbrn` / `.lbrn2` — layer order, stock layout, intended cuts and engraving paths, and saved process settings.
+  - [ ] ZPL, EPL and JDF / JMF — render labels and barcodes, paper or stock dimensions, job tickets and imposed page layouts without sending jobs to a device.
   - [x] `.3mf` — 3D Manufacturing Format build geometry, component instances, colors and plate previews.
     - [x] Saved document, project and plate settings from supported slicer profiles. Includes printer, material, nozzle, layer height and saved time or usage estimates where available.
     - [ ] Complete per-slicer settings and print statistics across vendors.
@@ -733,6 +784,10 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.vega`, `.vg.json`, `.vega.json` — [Vega](diagrams/vega-editor-user.md) marks, field mapping, records and scale controls with static previews
     - [x] `.vegalite`, `.vl.json`, `.vegalite.json`, `.vega-lite.json` — [Vega-Lite](diagrams/vega-editor-user.md) field mapping, layers, summaries and direct point edits with static previews
     - [x] `.tikz`, source-qualified `.pgf`, `.pgfplots` — TikZ figure editing for supported literal geometry and native PGF/plot previews. Binary PGF images are outside this editor.
+- [ ] Graphs and formal models
+  - [ ] GraphML, GEXF, Pajek NET and RDF / OWL, including the RDF serializations listed under documents — explore neighborhoods, attributes, clusters, metrics and alternate layouts.
+  - [ ] Bayesian Interchange Format `.bif` — nodes, conditional probability tables, relationships and eventual interactive inference. [PRONOM record](https://pronom.nationalarchives.gov.uk/fmt/1650).
+  - [ ] MPS, LP, DIMACS CNF, SMT-LIB and MiniZinc — variables, constraints, dependency graphs and sparse matrices. Compare solutions only when supplied.
 - [ ] Music and sound design
   - [ ] MIDI and notation
     - [x] `.mid`, `.midi` — piano-roll strip, playback and track controls. Files supports MIDI range export and Canvas offers focused playback.
@@ -744,9 +799,11 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.mscz` — saved MuseScore thumbnail, instrument list and selectable staff measures with pitch and duration excerpts.
       - [ ] Full page engraving, notation editing and score playback.
     - [ ] `.orca` — ORCA live-coding music sequencer
-    - [ ] `.gp`, `.gp3`, `.gp4`, `.gp5`, `.gpx` — Guitar Pro tablature (May need disambiguation with Gnuplot scripts on `.gp`)
+    - [ ] Sibelius `.sib`, Finale `.mus` / `.musx` and Music Encoding Initiative `.mei` — inspect score structure, staves, measures and notation.
+    - [ ] `.gtp`, `.gp`, `.gp3`, `.gp4`, `.gp5`, `.gpx` — Guitar Pro tablature. Distinguish `.gp` from Gnuplot scripts and `.gpx` from GPS tracks.
       - [ ] Song title, artist, album, composer, tempo, key signature, tuning, track count, measure count
   - [ ] Digital Audio Workstation (DAW) projects
+    - [ ] Audacity `.aup` / `.aup3`, Pro Tools `.ptx` / `.ptf`, Adobe Audition `.sesx` / `.ses`, Cakewalk `.wrk`, iZotope RX `.rxdoc` and OMF `.omf` — track and clip layout, edit regions and linked media.
     - [x] `.als` — Ableton Live arrangement clips, tempo, track colors, devices and sample references.
       - [ ] Full time-signature and session clip support.
     - [ ] `.amxd` — Ableton Max for Live device (embedded Max/MSP patcher JSON, UI control definitions, exposed parameter IDs, MIDI/audio/instrument category)
@@ -772,6 +829,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `.vgm`, `.vgz` — Video Game Music log (uncompressed / gzipped sample-accurate sound chip register dumps: Yamaha YM2612/YM2151, SN76489 PSG, sound chip clock rates)
     - [ ] `.sid` — Commodore 64 SID tune (MOS 6581/8580 SID register writes, 6510 machine code, author/released/copyright metadata, and speed/clock mode)
   - [ ] Synthesizer presets and patches
+    - [ ] Neural Amp Modeler `.nam` and other digital audio effect models — architecture, model and capture metadata without loading plug-ins.
     - [x] `.sysx` — complete MIDI System Exclusive messages, manufacturer IDs, sizes and byte excerpts. No MIDI device access.
     - [x] `.pgm` — [Akai MPC1000 PGM 1.00](https://mybunnyhug.org/fileformats/pgm/) pad banks and layers, explicit MIDI program-change pairs and Standard MIDI File program changes with track-local bank selectors. Sample names are inert. Other vendor banks are unverified. P2 and P5 graymaps stay in Images.
     - [x] `.pd` — saved object positions, cables with port numbers and subpatch navigation. No execution or external abstraction resolution.
@@ -799,7 +857,12 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] Shared sample-map model for supported readers, including key ranges, velocity layers, root notes, sample references and loops. Canvas shows the mapped regions. Files provides audition controls.
   - [x] Scales
     - [x] `.scala`, `.scl` — [Scala tunings](https://www.huygens-fokker.org/scala/scl_format.html) with up to 4,096 counted degrees, ratios, cents and an implicit root. Pitch ruler, frequency readout and source view. Scala code retains the text editor.
+- [ ] Lighting and show design
+  - [ ] GDTF, MVR and QLC+ `.qxw` / `.qxf` — fixture geometry, channel maps, lighting plot, scenes and cue overview.
+  - [ ] Photometric IES `.ies` — polar plots, 3D intensity distribution and possible import into optical simulation. [IES specification](https://ies.org/products/approved-method-ies-standard-file-format-for-the-electronic-transfer-of-photometric-data-and-related-information/).
 - [ ] Radio, RF, and embedded-device captures
+  - [ ] Amateur radio [ADIF](https://www.adif.org/) `.adi` / `.adx` — map contacts and summarize call signs, modes, bands, distances and times.
+  - [ ] Flight and vehicle logs — PX4 ULog, [Betaflight Blackbox](https://github.com/betaflight/blackbox-log-viewer), ArduPilot DataFlash and GNSS flight logs. Link historical tracks with recorded signals independently of CAN decoding.
   - [ ] E-ink and pen-tablet note devices
     - [x] `.note` — Supernote X/X2; native stored-layer ink and PNG templates, bounded page strips and hover, little-screen artwork, and a read-only paged viewer. Real fixtures qualify 20220011/20230015/20260016, landscape orientation and current N5 ink; unsupported structure/version errors remain explicit.
       - [ ] Original ASA decoder qualification with a real licensed fixture
@@ -897,7 +960,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] PGP armor headers (Version, Comment, Hash), Key ID, user IDs, validity/expiration dates
   - [ ] `.age` — Age file encryption format (age-encryption.org; recipient stanzas, public key types, scrypt work parameters, and encrypted payload envelope)
   - [ ] WireGuard VPN configuration (`wg0.conf`, `.conf`) — `[Interface]` parameters (`PrivateKey`, `Address`, `ListenPort`) and `[Peer]` blocks (`PublicKey`, `Endpoint`, `AllowedIPs`, `PersistentKeepalive`)
-- [ ] Sewing, embroidery, and cutting machines
+- [ ] Sewing, weaving, embroidery, and cutting machines
   - [ ] Machine embroidery stitch formats
     - [x] `.dst` — Tajima
     - [ ] `.emb` — Wilcom
@@ -920,6 +983,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] Cutting and plotter projects
     - [ ] `.fcm` — Brother ScanNCut
     - [ ] `.studio`, `.studio3` — Silhouette Studio
+  - [ ] Weaving drafts (WIF, `.wif`) — interlaced warp and weft, simulated colors and loom threading. [PRONOM record](https://pronom.nationalarchives.gov.uk/fmt/2072).
 - [ ] Geographic data and GPS tracks
   - [x] `.rctrk` — RadiaCode survey tracks. `.poi` — Mapsforge points and folder overlays.
   - [x] Identified trajectory tables (`.txt`, `.csv`, `.dat`, `.eph`, `.horizons`, `.oem`, `.kvn`), including Horizons ephemerides — orbit previews and geographic views.
@@ -943,6 +1007,16 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] Raster tile rendering, mixed geometry collections and further coordinate systems.
   - [x] `.shp`, `.shx`, `.dbf`, `.prj` — Open any shapefile member to inspect adjacent same-stem files, missing companions, index offsets, dBASE attributes and projection text. Select points, multipart lines and polygon outlines in Files or Canvas. Assumes WGS84 for in-range positions when projection data is missing.
     - [ ] MultiPatch, legacy attribute encodings and projections beyond WGS84 and Web Mercator.
+  - [ ] Raster GIS via GDAL — georeferenced bands, extents, no-data masks, coordinate systems and map overlays.
+  - [ ] Hyperspectral and multispectral imagery — ENVI HDR with BSQ / BIL / BIP, multispectral GeoTIFF and satellite product directories. Choose bands, inspect a pixel spectrum, compose false color and align overlays.
+  - [ ] GNSS and surveying — RINEX, SP3 and IONEX. Inspect satellite observations, tracks, visibility, ephemerides, ionospheric maps and measurement quality.
+  - [ ] Seismology — miniSEED, SAC and StationXML. Link seismograms, station maps, frequency plots and instrument response metadata.
+  - [ ] Geophysics — SEG-Y seismic sections and well-log LAS / DLIS depth tracks with formation information. Identify LAS well logs separately from lidar point clouds.
+  - [ ] AGS geotechnical surveys, DZT ground-penetrating radar, TSG geological spectral analysis and archaeological Harris Matrix records — borehole observations, radargrams, spectra and stratigraphic relationships.
+  - [ ] Biodiversity — Darwin Core Archives (DwC-A), including [GBIF occurrence datasets](https://techdocs.gbif.org/en/data-use/download-formats). Map observations with taxonomy, dates, sampling effort and linked media.
+  - [ ] Public transport — [GTFS and GTFS-Realtime](https://gtfs.org/documentation/overview/). Show route maps, stop sequences, timetables, service frequency and trip playback from supplied data.
+  - [ ] Civil infrastructure — LandXML, [OpenDRIVE](https://www.asam.net/standards/detail/opendrive/) `.xodr` and [railML](https://www.railml.org/en/subschemas). Inspect road and track alignments, curves, elevations, junctions and timetables.
+  - [ ] Marine navigation — [S-57 and S-101](https://iho.int/en/iho-s-101-to-s-199) electronic charts and recorded AIS / NMEA traffic. Browse chart features, supplied depths, buoys and vessel tracks.
 - [ ] Genealogy
   - [x] `.ged` — UTF-8 GEDCOM individuals, events, family links and a navigable local relationship diagram.
   - [ ] `.gdz` — genealogy database/archive
@@ -950,6 +1024,8 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [x] `.pgn` — move-by-move main line of the first game, including custom starting positions.
     - [ ] Exploring variations, annotations and game collections.
   - [ ] `.cbh`, `.2cbh` — ChessBase database
+- [ ] Other board and card game records
+  - [ ] SGF (Go) and PBN (bridge) — step through board positions or hands, variations and annotations.
 - [ ] Papercraft
   - [ ] `.pdo` — Pepakura Designer
 - [ ] Screenwriting
@@ -960,17 +1036,37 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] Header Data Unit (HDU) 80-column FITS header cards (WCS coordinates, telescope, instrument, exposure metadata)
   - [x] `.xisf` — monolithic first-plane image preview and metadata, including supported zlib, zstd and LZ4 blocks.
     - [ ] External resources, multi-plane compositing and image editing.
+  - [ ] Astronomical catalogs and orbital data — VOTable, TLE / OMM and SPICE kernels. Show sky positions, supplied orbital elements, kernel inventories and date coverage.
+  - [ ] Reflectance transformation imaging (RTI) and polynomial texture maps (PTM, `.ptm`) — move a virtual light over the surface to reveal relief and material detail. [Relight library and demos](https://github.com/cnr-isti-vclab/relight).
+  - [ ] Event cameras `.aedat4` — time clouds of brightness changes, spatial event density and reconstructed motion. [AEDAT4 specification](https://docs.inivation.com/software/software-advanced-usage/file-formats/aedat-4.0.html).
 - [ ] Scientific data and multidimensional arrays
   - [x] Files and Canvas preview the first numeric plane. The reader searches up to 512 fields, selects slices along the leading axes and displays up to 192 × 192 samples as a heatmap, row profile or histogram. See the optional Python readers in the [README](../README.md).
   - [x] `.hdf`, `.h4`, `.hdf4`, `.h5`, `.hdf5` — HDF4 scientific datasets and HDF5 dataset trees, types, dimensions and attributes. External and virtual HDF5 datasets show metadata only.
   - [x] `.nc`, `.nc4` — NetCDF classic and NetCDF-4 variables, dimensions, global and variable attributes. Binary signatures distinguish `.nc` from G-code.
   - [x] `.mat` — MATLAB Level 5 and 7.3 workspaces with version, byte order, variable names, shapes and types. Text materials keep their usual route. Level 5 variables above 16,777,216 elements show metadata only.
+  - [ ] NumPy `.npy` / `.npz` — array inventory, shapes, storage order, types and sampled slices without loading pickled objects.
+  - [ ] NASA Common Data Format `.cdf` — variables, dimensions, time axes and attributes. Identify it separately from NetCDF and ANDI CDF.
+  - [ ] Surveys and statistics — SPSS `.sav` / `.por`, Stata `.dta`, SAS `.sas7bdat` and R `.rds` / `.RData`. Preserve value labels, missing-value conventions, types and distributions in paged tables.
+  - [ ] Scientific workbooks — GeoGebra `.ggb`, Mathcad `.mcd` / `.xmcd` / `.mcdx`, GraphPad Prism `.pzfx` / `.pzf`, Origin `.opj` / `.opju` and Minitab `.mpj` / `.mtw`. Keep equations, named datasets, plots and workbook structure linked.
   - [ ] `.nb` — Wolfram Mathematica Notebook
     - [ ] Cell count, evaluation state, front-end version
   - [x] `zarr.json`, `.zarray`, `.zgroup`, `.zarr` — Zarr v2 and v3 directory stores and ZIP stores, including shapes, types, chunk sizes and codecs. Directory slices request at most 256 chunks and 64 MiB of stored data including metadata.
   - [x] `.grib`, `.grib2`, `.grb`, `.grb2` — GRIB 1 and 2 weather fields, parameter tables, variable, valid time and level selectors. Rectangular grids up to four million points show a sampled map with latitude and longitude at the pointer. Regular latitude–longitude grids also have an offline World Atlas overlay.
     - [x] Native sampling for simply packed regular pressure grids with known fields, with [ecCodes fallback](format-readers-dev.md#where-python-supplies-a-specialist-library) for other products.
     - [ ] Maps for reduced and unstructured grids, which currently show field metadata.
+- [ ] Chemistry, materials and laboratory data
+  - [ ] Molecular chemistry — MOL, SDF, MOL2, SMILES, CML and XYZ. Browse compound libraries, 2D skeletal diagrams, 3D conformers, atoms, bonds and properties. Distinguish chemical SDF from robot descriptions.
+  - [ ] Crystallography and solid-state materials — CIF, POSCAR / CONTCAR and XSF. Inspect unit cells, symmetry, repeated lattices and fractional atomic coordinates.
+  - [ ] Molecular dynamics — DCD, XTC and TRR with matching topology. Scrub trajectories and plot distances and angles between selected atoms over time.
+  - [ ] Spectroscopy — JCAMP-DX `.jdx` / `.dx` and spectroscopic `.spc`. Plot UV/visible, IR, Raman and NMR spectra with peaks, units, trace comparison and baseline correction. Distinguish SPC from SNES audio.
+  - [ ] Mass spectrometry and chromatography — mzML, mzXML, MGF and ANDI CDF. Link mass-to-charge spectra, retention times and chromatograms with peak selection and spectral comparison.
+  - [ ] Electronic lab notebooks (ELN) and RO-Crate — sample metadata, linked measurements, protocols and provenance. Share package inspection with research archives.
+- [ ] Biological data and microscopy
+  - [ ] Structural biology — PDB, mmCIF and MMTF. Show ribbons, ligands, chains and residue selection with linked sequence and structure views.
+  - [ ] Genomics — FASTA, FASTQ, GenBank, BAM, CRAM, VCF, GFF3 and BED. Link sequence overview, GC content, read quality, variants and feature tracks with selection across annotations. Check the VCF header to distinguish variants from contact cards.
+  - [ ] Phylogenetics — Newick, NEXUS and phyloXML. Explore trees, collapse clades, inspect branch distances and follow linked taxa.
+  - [ ] Microscopy — OME-TIFF, OME-Zarr, CZI, ND2, LIF, LSM and MRC. Browse Z-stacks, channels and timepoints with contrast controls, scale bars and cross-sections.
+  - [ ] Flow cytometry and single-cell analysis — FCS and H5AD. Inspect scatter-density plots, population gating, expression matrices and cell clusters.
 - [ ] Machine learning, neural networks, and AI models
   - [x] `.safetensors` — named tensors, dimensions, types, parameter counts, metadata and byte range visualization. Reads a bounded header without loading weights.
   - [x] `.gguf` — little-endian v2/v3 directory, architecture, context, tensor types and shapes, parameter totals and metadata array lengths.
@@ -981,6 +1077,10 @@ Select two to eight ordinary files and choose **File → Compare selected files*
 - [ ] Medical imaging and data
   - [ ] `.dcm` — DICOM medical imaging (CT, MRI, ultrasound)
     - [ ] DICOM dataset tags (Patient Name, Patient ID, Study Date, Modality, Series Description, Manufacturer, Image Position/Orientation)
+  - [ ] Volumes — NIfTI, NRRD, MetaImage MHA / MHD and DICOM series. Link axial, coronal and sagittal slices with a 3D volume, segmentation overlays and physical scale.
+  - [ ] Clinical electrophysiology — EDF / EDF+, WFDB and EEG BDF. Display multi-electrode waveforms, event annotations and linked time and frequency views.
+  - [ ] Neuroscience — NWB, ABF and Open Ephys recording directories. Inspect trials, spike trains, synchronized signals and electrode maps.
+  - [ ] [FHIR resource bundles](https://hl7.org/fhir/resource-formats.html) and HL7 v2 messages — passive local review of references, observations and record timelines without diagnostic interpretation.
 - [ ] Brewing recipes
   - [ ] `.bsmx` — BeerSmith
   - [ ] `.beerxml`, `.xml` — BeerXML recipe data (XML is also used by other types)
@@ -993,6 +1093,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] ComicInfo metadata, reading-direction conventions, ZIP64/encrypted archives, animated-page playback, and archive editing/export
   - [ ] `.cbx` — comic-book archive (format varies by application)
 - [ ] Game engines, interactive fiction, and game assets
+  - [ ] Player-created artifacts — [Factorio blueprint strings](https://wiki.factorio.com/Blueprint_string_format), Terraria worlds, Kerbal craft files and other saves. Inspect and compare layouts, terrain, parts and saved state.
   - [x] Minecraft worlds, regions, structures, and resource packs
     - [x] Java save folders, `level.dat`, `level.dat_old` and Anvil `.mca` — terrain previews in Files and Canvas. The map viewer also opens level metadata when available.
     - [x] `.nbt` — searchable, collapsible tag tree for raw, gzip and zlib data. Java and Bedrock byte orders, bounded array samples and level settings including player, spawn, version and seed.
@@ -1063,6 +1164,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.gen`, `.sms`, `.gg` — Mega Drive / Genesis, Master System and Game Gear headers.
     - [ ] Additional fields such as NES mirroring, SNES chipset, Game Boy licensee, GBA save-chip identification and DS ARM entry points.
 - [ ] Executables and compiled binaries
+  - [ ] Microsoft Program Database `.pdb` — types, symbols and source mappings alongside PE and ELF inspection. Distinguish these files from Protein Data Bank structures.
   - [x] `.apk` — Android application package
     - [x] Android manifest metadata (`AndroidManifest.xml`: package name, version, permissions, min/target SDK)
   - [ ] `.dex` — Android Dalvik / ART executable (header magic, checksum, string IDs, type IDs, method IDs, class definitions, and bytecode structures)
@@ -1108,7 +1210,15 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [x] `.AppImage` — type 2 Linux application bundles. 7-Zip reads the embedded SquashFS inventory, desktop metadata and available PNG icon without launching the application.
   - [x] `.torrent` — Offline BitTorrent v1, v2 and hybrid inventories. File sizes, piece ranges and alignment padding are kept separate.
     - [x] Name, piece length and count, tracker origins, creation time, creator and comment. Omit tracker credentials, paths and queries.
+- [ ] Additional packages, operating system records and disk images
+  - [ ] Android App Bundles `.aab` and Android Archives `.aar` — modules, manifests, resources and native libraries.
+  - [ ] Windows `.wim` / `.swm` recovery and installation images — image indexes, split parts and file inventories. [wimlib](https://github.com/ebiggers/wimlib).
+  - [ ] Windows `.lnk` shortcuts and XML or binary `.plist` property lists — inspect stored targets, arguments and typed values without following links. [liblnk](https://github.com/libyal/liblnk).
+  - [ ] Digital forensics — [Windows EVTX](https://github.com/libyal/libevtx/blob/main/documentation/Windows%20XML%20Event%20Log%20%28EVTX%29.asciidoc) event logs, EWF evidence images and timeline artifacts. Explore events and integrity metadata read-only without mounting or executing contents.
+  - [ ] Retrocomputer media — A2R, SCP, WOZ, HFE, MOOF, Amiga ADF and Commodore G64. Show tracks, sectors, flux timing or bitstream encoding where available alongside filesystem information. [Aaru](https://github.com/aaru-dps/Aaru).
 - [ ] Archives
+  - [ ] `.lha` / `.lzh`, `.arj`, StuffIt `.sit` / `.sitx`, standalone `.cpio` and `.zpaq` — track actual directory and member decoding for each family independently of suffix recognition or boot image support.
+  - [ ] Digital preservation and research packages — BagIt, RO-Crate and ELN. Inspect manifests, hashes, provenance links, declared missing assets and logical file relationships.
   - [x] `.7z`, `.rar` — inventories, member previews and bounded private browsing snapshots through Python 3 and libarchive.
     - [ ] Encrypted or linked members.
   - [x] `.bz2`, `.gz`, `.xz`, `.zst` — standalone compressed-stream previews.
