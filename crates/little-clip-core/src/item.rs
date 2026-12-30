@@ -68,7 +68,8 @@ impl ImageThumbnail {
     /// Generates a thumbnail while enforcing the caller's raster decode limits.
     ///
     /// Uses the shared decoder hooks and optional MIME hint, preserving aspect
-    /// ratio within `max_w` and `max_h`. Output pixels use premultiplied RGBA.
+    /// ratio within `max_w` and `max_h`. Rasters that fit keep their native
+    /// dimensions. Output pixels use premultiplied RGBA.
     /// If raster decoding fails, SVG input uses the existing SVG renderer;
     /// `limits` applies only to raster decoding. Returns `None` when neither
     /// decoder can produce a thumbnail.
@@ -95,8 +96,14 @@ impl ImageThumbnail {
             reader.limits(limits);
             reader.decode()
         }) {
-            let thumb = dyn_img.thumbnail(max_w, max_h);
-            return Some(Self::from_rgba(thumb.to_rgba8()));
+            // image::thumbnail also enlarges small rasters. In particular,
+            // diagram workers already produced exactly the pixels we need.
+            let thumb = if dyn_img.width() <= max_w && dyn_img.height() <= max_h {
+                dyn_img
+            } else {
+                dyn_img.thumbnail(max_w, max_h)
+            };
+            return Some(Self::from_rgba(thumb.into_rgba8()));
         }
 
         Self::generate_from_svg(bytes, max_w, max_h)
@@ -1643,6 +1650,24 @@ fn current_unix_timestamp() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raster_thumbnail_bounds_preserve_smaller_source_pixels() {
+        let mut png = std::io::Cursor::new(Vec::new());
+        let mut rgba = image::RgbaImage::from_pixel(8, 4, image::Rgba([255, 0, 0, 128]));
+        rgba.put_pixel(1, 0, image::Rgba([5, 6, 7, 255]));
+        rgba.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        for (w, h) in [(1536, 1024), (8, 4), (8, 16)] {
+            let thumb = ImageThumbnail::generate(png.get_ref(), w, h).unwrap();
+            assert_eq!((thumb.width, thumb.height), (8, 4));
+            assert_eq!(
+                &thumb.premultiplied_rgba[..8],
+                &[128, 0, 0, 128, 5, 6, 7, 255]
+            );
+        }
+        let thumb = ImageThumbnail::generate(png.get_ref(), 64, 2).unwrap();
+        assert_eq!((thumb.width, thumb.height), (4, 2));
+    }
 
     #[test]
     fn shared_byte_size_formatting_preserves_each_display_convention() {

@@ -281,7 +281,9 @@ fn hover_size(screen: egui::Vec2, source: egui::Vec2) -> Option<egui::Vec2> {
         (screen.x - 40.).min(960.),
         (screen.y - 100.).min(screen.y * 0.75).min(640.),
     );
-    super::ui::fitted_preview_size(bounds, source, false)
+    // Fit vectors and raster fallbacks on screen without first enlarging
+    // small worker images to the texture budget on the CPU.
+    super::ui::fitted_preview_size(bounds, source, true)
 }
 
 struct StripLayout {
@@ -395,6 +397,7 @@ mod tests {
         assert_eq!(size, rack * (540. / 1024.));
         let wide = egui::vec2(1536., 256.);
         assert_eq!(hover_size(screen, wide), Some(egui::vec2(960., 160.)));
+        assert_eq!(hover_size(screen, wide / 8.), Some(egui::vec2(960., 160.)));
         assert_eq!(hover_size(egui::vec2(320., 200.), rack).unwrap().y, 100.);
         assert_eq!(hover_size(screen, egui::Vec2::ZERO), None);
     }
