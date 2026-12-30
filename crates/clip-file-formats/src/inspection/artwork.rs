@@ -1,6 +1,7 @@
 //! Read-only artwork and layout projections shared by native and isolated readers.
 mod dreams;
 mod film;
+mod office;
 use super::{AtomicBool, File, ImageThumbnail, Inspection, Report, Visual, sandbox};
 use serde::Deserialize;
 use std::io::Cursor;
@@ -142,9 +143,7 @@ pub(super) fn read(file: &File, ext: &str, cancel: &AtomicBool) -> Result<Inspec
     let script = match ext {
         "dpx" => return film::read(file, cancel),
         "drm" => return dreams::read(file, cancel),
-        "wpd" | "pages" | "key" => {
-            concat!(include_str!("artwork_packet.py"), include_str!("office.py"))
-        }
+        "wpd" | "pages" | "key" => return office::read(file, ext, cancel),
         _ => concat!(
             include_str!("artwork_packet.py"),
             include_str!("artwork.py")
