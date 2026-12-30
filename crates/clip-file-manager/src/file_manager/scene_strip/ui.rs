@@ -51,7 +51,7 @@ impl Previews {
             body.max,
         );
         let detail = ready
-            .and_then(|ready| ready.metadata.as_ref())
+            .and_then(|ready| ready.metadata.as_deref())
             .map(metadata_text)
             .unwrap_or_else(|| {
                 ready
@@ -93,9 +93,11 @@ fn metadata_text(metadata: &backend::Metadata) -> String {
             center: [x, y, z],
             radius,
             linear,
+            cpu,
         } => format!(
-            "{points} Gaussians · {}\nRadius {radius:.3} scene units\nCenter {x:.3}, {y:.3}, {z:.3}",
-            if *linear { "Linear RGB" } else { "sRGB" }
+            "{points} Gaussians · {}{}\nRadius {radius:.3} scene units\nCenter {x:.3}, {y:.3}, {z:.3}",
+            if *linear { "Linear RGB" } else { "sRGB" },
+            if *cpu { " · CPU preview" } else { "" }
         ),
         backend::Metadata::Mesh {
             summary,

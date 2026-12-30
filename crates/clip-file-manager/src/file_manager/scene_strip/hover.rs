@@ -1,18 +1,14 @@
 use super::super::{filesystem::Entry, preview_job::Task};
 use super::{LIVE, backend, set_texture};
-use backend::Renderer;
+use backend::{Loaded, Renderer};
 use egui::{Context, Rect, TextureHandle, Ui, vec2};
 use little_clip_core::JobError;
 use little_clip_core::palette::AppPalette;
 use std::{collections::BTreeSet, path::PathBuf, time::Duration};
 
-struct Completion {
-    renderer: Renderer,
-    frame: backend::Frame,
-}
 struct Pending {
     size: [u32; 2],
-    task: Task<Result<Completion, String>>,
+    task: Task<Result<Loaded, String>>,
 }
 #[derive(Default)]
 pub(super) struct Hover {
@@ -159,13 +155,9 @@ impl Hover {
                     super::super::filesystem::check_revision(&path, revision)?;
                     let frame = backend::render(&mut renderer, camera, size, token)?;
                     super::super::filesystem::check_revision(&path, revision)?;
-                    Ok(Completion { renderer, frame })
+                    Ok(Loaded { renderer, frame })
                 } else {
-                    let loaded = backend::load(&path, revision, camera, size, &palette, token)?;
-                    Ok(Completion {
-                        renderer: loaded.renderer,
-                        frame: loaded.frame,
-                    })
+                    backend::load(&path, revision, camera, size, &palette, token)
                 }
             })
         });

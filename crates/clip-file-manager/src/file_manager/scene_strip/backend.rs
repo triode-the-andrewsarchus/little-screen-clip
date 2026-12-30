@@ -20,6 +20,7 @@ pub(super) enum Metadata {
         center: [f32; 3],
         radius: f32,
         linear: bool,
+        cpu: bool,
     },
     Mesh {
         summary: String,
@@ -44,8 +45,51 @@ pub(super) struct Frame {
 }
 pub(super) struct Loaded {
     pub renderer: Renderer,
-    pub metadata: Metadata,
     pub frame: Frame,
+}
+
+pub(super) enum Asset {
+    Gaussian(Arc<SplatScene>),
+    Mesh(Arc<Model3d>),
+}
+
+impl Asset {
+    pub(super) fn open(
+        path: &Path,
+        source: &FileSource,
+        token: &AtomicBool,
+    ) -> Result<Self, String> {
+        cancelled(token)?;
+        if let Some(scene) = splat(path)? {
+            return Ok(Self::Gaussian(Arc::new(scene)));
+        }
+        load_mesh(path, source, token).map(Self::Mesh)
+    }
+
+    pub(super) fn renderer(&self, palette: &AppPalette) -> Result<(Renderer, Metadata), String> {
+        match self {
+            Self::Gaussian(scene) => {
+                let renderer =
+                    SplatRenderer::new(scene.clone()).map_err(|error| error.to_string())?;
+                Ok((
+                    Renderer::Gaussian(Box::new(renderer)),
+                    gaussian_metadata(scene, false),
+                ))
+            }
+            Self::Mesh(mesh) => Ok(mesh_renderer(mesh, palette)),
+        }
+    }
+}
+
+pub(super) fn gaussian_metadata(scene: &SplatScene, cpu: bool) -> Metadata {
+    let (center, radius) = scene.framing();
+    Metadata::Gaussian {
+        points: scene.len(),
+        center,
+        radius,
+        linear: scene.has_linear_color(),
+        cpu,
+    }
 }
 
 pub(super) fn load(
@@ -59,16 +103,14 @@ pub(super) fn load(
     let source = FileSource::capture(path)?;
     filesystem::check_revision(path, revision)?;
     cancelled(token)?;
-    let (mut renderer, metadata) = load_renderer(path, &source, palette, token)?;
+    let asset = Asset::open(path, &source, token)?;
+    cancelled(token)?;
+    let (mut renderer, _) = asset.renderer(palette)?;
     cancelled(token)?;
     let frame = render(&mut renderer, camera, size, token)?;
     source.check()?;
     filesystem::check_revision(path, revision)?;
-    Ok(Loaded {
-        renderer,
-        metadata,
-        frame,
-    })
+    Ok(Loaded { renderer, frame })
 }
 
 /// A single framed view for an already isolated attachment.
@@ -79,40 +121,20 @@ pub(in crate::file_manager) fn thumbnail(
 ) -> Result<egui::ColorImage, String> {
     let source = FileSource::capture(path)?;
     let camera = camera(0, 0.);
-    let image = if let Some(scene) = splat(path)? {
-        scene
+    let image = match Asset::open(path, &source, token)? {
+        Asset::Gaussian(scene) => scene
             .thumbnail(camera, edge, token)
-            .map_err(|error| error.to_string())?
-    } else {
-        let (mut renderer, _) = load_mesh(path, &source, &AppPalette::default(), token)?;
-        render(&mut renderer, camera, [edge, edge], token)?.image
+            .map_err(|error| error.to_string())?,
+        Asset::Mesh(mesh) => {
+            let (mut renderer, _) = mesh_renderer(&mesh, &AppPalette::default());
+            render(&mut renderer, camera, [edge, edge], token)?.image
+        }
     };
     source.check()?;
     Ok(egui::ColorImage::from_rgba_unmultiplied(
         [image.width() as _, image.height() as _],
         image.as_raw(),
     ))
-}
-
-fn load_renderer(
-    path: &Path,
-    source: &FileSource,
-    palette: &AppPalette,
-    token: &AtomicBool,
-) -> Result<(Renderer, Metadata), String> {
-    if let Some(scene) = splat(path)? {
-        cancelled(token)?;
-        let (center, radius) = scene.framing();
-        let metadata = Metadata::Gaussian {
-            points: scene.len(),
-            center,
-            radius,
-            linear: scene.has_linear_color(),
-        };
-        let renderer = SplatRenderer::new(Arc::new(scene)).map_err(|error| error.to_string())?;
-        return Ok((Renderer::Gaussian(Box::new(renderer)), metadata));
-    }
-    load_mesh(path, source, palette, token)
 }
 
 fn splat(path: &Path) -> Result<Option<SplatScene>, String> {
@@ -126,12 +148,7 @@ fn splat(path: &Path) -> Result<Option<SplatScene>, String> {
     }
 }
 
-fn load_mesh(
-    path: &Path,
-    source: &FileSource,
-    palette: &AppPalette,
-    token: &AtomicBool,
-) -> Result<(Renderer, Metadata), String> {
+fn load_mesh(path: &Path, source: &FileSource, token: &AtomicBool) -> Result<Arc<Model3d>, String> {
     let (mut input, _) = ReadCheck::default().open(path, Some(source), token)?;
     let mesh = if little_clip_core::model3d::is_survey(path) {
         let root = path
@@ -151,7 +168,7 @@ fn load_mesh(
         Model3d::load_cached_input_cancellable(path, input, 256 * 1024 * 1024, token)?
     };
     cancelled(token)?;
-    Ok(mesh_renderer(&mesh, palette))
+    Ok(mesh)
 }
 
 pub(in crate::file_manager) fn spatial_thumbnail(
@@ -308,7 +325,7 @@ pub(super) fn camera(view: usize, elapsed: f32) -> OrbitCamera {
         ..Default::default()
     }
 }
-fn cancelled(token: &AtomicBool) -> Result<(), String> {
+pub(super) fn cancelled(token: &AtomicBool) -> Result<(), String> {
     if token.load(Ordering::Relaxed) {
         Err("Scene preview cancelled".into())
     } else {

@@ -15,6 +15,7 @@ pub(super) fn test_first_frame(entry: &Entry) -> Result<image::RgbaImage, String
 pub(super) use backend::{spatial_thumbnail, thumbnail};
 mod hover;
 mod ui;
+mod worker;
 use super::{filesystem::Entry, preview_job::Task};
 use backend::Metadata;
 use egui::{Context, TextureHandle};
@@ -22,17 +23,18 @@ use little_clip_core::{BackgroundJobs, JobError};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
-    sync::{LazyLock, mpsc},
+    sync::{Arc, LazyLock, mpsc},
     time::Duration,
 };
 
-static STRIPS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(1, 4));
+static STRIPS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(2, 4));
 static LIVE: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(1, 2));
 const SIZE: [u32; 2] = [192, 108];
+#[derive(Clone)]
 struct Progress {
-    metadata: Metadata,
+    metadata: Arc<Metadata>,
     view: usize,
-    frame: backend::Frame,
+    image: Arc<image::RgbaImage>,
 }
 struct Pending {
     task: Task<Result<(), String>>,
@@ -41,7 +43,7 @@ struct Pending {
 struct Cached {
     revision: u64,
     palette: little_clip_core::palette::AppPalette,
-    metadata: Option<Metadata>,
+    metadata: Option<Arc<Metadata>>,
     textures: [Option<TextureHandle>; 4],
     pending: Option<Pending>,
     error: Option<String>,
@@ -108,44 +110,21 @@ impl Previews {
         if cached.pending.is_some() || cached.complete || pending >= 2 {
             return;
         }
-        let (tx, progress) = mpsc::sync_channel(4);
+        // At most one interim splat image, followed by the four final views.
+        let (tx, progress) = mpsc::sync_channel(5);
         let path = entry.path.clone();
         let revision = entry.revision;
         let palette = palette.clone();
         let context = self.context.clone();
         let task = Task::start(&STRIPS, Duration::from_secs(120), move |token| {
-            let mut loaded = context.read(&path, token, || {
-                backend::load(
-                    &path,
-                    revision,
-                    backend::camera(0, 0.0),
-                    SIZE,
-                    &palette,
-                    token,
-                )
-            })?;
-            let _ = tx.send(Progress {
-                metadata: loaded.metadata.clone(),
-                view: 0,
-                frame: loaded.frame,
-            });
-            for view in 1..4 {
-                let frame = context.read(&path, token, || {
-                    backend::render(
-                        &mut loaded.renderer,
-                        backend::camera(view, 0.0),
-                        SIZE,
-                        token,
-                    )
-                })?;
-                super::filesystem::check_revision(&path, revision)?;
-                let _ = tx.send(Progress {
-                    metadata: loaded.metadata.clone(),
-                    view,
-                    frame,
-                });
-            }
-            Ok(())
+            worker::run(
+                &path,
+                revision,
+                palette,
+                context.read_check(&path)?,
+                token,
+                tx,
+            )
         });
         cached.pending = Some(Pending { task, progress });
     }
@@ -154,17 +133,20 @@ fn poll_strip(ctx: &Context, path: &std::path::Path, cached: &mut Cached) {
     let Some(pending) = &cached.pending else {
         return;
     };
+    // A completed task has sent every frame. Polling after draining would
+    // occasionally retire a frame sent between the two operations.
+    let result = pending.task.poll();
     for progress in pending.progress.try_iter() {
         cached.metadata = Some(progress.metadata);
         set_texture(
             ctx,
             &mut cached.textures[progress.view],
             &format!("scene-strip-{}-{}", path.display(), progress.view),
-            &progress.frame.image,
+            &progress.image,
         );
         ctx.request_repaint();
     }
-    if let Some(result) = pending.task.poll() {
+    if let Some(result) = result {
         cached.pending = None;
         match result {
             Err(JobError::QueueFull) => {}
