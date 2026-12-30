@@ -184,7 +184,9 @@ pub(in crate::eda) fn overview(
         }
         // Keep the existing full importer for unsupported single-board variants.
         let mut remaining = MAX_BYTES;
-        let Ok(tile) = drawing::layout(&mut archive, layout, &mut remaining, cancel) else {
+        let Ok(tile) = drawing::plan(&mut archive, layout, &mut remaining)
+            .and_then(|input| input.read(&mut archive, layout.name.clone(), cancel))
+        else {
             check_cancelled(cancel, CANCELLED)?;
             return Ok(None);
         };
@@ -206,23 +208,25 @@ fn contact_sheet(
     let mut sheet = Drawing::new(FAMILY, format!("{count} PCB layouts"), "cells");
     let columns = (count as f64).sqrt().ceil() as usize;
     let mut remaining = MAX_BYTES;
-    for (i, layout) in layouts.iter().enumerate() {
+    const GROUP: usize = 4;
+    for (group, batch) in layouts.chunks(GROUP).enumerate() {
         check_cancelled(cancel, CANCELLED)?;
-        // The tiny stroke font cannot represent arbitrary project languages.
-        // Place the number in the cell and keep the name in the Unicode UI.
-        let center = [(i % columns) as f64 + 0.5, -((i / columns) as f64) - 0.85];
-        sheet.label("Layouts", center, &(i + 1).to_string());
-        sheet
-            .details
-            .push((format!("Layout {}", i + 1), layout.name.clone()));
-        match drawing::layout(archive, layout, &mut remaining, cancel) {
-            Ok(mut tile) => {
-                tile.title.clear();
-                sheet.append_tile(tile, i, columns)?;
-            }
-            Err(e) => {
-                check_cancelled(cancel, CANCELLED)?;
-                sheet.notes.push(format!("{} · {e}", layout.name));
+        let tiles = drawing::tiles(archive, batch, &mut remaining, cancel);
+        for (offset, (layout, tile)) in batch.iter().zip(tiles).enumerate() {
+            let i = group * GROUP + offset;
+            // The tiny stroke font cannot represent arbitrary project languages.
+            // Place the number in the cell and keep the name in the Unicode UI.
+            let center = [(i % columns) as f64 + 0.5, -((i / columns) as f64) - 0.85];
+            sheet.label("Layouts", center, &(i + 1).to_string());
+            sheet
+                .details
+                .push((format!("Layout {}", i + 1), layout.name.clone()));
+            match tile {
+                Ok(tile) => sheet.append_tile(tile, i, columns)?,
+                Err(e) => {
+                    check_cancelled(cancel, CANCELLED)?;
+                    sheet.notes.push(format!("{} · {e}", layout.name));
+                }
             }
         }
     }

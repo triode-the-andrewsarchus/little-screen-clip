@@ -11,12 +11,16 @@ const OTHER: &[u8] = br#"["DOCTYPE","PCB","1.4"]
 ["POLY","p",0,"",3,8,["CIRCLE",50,50,40],0]"#;
 
 fn project(metadata: &[u8]) -> Vec<u8> {
+    archive_with_layouts(metadata, TOP, OTHER)
+}
+
+fn archive_with_layouts(metadata: &[u8], a: &[u8], b: &[u8]) -> Vec<u8> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let mut budget = MAX_BYTES;
     for (name, bytes) in [
         ("project.json", metadata),
-        ("PCB/one.epcb", TOP),
-        ("PCB/two.epcb", OTHER),
+        ("PCB/one.epcb", a),
+        ("PCB/two.epcb", b),
         ("FOOTPRINT/part.efoo", b"footprint"),
         ("FOOTPRINT/nested/a.efoo", b"nested"),
         ("SHEET/unrelated.esch", b"ignored"),
@@ -28,6 +32,33 @@ fn project(metadata: &[u8]) -> Vec<u8> {
 
 const PROJECT: &[u8] = br#"{"pcbs":{"one":"Main","two":{"title":"Body"}},
 "boards":{"board":{"pcb":"one"},"shell":{"pcb":"two"}}}"#;
+
+#[test]
+fn parallel_tiles_and_extended_trace_records_match_the_regular_layouts() {
+    let path = Path::new("paired.epro");
+    let render = |bytes: &[u8]| {
+        let doc = parse_bytes(path, bytes, &false.into()).unwrap();
+        doc.render_thumbnail([300, 170], &false.into()).unwrap()
+    };
+    let expected = render(&project(PROJECT));
+    let mut extended = std::str::from_utf8(TOP)
+        .unwrap()
+        .replace("1000,20,10,0]", "1000,20,10,0,null]")
+        .into_bytes();
+    let mut other = OTHER.to_vec();
+    for bytes in [&mut extended, &mut other] {
+        bytes.extend_from_slice(b"\n");
+        bytes.extend_from_slice(&b"[\"NET\",\"ignored\"]\n".repeat(9000));
+    }
+    let packed = archive_with_layouts(PROJECT, &extended, &other);
+    for threads in [1, 4] {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        assert_eq!(pool.install(|| render(&packed)), expected);
+    }
+}
 
 #[test]
 fn project_tiles_keep_layer_roles_and_selected_import_has_one_layout() {
@@ -104,8 +135,9 @@ fn previews_refuse_bad_ids_and_enforce_a_shared_project_budget() {
     let mut zip = zip_content::archive(&bytes).unwrap();
     let boards = layouts(&manifest(&mut zip).unwrap()).unwrap();
     let mut left = TOP.len() + OTHER.len() - 1;
-    assert!(drawing::layout(&mut zip, &boards[0], &mut left, &false.into()).is_ok());
-    assert!(drawing::layout(&mut zip, &boards[1], &mut left, &false.into()).is_err());
+    let results = drawing::tiles(&mut zip, &boards, &mut left, &false.into()).collect::<Vec<_>>();
+    assert!(results[0].is_ok());
+    assert!(results[1].is_err());
 }
 
 #[test]
