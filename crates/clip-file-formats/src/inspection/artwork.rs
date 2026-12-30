@@ -1,4 +1,5 @@
-//! Saved artwork and layout projections from isolated, read-only document readers.
+//! Read-only artwork and layout projections shared by native and isolated readers.
+mod dreams;
 mod film;
 use super::{AtomicBool, File, ImageThumbnail, Inspection, Report, Visual, sandbox};
 use serde::Deserialize;
@@ -140,7 +141,7 @@ pub(super) fn saved_model(
 pub(super) fn read(file: &File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
     let script = match ext {
         "dpx" => return film::read(file, cancel),
-        "drm" => concat!(include_str!("artwork_packet.py"), include_str!("dreams.py")),
+        "drm" => return dreams::read(file, cancel),
         "wpd" | "pages" | "key" => {
             concat!(include_str!("artwork_packet.py"), include_str!("office.py"))
         }
@@ -159,33 +160,21 @@ pub(super) fn decode(result: &[u8], cancel: &AtomicBool) -> Result<Inspection, S
         .position(|b| *b == b'\n')
         .ok_or("Missing layout data")?;
     let data: Packet = serde_json::from_slice(&result[..split]).map_err(|e| e.to_string())?;
-    let mut report = Report::new(data.title);
-    report.summary = data.summary;
-    report.limited = data.limited;
-    let mut artwork = Artwork {
-        elements: vec![],
-        sheets: data.sheets,
-        previews: vec![],
-    };
+    let mut doc = Drawing::new(data.title);
+    doc.report.summary = data.summary;
+    doc.report.limited = data.limited;
+    doc.art.sheets = data.sheets;
     for (name, value, detail, elem) in data.rows {
-        if value == "Linked asset" {
-            report.media_reference(&name);
-        }
-        if !report.row(name, value, detail) {
+        if !doc.element(name, value, detail, elem) {
             break;
         }
-        artwork.elements.push(elem);
     }
-    if report.rows.is_empty() {
-        return Err("Missing artwork metadata".into());
-    }
-    report.reading_order = data
+    doc.report.reading_order = data
         .reading_order
         .into_iter()
-        .filter(|i| *i < report.rows.len())
+        .filter(|i| *i < doc.report.rows.len())
         .collect();
     let mut images = &result[split + 1..];
-    let mut budget = 24 << 20;
     for (sheet, len) in data.previews {
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             return Err("Artwork preview cancelled".into());
@@ -194,22 +183,119 @@ pub(super) fn decode(result: &[u8], cancel: &AtomicBool) -> Result<Inspection, S
             .split_at_checked(len)
             .ok_or("Short artwork preview")?;
         images = rest;
-        if let Some(image) = thumbnail(raw) {
-            if image.premultiplied_rgba.len() > budget {
-                report.limited = true;
-                break;
-            }
-            budget -= image.premultiplied_rgba.len();
-            artwork.previews.push((sheet, image));
-        } else {
-            report.limited = true;
+        doc.preview(sheet, raw);
+    }
+    doc.finish()
+}
+
+/// Keep geometry aligned with accepted rows and share the image budget across
+/// sheets, including readers which provide their own encoded previews.
+struct Drawing {
+    report: Report,
+    art: Artwork,
+    remaining: usize,
+    encoded: usize,
+}
+
+impl Drawing {
+    fn new(title: impl Into<String>) -> Self {
+        Self {
+            report: Report::new(title),
+            art: Artwork {
+                elements: vec![],
+                sheets: vec![],
+                previews: vec![],
+            },
+            remaining: 24 << 20,
+            encoded: 16 << 20,
         }
     }
-    let image = artwork.previews.first().map(|(_, p)| p.clone());
-    if image.is_some() || artwork.elements.iter().any(|e| e.bounds.is_some()) {
-        report.visual = Visual::Artwork(Box::new(artwork));
+
+    fn page(&mut self, name: impl Into<String>) -> Result<usize, String> {
+        let index = self.art.sheets.len();
+        if index >= 256 {
+            return Err("Too many layout sheets".into());
+        }
+        let mut name = name.into();
+        name.truncate(name.floor_char_boundary(512));
+        name.shrink_to_fit();
+        self.art.sheets.push(name);
+        Ok(index)
     }
-    Ok(Inspection { report, image })
+
+    fn row(
+        &mut self,
+        name: impl Into<String>,
+        value: impl Into<String>,
+        detail: impl Into<String>,
+        sheet: Option<usize>,
+    ) -> bool {
+        self.element(
+            name,
+            value,
+            detail,
+            Element {
+                sheet,
+                bounds: None,
+                color: None,
+            },
+        )
+    }
+
+    fn element(
+        &mut self,
+        name: impl Into<String>,
+        value: impl Into<String>,
+        detail: impl Into<String>,
+        mut elem: Element,
+    ) -> bool {
+        if elem
+            .bounds
+            .is_some_and(|bounds| bounds.iter().any(|v| !v.is_finite() || v.abs() > 1e8))
+        {
+            self.report.limited = true;
+            elem.bounds = None;
+        }
+        let (name, value) = (name.into(), value.into());
+        if value == "Linked asset" {
+            self.report.media_reference(&name);
+        }
+        if !self.report.row(name, value, detail) {
+            return false;
+        }
+        self.art.elements.push(elem);
+        true
+    }
+
+    fn preview(&mut self, sheet: usize, raw: &[u8]) {
+        if self.art.previews.len() >= 12 || raw.len() > self.encoded || self.remaining == 0 {
+            self.report.limited = true;
+            return;
+        }
+        self.encoded -= raw.len();
+        if let Some(image) = thumbnail(raw)
+            && image.premultiplied_rgba.len() <= self.remaining
+        {
+            self.remaining -= image.premultiplied_rgba.len();
+            self.art.previews.push((sheet, image));
+        } else {
+            self.report.limited = true;
+        }
+    }
+
+    fn finish(mut self) -> Result<Inspection, String> {
+        if self.report.rows.is_empty() {
+            return Err("Missing artwork metadata".into());
+        }
+        let image = self.art.previews.first().map(|(_, p)| p.clone());
+        if image.is_some() || self.art.elements.iter().any(|e| e.bounds.is_some()) {
+            self.report.visual = Visual::Artwork(Box::new(self.art));
+        }
+        Ok(Inspection {
+            report: self.report,
+            image,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -318,7 +404,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uses the isolated Dreams reader"]
     fn dreams_requires_the_container_and_a_complete_crc_checked_image() {
         let stopped = AtomicBool::new(false);
         let mut input = fixture("embedded-preview.drm");
