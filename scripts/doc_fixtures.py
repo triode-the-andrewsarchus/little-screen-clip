@@ -527,6 +527,9 @@ def samples(root):
 
     for key, source in SAMPLES.items():
         shutil.copyfile(source, sample(key, source.name))
+    # Xournal keeps the last page's bitmap in an attached sibling file.
+    background = SAMPLES['handwriting'].with_suffix('.xopp.bg_1.png')
+    shutil.copyfile(background, paths['handwriting'].with_name(background.name))
     web_font_example(paths['fonts'])
     paths['raw'].with_suffix('.xmp').write_text(
         '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'

@@ -29,6 +29,8 @@ def prepare(root, binary):
 
 def capture(child, paths, args):
     request = dict(paths=list(map(str, paths)), interval_us=args.interval_us, redraws=args.redraws)
+    if args.scroll_frames and len(paths) > 1:
+        request['scroll_frames'] = args.scroll_frames
     print(json.dumps(request), file=child.stdin, flush=True)
     line = child.stdout.readline()
     if not line:
@@ -112,6 +114,8 @@ def main():
     parser.add_argument('--repeat', type=int, default=3)
     parser.add_argument('--redraws', type=int, default=10)
     parser.add_argument('--mixed', action='store_true', help='Display selected keys together')
+    parser.add_argument('--scroll-frames', type=int, default=0,
+                        help='Scroll a mixed list or batch down and back in 3–600 frames at 60 Hz')
     parser.add_argument('--manifest', type=Path, help='Local JSON object mapping keys to paths')
     parser.add_argument('--show-missing', action='store_true', help='List untested suffixes on stderr')
     args = parser.parse_args()
@@ -119,6 +123,9 @@ def main():
         parser.error('Require positive repeats, 0–100000 µs intervals, and 2–500 redraws')
     if args.batch != 1 and (args.manifest or args.mixed):
         parser.error('Only individual generated fixtures may be duplicated')
+    if args.scroll_frames and (not 3 <= args.scroll_frames <= 600
+                               or (args.batch == 1 and not args.mixed)):
+        parser.error('Use --scroll-frames 3–600 with --mixed or a batch of at least two')
     with tempfile.TemporaryDirectory(prefix='strip-benchmark-', dir=ROOT / 'target') as tmp:
         root = Path(tmp)
         for var in ('CACHE', 'DATA', 'CONFIG'):

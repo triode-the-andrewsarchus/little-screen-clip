@@ -13,6 +13,8 @@ struct Case {
     paths: Vec<PathBuf>,
     interval_us: u64,
     redraws: usize,
+    #[serde(default)]
+    scroll_frames: usize,
 }
 
 pub(super) fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -43,23 +45,43 @@ impl Case {
                 .append(&mut other.directory.as_mut().unwrap().entries);
         }
         browser.visible = (0..directory.entries.len()).collect();
+        browser.append_location(self.paths[0].parent().unwrap().to_owned());
+        browser.restore_scroll = true;
         browser.rebuild_list_offsets();
         Ok(browser)
     }
 
     fn measure(&self, ctx: &egui::Context, palette: &AppPalette) -> Result<Value, String> {
         let mut browser = self.browser()?;
+        if self.scroll_frames != 0 {
+            return self.scroll(&mut browser, ctx, palette);
+        }
         let interval = Duration::from_micros(self.interval_us.min(100_000));
         let start = Instant::now();
         let mut samples = Vec::new();
         let mut ready = None;
+        let mut first_content = vec![None; self.paths.len()];
         let mut peak = 0;
         let mut frames = 0;
         let mut vertices = 0;
         loop {
             let before = Instant::now();
-            let frame = draw(&mut browser, ctx, palette, self.paths.len());
+            let (frame, _, _) = draw(
+                &mut browser,
+                ctx,
+                palette,
+                (self.paths.len() as f32 * 520.).max(720.),
+            );
             let cpu = before.elapsed().as_micros() as u64;
+            let elapsed = start.elapsed().as_micros() as u64;
+            for (time, entry) in first_content
+                .iter_mut()
+                .zip(&browser.directory.as_ref().unwrap().entries)
+            {
+                if time.is_none() && has_content(&browser, entry) {
+                    *time = Some(elapsed);
+                }
+            }
             frames += 1;
             peak = peak.max(cpu);
             if start.elapsed() > Duration::from_secs(60) {
@@ -79,7 +101,7 @@ impl Case {
                 };
                 std::thread::sleep(wait);
             } else if ready.is_none() {
-                ready = Some(start.elapsed().as_micros() as u64);
+                ready = Some(elapsed);
             } else {
                 samples.push(cpu);
                 if samples.len() >= self.redraws.clamp(2, 500) {
@@ -101,9 +123,46 @@ impl Case {
             .map(|entry| outcome(&browser, entry))
             .collect::<Vec<_>>();
         Ok(
-            json!({"ready_us":ready,"redraw_us":samples,"peak_us":peak,"frames":frames,
+            json!({"ready_us":ready,"first_content_us":first_content,"redraw_us":samples,"peak_us":peak,"frames":frames,
             "vertices":vertices,"rows":rows}),
         )
+    }
+
+    // Drive the real virtualized viewport, including retirement on the return
+    // trip. Offscreen rows intentionally never have to finish for this test.
+    fn scroll(
+        &self,
+        browser: &mut FileManager,
+        ctx: &egui::Context,
+        palette: &AppPalette,
+    ) -> Result<Value, String> {
+        if !(3..=600).contains(&self.scroll_frames) || self.paths.len() < 2 {
+            return Err("A scroll run requires 3–600 frames and multiple files".into());
+        }
+        let mut offsets = Vec::new();
+        let mut frame_us = Vec::new();
+        let mut coverage = Vec::new();
+        for frame in 0..self.scroll_frames {
+            let t = frame as f32 / (self.scroll_frames - 1) as f32;
+            let travel = (browser.list_offsets.last().copied().unwrap_or_default() - 480.).max(0.);
+            browser.location_mut().unwrap().scroll = travel * (1. - (2. * t - 1.).abs());
+            browser.restore_scroll = true;
+            let start = Instant::now();
+            let (_, offset, onscreen) = draw(browser, ctx, palette, 520.);
+            frame_us.push(start.elapsed().as_micros() as u64);
+            offsets.push(offset);
+            let entries = &browser.directory.as_ref().unwrap().entries;
+            let loaded = onscreen
+                .iter()
+                .filter(|&&i| has_content(browser, &entries[i]))
+                .count();
+            coverage.push([loaded, onscreen.len()]);
+            std::thread::sleep(Duration::from_micros(16_667).saturating_sub(start.elapsed()));
+        }
+        if !offsets.iter().any(|y| *y > 0.) {
+            return Err("The selected fixtures fit in the scroll viewport".into());
+        }
+        Ok(json!({"scroll_us":frame_us, "offsets":offsets, "coverage":coverage}))
     }
 }
 
@@ -111,22 +170,66 @@ fn draw(
     browser: &mut FileManager,
     ctx: &egui::Context,
     palette: &AppPalette,
-    count: usize,
-) -> Vec<egui::ClippedPrimitive> {
-    let size = egui::vec2(1200., (count as f32 * 520.).max(720.));
+    height: f32,
+) -> (Vec<egui::ClippedPrimitive>, f32, Vec<usize>) {
+    let size = egui::vec2(1200., height);
     let raw = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
         ..Default::default()
     };
     let colors = WorkbenchColors::from_palette(palette);
+    let mut offset = 0.;
+    let mut onscreen = Vec::new();
     let output = ctx.run_ui(raw, |root| {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(colors.canvas))
             .show(root, |ui| {
-                let _ = browser.draw_list(ui, colors, palette);
+                if let Some(output) = browser.draw_list(ui, colors, palette) {
+                    offset = output.offset;
+                    onscreen = output.onscreen;
+                }
             });
     });
-    ctx.tessellate(output.shapes, output.pixels_per_point)
+    (
+        ctx.tessellate(output.shapes, output.pixels_per_point),
+        offset,
+        onscreen,
+    )
+}
+
+// Count a useful result, never a pending indicator or just a page count.
+fn has_content(browser: &FileManager, entry: &super::super::filesystem::Entry) -> bool {
+    let previews = &browser.previews;
+    if let Some((_, views, _)) = previews.benchmark_scene(&entry.path) {
+        return views > 0;
+    }
+    if let Some(error) = browser.containers.benchmark_outcome(entry) {
+        return error.is_none();
+    }
+    if let Some(Ok(video)) = browser.video_previews.get(entry)
+        && video.texture.is_some()
+    {
+        return true;
+    }
+    let Some(ready) = previews
+        .cached(entry)
+        .or_else(|| browser.music_previews.cached(entry))
+    else {
+        return false;
+    };
+    if ready.data.pdf_info().is_some() || ready.data.handwritten_info().is_some() {
+        return previews
+            .pdf_pages
+            .benchmark_counts(&entry.path)
+            .is_some_and(|[n, _]| n > 0);
+    }
+    !ready.data.transient_error
+        && (ready.texture.is_some()
+            || ready.data.document.is_some()
+            || ready.data.midi_document.is_some()
+            || !ready.data.waveform.is_empty()
+            || ready.data.music.is_some()
+            || ready.data.payload.benchmark_label() != "Empty")
 }
 
 fn busy(browser: &FileManager) -> bool {
@@ -144,7 +247,7 @@ fn busy(browser: &FileManager) -> bool {
                 browser
                     .previews
                     .benchmark_scene(&entry.path)
-                    .is_some_and(|(complete, _)| !complete)
+                    .is_some_and(|(complete, _, _)| !complete)
             })
 }
 
@@ -152,8 +255,8 @@ fn outcome(browser: &FileManager, entry: &super::super::filesystem::Entry) -> Va
     if entry.system.is_some() && browser.previews.system_example.is_some() {
         return json!({"kind":"SystemFixture"});
     }
-    if let Some((_, err)) = browser.previews.benchmark_scene(&entry.path) {
-        return json!({"kind":"Scene","error":err});
+    if let Some((_, views, err)) = browser.previews.benchmark_scene(&entry.path) {
+        return json!({"kind":"Scene","views":views,"error":err});
     }
     if let Some(result) = browser.video_previews.get(entry) {
         let error = match result {

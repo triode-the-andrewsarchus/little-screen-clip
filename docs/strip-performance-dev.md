@@ -47,6 +47,16 @@ At a 16.667 ms polling interval, a job completed just after submission is observ
 - Small clips up to 30 seconds and 720p worth of pixels use the existing sequential decoder with ordinary frames. The indexed path remains available. The MP4 comparison includes first-use helper initialization. Repeat timings were about 130–150 ms in both builds.
 - The GIMP sandbox limits discovery to the required PNG and Python batch plug-ins on standard installations. It keeps native compositing. The special-case timings do not establish that every XCF or video has the same speedup.
 
+## Measuring partial results and scrolling
+
+The benchmark also reports `first_content_us` in input order. This is the first frame with a loaded image, waveform, rendered view, document or format-specific summary. A pending indicator and a PDF page count alone do not qualify. A null entry means that no qualifying result was observed. Compare this time with `ready_us` to see how much work continues after the first result.
+
+```bash
+python3 scripts/strip_benchmark.py --mixed --scroll-frames 90 --select '^(video|raw|calendar|sheet|midi|office|pdf|audio|raster|subtitles)$'
+```
+
+Scrolling uses a 1200 × 520 point viewport. It requests offsets down through the virtualized rows and back at 60 Hz, recording the actual clamped offsets, per-frame CPU-side wall time in microseconds and `coverage` pairs of loaded and visible rows. It exercises normal worker admission and cancellation without waiting for offscreen results. It does not simulate wheel acceleration, count GPU presentation time or measure input latency.
+
 ## Reading the case table
 
 Times use microseconds. `first_us` is the first settled observation, `redraw_us` the median of ten additional frames, and `peak_frame_us` the longest single frame including loading. `guide_median_us` is from three trials in the separate guide run. `ten_*` contains batch medians where sampled. The 60 Hz baseline used two trials. Blank fields are unmeasured. `timeout` denotes the 60-second limit. The TIFF, GenCAD and three-port Touchstone samples were rechecked individually after the main sweep. A missing suffix denotes a named file, directory or example outside the suffix list.

@@ -46,6 +46,10 @@ class UserGuideTests(unittest.TestCase):
         cls.sections = {f'strips-{slug(line[3:])}.html' for line in INDEX.read_text().splitlines()
                         if line.startswith('## ')}
 
+    def test_xournal_keeps_its_attached_background(self):
+        attached = self.fixtures['handwriting'].with_suffix('.xopp.bg_1.png')
+        self.assertTrue(attached.read_bytes().startswith(b'\x89PNG'))
+
     def test_publication(self):
         sources = list(DOCS.rglob('*-user.md'))
         self.assertEqual(self.count, len(sources))

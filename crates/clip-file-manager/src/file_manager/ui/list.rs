@@ -520,7 +520,9 @@ impl<'a> ListPreviews<'a> {
 pub(in crate::file_manager) struct ListOutput {
     actions: ListActions,
     background: egui::Response,
-    offset: f32,
+    pub(in crate::file_manager) offset: f32,
+    #[cfg(feature = "docs")]
+    pub(in crate::file_manager) onscreen: Vec<usize>,
     targets: Vec<(Rect, PathBuf)>,
     play: Option<(PathBuf, f32)>,
     sort: Option<GroupSort>,
@@ -717,6 +719,8 @@ impl FileManager {
             });
         }
         let mut targets = Vec::new();
+        #[cfg(feature = "docs")]
+        let mut onscreen = Vec::new();
         let preview_paths = std::collections::BTreeSet::new();
         self.containers.protect(selected);
         let sort = self.list_sort();
@@ -998,6 +1002,10 @@ impl FileManager {
                     colors,
                 );
                 answer_priority.push(visible[index]);
+                #[cfg(feature = "docs")]
+                if ui.clip_rect().intersects(rect) {
+                    onscreen.push(visible[index]);
+                }
                 if entry.directory && ui.is_enabled() {
                     targets.push((response.rect.intersect(ui.clip_rect()), entry.path.clone()));
                 }
@@ -1042,6 +1050,8 @@ impl FileManager {
             actions,
             background,
             offset: output.state.clamped_offset().y,
+            #[cfg(feature = "docs")]
+            onscreen,
             targets,
             play,
             sort: output.inner,

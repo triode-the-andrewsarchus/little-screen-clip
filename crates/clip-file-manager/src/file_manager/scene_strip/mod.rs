@@ -55,10 +55,10 @@ pub(super) struct Previews {
 }
 impl Previews {
     #[cfg(feature = "docs")]
-    pub(super) fn benchmark(&self, path: &std::path::Path) -> Option<(bool, Option<&str>)> {
-        self.files
-            .get(path)
-            .map(|file| (file.complete, file.error.as_deref()))
+    pub(super) fn benchmark(&self, path: &std::path::Path) -> Option<(bool, usize, Option<&str>)> {
+        let file = self.files.get(path)?;
+        let views = file.textures.iter().flatten().count();
+        Some((file.complete, views, file.error.as_deref()))
     }
 
     pub fn set_context(&mut self, context: &super::search::PreviewContext) {

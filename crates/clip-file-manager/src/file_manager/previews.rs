@@ -77,7 +77,10 @@ pub(super) struct EntryPreviews {
 }
 impl EntryPreviews {
     #[cfg(feature = "docs")]
-    pub(super) fn benchmark_scene(&self, path: &std::path::Path) -> Option<(bool, Option<&str>)> {
+    pub(super) fn benchmark_scene(
+        &self,
+        path: &std::path::Path,
+    ) -> Option<(bool, usize, Option<&str>)> {
         self.scenes.benchmark(path)
     }
 
