@@ -642,12 +642,16 @@ impl EntryPreviews {
             super::subtitle_strip::show_list(ui, row, entry, columns, self.listing(entry), colors)
                 .map(super::DocumentPosition::SubtitleCue)
         } else if self.is_multisample(entry) {
-            let (document, detail) = self
-                .listing(entry)
-                .map_or((None, "Sample mappings".into()), |r| {
-                    (r.data.multisample().cloned(), r.data.detail.clone())
-                });
-            let rect = super::ui::information_strip(ui, row, entry, &detail, Some(columns), colors);
+            let ready = self.listing(entry);
+            let document = ready.and_then(|r| r.data.multisample()).cloned();
+            let rect = super::ui::information_strip(
+                ui,
+                row,
+                entry,
+                record_detail(ready, columns),
+                Some(columns),
+                colors,
+            );
             self.multisample
                 .show(ui, rect, entry, document.as_deref(), palette)
                 .map(|(instrument, region)| {
@@ -822,9 +826,14 @@ impl EntryPreviews {
                 None
             }
             format @ (Format::JsonCanvas | Format::ObsidianBase | Format::Cartridge) => {
-                let detail = ready.map_or("Loading preview…", |r| r.data.detail.as_str());
-                let strip =
-                    super::ui::information_strip(ui, row, entry, detail, Some(columns), colors);
+                let strip = super::ui::information_strip(
+                    ui,
+                    row,
+                    entry,
+                    record_detail(ready, columns),
+                    Some(columns),
+                    colors,
+                );
                 if format == Format::Cartridge {
                     super::cartridge::show_list(ui, strip, &entry.path, ready, colors);
                     None
@@ -1544,6 +1553,27 @@ impl EntryPreviews {
     }
 }
 
+/// Don't repeat values from the adjacent sort columns. A failed read has
+/// no payload, so its error remains visible in either layout.
+fn record_detail(
+    ready: Option<&super::shelf::preview::Ready>,
+    columns: super::ui::ListColumns,
+) -> &str {
+    use super::metadata::Field;
+
+    let Some(ready) = ready else {
+        return "Loading preview…";
+    };
+    let fields = columns.metadata_fields();
+    if fields.contains(&Field::Console) && ready.data.cartridge().is_some() {
+        ""
+    } else if fields.contains(&Field::Regions) && ready.data.multisample().is_some() {
+        "Partial mapping preview"
+    } else {
+        &ready.data.detail
+    }
+}
+
 fn preview_tooltip(ui: &mut egui::Ui, ready: &super::shelf::preview::Ready) {
     ui.label(&ready.data.detail);
     if let Some(texture) = &ready.texture {
@@ -1696,6 +1726,33 @@ fn text_candidate(entry: &Entry) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grouped_mapping_header_keeps_the_preview_warning_and_read_errors() {
+        use crate::file_manager::{
+            multisample, shelf::preview::Ready, sorting::Category, ui::ListColumns,
+        };
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../little-clip-core/tests/fixtures/multisample/harbor.sfz");
+        let cancel = false.into();
+        let plain = ListColumns::new(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1400., 24.),
+        ));
+        let grouped = plain.for_family(Some(Category::Multisample));
+        let ready = Ready::new(multisample::load(&fixture, &cancel));
+        assert!(record_detail(Some(&ready), plain).contains("3 regions"));
+        assert_eq!(
+            record_detail(Some(&ready), grouped),
+            "Partial mapping preview"
+        );
+        let missing = Ready::new(multisample::load(
+            &fixture.with_extension("absent.sfz"),
+            &cancel,
+        ));
+        assert!(!missing.data.detail.is_empty());
+        assert_eq!(record_detail(Some(&missing), grouped), missing.data.detail);
+    }
 
     #[test]
     fn catalog_special_metadata_never_admits_content_preview_jobs() {

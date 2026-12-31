@@ -143,12 +143,18 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
         Err(error) => PreviewData::new(String::new(), error, Icon::Midi),
     }
 }
+fn mapping_count(count: usize, noun: &str) -> String {
+    let suffix = if count == 1 { "" } else { "s" };
+    format!("{count} {noun}{suffix}")
+}
+
 pub(super) fn preview(mut document: Document) -> PreviewData {
     let mut data = PreviewData::new(String::new(), "Multisample".into(), Icon::Midi);
     let regions: usize = document.instruments.iter().map(|i| i.regions.len()).sum();
     data.detail = format!(
-        "{} instruments · {regions} regions · partial mapping preview",
-        document.instruments.len()
+        "{} · {} · partial mapping preview",
+        mapping_count(document.instruments.len(), "instrument"),
+        mapping_count(regions, "region")
     );
     document.pcm = None;
     document.notes = Vec::new();
@@ -862,7 +868,7 @@ impl Viewer {
         }
     }
     fn details(&mut self, ui: &mut egui::Ui) {
-        ui.label(format!("{} instruments", self.document.instruments.len()));
+        ui.label(mapping_count(self.document.instruments.len(), "instrument"));
         let mut instrument = self.instrument;
         egui::ComboBox::from_id_salt("multisample-instrument")
             .width(ui.available_width().max(40.0))
@@ -892,7 +898,7 @@ impl Viewer {
         let Some(instrument) = self.document.instruments.get(self.instrument) else {
             return;
         };
-        ui.label(format!("{} regions", instrument.regions.len()));
+        ui.label(mapping_count(instrument.regions.len(), "region"));
         let height = crate::ui_ext::selectable_text_row_height(ui, 28.0);
         let mut selected = self.selected;
         egui::ScrollArea::vertical()
