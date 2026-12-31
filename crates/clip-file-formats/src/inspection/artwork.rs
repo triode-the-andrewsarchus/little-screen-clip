@@ -276,9 +276,15 @@ impl Drawing {
             return;
         }
         self.encoded -= raw.len();
-        if let Some(image) = thumbnail(raw)
-            && image.premultiplied_rgba.len() <= self.remaining
-        {
+        if let Some(image) = thumbnail(raw) {
+            self.bitmap(sheet, image);
+        } else {
+            self.report.limited = true;
+        }
+    }
+
+    fn bitmap(&mut self, sheet: usize, image: ImageThumbnail) {
+        if self.art.previews.len() < 12 && image.premultiplied_rgba.len() <= self.remaining {
             self.remaining -= image.premultiplied_rgba.len();
             self.art.previews.push((sheet, image));
         } else {

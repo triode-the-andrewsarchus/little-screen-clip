@@ -1,4 +1,8 @@
 //! Count only fully framed metafile records. Preserve first-seen order for ties.
+mod cgm;
+mod fills;
+mod windows;
+
 use super::{Drawing, Render, Result, field_at, le16_at, le32_at, region};
 use std::{cmp::Reverse, collections::HashMap, sync::atomic::Ordering};
 
@@ -39,6 +43,7 @@ pub(super) fn inspect(doc: &mut Drawing, render: &Render<'_>, ext: &str, len: u6
         (wmf_header(doc, &raw)?, 0, None, WMF)
     };
     let mut counts = Counts::new();
+    let mut fills = windows::Fills::new(&raw, offset, render.edge);
     for number in 1..=MAX_RECORDS {
         if render.cancel.load(Ordering::Relaxed) {
             return Err("Metafile preview cancelled".into());
@@ -46,6 +51,12 @@ pub(super) fn inspect(doc: &mut Drawing, render: &Render<'_>, ext: &str, len: u6
         let (code, size) = windows_record(&raw[offset..], ext)?;
         if size > raw.len() - offset {
             return Err("Truncated metafile record".into());
+        }
+        if fills
+            .as_mut()
+            .is_some_and(|state| state.record(code, &raw[offset..offset + size]).is_none())
+        {
+            fills = None;
         }
         offset += size;
         record(&mut counts, code);
@@ -60,6 +71,9 @@ pub(super) fn inspect(doc: &mut Drawing, render: &Render<'_>, ext: &str, len: u6
                 None,
             );
             summarize(doc, counts, names);
+            if let Some(state) = fills {
+                state.picture.paint(doc, render);
+            }
             return Ok(());
         }
     }
@@ -171,11 +185,21 @@ fn cgm(doc: &mut Drawing, bytes: &[u8], render: &Render<'_>) -> Result<()> {
     }
     let mut pictures = [0usize; 3];
     let mut primitives = Counts::new();
+    let mut fills = Some(cgm::Fills::default());
     for _ in 1..MAX_RECORDS {
         if render.cancel.load(Ordering::Relaxed) {
             return Err("Metafile preview cancelled".into());
         }
-        match cgm_element(&mut records)? {
+        let start = records;
+        let code = cgm_element(&mut records)?;
+        let element = &start[..start.len() - records.len()];
+        if fills
+            .as_mut()
+            .is_some_and(|state| state.record(code, element, render.edge).is_none())
+        {
+            fills = None;
+        }
+        match code {
             2 => {
                 let [starts, bodies, ends] = pictures;
                 if starts == 0 || starts != bodies || starts != ends {
@@ -190,6 +214,9 @@ fn cgm(doc: &mut Drawing, bytes: &[u8], render: &Render<'_>) -> Result<()> {
                 );
                 doc.row("Graphics primitives", total.to_string(), "", None);
                 summarize(doc, primitives, CGM);
+                if let Some(picture) = fills.and_then(|state| state.picture) {
+                    picture.paint(doc, render);
+                }
                 return Ok(());
             }
             key @ 3..=5 => pictures[usize::from(key - 3)] += 1,
@@ -291,6 +318,100 @@ const CGM: &[(u32, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        io::Write,
+        sync::atomic::AtomicBool,
+        time::{Duration, Instant},
+    };
+
+    const CGM: &[u8] = include_bytes!("../../../../tests/fixtures/harbor.cgm");
+    const WMF: &[u8] = include_bytes!("../../../../tests/fixtures/harbor.wmf");
+    const EMF: &[u8] = include_bytes!("../../../../tests/fixtures/harbor.emf");
+
+    fn native(ext: &str, data: &[u8], edge: u32) -> Drawing {
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(data).unwrap();
+        let mut doc = Drawing::new(ext);
+        doc.page("Artwork").unwrap();
+        let render = Render {
+            file: &file,
+            edge,
+            cancel: &AtomicBool::new(false),
+            deadline: Instant::now() + Duration::from_secs(12),
+        };
+        inspect(&mut doc, &render, ext, data.len() as u64).unwrap();
+        doc
+    }
+
+    #[test]
+    fn flat_fills_keep_the_viewport_and_palette_without_a_converter() {
+        for (ext, bytes, height, sky) in [
+            ("wmf", WMF, 900, [135, 188, 220]),
+            ("emf", EMF, 908, [244, 183, 118]),
+            ("cgm", CGM, 900, [175, 215, 186]),
+        ] {
+            let doc = native(ext, bytes, 1440);
+            let image = &doc.art.previews[0].1;
+            assert_eq!((image.width, image.height), (1440, height));
+            assert_eq!(&image.premultiplied_rgba[..3], &sky);
+            let colors = doc
+                .art
+                .elements
+                .iter()
+                .filter_map(|el| el.color)
+                .collect::<Vec<_>>();
+            assert_eq!(colors.len(), 11);
+            assert_eq!(colors[0], sky);
+            assert_eq!(doc.art.elements.len(), doc.report.rows.len());
+        }
+    }
+
+    #[test]
+    fn unsupported_late_records_discard_all_fills_and_swatches() {
+        // Keep record lengths intact so metadata is still available, but
+        // require the general importer to interpret the whole picture.
+        let mut wmf = WMF.to_vec();
+        let last = wmf.windows(2).rposition(|b| b == [0xf0, 1]).unwrap();
+        wmf[last..last + 2].copy_from_slice(&0x0213u16.to_le_bytes());
+        let mut emf = EMF.to_vec();
+        let last = emf.len() - 20 - 12;
+        assert_eq!(le32_at(&emf, last), Ok(40));
+        emf[last] = 84;
+        let mut cgm = CGM.to_vec();
+        let last = cgm.len() - 4;
+        cgm.splice(last..last, [0x40, 0x20]); // polyline
+        for (ext, bytes) in [("emf", emf), ("wmf", wmf), ("cgm", cgm)] {
+            let doc = native(ext, &bytes, 160);
+            assert!(doc.art.previews.is_empty(), "{ext}");
+            assert!(!doc.report.rows.is_empty());
+            assert!(doc.art.elements.iter().all(|el| el.color.is_none()));
+        }
+    }
+
+    #[test]
+    fn opposite_window_corner_and_signed_extent_flip_the_vertical_axis() {
+        let mut data = WMF.to_vec();
+        let bottom = i16::from_le_bytes(field_at(&data, 12).unwrap());
+        let mut offset = 40;
+        while offset < data.len() {
+            let (code, len) = windows_record(&data[offset..], "wmf").unwrap();
+            let y = &mut data[offset + 6..offset + len];
+            match code {
+                0x20b => y[..2].copy_from_slice(&bottom.to_le_bytes()),
+                0x20c => y[..2].copy_from_slice(&(-bottom).to_le_bytes()),
+                _ => (),
+            }
+            offset += len;
+        }
+        let sample = |source: &[u8], row: usize| {
+            let doc = native("wmf", source, 160);
+            let img = &doc.art.previews[0].1;
+            field_at::<4>(&img.premultiplied_rgba, (row * 160 + 5) * 4).unwrap()
+        };
+        assert_ne!(sample(WMF, 5), sample(WMF, 94));
+        assert_eq!(sample(WMF, 5), sample(&data, 94));
+        assert_eq!(sample(WMF, 94), sample(&data, 5));
+    }
 
     #[test]
     fn split_cgm_elements_use_word_padding_for_each_partition() {

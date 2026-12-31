@@ -92,16 +92,19 @@ fn swatches(doc: &mut Drawing, svg: &[u8]) {
     static COLORS: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r##"(?-u)(?:fill|stroke)[:=][ "]*#([a-fA-F0-9]{6})\b"##).unwrap()
     });
+    let colors = COLORS
+        .captures_iter(&svg[..svg.len().min(1 << 20)])
+        .filter_map(|hit| {
+            let value = u32::from_str_radix(std::str::from_utf8(&hit[1]).ok()?, 16).ok()?;
+            let [_, r, g, b] = value.to_be_bytes();
+            Some([r, g, b])
+        });
+    palette(doc, colors);
+}
+
+pub(super) fn palette(doc: &mut Drawing, colors: impl Iterator<Item = [u8; 3]>) {
     let mut seen = std::collections::HashSet::new();
-    for hit in COLORS.captures_iter(&svg[..svg.len().min(1 << 20)]) {
-        let Some(value) = std::str::from_utf8(&hit[1])
-            .ok()
-            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
-        else {
-            continue;
-        };
-        let [_, r, g, b] = value.to_be_bytes();
-        let rgb = [r, g, b];
+    for rgb @ [r, g, b] in colors {
         if seen.insert(rgb) {
             doc.element(
                 format!("#{r:02X}{g:02X}{b:02X}"),

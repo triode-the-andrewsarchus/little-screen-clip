@@ -120,6 +120,7 @@ impl Import {
     fn render(self, doc: &mut Drawing, render: &Render<'_>, ext: &str) -> Result<&'static str> {
         let (label, png) = match self {
             Self::Saved => return Ok("Saved preview"),
+            Self::Vector if !doc.art.previews.is_empty() => return Ok("Imported drawing"),
             Self::Vector => ("Imported drawing", svg::convert(doc, render, ext)?),
             Self::Pdf => ("PDF page 1", postscript::pdf(doc, render)?),
             Self::PostScript(size) => ("PostScript drawing", postscript::eps(render, size)?),
