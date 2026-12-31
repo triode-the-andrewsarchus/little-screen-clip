@@ -54,6 +54,22 @@ fn invalid_indices_never_publish_a_partial_mesh() {
 }
 
 #[test]
+fn textured_faces_require_a_complete_uv_tuple_per_vertex() {
+    let mut mesh: Mesh = serde_json::from_value(document()["meshes"][0].take()).unwrap();
+    let mut scene = Scene::new("example.dae", &[]).unwrap();
+    let material = Material {
+        color: [0.; 3],
+        tile: Some([2, 2]),
+    };
+    mesh.texturecoords = vec![vec![0.; 5]];
+    let err = scene
+        .emit(&mesh, &material, &Matrix4::identity())
+        .unwrap_err();
+    assert!(err.contains("texture coordinates"));
+    assert!(scene.faces.is_empty());
+}
+
+#[test]
 fn rigs_beyond_the_default_json_depth_still_have_a_scene_limit() {
     let mut doc = document();
     let mut branch = doc["rootnode"].take();

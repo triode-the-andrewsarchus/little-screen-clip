@@ -5,7 +5,7 @@ use std::{
 };
 
 #[derive(Default)]
-pub(super) struct Header {
+pub(crate) struct Header {
     source: String,
     properties: Vec<(String, String)>,
     groups: Vec<(String, usize, usize)>,

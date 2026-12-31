@@ -1,5 +1,6 @@
 //! One disposable GPU bake or sandboxed conversion of Assimp's scene data.
 mod assimp;
+mod scene;
 use little_clip_scene::{OrbitCamera, SceneError, SplatRenderer, SplatScene};
 use std::{path::Path, process::ExitCode, sync::Arc};
 
