@@ -75,6 +75,14 @@ Two alternating pairs of warmed Files runs compared this change with `189c2067c`
 
 In a separate batch test, all ten copies of the flange showed content in 48 ms, down from 184 ms. Ten different diameters took 115 ms, down from 245 ms. Script evaluation and CAD conversion still dominate complex projects.
 
+### OpenSCAD concurrency
+
+Files starts with two scene imports and can use up to three spare workers for visible scripts. Each active row needs three available logical CPUs and 3 GiB of headroom to justify expanding the pool. Workers check both limits again before opening an extra script. Large files and low or unknown memory retain the single-import restriction.
+
+Six alternating pairs of fresh processes compared this policy with `6e7907987`. For ten different flange diameters, the first visible row took 23.8 ms instead of 21.3 ms. The median time until **every row** showed a view fell from 114.2 to 48.8 ms, with all 40 views ready in 54.8 ms instead of 118.8 ms. At a fixed 16,667 µs paint interval, every row was visible after 68.2 ms instead of 168.1 ms. Ten identical inputs took 27.5 ms instead of 47.9 ms with continuous polling.
+
+Restricting the process to four logical CPUs kept the original two slots. Across four alternating pairs the ten different scripts showed content in 106.5 ms compared with 107.3 ms.
+
 ### Reading the 60 Hz table
 
 - `first_ms` and `settled_ms` give the medians across first opens. The adjacent counts and ranges show run-to-run variation. `isolated_first_ms` covers 85 selected cases with three more fresh processes each, including every diagram. All processes warm common UI resources with a small text file before timing.

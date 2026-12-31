@@ -12,8 +12,35 @@ use little_clip_core::{memory, model3d::Model3d, palette::AppPalette, preview_ca
 use little_clip_scene::SplatScene;
 use std::{
     path::Path,
-    sync::{Arc, Mutex, Weak, atomic::AtomicBool, mpsc::SyncSender},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc::SyncSender,
+    },
 };
+
+// Workers update this hint before importing. The UI never probes the host,
+// starts conservatively and can fill the spare slots on its next paint.
+static EXTRA: AtomicUsize = AtomicUsize::new(0);
+
+pub(super) fn can_expand(path: &Path, running: usize) -> bool {
+    running < EXTRA.load(Ordering::Relaxed) && is_script(path)
+}
+
+fn is_script(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("scad"))
+}
+
+fn spare_slots(headroom: u64, cpus: usize) -> usize {
+    // Leave room for rendering and the host alongside each two-thread
+    // evaluator. Allow twice its 1.5 GiB address-space cap per active row.
+    let by_memory = (headroom / (3 << 30)) as usize;
+    (cpus / 3)
+        .min(by_memory)
+        .saturating_sub(super::ORDINARY)
+        .min(super::EXTRA_SCRIPTS)
+}
 
 // A fresh import (including one caused by a changed texture) gets a new
 // allocation. Holding a weak reference prevents address reuse without keeping
@@ -48,14 +75,23 @@ pub(super) fn run(
     check: ReadCheck,
     cancel: &AtomicBool,
     tx: SyncSender<Progress>,
-) -> Result<(), String> {
-    // Two ordinary rows may render together. Keep the single-import limit
-    // for large assets or when host/cgroup headroom is low or unknown.
+    extra: Option<usize>,
+) -> Result<bool, String> {
+    // Keep the single-import limit for large assets or when host/cgroup
+    // headroom is low or unknown, even if a prior sample allowed more.
     static HEAVY: Mutex<()> = Mutex::new(());
     backend::cancelled(cancel)?;
+    let headroom = memory::cache_headroom().unwrap_or(0);
+    if is_script(path) {
+        let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+        let slots = spare_slots(headroom, cpus);
+        EXTRA.store(slots, Ordering::Relaxed);
+        if extra.is_some_and(|earlier| earlier >= slots) {
+            return Ok(false);
+        }
+    }
     let (file, source) = check.open(path, None, cancel)?;
-    let heavy =
-        source.observed_size() > 32 << 20 || memory::cache_headroom().unwrap_or(0) < 6 << 30;
+    let heavy = source.observed_size() > 32 << 20 || headroom < 6 << 30;
     let _serial = heavy.then(|| HEAVY.lock().unwrap_or_else(|e| e.into_inner()));
     let request = Request {
         source,
@@ -66,7 +102,8 @@ pub(super) fn run(
     };
     request.validate()?;
     request.preview(palette)?;
-    request.source.check_file(&file)
+    request.source.check_file(&file)?;
+    Ok(true)
 }
 
 impl Request<'_> {
@@ -215,6 +252,41 @@ mod tests {
     use std::{fs, sync::mpsc};
 
     #[test]
+    fn extra_script_jobs_require_both_memory_and_cpu_headroom() {
+        assert_eq!(spare_slots(0, 32), 0);
+        assert_eq!(spare_slots(8 << 30, 32), 0);
+        assert_eq!(spare_slots(64 << 30, 8), 0);
+        assert_eq!(spare_slots(9 << 30, 32), 1);
+        assert_eq!(spare_slots(64 << 30, 12), 2);
+        assert_eq!(spare_slots(64 << 30, 32), 3);
+    }
+
+    #[test]
+    fn stale_extra_slot_defers_before_opening_another_project() {
+        let (tx, rx) = mpsc::sync_channel(5);
+        let rendered = run(
+            Path::new("pending.SCAD"),
+            0,
+            AppPalette::default(),
+            ReadCheck::new(|_| Err("must not open".into())),
+            &false.into(),
+            tx,
+            Some(super::super::EXTRA_SCRIPTS),
+        )
+        .unwrap();
+        assert!(!rendered);
+        assert_eq!(rx.try_iter().count(), 0);
+        for name in [
+            "model.stl",
+            "assembly.step",
+            "survey.splat",
+            "board.scad.bak",
+        ] {
+            assert!(!can_expand(Path::new(name), 0));
+        }
+    }
+
+    #[test]
     fn source_only_scad_reports_the_reason_without_publishing_empty_views() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("missing.scad");
@@ -229,6 +301,7 @@ mod tests {
             ReadCheck::default(),
             &false.into(),
             tx,
+            None,
         );
         assert!(
             result
@@ -253,6 +326,7 @@ mod tests {
             ReadCheck::default(),
             &false.into(),
             tx,
+            None,
         )
         .unwrap();
         let views = rx.try_iter().collect::<Vec<_>>();
@@ -319,6 +393,7 @@ mod tests {
                 check,
                 &AtomicBool::new(cancelled),
                 tx,
+                None,
             )?;
             let views = rx.try_iter().collect::<Vec<_>>();
             assert_eq!(

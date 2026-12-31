@@ -19,7 +19,7 @@ mod worker;
 use super::{filesystem::Entry, preview_job::Task};
 use backend::Metadata;
 use egui::{Context, TextureHandle};
-use little_clip_core::{BackgroundJobs, JobError};
+use little_clip_core::{BackgroundJobs, JobError, jobs::Pool};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
@@ -27,7 +27,11 @@ use std::{
     time::Duration,
 };
 
-static STRIPS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(2, 4));
+const ORDINARY: usize = 2;
+const EXTRA_SCRIPTS: usize = 3;
+static STRIPS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(ORDINARY, 4));
+static SCRIPTS: LazyLock<BackgroundJobs> =
+    LazyLock::new(|| BackgroundJobs::shared(Pool::External, EXTRA_SCRIPTS, 0));
 static LIVE: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(1, 2));
 const SIZE: [u32; 2] = [192, 108];
 #[derive(Clone)]
@@ -37,8 +41,9 @@ struct Progress {
     image: Arc<image::RgbaImage>,
 }
 struct Pending {
-    task: Task<Result<(), String>>,
+    task: Task<Result<bool, String>>,
     progress: mpsc::Receiver<Progress>,
+    extra: bool,
 }
 struct Cached {
     revision: u64,
@@ -85,16 +90,22 @@ impl Previews {
         }
     }
     fn request(&mut self, entry: &Entry, palette: &little_clip_core::palette::AppPalette) {
-        if self.files.get(&entry.path).is_some_and(|cached| {
-            cached.revision != entry.scene_revision() || cached.palette != *palette
-        }) {
-            self.files.remove(&entry.path);
+        if let Some(cached) = self.files.get(&entry.path) {
+            if cached.revision != entry.scene_revision() || cached.palette != *palette {
+                self.files.remove(&entry.path);
+            } else if cached.pending.is_some() || cached.complete {
+                return;
+            }
         }
-        let pending = self
-            .files
-            .values()
-            .filter(|cached| cached.pending.is_some())
-            .count();
+        let mut ordinary = 0;
+        let mut scripts = 0;
+        for job in self.files.values().filter_map(|file| file.pending.as_ref()) {
+            if job.extra {
+                scripts += 1;
+            } else {
+                ordinary += 1;
+            }
+        }
         let cached = self
             .files
             .entry(entry.path.clone())
@@ -107,16 +118,18 @@ impl Previews {
                 error: None,
                 complete: false,
             });
-        if cached.pending.is_some() || cached.complete || pending >= 2 {
+        let extra = ordinary >= ORDINARY;
+        if extra && !worker::can_expand(&entry.path, scripts) {
             return;
         }
+        let pool = if extra { &*SCRIPTS } else { &*STRIPS };
         // At most one interim splat image, followed by the four final views.
         let (tx, progress) = mpsc::sync_channel(5);
         let path = entry.path.clone();
         let revision = entry.revision;
         let palette = palette.clone();
         let context = self.context.clone();
-        let task = Task::start(&STRIPS, Duration::from_secs(120), move |token| {
+        let task = Task::start(pool, Duration::from_secs(120), move |token| {
             worker::run(
                 &path,
                 revision,
@@ -124,9 +137,14 @@ impl Previews {
                 context.read_check(&path)?,
                 token,
                 tx,
+                extra.then_some(scripts),
             )
         });
-        cached.pending = Some(Pending { task, progress });
+        cached.pending = Some(Pending {
+            task,
+            progress,
+            extra,
+        });
     }
 }
 fn poll_strip(ctx: &Context, path: &std::path::Path, cached: &mut Cached) {
@@ -150,7 +168,9 @@ fn poll_strip(ctx: &Context, path: &std::path::Path, cached: &mut Cached) {
         cached.pending = None;
         match result {
             Err(JobError::QueueFull) => {}
-            Ok(Ok(())) => cached.complete = true,
+            // If capacity fell between queueing and starting an extra
+            // script, leave it eligible for the next ordinary slot.
+            Ok(Ok(rendered)) => cached.complete = rendered,
             Ok(Err(error)) => {
                 cached.error = Some(error);
                 cached.complete = true;
