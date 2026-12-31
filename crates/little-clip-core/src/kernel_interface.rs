@@ -480,7 +480,7 @@ impl DocumentResources {
     /// # Errors
     /// Returns resource lookup errors or an error if the resource is too large.
     pub fn read_reference_bounded(&self, name: &str, limit: usize) -> io::Result<Vec<u8>> {
-        read_bounded(self.open_reference(name)?, limit)
+        read_bounded(&self.open_reference(name)?, limit)
     }
 
     pub(crate) fn relative(name: &str) -> io::Result<&Path> {
@@ -537,8 +537,19 @@ pub fn read_content_bounded(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
     crate::file_source::read_file_snapshot_with_source(path, limit).map(|(bytes, _)| bytes)
 }
 
-pub(crate) fn read_bounded(input: impl Read, limit: usize) -> io::Result<Vec<u8>> {
+/// Read a pinned asset positioned at its beginning. Length is an allocation hint,
+/// never permission to read beyond the limit if the asset grows in flight.
+pub(crate) fn read_bounded(input: &File, limit: usize) -> io::Result<Vec<u8>> {
+    let size = input.metadata()?.len();
+    if size > limit as u64 {
+        return Err(io::Error::other("Content source exceeds its read limit"));
+    }
+    // Take<&File> loses the regular file size hint. Reserve room for the EOF
+    // probe too so read_to_end never doubles a full, correctly sized buffer.
     let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(size.min(64 << 20) as usize + 1)
+        .map_err(io::Error::other)?;
     input
         .take((limit as u64).saturating_add(1))
         .read_to_end(&mut bytes)?;

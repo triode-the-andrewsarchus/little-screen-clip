@@ -27,9 +27,6 @@ pub(super) fn open(path: &Path) -> Result<File, String> {
     crate::kernel_interface::open_content(path, true).map_err(error)
 }
 pub(super) fn bounded(input: &mut File, limit: usize) -> Result<Vec<u8>, String> {
-    if input.metadata().map_err(error)?.len() > limit as u64 {
-        return Err("Content source exceeds its read limit".into());
-    }
     input.rewind().map_err(error)?;
     crate::kernel_interface::read_bounded(input, limit).map_err(error)
 }
@@ -192,5 +189,17 @@ mod tests {
         }
         assert!(Prepared::gltf(&path, &mut open(&path).unwrap(), MAX_SOURCE).is_err());
         assert!(Prepared::gltf(&glb, &mut open(&glb).unwrap(), MAX_SOURCE).is_err());
+    }
+
+    #[test]
+    fn bounded_assets_rewind_and_enforce_the_read_limit() {
+        let mut file = tempfile::tempfile().unwrap();
+        let bytes = vec![42; 1 << 20];
+        file.write_all(&bytes).unwrap();
+        assert_eq!(bounded(&mut file, bytes.len()).unwrap(), bytes);
+        assert!(bounded(&mut file, bytes.len() - 1).is_err());
+        assert_eq!(bounded(&mut file, usize::MAX).unwrap(), bytes);
+        file.set_len(0).unwrap();
+        assert!(bounded(&mut file, 0).unwrap().is_empty());
     }
 }
