@@ -28,6 +28,8 @@ pub struct Element {
 }
 
 pub struct Artwork {
+    /// Saved CAD/BIM document with properties and possibly multiple sheets.
+    pub saved_model: bool,
     pub elements: Vec<Element>,
     pub sheets: Vec<String>,
     pub previews: Vec<(usize, ImageThumbnail)>,
@@ -59,6 +61,7 @@ pub(super) fn single(mut report: Report, sheet: &str, image: Option<ImageThumbna
             .collect();
         report.visual = Visual::Artwork(Box::new(Artwork {
             elements,
+            saved_model: false,
             sheets: vec![sheet.to_owned()],
             previews: vec![(0, picture.clone())],
         }));
@@ -131,6 +134,7 @@ pub(super) fn saved_model(
         }
         report.visual = Visual::Artwork(Box::new(Artwork {
             elements,
+            saved_model: true,
             sheets,
             previews,
         }));
@@ -205,6 +209,7 @@ impl Drawing {
         Self {
             report: Report::new(title),
             art: Artwork {
+                saved_model: false,
                 elements: vec![],
                 sheets: vec![],
                 previews: vec![],

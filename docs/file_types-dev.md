@@ -613,7 +613,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [x] `.sldprt`, `.sldasm` — orbit saved SolidWorks display meshes, including recoverable cached assembly parts. Missing caches or external-only parts can leave a partial or unavailable preview.
       - [x] `.slddrw` — saved drawing preview and document fields.
         - [ ] Parametric features, mass properties and configurations.
-      - [x] `.ipt`, `.iam`, `.idw` — Inventor summary and saved view when present.
+      - [x] `.ipt`, `.iam`, `.idw` — Inventor summary and saved view when present. Version 8 assembly browser streams can supply component instance and constraint counts without resolving linked parts.
       - [x] `.f3d`, `.f3z` — Fusion package contents and saved previews.
       - [x] `.prt` — Siemens NX parts with a recognized container and recoverable Parasolid data. Drawings without a stored solid cannot be converted.
       - [x] `.par`, `.asm`, `.psm`, `.dft` — Solid Edge document properties and saved views.

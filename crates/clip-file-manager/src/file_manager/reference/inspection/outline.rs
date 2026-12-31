@@ -14,6 +14,21 @@ impl Inspector {
             self.layer_view(ui, ready, doc, stack, c);
         } else if let Visual::Arrays(arrays) = &doc.visual {
             self.datasets(ui, doc, arrays, c);
+        } else if let Visual::Artwork(art) = &doc.visual
+            && art.saved_model
+            && !doc.rows.is_empty()
+        {
+            self.sidebar(ui, doc, "Properties", c);
+            egui::Frame::new().inner_margin(8.).show(ui, |ui| {
+                self.record_title(ui, doc);
+                ui.weak(&doc.summary);
+                if let Some(i) =
+                    self.artwork
+                        .show(ui, doc, art, ui.available_height(), c, self.selected)
+                {
+                    self.select(i);
+                }
+            });
         } else {
             return false;
         }

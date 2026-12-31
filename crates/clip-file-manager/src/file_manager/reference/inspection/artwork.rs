@@ -43,6 +43,11 @@ impl State {
         if let Some(i) = swatches(ui, doc, art) {
             go = Some(i);
         }
+        let height = if art.saved_model {
+            ui.available_height().max(1.)
+        } else {
+            height
+        };
         let (rect, response) = ui.allocate_exact_size(
             vec2(ui.available_width().max(1.), height),
             Sense::click_and_drag(),
@@ -117,7 +122,8 @@ impl State {
             )
         });
         let source = Rect::from_min_size(egui::Pos2::ZERO, tex.resolution_vec2());
-        if let Some(t) = self.camera.transform(rect, source, None) {
+        let max_fit = if art.saved_model { 4. } else { 1.6 };
+        if let Some(t) = self.camera.transform_capped(rect, source, None, max_fit) {
             ui.painter_at(rect).image(
                 tex.id(),
                 t * source,

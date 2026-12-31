@@ -392,3 +392,52 @@ fn creo_numbered_parts_and_assemblies_do_not_override_generic_names() {
         assert!(snapshot(ext, b"section .text\n").is_err());
     }
 }
+
+#[test]
+fn inventor_assembly_counts_instances_only_in_a_paired_browser_stream() {
+    let mut raw = vec![0; 13];
+    for (name, class) in [
+        ("Pin:1", "AmPartInstEntry"),
+        ("Pin:2", "AmPartInstEntry"),
+        ("Mate:1", "AmMateEntry"),
+        ("Other:1", "NotPartInstEntry"),
+    ] {
+        for value in [name, class] {
+            raw.extend((value.encode_utf16().count() as u32).to_le_bytes());
+            raw.extend(value.encode_utf16().flat_map(u16::to_le_bytes));
+        }
+    }
+    let mut encoder = flate2::write::ZlibEncoder::new(vec![0; 18], flate2::Compression::fast());
+    encoder.write_all(&raw).unwrap();
+    let packed = encoder.finish().unwrap();
+    let file = |segment: &str| {
+        let mut meta = b"\x19\0\0\0RSe Meta Stream Version 8".to_vec();
+        meta.resize(47, 0);
+        meta.extend((segment.len() as u32).to_le_bytes());
+        meta.extend(segment.encode_utf16().flat_map(u16::to_le_bytes));
+        let mut doc = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+        doc.create_storage("RSeStorage").unwrap();
+        for (kind, data) in [("M", &meta), ("B", &packed)] {
+            doc.create_stream(format!("RSeStorage/{kind}abcdefghijklmnopqrstuvwxyz"))
+                .unwrap()
+                .write_all(data)
+                .unwrap();
+        }
+        doc.into_inner().into_inner()
+    };
+    let view = snapshot("iam", &file("AmBrowserSegment")).unwrap();
+    assert!(
+        view.details
+            .contains(&("2 × Component".into(), "Pin".into()))
+    );
+    assert!(
+        view.details
+            .contains(&("Mate constraints".into(), "1".into()))
+    );
+    assert!(
+        snapshot("iam", &file("AmGraphicsSegment"))
+            .unwrap()
+            .details
+            .is_empty()
+    );
+}

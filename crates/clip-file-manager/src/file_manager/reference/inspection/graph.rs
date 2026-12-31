@@ -364,12 +364,22 @@ impl Camera {
         bounds: Rect,
         target: Option<egui::Pos2>,
     ) -> Option<egui::emath::TSTransform> {
+        self.transform_capped(rect, bounds, target, 1.6)
+    }
+
+    pub(super) fn transform_capped(
+        &mut self,
+        rect: Rect,
+        bounds: Rect,
+        target: Option<egui::Pos2>,
+        max_fit: f32,
+    ) -> Option<egui::emath::TSTransform> {
         if !bounds.is_finite() || !rect.is_positive() {
             return None;
         }
         let fit = (rect.size() / (bounds.size() + vec2(12., 12.)))
             .min_elem()
-            .min(1.6);
+            .min(max_fit);
         if std::mem::take(&mut self.locate)
             && let Some(point) = target
         {

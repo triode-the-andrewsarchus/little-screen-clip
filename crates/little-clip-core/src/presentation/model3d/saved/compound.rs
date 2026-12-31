@@ -1,5 +1,6 @@
 //! Known OLE property streams only. In particular, an arbitrary bitmap in an
 //! attachment or a linked template is not evidence of a saved document view.
+mod inventor;
 use super::{IMAGE_BYTES, Kind, PNG, Preview, cancelled, locate, picture, u32_at, wide};
 use crate::compound::{Ole, SUMMARY, stream, text};
 use std::{io::Cursor, sync::atomic::AtomicBool};
@@ -19,6 +20,7 @@ pub(super) fn inspect(
     match kind {
         Kind::Revit => revit(view, &mut doc)?,
         Kind::Inventor if doc.is_storage("RSeStorage") || doc.is_stream(INVENTOR) => {
+            inventor::inspect(&mut doc, view, cancel);
             properties(view, &mut doc, INVENTOR);
             properties(view, &mut doc, TRACKING);
         }
