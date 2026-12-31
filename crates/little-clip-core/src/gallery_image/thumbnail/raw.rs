@@ -59,7 +59,7 @@ impl RawStrip {
             let lock = source_lock(path).ok_or("RAW preview unavailable")?;
             let _guard = lock.lock().map_err(|_| "RAW preview interrupted")?;
             source.check_file(&file)?;
-            Prepared::Pending(Early::read(&mut file, cancel))
+            Prepared::Pending(Early::read(&mut file, source.observed_size(), cancel))
         };
         let strip = Self {
             file,
@@ -80,7 +80,8 @@ impl RawStrip {
         check_revision(&self.path, self.revision)
     }
 
-    /// Already oriented pixels for transient display only.
+    /// Transient pixels. Resolution and provisional orientation may change
+    /// when the complete camera directory and metadata arrive.
     pub fn image(&self) -> Option<&ImageThumbnail> {
         match &self.preview {
             Prepared::Known(_, image) => image.as_ref(),
@@ -94,7 +95,7 @@ impl RawStrip {
     /// # Errors
     /// Reports a changed source, cancellation or an unavailable header or image.
     pub fn finish(
-        self,
+        mut self,
         cancel: &AtomicBool,
     ) -> Result<(metadata::Metadata, ImageThumbnail), String> {
         self.validate(cancel)?;
@@ -109,7 +110,7 @@ impl RawStrip {
         let _guard = lock.lock().map_err(|_| "RAW preview interrupted")?;
         let cache = thumbnail_cache::path(&self.source, EDGE, header.orientation);
         let image = early
-            .finish(&self.file, &self.path, header.orientation, cancel)
+            .finish(&mut self.file, &self.path, header.orientation, cancel)
             .ok_or("Image preview unavailable")?;
         self.source.check_file(&self.file)?;
         check_revision(&self.path, self.revision)?;
@@ -123,49 +124,54 @@ impl RawStrip {
     }
 }
 enum Early {
+    Prefix(ImageThumbnail),
     Native(ImageThumbnail),
     // A failed LibRaw attempt must not be repeated on the final pass.
     LibRaw(u8, Option<ImageThumbnail>),
-    Wait,
 }
 
 impl Early {
-    fn read(file: &mut File, cancel: &AtomicBool) -> Self {
+    fn read(file: &mut File, size: u64, cancel: &AtomicBool) -> Self {
+        if let Some(image) = raw_image::prefix_preview(file, size, EDGE, cancel)
+            .and_then(|image| thumbnail_image(image, EDGE, cancel))
+        {
+            return Self::Prefix(image);
+        }
         if let Some(image) = raw_image::native_preview(file, EDGE, cancel)
             .and_then(|image| thumbnail_image(image, EDGE, cancel))
         {
             return Self::Native(image);
         }
-        if let Some(orientation) = orientation_hint(file) {
-            let image = raw_image::libraw_preview(file, orientation, cancel)
-                .and_then(|image| thumbnail_image(image, EDGE, cancel));
-            return Self::LibRaw(orientation, image);
-        }
-        Self::Wait
+        // Match the gallery default for cameras with no orientation tag.
+        // If the full query disagrees, finish re-decodes before caching.
+        let orientation = orientation_hint(file).unwrap_or(1);
+        let image = raw_image::libraw_preview(file, orientation, cancel)
+            .and_then(|image| thumbnail_image(image, EDGE, cancel));
+        Self::LibRaw(orientation, image)
     }
 
     fn image(&self) -> Option<&ImageThumbnail> {
         match self {
-            Self::Native(image) => Some(image),
+            Self::Prefix(image) | Self::Native(image) => Some(image),
             Self::LibRaw(_, image) => image.as_ref(),
-            Self::Wait => None,
         }
     }
 
     fn finish(
         self,
-        file: &File,
+        file: &mut File,
         path: &Path,
         orientation: u8,
         cancel: &AtomicBool,
     ) -> Option<ImageThumbnail> {
         let libraw = match self {
+            Self::Prefix(_) => {
+                return super::decode_source(file, path, EDGE, orientation, cancel);
+            }
             Self::Native(image) => return Some(image),
             Self::LibRaw(hint, Some(image)) if hint == orientation => return Some(image),
             Self::LibRaw(_, None) => None,
-            Self::Wait | Self::LibRaw(_, Some(_)) => {
-                raw_image::libraw_preview(file, orientation, cancel)
-            }
+            Self::LibRaw(_, Some(_)) => raw_image::libraw_preview(file, orientation, cancel),
         };
         let decoded = libraw.or_else(|| {
             raw_image::exiftool_raster(
@@ -206,6 +212,41 @@ mod tests {
     use std::fs;
 
     const ORIENTED: &[u8] = include_bytes!("../../../tests/fixtures/raw/oriented-preview.dng");
+
+    #[test]
+    fn prefix_picture_is_replaced_before_cache_publication() {
+        // Move the 12 × 6 blue preview beyond the first read, leaving the
+        // 8 × 4 red one in place. Both have an explicit 90° orientation.
+        let mut bytes = ORIENTED.to_vec();
+        let offset = 3 * 1024 * 1024u32;
+        assert_eq!(&bytes[312..316], &1844u32.to_le_bytes());
+        bytes[312..316].copy_from_slice(&offset.to_le_bytes());
+        bytes.resize(offset as usize, 0);
+        bytes.extend_from_slice(&ORIENTED[1844..2060]);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("staged.dng");
+        fs::write(&path, bytes).unwrap();
+        let cancel = AtomicBool::new(false);
+        let strip = RawStrip::prepare(&path, current_revision(&path).unwrap(), &cancel).unwrap();
+        let first = strip.image().unwrap();
+        assert_eq!((first.width, first.height), (4, 8));
+        assert_eq!(&first.premultiplied_rgba[..3], &[220, 30, 10]);
+        let cache = thumbnail_cache::path(&strip.source, EDGE, 6).unwrap();
+        assert!(!cache.exists());
+        metadata::RawHeaderQuery::missing(&strip.source)
+            .unwrap()
+            .accept(
+                &serde_json::json!({"ImageWidth": 2400, "ImageHeight": 1600, "Orientation": 6}),
+                &cancel,
+            );
+        let (_, result) = strip.finish(&cancel).unwrap();
+        assert_eq!((result.width, result.height), (6, 12));
+        assert_eq!(&result.premultiplied_rgba[..3], &[20, 40, 200]);
+        assert_eq!(
+            thumbnail_cache::load(&cache).unwrap().premultiplied_rgba,
+            result.premultiplied_rgba
+        );
+    }
 
     #[test]
     fn early_pixels_match_the_final_and_cached_oriented_thumbnail() {

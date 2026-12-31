@@ -341,6 +341,36 @@ pub(crate) fn decode_with_preview_tags(
         .or_else(|| exiftool_raster(file, edge, fallback_orientation, true, available, cancelled))
 }
 
+/// A prefix can contain a complete small picture even when the directory also
+/// points to a much larger one. A partial directory is never authoritative for
+/// choosing the final picture. Use only for transient display on a checked file.
+pub(crate) fn prefix_preview(
+    file: &File,
+    size: u64,
+    edge: u32,
+    cancelled: &AtomicBool,
+) -> Option<DynamicImage> {
+    use std::os::unix::fs::FileExt;
+    if cancelled.load(Ordering::Relaxed)
+        || size <= 2 * 1024 * 1024
+        || size > PREVIEW_SOURCE_MAX_BYTES as u64
+    {
+        return None;
+    }
+    let mut prefix = vec![0; 256 * 1024];
+    file.read_exact_at(&mut prefix, 0).ok()?;
+    let preview = select_embedded_preview(&prefix, edge, cancelled, Some)?;
+    // Some camera readers shorten a JPEG span to fit the available bytes.
+    // Skip partial JPEGs and avoid a second costly decode of a large image.
+    if let EmbeddedPixels::Jpeg(bytes) = &preview.pixels {
+        let (width, height) = preview_dimensions(bytes)?;
+        if !bytes.ends_with(&[0xff, 0xd9]) || width.max(height) > 768 {
+            return None;
+        }
+    }
+    oriented_preview(preview)
+}
+
 /// FlashRaw provides orientation together with its embedded picture.
 pub(crate) fn native_preview(
     file: &mut File,
