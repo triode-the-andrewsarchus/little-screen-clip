@@ -1,5 +1,6 @@
 //! Read Wavefront meshes directly from bounded memory. Only the guarded
 //! document directory may resolve mtllib directives, including on cache hits.
+mod direct;
 use super::{
     Dependencies, MODEL_CACHE, Model3d, ModelCacheIdentity, ModelFormat, Triangle,
     geometry_to_triangles,
@@ -46,16 +47,23 @@ pub(super) fn libraries(bytes: &[u8]) -> Result<Vec<PathBuf>, String> {
             return Err("OBJ exceeds the material discovery read limit".into());
         }
         let line = line.trim_start();
-        if !line.starts_with("mtllib") || line.split_whitespace().next() != Some("mtllib") {
-            continue;
+        if line.starts_with("mtllib") && line.split_whitespace().next() == Some("mtllib") {
+            add_library(&mut names, line[6..].trim())?;
         }
-        if names.len() >= MAX_RESOURCES {
-            return Err("OBJ exceeds the 4096-material-reference limit".into());
-        }
-        let relative = DocumentResources::relative(line[6..].trim()).map_err(|e| e.to_string())?;
-        names.push(relative.to_owned());
     }
     Ok(names)
+}
+
+fn add_library(names: &mut Vec<PathBuf>, name: &str) -> Result<(), String> {
+    if names.len() >= MAX_RESOURCES {
+        return Err("OBJ exceeds the 4096-material-reference limit".into());
+    }
+    names.push(
+        DocumentResources::relative(name)
+            .map_err(|e| e.to_string())?
+            .to_owned(),
+    );
+    Ok(())
 }
 
 #[derive(Default)]
@@ -146,7 +154,15 @@ pub(super) fn parse(
     name: String,
     token: &AtomicBool,
 ) -> Result<(Model3d, Dependencies), String> {
-    let order = libraries(bytes)?;
+    let direct = if (128 << 10..=96 << 20).contains(&bytes.len()) {
+        direct::Source::read(bytes, token)
+    } else {
+        None
+    };
+    let order = match &direct {
+        Some(source) => source.libraries()?,
+        None => libraries(bytes)?,
+    };
     // A byte-only import has no authority to open siblings in a temporary directory.
     let resources = match path {
         Some(path) => Libraries::open(path, order)?,
@@ -155,7 +171,11 @@ pub(super) fn parse(
     if token.load(Ordering::Relaxed) {
         return Err("Model loading cancelled".into());
     }
-    let triangles = decode(bytes, &resources)?;
+    let triangles = match direct.and_then(|source| source.triangles(&resources, token)) {
+        Some(triangles) => triangles,
+        None if token.load(Ordering::Relaxed) => return Err("Model loading cancelled".into()),
+        None => decode(bytes, &resources)?,
+    };
     let model = Model3d::build_mesh(name, ModelFormat::Obj, triangles)?;
     Ok((model, resources.dependencies))
 }
@@ -282,5 +302,80 @@ mod tests {
         assert_eq!(model.name, "named");
         assert_eq!(model.triangles[0].color, None);
         assert!(Model3d::load_bytes(b"mtllib ../unsafe\n", "obj", "named".into()).is_err());
+    }
+}
+
+#[cfg(test)]
+mod direct_tests {
+    use super::*;
+
+    const HEAD: &str = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvn 0 0 -1\nvn 0 1 0\n";
+    const QUAD: &str = "f 1//1 2//1 3//1 4//1\n";
+
+    #[test]
+    fn direct_reader_matches_reference_across_blocks_and_material_changes() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("mesh.obj");
+        std::fs::write(
+            directory.path().join("palette one.mtl"),
+            "newmtl red\nKd 1 0 0\nnewmtl green\nKd 0 1 0\n",
+        )
+        .unwrap();
+        let text = format!(
+            "mtllib palette one.mtl\n{HEAD}usemtl red\no first\n{}g second\nusemtl green\n{}f 3//2 2//1 2//1",
+            QUAD.repeat(18000),
+            "f 1//1 2//1 3//2\r\n".repeat(20000)
+        );
+        let input = text.as_bytes();
+        let token = AtomicBool::new(false);
+        let data = direct::Source::read(input, &token).unwrap();
+        let names = data.libraries().unwrap();
+        assert_eq!(names, libraries(input).unwrap());
+        let resources = Libraries::open(&path, names).unwrap();
+        let expected = decode(input, &resources).unwrap();
+        assert_eq!(expected.len(), 56001);
+        let actual = data.triangles(&resources, &token).unwrap();
+        assert!(actual == expected);
+        assert_eq!(actual[35999].color, Some([1., 0., 0., 1.]));
+        assert_eq!(actual[36000].color, Some([0., 1., 0., 1.]));
+        token.store(true, Ordering::Relaxed);
+        assert!(data.triangles(&resources, &token).is_none());
+        assert!(direct::Source::read(input, &token).is_none());
+    }
+
+    #[test]
+    fn direct_reader_validates_indices_and_defers_other_syntax() {
+        let token = AtomicBool::new(false);
+        let resources = Libraries::default();
+        let direct = |text: &str| {
+            direct::Source::read(text.as_bytes(), &token)?.triangles(&resources, &token)
+        };
+        let uv = format!("{HEAD}vt 0 0\nvt 1 0\nvt 1 1\nf 1/1/1 2/2/2 3/3/1");
+        assert_eq!(
+            direct(&uv).unwrap(),
+            decode(uv.as_bytes(), &resources).unwrap()
+        );
+        for face in [
+            "1//1 0//1 3//1",
+            "1//1 2//9 3//1",
+            "9//1 2//1 3//1",
+            "1/9/1 2/1/1 3/1/1",
+            "1//1 2//1",
+            "1 2 3",
+            "-3//1 -2//1 -1//1",
+            "1//1 2//1 3//1 4//1 1//1",
+        ] {
+            assert!(direct(&format!("{HEAD}f {face}")).is_none(), "{face}");
+        }
+        let relative = format!("{HEAD}{}f -3//1 -2//1 -1//1", QUAD.repeat(7000));
+        let (model, _) = parse(relative.as_bytes(), None, "relative".into(), &token).unwrap();
+        assert!(model.triangles == decode(relative.as_bytes(), &resources).unwrap());
+    }
+
+    #[test]
+    fn direct_reader_cannot_bypass_material_confinement() {
+        let text = format!("{HEAD}mtllib ../outside.mtl\n{}", QUAD.repeat(7000));
+        let error = Model3d::load_bytes(text.as_bytes(), "obj", "guard".into()).unwrap_err();
+        assert!(error.contains("document directory"));
     }
 }

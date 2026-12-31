@@ -412,6 +412,36 @@ impl Triangle {
         }
     }
 
+    // Degenerate facets borrow the first vertex normal. Otherwise vertex
+    // normals disambiguate the winding for two-sided lighting.
+    fn oriented(
+        [v1, v2, v3]: [Vec3; 3],
+        normals: Option<[Vec3; 3]>,
+        color: Option<[f32; 4]>,
+    ) -> Self {
+        let cross = (v2 - v1).cross(v3 - v1);
+        let mut normal = if cross.length() > 1e-6 {
+            cross.normalize()
+        } else if let Some([n, _, _]) = normals {
+            n.normalize()
+        } else {
+            Vec3::new(0., 0., 1.)
+        };
+        if let Some([a, b, c]) = normals {
+            let avg_n = a + b + c;
+            if avg_n.length() > 1e-4 && normal.dot(avg_n) < 0.0 {
+                normal = normal.scale(-1.0);
+            }
+        }
+        Triangle {
+            normal,
+            v1,
+            v2,
+            v3,
+            color,
+        }
+    }
+
     /// Attaches an RGBA diffuse tint.
     pub fn with_color(mut self, color: [f32; 4]) -> Self {
         self.color = Some(color);
@@ -1124,38 +1154,9 @@ impl Model3d {
             return Err("3D model contains no geometry".to_string());
         }
 
-        let mut min_x = f32::INFINITY;
-        let mut min_y = f32::INFINITY;
-        let mut min_z = f32::INFINITY;
-        let mut max_x = f32::NEG_INFINITY;
-        let mut max_y = f32::NEG_INFINITY;
-        let mut max_z = f32::NEG_INFINITY;
-
-        let corners = triangles.iter().flat_map(|t| [t.v1, t.v2, t.v3]);
-        let marks = details
-            .marks
-            .iter()
-            .flat_map(|mark| std::iter::once(mark.start).chain(mark.end));
-        for v in corners.chain(marks) {
-            if !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite() {
-                return Err("Non-finite model vertex".into());
-            }
-            min_x = min_x.min(v.x);
-            max_x = max_x.max(v.x);
-            min_y = min_y.min(v.y);
-            max_y = max_y.max(v.y);
-            min_z = min_z.min(v.z);
-            max_z = max_z.max(v.z);
-        }
-
-        let min_bounds = Vec3::new(min_x, min_y, min_z);
-        let max_bounds = Vec3::new(max_x, max_y, max_z);
-        let center = Vec3::new(
-            (min_x + max_x) * 0.5,
-            (min_y + max_y) * 0.5,
-            (min_z + max_z) * 0.5,
-        );
-        let size = Vec3::new(max_x - min_x, max_y - min_y, max_z - min_z);
+        let [min_bounds, max_bounds] = mesh_bounds(&triangles, &details.marks)?;
+        let center = (min_bounds + max_bounds).scale(0.5);
+        let size = max_bounds - min_bounds;
         let max_dimension = size.x.max(size.y).max(size.z).max(0.001);
 
         let step = triangles.len().div_ceil(preview_budget.max(100)).max(1);
@@ -1180,57 +1181,48 @@ impl Model3d {
     }
 }
 
+fn mesh_bounds(triangles: &[Triangle], marks: &[Mark]) -> Result<[Vec3; 2], String> {
+    use rayon::prelude::*;
+
+    let corners = |t: &Triangle| [t.v1, t.v2, t.v3];
+    let marks = marks
+        .iter()
+        .flat_map(|mark| std::iter::once(mark.start).chain(mark.end));
+    if triangles.len() < 32_768 {
+        return point_bounds(triangles.iter().flat_map(corners).chain(marks));
+    }
+    // Read contiguous ranges of the mesh on the shared pool. Keep each
+    // partial result small and validate every vertex before combining it.
+    let chunks: Result<Vec<_>, _> = triangles
+        .par_chunks(8192)
+        .map(|chunk| point_bounds(chunk.iter().flat_map(corners)))
+        .collect();
+    point_bounds(chunks?.into_iter().flatten().chain(marks))
+}
+
+fn point_bounds(points: impl Iterator<Item = Vec3>) -> Result<[Vec3; 2], String> {
+    let mut lo = Vec3::new(f32::INFINITY, f32::INFINITY, f32::INFINITY);
+    let mut hi = lo.scale(-1.);
+    for v in points {
+        if !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite() {
+            return Err("Non-finite model vertex".into());
+        }
+        lo = Vec3::new(lo.x.min(v.x), lo.y.min(v.y), lo.z.min(v.z));
+        hi = Vec3::new(hi.x.max(v.x), hi.y.max(v.y), hi.z.max(v.z));
+    }
+    Ok([lo, hi])
+}
+
 fn geometry_to_triangles(geom: &scenix_mesh::Geometry, color: Option<[f32; 4]>) -> Vec<Triangle> {
     let mut triangles = Vec::with_capacity(geom.indices.len() / 3);
     if !geom.indices.is_empty() {
         for chunk in geom.indices.as_chunks::<3>().0 {
-            let i1 = chunk[0] as usize;
-            let i2 = chunk[1] as usize;
-            let i3 = chunk[2] as usize;
-            if i1 < geom.positions.len() && i2 < geom.positions.len() && i3 < geom.positions.len() {
-                let v1 = Vec3::new(
-                    geom.positions[i1].x,
-                    geom.positions[i1].y,
-                    geom.positions[i1].z,
-                );
-                let v2 = Vec3::new(
-                    geom.positions[i2].x,
-                    geom.positions[i2].y,
-                    geom.positions[i2].z,
-                );
-                let v3 = Vec3::new(
-                    geom.positions[i3].x,
-                    geom.positions[i3].y,
-                    geom.positions[i3].z,
-                );
-
-                let cross = v2.sub(v1).cross(v3.sub(v1));
-                let mut normal = if cross.length() > 1e-6 {
-                    cross.normalize()
-                } else if i1 < geom.normals.len() {
-                    Vec3::new(geom.normals[i1].x, geom.normals[i1].y, geom.normals[i1].z)
-                        .normalize()
-                } else {
-                    Vec3::new(0.0, 0.0, 1.0)
-                };
-
-                if i1 < geom.normals.len() && i2 < geom.normals.len() && i3 < geom.normals.len() {
-                    let n1 = Vec3::new(geom.normals[i1].x, geom.normals[i1].y, geom.normals[i1].z);
-                    let n2 = Vec3::new(geom.normals[i2].x, geom.normals[i2].y, geom.normals[i2].z);
-                    let n3 = Vec3::new(geom.normals[i3].x, geom.normals[i3].y, geom.normals[i3].z);
-                    let avg_n = n1.add(n2).add(n3);
-                    if avg_n.length() > 1e-4 && normal.dot(avg_n) < 0.0 {
-                        normal = normal.scale(-1.0);
-                    }
-                }
-
-                triangles.push(Triangle {
-                    normal,
-                    v1,
-                    v2,
-                    v3,
-                    color,
-                });
+            let get = |values: &[scenix_math::Vec3]| {
+                let point = |i: u32| values.get(i as usize).map(|v| Vec3::new(v.x, v.y, v.z));
+                Some([point(chunk[0])?, point(chunk[1])?, point(chunk[2])?])
+            };
+            if let Some(vertices) = get(&geom.positions) {
+                triangles.push(Triangle::oriented(vertices, get(&geom.normals), color));
             }
         }
     } else {
@@ -1853,6 +1845,23 @@ endsolid test_cache
         std::fs::write(&glb_path, b"glTF").unwrap();
 
         assert!(cache_identity_for_path(&glb_path).is_none());
+    }
+
+    #[test]
+    fn parallel_bounds_validate_interior_chunks_and_include_mark_endpoints() {
+        let mut faces = vec![Triangle::new(Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, Vec3::ZERO); 50_000];
+        faces[8240].v3 = Vec3::new(2., -1., 50.);
+        let marks = [Mark {
+            start: Vec3::new(-12., -5., 0.),
+            end: Some(Vec3::new(6., 7., 0.)),
+            color: None,
+        }];
+        assert_eq!(
+            mesh_bounds(&faces, &marks).unwrap(),
+            [Vec3::new(-12., -5., 0.), Vec3::new(6., 7., 50.)]
+        );
+        faces[31000].v2.z = f32::NAN;
+        assert!(mesh_bounds(&faces, &marks).is_err());
     }
 
     #[test]
