@@ -874,7 +874,7 @@ impl Model3d {
                 Self::load_bytes(&bytes, ext, name)
             }
             ModelFormat::Obj => {
-                let bytes = inputs::bounded(input, limit.min(inputs::MAX_SOURCE))?;
+                let bytes = inputs::obj_source(input, limit, token)?;
                 obj::parse(&bytes, Some(path), name, token).map(|(model, _)| model)
             }
             ModelFormat::Gltf => Self::load_gltf_file(path, input, limit, name),
@@ -935,7 +935,7 @@ impl Model3d {
         let model = match cached {
             Some(model) => model,
             None if ModelFormat::from_path(path) == Some(ModelFormat::Obj) => {
-                let bytes = inputs::bounded(&mut input, limit.min(inputs::MAX_SOURCE))?;
+                let bytes = inputs::obj_source(&mut input, limit, token)?;
                 let name = path
                     .file_stem()
                     .and_then(|s| s.to_str())

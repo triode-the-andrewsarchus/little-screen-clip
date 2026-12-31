@@ -30,6 +30,78 @@ pub(super) fn bounded(input: &mut File, limit: usize) -> Result<Vec<u8>, String>
     input.rewind().map_err(error)?;
     crate::kernel_interface::read_bounded(input, limit).map_err(error)
 }
+
+pub(super) fn obj_source(
+    input: &mut File,
+    limit: usize,
+    token: &std::sync::atomic::AtomicBool,
+) -> Result<Vec<u8>, String> {
+    let limit = limit.min(MAX_SOURCE);
+    let stamp = super::pinned_revision(input).ok_or("Invalid OBJ file")?;
+    if stamp.len > limit as u64 {
+        return Err("OBJ source exceeds its read limit".into());
+    }
+    crate::preview_cache::check_cancelled(token)?;
+    #[cfg(target_os = "linux")]
+    let cached = cached_obj(input, stamp.len as usize, token);
+    #[cfg(not(target_os = "linux"))]
+    let cached = None;
+    crate::preview_cache::check_cancelled(token)?;
+    let bytes = match cached {
+        Some(data) => data,
+        None => bounded(input, limit)?,
+    };
+    if super::pinned_revision(input).as_ref() != Some(&stamp) {
+        return Err("OBJ source changed while reading".into());
+    }
+    Ok(bytes)
+}
+
+// A cached multi-megabyte OBJ can spend as long copying pages into a
+// single fresh allocation as parsing them. Only try independent NOWAIT
+// reads on local files. An unsupported flag, cache miss or short read
+// discards the whole attempt and leaves the pinned sequential reader intact.
+#[cfg(target_os = "linux")]
+fn cached_obj(input: &File, len: usize, token: &std::sync::atomic::AtomicBool) -> Option<Vec<u8>> {
+    use rayon::prelude::*;
+    use rustix::io::{ReadWriteFlags, preadv2};
+    use std::{io::IoSliceMut, os::unix::fs::FileExt, sync::atomic::Ordering};
+
+    if !(12 << 20..=64 << 20).contains(&len) {
+        return None;
+    }
+    // ext, Btrfs, XFS and tmpfs. Keep FUSE, network and unknown mounts
+    // entirely on the ordinary reader, even when they accept the flag.
+    let fs = rustix::fs::fstatfs(input).ok()?.f_type as u32;
+    if !matches!(fs, 0xef53 | 0x9123683e | 0x58465342 | 0x01021994) {
+        return None;
+    }
+    let copy = |at: usize, dest: &mut [u8]| {
+        !token.load(Ordering::Relaxed)
+            && preadv2(
+                input,
+                &mut [IoSliceMut::new(dest)],
+                at as u64,
+                ReadWriteFlags::NOWAIT,
+            ) == Ok(dest.len())
+    };
+    // Avoid allocating or dispatching work on a cold or partially read file.
+    if ![0, len / 2, len - 1]
+        .into_iter()
+        .all(|at| copy(at, &mut [0]))
+    {
+        return None;
+    }
+    let chunk = len.div_ceil(8).next_multiple_of(4096);
+    let mut bytes = vec![0u8; len];
+    let complete = bytes
+        .par_chunks_mut(chunk)
+        .enumerate()
+        .all(|(i, dst)| copy(i * chunk, dst));
+    // Use ordinary EOF semantics for the growth probe on the calling thread.
+    (complete && input.read_at(&mut [0], len as u64).ok()? == 0).then_some(bytes)
+}
+
 impl Prepared {
     fn new(path: &Path) -> Result<Self, String> {
         Ok(Self {
@@ -189,6 +261,35 @@ mod tests {
         }
         assert!(Prepared::gltf(&path, &mut open(&path).unwrap(), MAX_SOURCE).is_err());
         assert!(Prepared::gltf(&glb, &mut open(&glb).unwrap(), MAX_SOURCE).is_err());
+    }
+
+    #[test]
+    fn large_obj_reads_preserve_pins_limits_and_partial_last_pages() {
+        let token = false.into();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mesh.obj");
+        let len = (12 << 20) + 73;
+        let mut source = vec![b' '; len];
+        for (i, line) in source.chunks_mut(4093).enumerate() {
+            line[0] = (i % 251) as u8;
+        }
+        source[len - 1] = 17;
+        std::fs::write(&path, &source).unwrap();
+        let mut input = open(&path).unwrap();
+        std::fs::rename(&path, dir.path().join("original.obj")).unwrap();
+        std::fs::write(&path, b"replacement").unwrap();
+        input.seek(SeekFrom::End(-4)).unwrap();
+        assert!(obj_source(&mut input, len - 1, &token).is_err());
+        assert!(obj_source(&mut input, len, &true.into()).is_err());
+        assert!(obj_source(&mut input, len, &token).unwrap() == source);
+        #[cfg(target_os = "linux")]
+        {
+            assert!(cached_obj(&input, len - 1, &token).is_none());
+            assert!(cached_obj(&input, len + 1, &token).is_none());
+            if let Some(bytes) = cached_obj(&input, len, &token) {
+                assert!(bytes == source);
+            }
+        }
     }
 
     #[test]
