@@ -1,6 +1,6 @@
-//! Common OBJ exporters emit positive indices, triangle/quad faces, and
-//! optional normals. Read independent line blocks before resolving indices.
-//! Leave relative indices, mixed corner formats and other syntax to tobj.
+//! Read OBJ line blocks in parallel. Index domains are separate, and a
+//! negative index counts back from the declarations preceding that face.
+//! Leave mixed corner formats and uncommon syntax to tobj.
 mod generated;
 use super::super::{
     Triangle, Vec3,
@@ -16,12 +16,12 @@ const BLOCK: usize = 64 << 10;
 struct Block<'a> {
     positions: Vec<Vec3>,
     normals: Vec<Vec3>,
-    textures: usize,
     libraries: Vec<&'a str>,
     materials: Vec<(usize, &'a str)>,
     objects: Vec<usize>,
     faces: Vec<Face>,
     domains: Domains,
+    pending: Option<&'a str>,
 }
 
 fn vector(mut words: std::str::SplitAsciiWhitespace<'_>) -> Option<Vec3> {
@@ -29,42 +29,99 @@ fn vector(mut words: std::str::SplitAsciiWhitespace<'_>) -> Option<Vec3> {
     Some(Vec3::new(number()?, number()?, number()?))
 }
 
-fn block<'a>(bytes: &'a [u8], token: &AtomicBool) -> Option<Block<'a>> {
-    if token.load(Ordering::Relaxed) || !bytes.is_ascii() {
-        return None;
-    }
-    let text = std::str::from_utf8(bytes).ok()?;
-    let mut out = Block::default();
+fn lines(text: &str) -> impl Iterator<Item = &str> {
     let mut start = 0;
-    for end in memchr::memchr_iter(b'\n', bytes) {
-        out.push(&text[start..end])?;
-        start = end + 1;
+    memchr::memchr_iter(b'\n', text.as_bytes())
+        .chain(std::iter::once(text.len()))
+        .map(move |end| {
+            let line = &text[start..end];
+            start = end + 1;
+            line
+        })
+}
+
+fn declarations(text: &str) -> [u32; 3] {
+    let mut counts = [0; 3];
+    for line in lines(text) {
+        let tag = line.trim_ascii_start();
+        if !tag.starts_with('v') {
+            continue;
+        }
+        match tag.split_ascii_whitespace().next() {
+            Some("v") => counts[0] += 1,
+            Some("vt") => counts[1] += 1,
+            Some("vn") => counts[2] += 1,
+            _ => {}
+        }
     }
-    if start < bytes.len() {
-        out.push(&text[start..])?;
-    }
-    Some(out)
+    counts
 }
 
 impl<'a> Block<'a> {
+    fn parse(
+        text: &'a str,
+        prior: Option<[u32; 3]>,
+        used: &AtomicUsize,
+        token: &AtomicBool,
+    ) -> Option<Self> {
+        if token.load(Ordering::Relaxed) {
+            return None;
+        }
+        let mut part = Block::default();
+        part.domains.declared = prior.unwrap_or_default();
+        for line in lines(text) {
+            // Absolute indices do not depend on the preceding blocks.
+            // Only defer a block if a face actually counts backwards.
+            if prior.is_none()
+                && line.trim_ascii_start().starts_with('f')
+                && line.as_bytes().contains(&b'-')
+            {
+                return Some(Block {
+                    pending: Some(text),
+                    domains: Domains {
+                        declared: declarations(text),
+                        ..Default::default()
+                    },
+                    ..Block::default()
+                });
+            }
+            part.push(line)?;
+        }
+        let len = part.faces.len();
+        (used.fetch_add(len, Ordering::Relaxed) + len <= MAX_FACETS).then_some(part)
+    }
+
     fn push(&mut self, line: &'a str) -> Option<()> {
         let mut words = line.split_ascii_whitespace();
         let Some(tag) = words.next() else {
             return Some(());
         };
         match tag {
-            "v" => self.positions.push(vector(words)?),
+            "v" => {
+                self.positions.push(vector(words)?);
+                self.domains.declared[0] += 1;
+            }
             "vn" => {
                 let n = vector(words)?;
                 let n = scenix_math::Vec3::new(n.x, n.y, n.z).normalize();
                 self.normals.push(Vec3::new(n.x, n.y, n.z));
+                self.domains.declared[2] += 1;
             }
             "vt" => {
                 words.next()?.parse::<f32>().ok()?;
                 words.next()?.parse::<f32>().ok()?;
-                self.textures += 1;
+                self.domains.declared[1] += 1;
             }
-            "f" if line.len() >= 7 => self.add_face(words)?,
+            "f" => self.add_face(words)?,
+            _ => self.directive(tag, line)?,
+        }
+        Some(())
+    }
+
+    // These directives are relative to the number of triangles already
+    // emitted in this block. The active material carries into the next.
+    fn directive(&mut self, tag: &str, line: &'a str) -> Option<()> {
+        match tag {
             "mtllib" if self.materials.is_empty() => {
                 self.libraries.push(line.trim_start()[6..].trim())
             }
@@ -90,12 +147,15 @@ impl<'a> Block<'a> {
     fn add_face(&mut self, mut words: std::str::SplitAsciiWhitespace<'_>) -> Option<()> {
         let a = self.domains.corner(words.next()?)?;
         let b = self.domains.corner(words.next()?)?;
-        let c = self.domains.corner(words.next()?)?;
-        self.faces.push([a, b, c]);
-        if let Some(word) = words.next() {
-            self.faces.push([a, c, self.domains.corner(word)?]);
+        let mut last = self.domains.corner(words.next()?)?;
+        self.faces.push([a, b, last]);
+        // Match tobj's fan order, including for non-triangular faces.
+        for word in words {
+            let next = self.domains.corner(word)?;
+            self.faces.push([a, last, next]);
+            last = next;
         }
-        words.next().is_none().then_some(())
+        Some(())
     }
 }
 
@@ -119,37 +179,56 @@ fn end(bytes: &[u8], pos: usize) -> Option<usize> {
         .map(|n| pos + n + 1)
 }
 
+fn block_text(bytes: &[u8], i: usize) -> Option<&str> {
+    let start = if i == 0 { 0 } else { end(bytes, i * BLOCK)? };
+    let stop = end(bytes, (i + 1) * BLOCK)?;
+    let chunk = &bytes[start..stop];
+    if !chunk.is_ascii() {
+        return None;
+    }
+    std::str::from_utf8(chunk).ok()
+}
+
 impl<'a> Source<'a> {
     pub(super) fn read(bytes: &'a [u8], token: &AtomicBool) -> Option<Self> {
         let n = bytes.len().div_ceil(BLOCK);
-        // Charge triangulated quads as two faces while collecting so a
-        // dense run of short lines cannot allocate a full oversized mesh.
+        // Charge each block's triangulated faces before joining the mesh.
         let used = AtomicUsize::new(0);
-        let parts: Vec<Block<'_>> = (0..n)
+        let mut parts: Vec<_> = (0..n)
             .into_par_iter()
-            .map(|i| {
-                let start = if i == 0 { 0 } else { end(bytes, i * BLOCK)? };
-                let stop = end(bytes, (i + 1) * BLOCK)?;
-                let part = block(&bytes[start..stop], token)?;
-                let len = part.faces.len();
-                (used.fetch_add(len, Ordering::Relaxed) + len <= MAX_FACETS).then_some(part)
-            })
+            .map(|i| Block::parse(block_text(bytes, i)?, None, &used, token))
             .collect::<Option<_>>()?;
-        Self::assemble(parts)
+        // Only blocks with relative indices need to be revisited. The
+        // 96 MiB input bound puts declaration totals well within u32.
+        let mut counts = [0u32; 3];
+        let mut pending = vec![];
+        for part in &mut parts {
+            let prior = counts;
+            counts = std::array::from_fn(|i| counts[i] + part.domains.declared[i]);
+            if let Some(text) = part.pending.take() {
+                pending.push((part, text, prior));
+            }
+        }
+        if counts[0] as usize > MAX_VERTICES || counts[2] as usize > MAX_VERTICES {
+            return None;
+        }
+        if !pending.is_empty() {
+            pending
+                .into_par_iter()
+                .try_for_each(|(block, text, prior)| {
+                    *block = Block::parse(text, Some(prior), &used, token)?;
+                    Some(())
+                })?;
+        }
+        if !parts.iter().all(|part| part.domains.matches(counts)) {
+            return None;
+        }
+        Self::assemble(parts, counts)
     }
 
-    fn assemble(mut parts: Vec<Block<'a>>) -> Option<Self> {
-        let count = parts.iter().map(|p| p.positions.len()).sum();
-        if count > MAX_VERTICES {
-            return None;
-        }
-        let mut positions = Vec::with_capacity(count);
-        let normal_count = parts.iter().map(|p| p.normals.len()).sum();
-        if normal_count > MAX_VERTICES {
-            return None;
-        }
-        let mut normals = Vec::with_capacity(normal_count);
-        let mut textures = 0;
+    fn assemble(mut parts: Vec<Block<'a>>, counts: [u32; 3]) -> Option<Self> {
+        let mut positions = Vec::with_capacity(counts[0] as usize);
+        let mut normals = Vec::with_capacity(counts[2] as usize);
         let mut last = None;
         let mut faces = 0;
         for p in &mut parts {
@@ -164,17 +243,9 @@ impl<'a> Source<'a> {
             // Release the block storage before expanding the triangles.
             positions.extend(std::mem::take(&mut p.positions));
             normals.extend(std::mem::take(&mut p.normals));
-            textures += p.textures;
             faces += p.faces.len();
         }
-        if faces == 0
-            || !parts
-                .iter()
-                .all(|p| p.domains.matches(count, textures, normal_count))
-        {
-            return None;
-        }
-        Some(Self {
+        (faces > 0).then_some(Self {
             parts,
             positions,
             normals,
@@ -272,6 +343,8 @@ type Face = [Vertex; 3];
 
 #[derive(Default)]
 struct Domains {
+    // Position, texture coordinate and normal counts before the current line.
+    declared: [u32; 3],
     max: [u32; 3],
     layout: Option<[bool; 2]>,
 }
@@ -282,17 +355,17 @@ impl Domains {
         let mut uv = 0;
         let mut normal = 0;
         if let Some((p, tail)) = token.split_once('/') {
-            position = index(p)?;
+            position = index(p, self.declared[0])?;
             if let Some((t, n)) = tail.split_once('/') {
                 if !t.is_empty() {
-                    uv = index(t)?;
+                    uv = index(t, self.declared[1])?;
                 }
-                normal = index(n)?;
+                normal = index(n, self.declared[2])?;
             } else {
-                uv = index(tail)?;
+                uv = index(tail, self.declared[1])?;
             }
         } else {
-            position = index(token)?;
+            position = index(token, self.declared[0])?;
         }
         let layout = [uv != 0, normal != 0];
         if *self.layout.get_or_insert(layout) != layout {
@@ -309,14 +382,24 @@ impl Domains {
 
     // Check the largest positive index in each domain once, after
     // all declarations (including forward references) have been read.
-    fn matches(&self, p: usize, t: usize, n: usize) -> bool {
-        self.layout.is_none_or(|layout| layout == [t != 0, n != 0])
-            && self.max[0] as usize <= p
-            && self.max[1] as usize <= t
-            && self.max[2] as usize <= n
+    fn matches(&self, counts: [u32; 3]) -> bool {
+        self.layout
+            .is_none_or(|layout| layout == [counts[1] != 0, counts[2] != 0])
+            && self
+                .max
+                .into_iter()
+                .zip(counts)
+                .all(|(index, limit)| index <= limit)
     }
 }
 
-fn index(word: &str) -> Option<u32> {
-    word.parse().ok().filter(|&v| v != 0)
+fn index(word: &str, declared: u32) -> Option<u32> {
+    // Resolve into the same one-based representation as absolute
+    // indices. A relative index may only refer to earlier declarations.
+    let i = word.parse::<i32>().ok()?;
+    match i {
+        0 => None,
+        1.. => Some(i as u32),
+        _ => declared.checked_sub(i.unsigned_abs()).map(|i| i + 1),
+    }
 }

@@ -362,14 +362,41 @@ mod direct_tests {
             "1/9/1 2/1/1 3/1/1",
             "1//1 2//1",
             "1 2 3",
-            "-3//1 -2//1 -1//1",
-            "1//1 2//1 3//1 4//1 1//1",
+            "-5//1 -2//1 -1//1",
+            "1//1 2//1 3//1 4//1 1//-3",
+            "-2147483648//1 -2//1 -1//1",
+            "1//1 2//1 3//1 4//1 1//0",
         ] {
             assert!(direct(&format!("{HEAD}f {face}")).is_none(), "{face}");
         }
         let relative = format!("{HEAD}{}f -3//1 -2//1 -1//1", QUAD.repeat(7000));
+        assert!(direct(&relative).is_some());
         let (model, _) = parse(relative.as_bytes(), None, "relative".into(), &token).unwrap();
         assert!(model.triangles == decode(relative.as_bytes(), &resources).unwrap());
+    }
+
+    #[test]
+    fn relative_indices_use_declarations_at_each_polygon_across_blocks() {
+        let token = AtomicBool::new(false);
+        let resources = Libraries::default();
+        let mut text = format!("{HEAD}vt 1 0\nvt 0 1\n");
+        for i in 0..4000 {
+            // Vary the declarations inside each block. Interleaving a new
+            // position, UV and normal shifts all three reference points.
+            text.push_str(&format!(
+                "  v {} 2 3\r\n\tvt 1 1\nvn 1 0 0\nf -5/-1/-2 2/1/-1 -3/-2/2 -2/-3/-3 -1/2/1\n",
+                i + 2
+            ));
+        }
+        let plain = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 0 2 1\nf -5 2 -3 4 -1";
+        for input in [text.as_bytes(), plain.as_bytes()] {
+            let data = direct::Source::read(input, &token).unwrap();
+            let actual = data.triangles(&resources, &token).unwrap();
+            assert!(actual == decode(input, &resources).unwrap());
+        }
+        // A later declaration cannot make an earlier negative index legal.
+        let late = format!("{HEAD}f -5//1 -3//1 -2//1\nv 0 2 1\n");
+        assert!(direct::Source::read(late.as_bytes(), &token).is_none());
     }
 
     #[test]
@@ -441,8 +468,9 @@ mod direct_tests {
         for face in [
             "0 2 3",
             "1 2 4",
-            "-1 2 3",
-            "1 2 3 4 5",
+            "-4 2 3",
+            "1 2 3 1 -4",
+            "1/-2 2/1 3/1",
             "1 2",
             "1/1 2/1 3/2",
             "1/1 2 3/1",
