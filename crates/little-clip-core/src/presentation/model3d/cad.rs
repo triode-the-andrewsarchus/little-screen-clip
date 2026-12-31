@@ -4,9 +4,18 @@
 use super::{Details, Model3d, ModelFormat};
 use crate::CommandRequest;
 use rustix::process::Resource;
-use std::{fs::File, os::unix::fs::FileExt, path::Path, sync::atomic::AtomicBool, time::Duration};
+use std::{
+    fs::File,
+    os::unix::fs::FileExt,
+    path::Path,
+    sync::atomic::AtomicBool,
+    time::{Duration, Instant},
+};
 
 pub(super) const INPUT: usize = 64 << 20;
+/// Maximum length of a decompressed STEP part sent to the short-lived
+/// native reader. Larger assemblies go directly to the general converter.
+pub const STEP_WORKER_INPUT: usize = 1536 << 10;
 const OUTPUT: usize = 48 << 20;
 pub(super) const TIMEOUT: Duration = Duration::from_secs(18);
 
@@ -42,12 +51,64 @@ pub(super) fn load(
     }
     let command = draw_command(format, &bytes, &mut details)?;
     let mut mesh = Model3d::convert_standalone(name, bytes, format, token, |bytes| {
-        let data = tessellate(bytes, command, token)?;
-        binary_mesh(&data)
+        tessellate(bytes, format, command, token)
     })?;
-    details.add("Tessellation", "Open CASCADE · 0.1 mm deflection");
+    // The renderer is a property of the cached conversion. The source
+    // caption and header still belong to the requesting file.
+    details.properties.append(&mut mesh.details.properties);
     mesh.details = details;
     Ok(mesh)
+}
+
+fn tessellate(
+    bytes: Vec<u8>,
+    format: ModelFormat,
+    command: &str,
+    token: &AtomicBool,
+) -> Result<super::import::Geometry, String> {
+    let start = Instant::now();
+    if format.is_step()
+        && let Some(data) = native_part(&bytes, token)
+    {
+        return Ok(data);
+    }
+    crate::preview_cache::check_cancelled(token)?;
+    let remaining = TIMEOUT
+        .checked_sub(start.elapsed())
+        .ok_or("CAD import ran out of time")?;
+    let data = draw(bytes, command, token, remaining)?;
+    let mut geometry = binary_mesh(&data)?;
+    geometry
+        .details
+        .add("Tessellation", "Open CASCADE · 0.1 mm deflection");
+    Ok(geometry)
+}
+
+// On small parts the native tessellator typically finishes before DRAW
+// starts. Freeform models can spend much longer in adaptive refinement.
+// Keep that work outside the host, cap the speculative wait and retain the
+// original source and the remaining job lifetime for the general reader.
+fn native_part(bytes: &[u8], token: &AtomicBool) -> Option<super::import::Geometry> {
+    if bytes.len() > STEP_WORKER_INPUT {
+        return None;
+    }
+    let worker = super::model_worker("clip-scene-worker")?;
+    let reply = isolated("/")
+        .ok()?
+        .arg("--ro-bind")
+        .arg(worker)
+        .args(["/scene", "--", "/scene", "--step-v1"])
+        .timeout(Duration::from_millis(200))
+        .stdin_bytes(bytes.to_vec())
+        .run_cancellable(token)
+        .ok()?;
+    if !reply.status.success() || reply.stdout_truncated {
+        return None;
+    }
+    let mut data = binary_mesh(&reply.stdout).ok()?;
+    data.details
+        .add("Tessellation", "stepmesh · 0.05 mm deflection");
+    Some(data)
 }
 
 fn draw_command(
@@ -247,12 +308,17 @@ pub(super) fn isolated(work_dir: &str) -> Result<CommandRequest, String> {
     Ok(request)
 }
 
-fn tessellate(bytes: Vec<u8>, read: &str, token: &AtomicBool) -> Result<Vec<u8>, String> {
+fn draw(
+    bytes: Vec<u8>,
+    read: &str,
+    token: &AtomicBool,
+    remaining: Duration,
+) -> Result<Vec<u8>, String> {
     let draw = ["/usr/bin/DRAWEXE", "/usr/bin/occt-draw"]
         .into_iter()
         .find(|path| Path::new(path).is_file())
         .ok_or("Install Open CASCADE DRAW for STEP, BREP and IGES previews")?;
-    let request = sandbox("/tmp")?.args([
+    let request = sandbox("/tmp")?.timeout(remaining).args([
         "--setenv",
         "CASROOT",
         "/occt",

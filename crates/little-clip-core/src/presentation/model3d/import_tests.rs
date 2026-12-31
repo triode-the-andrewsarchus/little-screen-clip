@@ -171,6 +171,16 @@ fn cad_checks_headers_before_invoking_helpers() {
     }
 }
 
+fn commented_step_box() -> String {
+    // An inline comment forces the complete reader to run.
+    let part = super::cad::unpack(fixture!("box-cad.zip"), &["step"], 32 << 10).unwrap();
+    std::str::from_utf8(&part).unwrap().replacen(
+        "ADVANCED_FACE(",
+        "ADVANCED_FACE(/* typed field */",
+        1,
+    )
+}
+
 #[test]
 #[ignore = "Requires Open CASCADE DRAW, bubblewrap and unprivileged user namespaces"]
 fn isolated_cad_import_recovers_dimensions_and_faces() {
@@ -181,15 +191,17 @@ fn isolated_cad_import_recovers_dimensions_and_faces() {
     assert_eq!(mesh.format, ModelFormat::Iges);
     assert_eq!(mesh.name, "sample");
 
-    // An inline comment inside an entity is legal, but the bounded index
-    // intentionally leaves this syntax to the general STEP parser.
-    let part = super::cad::unpack(fixture!("box-cad.zip"), &["step"], 32 << 10).unwrap();
-    let commented = std::str::from_utf8(&part).unwrap().replacen(
-        "ADVANCED_FACE(",
-        "ADVANCED_FACE(/* surface */",
-        1,
-    );
-    let cad = load("stp", commented.as_bytes()).unwrap();
+    // A surface model is outside the native closed-solid reader.
+    let surface = commented_step_box()
+        .replace(
+            "ADVANCED_BREP_SHAPE_REPRESENTATION",
+            "MANIFOLD_SURFACE_SHAPE_REPRESENTATION",
+        )
+        .replace(
+            "MANIFOLD_SOLID_BREP('',#16)",
+            "SHELL_BASED_SURFACE_MODEL('',(#16))",
+        );
+    let cad = load("stp", surface.as_bytes()).unwrap();
     assert_eq!(cad.size, mesh.size);
     assert_eq!(cad.triangles.len(), mesh.triangles.len());
     assert!(
@@ -198,6 +210,25 @@ fn isolated_cad_import_recovers_dimensions_and_faces() {
             .iter()
             .any(|(_, v)| v.contains("Open CASCADE ·"))
     );
+}
+
+#[test]
+#[ignore = "Requires clip-scene-worker, bubblewrap and unprivileged user namespaces"]
+fn isolated_step_reader_converts_closed_solids_including_zip_contents() {
+    let text = commented_step_box();
+    let bytes = text.as_bytes();
+    let zip = package(&[("ISO-10303.p21", bytes)]);
+    for (ext, data) in [("stp", bytes), ("stpz", zip.as_slice())] {
+        let mesh = load(ext, data).unwrap();
+        assert_eq!(mesh.size, Vec3::new(25., 15., 4.));
+        assert_eq!(mesh.triangles.len(), 12);
+        assert!(
+            mesh.details
+                .properties
+                .iter()
+                .any(|(k, v)| k == "Tessellation" && v.starts_with("stepmesh"))
+        );
+    }
 }
 
 #[test]

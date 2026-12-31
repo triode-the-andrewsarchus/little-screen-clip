@@ -8,7 +8,7 @@ pub(crate) use metadata::Header;
 use std::io::{self, Read, Write};
 
 const MAX_BYTES: u64 = 96 << 20;
-const MAX_FACES: usize = 1_000_000;
+pub(crate) const MAX_FACES: usize = 1_000_000;
 
 pub(crate) struct Scene {
     pub header: Header,

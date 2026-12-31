@@ -23,6 +23,8 @@ serde.workspace = true
 regex.workspace = true
 percent-encoding.workspace = true
 zip.workspace = true
+stepmesh = "=0.2.0"
+stl_io = "0.11"
 openusd = "=0.9.0"
 openusd-schemas = { version = "=0.9.0", features = ["geom", "shade"] }
 

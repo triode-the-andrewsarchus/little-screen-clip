@@ -8091,6 +8091,8 @@ dependencies = [
  "serde",
  "serde_json",
  "spark-lib",
+ "stepmesh",
+ "stl_io",
  "tempfile",
  "wgpu",
  "wgpu-3dgs-viewer",
@@ -13486,6 +13488,15 @@ name = "static_assertions"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
+
+[[package]]
+name = "stepmesh"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "478179b26ba80f14aa80b18cdffb65625b8880f15d55b262fff513f32f631c46"
+dependencies = [
+ "spade",
+]
 
 [[package]]
 name = "stl_io"
