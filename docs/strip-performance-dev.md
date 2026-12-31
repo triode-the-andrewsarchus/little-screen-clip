@@ -117,11 +117,15 @@ The [directory benchmark](#measuring-partial-results-and-scrolling) exercised th
 
 | Run | Rows with visible content | Median frame | 95th percentile | Slowest frame |
 | --- | ---: | ---: | ---: | ---: |
-| 2,400 frames, sampled UI waits | 1,039 | 0.47 ms | 1.24 ms | 6.79 ms |
-| 2,400 frames | 1,041 | 0.49 ms | 1.29 ms | 7.71 ms |
-| 7,200 frames | 1,059 | 0.34 ms | 0.74 ms | 9.10 ms |
+| Earlier build, 2,400 frames with UI wait sampling | 1,039 | 0.47 ms | 1.24 ms | 6.79 ms |
+| `40f2bbe14`, 2,400 frames | 1,041 | 0.49 ms | 1.29 ms | 7.71 ms |
+| `40f2bbe14`, 7,200 frames | 1,059 | 0.34 ms | 0.74 ms | 9.10 ms |
+| `616be590a`, 2,400 frames | 1,044 | 0.41 ms | 1.31 ms | 8.10 ms |
+| `616be590a`, 7,200 frames | 1,066 | 0.30 ms | 0.69 ms | 9.18 ms |
 
-The seven rows still missing visual content after 7,200 frames behaved the same way when opened individually. Six RAW samples lacked usable embedded images and the analysis session showed a recording summary. A fast pass can retire a job before it finishes.
+At `40f2bbe14` six RAW samples had no usable embedded image and the analysis session showed only counts. Files now develops a reduced image on a separate worker and draws recorded intervals directly from the session. In a separate run with those six photos together, the first picture appeared after 154 ms and the sixth after 835 ms. All six appeared within 1.9 ms on reopening in the same process.
+
+The fast pass still retired some previews before they could appear. Its 22 misses at `616be590a` were on screen for 10–16 frames across both directions. The slower pass saw every preview at least once. These folder runs include packages, companion files and updated fixtures, and are separate from the fixed 962-case comparison above.
 
 Before the JPEG XR fix, we sampled the UI thread during a fast pass. The first frame containing that example took 14.28 ms, of which the UI thread spent 1.63 ms on CPU. The decoder needed a seekable output file. Giving it a writable file from the host forced a fork that could stall allocation in the UI. JXR and WDP now keep the TIFF on the sandbox’s private filesystem and return bounded output through the [preview launcher](../crates/clip-preview-exec/src/main.rs). The corresponding frame took 0.61 ms. These are frame costs, separate from the time to decode the image.
 
