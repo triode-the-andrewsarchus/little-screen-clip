@@ -2,7 +2,7 @@
 
 mod external;
 pub use external::develop_file;
-pub(crate) use external::embedded as libraw_preview;
+pub(crate) use external::{develop_strip, embedded as libraw_preview};
 mod optical_metadata;
 pub use optical_metadata::focal_length_35mm;
 mod radiometry;
@@ -136,7 +136,7 @@ pub struct DevelopedImage {
     pub pixels: RgbaImage,
     /// Camera and capture details parsed from the same input.
     pub metadata: flashraw::RawMetadata,
-    /// LibRaw used a half-size development for a sensor above the pixel budget.
+    /// The caller requested a half-size development or the sensor exceeded the full-size budget.
     pub half_size: bool,
 }
 
@@ -145,14 +145,22 @@ pub struct DevelopedImage {
 /// # Errors
 /// Returns an error for unsupported, oversized, or corrupt input.
 pub fn develop(bytes: &[u8]) -> Result<DevelopedImage, String> {
-    let frame = decode_sensor(bytes, OutputFormat::Rgba8)?;
+    develop_rgba(bytes, false)
+}
+
+fn develop_rgba(bytes: &[u8], half_size: bool) -> Result<DevelopedImage, String> {
+    let mut options = decode_options(OutputFormat::Rgba8);
+    if half_size {
+        options.demosaic = flashraw::Demosaic::HalfSize;
+    }
+    let frame = decode_sensor(bytes, options)?;
     let flashraw::RawPixelData::U8(pixels) = frame.data else {
         return Err("RAW decoder did not return an 8-bit RGBA frame".into());
     };
     let pixels = RgbaImage::from_raw(frame.width, frame.height, pixels)
         .ok_or("RAW decoder returned an invalid RGBA buffer")?;
     Ok(DevelopedImage {
-        half_size: false,
+        half_size,
         pixels,
         metadata: frame.metadata,
     })
@@ -166,7 +174,7 @@ pub fn develop(bytes: &[u8]) -> Result<DevelopedImage, String> {
 /// Returns an error for unsupported, corrupt or oversized sensor data.
 /// Embedded display previews are never substituted.
 pub fn develop_linear(bytes: &[u8]) -> Result<image::Rgb32FImage, String> {
-    let frame = decode_sensor(bytes, OutputFormat::LinearRgbF32)?;
+    let frame = decode_sensor(bytes, decode_options(OutputFormat::LinearRgbF32))?;
     let flashraw::RawPixelData::F32(samples) = frame.data else {
         return Err("RAW decoder did not return a linear RGB frame".into());
     };
@@ -179,9 +187,9 @@ pub fn develop_linear(bytes: &[u8]) -> Result<image::Rgb32FImage, String> {
     Ok(image.into_rgb32f())
 }
 
-fn decode_sensor(bytes: &[u8], output: OutputFormat) -> Result<flashraw::RawFrame, String> {
+fn decode_sensor(bytes: &[u8], options: DecodeOptions) -> Result<flashraw::RawFrame, String> {
     open_sensor(bytes)?
-        .decode(decode_options(output))
+        .decode(options)
         .map_err(|error| format!("Failed to develop RAW image: {error}"))
 }
 

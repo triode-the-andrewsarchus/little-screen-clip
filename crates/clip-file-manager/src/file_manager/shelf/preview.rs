@@ -164,6 +164,10 @@ const VISIBLE_BURST: usize = 10;
 pub(in crate::file_manager) const PREVIEW_WORKERS: usize = 4;
 
 impl Source {
+    fn raw_photo(&self) -> bool {
+        matches!(self,Self::Photo {path,..} if little_clip_core::raw_image::is_raw_image_path(path))
+    }
+
     fn is_gallery(&self) -> bool {
         match self {
             Self::Checked { source, .. } => source.is_gallery(),
@@ -213,6 +217,9 @@ impl Source {
     }
     fn execution(&self) -> (&'static BackgroundJobs, usize, u64) {
         match self {
+            Self::Checked { source, .. } if source.raw_photo() => {
+                (priority::sensor(), VISIBLE_BURST, 30)
+            }
             Self::Checked { source, .. } => source.execution(),
             Self::ArchiveMember(_) => (&super::super::container_preview::archive::JOBS, 2, 10),
             Self::Minecraft(..) => (&super::super::minecraft::PREVIEW_JOBS, 2, 30),
@@ -803,12 +810,16 @@ impl Pending {
         };
         let next = match initial {
             Prepared::Complete(data) => return Some(Ok(*data)),
-            Prepared::Camera(details) => NextPass::new(
-                self.executor,
-                PREVIEW_WORKERS,
-                details.remaining(),
-                move |token| details.finish(token),
-            ),
+            Prepared::Camera(details) => {
+                let (pool, slots) = if details.may_develop() {
+                    (priority::sensor(), 1)
+                } else {
+                    (self.executor, PREVIEW_WORKERS)
+                };
+                NextPass::new(pool, slots, details.remaining(), move |token| {
+                    details.finish(token)
+                })
+            }
             Prepared::Board(path, revision, remaining) => {
                 NextPass::new(self.executor, PREVIEW_WORKERS, remaining, move |token| {
                     super::super::eda::load_listing(&path, revision, token)
@@ -1003,7 +1014,11 @@ impl Previews {
         }
         // Gallery requests can nominate an upgrade for a new or evicted row.
         let mode = if ready { mode } else { RequestMode::First };
-        let execution @ (executor, limit, _) = source.execution();
+        let execution @ (executor, limit, _) = if mode != RequestMode::First && source.raw_photo() {
+            (priority::sensor(), VISIBLE_BURST, 30)
+        } else {
+            source.execution()
+        };
         if !self.admit(executor, limit, mode == RequestMode::Upgrade) {
             return false;
         }

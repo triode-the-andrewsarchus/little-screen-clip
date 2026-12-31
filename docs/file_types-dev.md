@@ -13,7 +13,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [ ] Camera RAW
     - [x] Selected embedded EXIF, IPTC and XMP fields via ExifTool, plus native sensor metadata.
     - [x] Embedded JPEG preview extraction
-    - [x] Explicit sensor development in Picture Studio and focused Canvas cards via FlashRAW with isolated LibRaw fallback. Oversized sensors can open at half size. Passive previews use embedded pictures or camera details.
+    - [x] Explicit sensor development in Picture Studio and focused Canvas cards via FlashRAW with isolated LibRaw fallback. Oversized sensors can open at half size. Files strips prefer embedded pictures, then queue a reduced sensor render on a separate worker. The Photos gallery stays embedded-only. Unreadable sensors retain available camera details.
     - [x] Read-only .xmp or .XMP metadata associated by stem or full filename. Embedded and sidecar records are displayed separately. No adjustment processing.
     - [x] `.arw` — Sony
     - [x] `.cr2`, `.cr3` — Canon

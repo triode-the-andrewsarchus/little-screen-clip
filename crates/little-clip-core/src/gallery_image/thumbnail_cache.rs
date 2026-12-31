@@ -11,13 +11,29 @@ static BUDGET: crate::staging::cache::CacheBudget =
     crate::staging::cache::CacheBudget::new(512 * 1024 * 1024);
 
 pub(super) fn path(source: &FileSource, edge: u32, orientation: u8) -> Option<PathBuf> {
+    let raw = crate::raw_image::is_raw_image_path(source.path()).then_some("raw-embedded-v2");
+    keyed_path(source, edge, orientation, raw)
+}
+
+/// Sensor development applies the camera orientation itself. Never let a
+/// strip-only fallback replace an embedded thumbnail in Photos or search.
+pub(super) fn developed(source: &FileSource, edge: u32) -> Option<PathBuf> {
+    keyed_path(source, edge, 1, Some("raw-strip-sensor-v1"))
+}
+
+fn keyed_path(
+    source: &FileSource,
+    edge: u32,
+    orientation: u8,
+    variant: Option<&str>,
+) -> Option<PathBuf> {
     let store = crate::staging::ArtifactStore::new().ok()?;
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     format!("{source:?}").hash(&mut hash);
     edge.hash(&mut hash);
     orientation.hash(&mut hash);
-    if crate::raw_image::is_raw_image_path(source.path()) {
-        "raw-embedded-v2".hash(&mut hash);
+    if let Some(variant) = variant {
+        variant.hash(&mut hash);
     }
     let directory = store.base_dir().join("gallery-thumbnails-v1");
     BUDGET.maintain(&directory, 0, cache_filename);

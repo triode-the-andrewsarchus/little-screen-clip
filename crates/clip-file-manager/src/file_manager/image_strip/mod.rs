@@ -31,13 +31,21 @@ pub(super) struct Analysis {
     pub metadata: little_clip_ops::metadata::ImageMetadataSummary,
 }
 
-/// Carries the bounded first pass to the back of the visible queue. Sharing
-/// the existing four workers leaves room for the next row before metadata.
+/// Carries the bounded first pass to the back of the visible queue. A camera
+/// without early pixels can need sensor development on the isolated queue.
 pub(in crate::file_manager) struct CameraDetails {
     path: std::path::PathBuf,
     revision: u64,
     prepared: Option<RawStrip>,
     remaining: std::time::Duration,
+}
+
+fn prepare_raw(path: &Path, revision: u64, cancelled: &AtomicBool) -> Option<RawStrip> {
+    if !little_clip_core::raw_image::is_raw_image_path(path) || super::eda::is_spice_raw_file(path)
+    {
+        return None;
+    }
+    RawStrip::prepare(path, revision, cancelled).ok()
 }
 
 impl CameraDetails {
@@ -49,18 +57,15 @@ impl CameraDetails {
         budget: std::time::Duration,
     ) -> Self {
         let started = std::time::Instant::now();
-        let prepared = if super::eda::is_spice_raw_file(&path) {
-            None
-        } else {
-            RawStrip::prepare(&path, revision, cancelled).ok()
-        };
-        if let Some(image) = prepared.as_ref().and_then(RawStrip::image) {
-            let mut data = PreviewData::new(
-                super::display_path(&path),
-                "Loading camera details…".into(),
-                Icon::Image,
-            );
-            data.image = Some(image.clone());
+        let prepared = prepare_raw(&path, revision, cancelled);
+        if let Some(strip) = prepared.as_ref() {
+            let status = if strip.image().is_some() {
+                "Loading camera details…"
+            } else {
+                "Preparing RAW preview…"
+            };
+            let mut data = PreviewData::new(super::display_path(&path), status.into(), Icon::Image);
+            data.image = strip.image().cloned();
             let _ = progress.try_send(data);
         }
         Self {
@@ -69,6 +74,12 @@ impl CameraDetails {
             prepared,
             remaining: budget.saturating_sub(started.elapsed()),
         }
+    }
+
+    pub(in crate::file_manager) fn may_develop(&self) -> bool {
+        self.prepared
+            .as_ref()
+            .is_some_and(|strip| strip.image().is_none())
     }
 
     pub(in crate::file_manager) fn remaining(&self) -> std::time::Duration {
@@ -81,7 +92,13 @@ impl CameraDetails {
 }
 
 pub(super) fn load(path: &Path, revision: u64, cancelled: &AtomicBool) -> PreviewData {
-    load_prepared(path, revision, cancelled, None)
+    // Checked and refresh jobs validate the entire read before publication.
+    load_prepared(
+        path,
+        revision,
+        cancelled,
+        prepare_raw(path, revision, cancelled),
+    )
 }
 
 fn load_prepared(
@@ -300,7 +317,19 @@ mod tests {
             .unwrap()
             .entries[0]
             .revision;
-        let data = load(&path, revision, &cancelled);
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let details = CameraDetails::prepare(
+            path.clone(),
+            revision,
+            &cancelled,
+            tx,
+            std::time::Duration::MAX,
+        );
+        assert!(details.may_develop());
+        let interim = rx.try_recv().unwrap();
+        assert!(interim.image.is_none());
+        assert!(interim.detail.contains("Preparing RAW"));
+        let data = details.finish(&cancelled);
         assert!(data.image.is_none() && data.photo.is_none());
         assert!(data.detail.contains("No embedded preview"));
         let metadata = data.photo_metadata.unwrap();
@@ -337,6 +366,7 @@ mod tests {
             tx,
             std::time::Duration::MAX,
         );
+        assert!(!details.may_develop());
         let preview = rx.try_recv().unwrap();
         assert!(preview.photo.is_none());
         assert!(preview.photo_metadata.is_none());

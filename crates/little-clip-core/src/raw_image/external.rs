@@ -1,4 +1,4 @@
-//! Isolated native helpers. Only explicit opening may request sensor development.
+//! Isolated native helpers for embedded images, reduced strips and explicit opening.
 use super::{DEVELOP_MAX_BYTES, DevelopedImage, MAX_DEVELOP_SAMPLES, MAX_DIMENSION};
 use crate::{
     file_source::{FileSource, ReadCheck},
@@ -32,13 +32,50 @@ pub fn develop_file(
         return Ok(frame);
     }
     let (file, _) = ReadCheck::default().open(path, Some(source), cancel)?;
-    let (request, half_size) = development_request(path, &file, cancel)?;
+    let result = develop_external(path, &file, false, cancel)?;
+    source.check_file(&file)?;
+    Ok(result)
+}
+
+/// A Files strip may develop an already pinned sensor only after embedded
+/// preview extraction failed. Keep this separate from gallery thumbnail reads.
+pub(crate) fn develop_strip(
+    path: &Path,
+    file: &mut std::fs::File,
+    cancel: &AtomicBool,
+) -> Option<DynamicImage> {
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    let (bytes, source) = crate::file_source::read_held_snapshot(file, DEVELOP_MAX_BYTES).ok()?;
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    let decoded = super::develop_rgba(&bytes, true);
+    drop(bytes);
+    let image = match decoded {
+        Ok(image) => image,
+        Err(_) if !cancel.load(Ordering::Relaxed) => {
+            source.check_file(file).ok()?;
+            develop_external(path, file, true, cancel).ok()?
+        }
+        Err(_) => return None,
+    };
+    Some(DynamicImage::ImageRgba8(image.pixels))
+}
+
+fn develop_external(
+    path: &Path,
+    file: &std::fs::File,
+    reduced: bool,
+    cancel: &AtomicBool,
+) -> Result<DevelopedImage, String> {
+    let (request, half_size) = development_request(path, file, reduced, cancel)?;
     let out = request
         .max_output_bytes(3 * (MAX_DEVELOP_SAMPLES as usize / 4) + 4096)
         .timeout(Duration::from_secs(30))
         .run_cancellable(cancel)
         .map_err(|e| format!("Isolated RAW development failed: {e}"))?;
-    source.check_file(&file)?;
     if !out.status.success() || out.stdout_truncated || !out.stdout.starts_with(b"P6") {
         return Err(format!(
             "Could not develop RAW with LibRaw (dcraw_emu). {}",
@@ -56,26 +93,30 @@ pub fn develop_file(
 fn development_request(
     path: &Path,
     file: &std::fs::File,
+    reduced: bool,
     cancel: &AtomicBool,
 ) -> Result<(CommandRequest, bool), String> {
     let gpr = path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("gpr"));
     let request = sandbox(file)?;
-    let half_size = !gpr
-        && dimensions(file, cancel)
-            .is_some_and(|(w, h)| super::raw_limits().check_dims(w, h, 4).is_err());
-    let request = if gpr {
+    let half_size = reduced
+        || (!gpr
+            && dimensions(file, cancel)
+                .is_some_and(|(w, h)| super::raw_limits().check_dims(w, h, 4).is_err()));
+    let mut request = if gpr {
         request.arg("--ro-bind").arg(gpr_tools()?).arg("/gpr_tools")
             .args(["/usr/bin/sh", "-ec",
-                "ln -s /tmp/image.raw /tmp/in.gpr; /gpr_tools -i /tmp/in.gpr -o /tmp/out.dng >&2; exec /usr/bin/dcraw_emu -w -Z - /tmp/out.dng"])
+                "ln -s /tmp/image.raw /tmp/in.gpr; /gpr_tools -i /tmp/in.gpr -o /tmp/out.dng >&2; exec /usr/bin/dcraw_emu -w -Z - \"$@\" /tmp/out.dng", "gpr"])
     } else {
-        let mut request = request.args(["/usr/bin/dcraw_emu", "-w", "-Z", "-"]);
-        if half_size {
-            request = request.arg("-h");
-        }
-        request.arg("/tmp/image.raw")
+        request.args(["/usr/bin/dcraw_emu", "-w", "-Z", "-"])
     };
+    if half_size {
+        request = request.arg("-h");
+    }
+    if !gpr {
+        request = request.arg("/tmp/image.raw");
+    }
     Ok((request, half_size))
 }
 

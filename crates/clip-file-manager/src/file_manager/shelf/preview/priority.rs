@@ -7,6 +7,13 @@ use std::{
     time::Duration,
 };
 
+/// Bound memory-heavy sensor development independently of embedded previews,
+/// full viewers and the four workers serving unrelated gallery rows.
+pub(super) fn sensor() -> &'static BackgroundJobs {
+    static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(1, VISIBLE_BURST));
+    &JOBS
+}
+
 pub(super) fn colors() -> &'static BackgroundJobs {
     static COLORS: LazyLock<BackgroundJobs> = LazyLock::new(|| {
         let cores = std::thread::available_parallelism().map_or(4, usize::from);
@@ -156,7 +163,6 @@ impl Previews {
         let mut waiting = Vec::new();
         for (&id, pending) in &self.pending {
             if let Delivery::Waiting(Some(next)) = &pending.receiver {
-                // A camera without an embedded picture is still blank.
                 waiting.push((
                     self.ready.contains_key(&id),
                     pending

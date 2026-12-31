@@ -14,7 +14,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-/// A bounded, source-checked embedded preview. No source locks or sensor bytes
+/// A bounded, source-checked Files strip. No source locks or sensor bytes
 /// are carried between worker jobs. The full camera header remains authoritative.
 pub struct RawStrip {
     file: File,
@@ -25,6 +25,7 @@ pub struct RawStrip {
 }
 
 enum Prepared {
+    Developed(ImageThumbnail),
     Known(metadata::Metadata, Option<ImageThumbnail>),
     Pending(Early),
 }
@@ -45,7 +46,9 @@ impl RawStrip {
         let check = ReadCheck::default();
         let (mut file, source) = check.open(path, None, cancel)?;
         check_revision(path, revision)?;
-        let preview = if let Some(header) = metadata::cached_header(path, revision) {
+        let preview = if let Some(image) = cached_sensor(&source) {
+            Prepared::Developed(image)
+        } else if let Some(header) = metadata::cached_header(path, revision) {
             let image = super::load_checked(
                 path,
                 EDGE,
@@ -84,13 +87,25 @@ impl RawStrip {
     /// when the complete camera directory and metadata arrive.
     pub fn image(&self) -> Option<&ImageThumbnail> {
         match &self.preview {
+            Prepared::Developed(image) => Some(image),
             Prepared::Known(_, image) => image.as_ref(),
             Prepared::Pending(early) => early.image(),
         }
     }
 
-    /// Complete the gallery thumbnail after any [metadata::RawHeaderQuery].
-    /// Only pixels matching the confirmed orientation enter the shared cache.
+    fn header(&self, cancel: &AtomicBool) -> Result<metadata::Metadata, String> {
+        self.validate(cancel)?;
+        if let Prepared::Known(header, _) = &self.preview {
+            return Ok(*header);
+        }
+        let header = metadata::probe_cancellable(&self.path, self.revision, cancel)?;
+        self.validate(cancel)?;
+        Ok(header)
+    }
+
+    /// Complete the Files strip after the camera header query. Call on a
+    /// low-priority worker when [Self::image] is absent. Only a missing
+    /// picture after the last tag-based lookup permits sensor development.
     ///
     /// # Errors
     /// Reports a changed source, cancellation or an unavailable header or image.
@@ -98,20 +113,31 @@ impl RawStrip {
         mut self,
         cancel: &AtomicBool,
     ) -> Result<(metadata::Metadata, ImageThumbnail), String> {
-        self.validate(cancel)?;
+        let header = self.header(cancel)?;
+        let may_develop = self.image().is_none();
         let early = match self.preview {
-            Prepared::Known(header, image) => {
-                return Ok((header, image.ok_or("Image preview unavailable")?));
+            Prepared::Known(_, Some(image)) | Prepared::Developed(image) => {
+                return Ok((header, image));
             }
-            Prepared::Pending(early) => early,
+            Prepared::Known(_, None) => None,
+            Prepared::Pending(early) => Some(early),
         };
-        let header = metadata::probe_cancellable(&self.path, self.revision, cancel)?;
         let lock = source_lock(&self.path).ok_or("RAW preview unavailable")?;
         let _guard = lock.lock().map_err(|_| "RAW preview interrupted")?;
-        let cache = thumbnail_cache::path(&self.source, EDGE, header.orientation);
-        let image = early
-            .finish(&mut self.file, &self.path, header.orientation, cancel)
-            .ok_or("Image preview unavailable")?;
+        self.source.check_file(&self.file)?;
+        let embedded = early
+            .and_then(|early| early.finish(&mut self.file, &self.path, header.orientation, cancel));
+        let (image, cache) = if let Some(image) = embedded {
+            (
+                image,
+                thumbnail_cache::path(&self.source, EDGE, header.orientation),
+            )
+        } else if may_develop {
+            develop(&self.path, &mut self.file, &self.source, cancel)
+                .ok_or("Image preview unavailable")?
+        } else {
+            return Err("Image preview unavailable".into());
+        };
         self.source.check_file(&self.file)?;
         check_revision(&self.path, self.revision)?;
         if cancel.load(Ordering::Relaxed) {
@@ -123,6 +149,28 @@ impl RawStrip {
         Ok((header, image))
     }
 }
+
+fn develop(
+    path: &Path,
+    file: &mut File,
+    source: &FileSource,
+    cancel: &AtomicBool,
+) -> Option<(ImageThumbnail, Option<std::path::PathBuf>)> {
+    // A previous hover or listing may have populated this revision while we
+    // waited for the per-source lock. Never send its pixels to the gallery.
+    if let Some(image) = cached_sensor(source) {
+        return Some((image, None));
+    }
+    let decoded = raw_image::develop_strip(path, file, cancel)?;
+    let image = thumbnail_image(decoded, EDGE, cancel)?;
+    Some((image, thumbnail_cache::developed(source, EDGE)))
+}
+
+fn cached_sensor(source: &FileSource) -> Option<ImageThumbnail> {
+    let image = thumbnail_cache::load(&thumbnail_cache::developed(source, EDGE)?)?;
+    (image.width <= EDGE && image.height <= EDGE).then_some(image)
+}
+
 enum Early {
     Prefix(ImageThumbnail),
     Native(ImageThumbnail),
@@ -277,6 +325,70 @@ mod tests {
                 result.premultiplied_rgba
             );
         }
+    }
+
+    #[test]
+    fn missing_preview_develops_once_then_reuses_the_oriented_sensor_strip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sensor.dng");
+        // End the IFD chain after the primary sensor and remove both previews.
+        let mut bytes = ORIENTED[..1844].to_vec();
+        assert_eq!(&bytes[226..230], &230u32.to_le_bytes());
+        bytes[226..230].fill(0);
+        fs::write(&path, bytes).unwrap();
+        let rev = current_revision(&path).unwrap();
+        let cancel = false.into();
+        let strip = RawStrip::prepare(&path, rev, &cancel).unwrap();
+        assert!(strip.image().is_none());
+        let sensor = thumbnail_cache::developed(&strip.source, EDGE).unwrap();
+        metadata::RawHeaderQuery::missing(&strip.source)
+            .unwrap()
+            .accept(
+                &serde_json::json!({"ImageWidth": 32, "ImageHeight": 20, "Orientation": 6}),
+                &cancel,
+            );
+        let (_, developed) = strip.finish(&cancel).unwrap();
+        assert!(developed.height > developed.width);
+        assert!(sensor.is_file());
+        let warm = RawStrip::prepare(&path, rev, &cancel).unwrap();
+        assert!(matches!(warm.preview, Prepared::Developed(_)));
+        assert_eq!(
+            warm.image().unwrap().premultiplied_rgba,
+            developed.premultiplied_rgba
+        );
+        assert_eq!(
+            warm.finish(&cancel).unwrap().1.premultiplied_rgba,
+            developed.premultiplied_rgba
+        );
+    }
+
+    #[test]
+    fn sensor_cache_is_strip_only_and_stale_results_are_discarded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cached.dng");
+        fs::write(&path, ORIENTED).unwrap();
+        let source = FileSource::capture(&path).unwrap();
+        let revision = current_revision(&path).unwrap();
+        let cancel = false.into();
+        let sensor = thumbnail_cache::developed(&source, EDGE).unwrap();
+        let gallery = thumbnail_cache::path(&source, EDGE, 6).unwrap();
+        let image = ImageThumbnail::from_rgba(image::RgbaImage::from_pixel(
+            4,
+            4,
+            image::Rgba([3, 5, 7, 255]),
+        ));
+        thumbnail_cache::save(&sensor, &image);
+        let strip = RawStrip::prepare(&path, revision, &cancel).unwrap();
+        assert_eq!(
+            strip.image().unwrap().premultiplied_rgba,
+            image.premultiplied_rgba
+        );
+        assert!(!gallery.exists());
+        let ordinary = super::super::load(&path, EDGE, 6, &cancel).unwrap();
+        assert_eq!((ordinary.width, ordinary.height), (6, 12));
+        fs::write(&path, b"new contents").unwrap();
+        assert!(strip.finish(&cancel).is_err());
+        assert!(RawStrip::prepare(&path, revision, &cancel).is_err());
     }
 
     #[test]
