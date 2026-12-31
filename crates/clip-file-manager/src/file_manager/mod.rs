@@ -253,6 +253,23 @@ pub(in crate::file_manager) enum BrowserView {
 
 const VIDEO_ROW_HEIGHT: f32 = 108.0;
 
+/// These can be the only files in a valid v2 store. Show the data model
+/// without revealing unrelated dotfiles or changing the user's hidden setting.
+fn visible_entry(entry: &filesystem::Entry, show_hidden: bool) -> bool {
+    show_hidden
+        || !entry.hidden
+        || entry.regular_file
+            && !entry.symlink
+            && matches!(
+                entry.name.as_str(),
+                ".zarray" | ".zgroup" | ".zattrs" | ".zmetadata"
+            )
+            && entry.path.ancestors().skip(1).any(|dir| {
+                dir.extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("zarr"))
+            })
+}
+
 #[derive(Clone, Debug)]
 struct Location {
     path: PathBuf,
@@ -963,7 +980,7 @@ impl FileManager {
         else {
             return;
         };
-        if entry.hidden && !self.show_hidden {
+        if !visible_entry(entry, self.show_hidden) {
             self.show_hidden = true;
             self.rebuild_visible();
         }
@@ -983,7 +1000,7 @@ impl FileManager {
                     .entries
                     .iter()
                     .enumerate()
-                    .filter(|(_, entry)| self.show_hidden || !entry.hidden)
+                    .filter(|(_, entry)| visible_entry(entry, self.show_hidden))
                     .map(|(i, _)| i)
                     .collect()
             })

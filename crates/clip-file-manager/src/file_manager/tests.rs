@@ -1125,6 +1125,30 @@ fn keyboard_arrows_select_without_navigating_and_enter_opens_a_folder() {
 }
 
 #[test]
+fn browsing_v2_zarr_reveals_only_store_metadata_without_changing_hidden_preference() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = tmp.path().join("array.ZARR");
+    for path in [
+        store.clone(),
+        store.join("data"),
+        tmp.path().join("ordinary"),
+    ] {
+        std::fs::create_dir(&path).unwrap();
+        for name in [".zarray", ".zgroup", ".zattrs", ".zmetadata", ".private"] {
+            std::fs::write(path.join(name), "{}").unwrap();
+        }
+        let (mut manager, _jobs) = loaded(&path);
+        let count = if path.starts_with(&store) { 4 } else { 0 };
+        assert_eq!(manager.visible.len(), count);
+        assert!(!manager.show_hidden);
+        manager.toggle_hidden();
+        assert_eq!(manager.visible.len(), 5);
+        manager.toggle_hidden();
+        assert_eq!(manager.visible.len(), count);
+    }
+}
+
+#[test]
 fn hidden_toggle_and_refresh_preserve_only_existing_visible_selection() {
     let temp = tempfile::tempdir().unwrap();
     let hidden = temp.path().join(".secret");

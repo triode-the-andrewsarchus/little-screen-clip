@@ -2,6 +2,7 @@
 pub(in crate::file_manager) mod archive;
 pub(in crate::file_manager) mod inventory;
 mod strip;
+pub(super) use strip::enter_button;
 #[cfg(test)]
 mod tests;
 

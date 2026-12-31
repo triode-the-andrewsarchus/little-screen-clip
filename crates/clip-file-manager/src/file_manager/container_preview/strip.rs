@@ -6,6 +6,57 @@ const GAP: f32 = 6.0;
 pub(super) fn edge(level: usize) -> f32 {
     [64.0, 44.0, 32.0][level.min(DEPTH - 1)]
 }
+pub(in crate::file_manager) fn enter_button(
+    ui: &mut Ui,
+    rect: Rect,
+    entry: &Entry,
+    colors: WorkbenchColors,
+) -> egui::Response {
+    let enter = Rect::from_min_size(rect.min + vec2(4.0, 34.0), vec2(edge(0), edge(0)));
+    let label = if entry.directory {
+        "Open folder"
+    } else {
+        "Open archive"
+    };
+    let response = ui
+        .interact(
+            enter,
+            ui.scope_id().with(("enter-container", &entry.path)),
+            Sense::click_and_drag(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::accesskit::Role::Button, ui.is_enabled(), label)
+    });
+    ui.painter().rect_filled(
+        enter,
+        4.0,
+        if response.hovered() {
+            colors.panel
+        } else {
+            colors.recessed
+        },
+    );
+    super::super::ui::entry_icon(entry).paint(
+        ui.painter(),
+        Rect::from_center_size(enter.center() - vec2(0.0, 6.0), vec2(40.0, 40.0)),
+        colors.text_primary,
+    );
+    ui.painter().text(
+        enter.center_bottom() - vec2(0.0, 3.0),
+        Align2::CENTER_BOTTOM,
+        if entry.directory {
+            "Open folder"
+        } else {
+            "Open"
+        },
+        FontId::proportional(11.0),
+        colors.text_secondary,
+    );
+    response
+}
+
 fn visible(child: &Child, hidden: bool) -> bool {
     hidden || !matches!(child, Child::File(entry) if entry.hidden)
 }
@@ -131,35 +182,7 @@ impl Previews {
         can_request: bool,
         interact: &mut dyn FnMut(&mut Ui, &Entry, Target<'_>),
     ) {
-        let enter = Rect::from_min_size(rect.min + vec2(4.0, 34.0), vec2(edge(0), edge(0)));
-        let response = ui
-            .interact(
-                enter,
-                ui.scope_id().with(("enter-container", &entry.path)),
-                Sense::click_and_drag(),
-            )
-            .on_hover_text("Open folder");
-        ui.painter().rect_filled(
-            enter,
-            4.0,
-            if response.hovered() {
-                colors.panel
-            } else {
-                colors.recessed
-            },
-        );
-        super::super::ui::entry_icon(entry).paint(
-            ui.painter(),
-            Rect::from_center_size(enter.center() - vec2(0.0, 6.0), vec2(40.0, 40.0)),
-            colors.text_primary,
-        );
-        ui.painter().text(
-            enter.center_bottom() - vec2(0.0, 3.0),
-            Align2::CENTER_BOTTOM,
-            "Open",
-            FontId::proportional(11.0),
-            colors.text_secondary,
-        );
+        let response = enter_button(ui, rect, entry, colors);
         interact(ui, entry, Target::Enter(&response));
         let body = Rect::from_min_max(rect.min + vec2(78.0, 30.0), rect.max - vec2(4.0, 4.0));
         self.plan_strip(entry, body.width().max(0.0), hidden, can_request);

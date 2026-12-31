@@ -69,14 +69,11 @@ fn metadata(path: &Path, pinned: &File, cancel: &AtomicBool) -> Option<PreviewDa
 
 pub(super) fn show_strip(
     ui: &mut Ui,
-    row: Rect,
+    body: Rect,
     entry: &Entry,
-    columns: ui::ListColumns,
     ready: Option<&Ready>,
     colors: WorkbenchColors,
 ) -> bool {
-    let detail = ready.map_or("Minecraft map", |ready| &ready.data.detail);
-    let body = ui::information_strip(ui, row, entry, detail, Some(columns), colors);
     let rect = body.intersect(ui.clip_rect());
     if !rect.is_positive() {
         return false;

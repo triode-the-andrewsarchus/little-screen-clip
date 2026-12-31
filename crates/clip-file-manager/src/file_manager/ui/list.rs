@@ -121,12 +121,6 @@ impl<'a> ListPreviews<'a> {
                 false,
             );
         }
-        if self.files.is_multisample(entry)
-            && preview_hovered(ui, rect)
-            && ui.input(|i| i.pointer.any_pressed())
-        {
-            self.files.multisample.focus(entry);
-        }
         let is_audio = entry.regular_file && little_clip_core::audio::is_audio_path(&entry.path);
         let mut response = self.response(ui, rect, entry, marked, colors);
         let engaged;
@@ -179,21 +173,14 @@ impl<'a> ListPreviews<'a> {
             engaged = active;
             self.hovered_video |= time.is_some();
             actions.video_click(ui, &response, entry, time, self.video_start);
+        } else if entry.is_document_package() || entry.is_minecraft() {
+            self.package_or_map(ui, rect, entry, colors, actions);
+            engaged = false;
         } else {
             let (position, active) =
                 self.passive_row(ui, rect, entry, colors, palette, &mut response);
             engaged = active;
-            if matches!(
-                position,
-                Some(
-                    super::super::DocumentPosition::MinecraftMap
-                        | super::super::DocumentPosition::DocumentPackage
-                )
-            ) {
-                actions.selection = Some((entry.path.clone(), false, false));
-                actions.open = Some(entry.path.clone());
-                actions.open_position = position;
-            } else if response.double_clicked() {
+            if response.double_clicked() {
                 actions.open_position = position;
             }
         }
@@ -455,6 +442,78 @@ impl<'a> ListPreviews<'a> {
         );
         response
     }
+    fn package_or_map(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        entry: &Entry,
+        colors: WorkbenchColors,
+        actions: &mut ListActions,
+    ) {
+        use super::super::{DocumentPosition, container_preview, minecraft, reference};
+
+        self.paths.insert(entry.path.clone());
+        let ready = self.files.listing(entry);
+        let fallback = if entry.is_minecraft() {
+            "Minecraft map"
+        } else {
+            "Document package"
+        };
+        let mut body = super::information_strip(
+            ui,
+            rect,
+            entry,
+            ready.map_or(fallback, |r| &r.data.detail),
+            Some(self.columns),
+            colors,
+        );
+        if entry.directory {
+            // Keep the same left-hand folder target as ordinary folder strips.
+            // The remainder is a separate preview hit target, even for a world.
+            let folder = container_preview::enter_button(ui, rect, entry, colors);
+            body.min.x = (folder.rect.right() + 10.0).min(body.max.x);
+            if folder.clicked() {
+                actions.selection = Some((entry.path.clone(), false, false));
+                actions.open = Some(entry.path.clone());
+                actions.open_position = None;
+                return;
+            }
+        }
+        if !body.is_positive() {
+            return;
+        }
+        let open = if entry.is_minecraft() {
+            minecraft::show_strip(ui, body, entry, ready, colors)
+                .then_some(DocumentPosition::MinecraftMap)
+        } else if let Some(ready) = ready {
+            reference::paint(ui, body, ready, colors);
+            let response = ui.interact(
+                body,
+                ui.scope_id().with(("document-package", &entry.path)),
+                egui::Sense::click(),
+            );
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::accesskit::Role::Button,
+                    ui.is_enabled(),
+                    "Open document preview",
+                )
+            });
+            response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text("Open document preview")
+                .clicked()
+                .then_some(DocumentPosition::DocumentPackage)
+        } else {
+            None
+        };
+        if open.is_some() {
+            actions.selection = Some((entry.path.clone(), false, false));
+            actions.open = Some(entry.path.clone());
+            actions.open_position = open;
+        }
+    }
+
     fn passive_row(
         &mut self,
         ui: &mut Ui,
@@ -464,41 +523,11 @@ impl<'a> ListPreviews<'a> {
         palette: &AppPalette,
         response: &mut egui::Response,
     ) -> (Option<super::super::DocumentPosition>, bool) {
-        if entry.is_document_package() {
-            self.paths.insert(entry.path.clone());
-            let ready = self.files.listing(entry);
-            let body = super::information_strip(
-                ui,
-                rect,
-                entry,
-                ready.map_or("Document package", |r| &r.data.detail),
-                Some(self.columns),
-                colors,
-            );
-            if let Some(ready) = ready {
-                super::super::reference::paint(ui, body, ready, colors);
-                let open = ui
-                    .interact(
-                        body,
-                        ui.scope_id().with(("document-package", &entry.path)),
-                        egui::Sense::click(),
-                    )
-                    .on_hover_text("Open document preview")
-                    .clicked();
-                return (
-                    open.then_some(super::super::DocumentPosition::DocumentPackage),
-                    false,
-                );
-            }
-            return (None, false);
-        }
-        if entry.is_minecraft() {
-            self.paths.insert(entry.path.clone());
-            let ready = self.files.listing(entry);
-            let position =
-                super::super::minecraft::show_strip(ui, rect, entry, self.columns, ready, colors)
-                    .then_some(super::super::DocumentPosition::MinecraftMap);
-            return (position, false);
+        if self.files.is_multisample(entry)
+            && preview_hovered(ui, rect)
+            && ui.input(|i| i.pointer.any_pressed())
+        {
+            self.files.multisample.focus(entry);
         }
         if entry.system.is_some() {
             self.paths.insert(entry.path.clone());
@@ -809,20 +838,23 @@ impl FileManager {
             },
             |ui, visual_index, rect| {
                 let list_row = &list_rows[visual_index];
+                let index = list_row.entries.start;
+                let entry = &directory.entries[visible[index]];
+                let columns =
+                    columns.for_family(typed.then_some(metadata.families[visible[index]]));
+                previews.columns = columns;
+                let (rect, clicked) = group_header(
+                    ui,
+                    rect,
+                    list_row.group,
+                    columns,
+                    sort,
+                    Some(group_sorts),
+                    metadata,
+                    colors,
+                    "inline",
+                );
                 if list_row.masonry {
-                    let row_columns =
-                        columns.for_family(typed.then_some(super::super::sorting::Category::Image));
-                    let (rect, clicked) = group_header(
-                        ui,
-                        rect,
-                        list_row.group,
-                        row_columns,
-                        sort,
-                        Some(group_sorts),
-                        metadata,
-                        colors,
-                        "inline",
-                    );
                     let grid_origin = pos2(
                         rect.left(),
                         rect.top() + super::super::strip_height::INLINE_MASONRY_PAD,
@@ -959,20 +991,6 @@ impl FileManager {
                     return clicked;
                 }
                 if list_row.side_by_side {
-                    let columns = columns.for_family(
-                        typed.then(|| metadata.families[visible[list_row.entries.start]]),
-                    );
-                    let (rect, clicked) = group_header(
-                        ui,
-                        rect,
-                        list_row.group,
-                        columns,
-                        sort,
-                        Some(group_sorts),
-                        metadata,
-                        colors,
-                        "inline",
-                    );
                     previews.side_by_side_row(
                         ui,
                         rect,
@@ -983,22 +1001,6 @@ impl FileManager {
                     );
                     return clicked;
                 }
-                let index = list_row.entries.start;
-                let entry = &directory.entries[visible[index]];
-                let columns = columns.for_family(typed.then(|| metadata.families[visible[index]]));
-                let family = list_row.group;
-                previews.columns = columns;
-                let (rect, clicked) = group_header(
-                    ui,
-                    rect,
-                    family,
-                    columns,
-                    sort,
-                    Some(group_sorts),
-                    metadata,
-                    colors,
-                    "inline",
-                );
                 let marked = selected.is_some_and(|paths| paths.contains(&entry.path));
                 let (rect, detail) = search.result_row(ui, rect, entry, colors);
                 let (mut response, engaged) =
@@ -1300,6 +1302,61 @@ mod tests {
                 _ => None,
             })
             .unwrap_or_else(|| panic!("missing visible heading {label}"))
+    }
+
+    #[test]
+    fn package_and_world_folder_targets_browse_without_opening_the_viewer() {
+        for (name, marker) in [
+            ("World", "level.dat"),
+            ("Art.pxd", "metadata.info"),
+            ("Art.pxm", "document/info"),
+            ("Array.zarr", ".zarray"),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join(name);
+            let marker = path.join(marker);
+            std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+            std::fs::write(&marker, b"{}").unwrap();
+            if name == "World" {
+                std::fs::create_dir(path.join("region")).unwrap();
+            }
+            let mut manager = FileManager {
+                pending: None,
+                ..Default::default()
+            };
+            let dir =
+                filesystem::read_directory(root.path(), &std::sync::atomic::AtomicBool::new(false))
+                    .unwrap();
+            assert!(
+                dir.entries[0].is_document_package() || dir.entries[0].is_minecraft(),
+                "{name}"
+            );
+            manager.commit(dir, Navigation::New);
+            let ctx = egui::Context::default();
+            let output = list_frame(&mut manager, &ctx, vec![]);
+            let point = heading_position(&output, "Open folder") + vec2(9., 4.);
+            for pressed in [true, false] {
+                let _ = list_frame(
+                    &mut manager,
+                    &ctx,
+                    vec![
+                        egui::Event::PointerMoved(point),
+                        egui::Event::PointerButton {
+                            pos: point,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+            assert_eq!(
+                manager.pending.as_ref().map(|r| &r.path),
+                Some(&path),
+                "{name}"
+            );
+            assert!(manager.open_file.is_none() && manager.document_start.is_none());
+        }
     }
 
     #[test]
