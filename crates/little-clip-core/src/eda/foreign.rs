@@ -8,7 +8,7 @@ pub(super) use pro::overview;
 mod tests;
 
 use super::{Document, MAX_BYTES, check_cancelled, kicad::pcb, source_compare::Drawing};
-pub(super) use easyeda::easyeda_kind;
+pub(super) use easyeda::{easyeda_kind, standard_project};
 use std::{path::Path, sync::atomic::AtomicBool};
 
 const PREFIX: usize = 8192;

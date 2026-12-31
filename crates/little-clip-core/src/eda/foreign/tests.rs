@@ -74,6 +74,9 @@ fn easyeda_single_layout_backups_are_bounded_and_unambiguous() {
     );
     assert_eq!(detect(Path::new("other.zip"), &backup), None);
     assert_eq!(easyeda::project(&backup).unwrap(), ("json", data.to_vec()));
+    let open = || crate::zip_content::archive(&backup).unwrap();
+    assert!(standard_project(open(), inner.len() - 1).is_err());
+    assert_eq!(standard_project(open(), inner.len()).unwrap(), data);
     assert!(easyeda::project(&archive("outer.zip", &backup)).is_err());
     let multiple = archive("project.json", br#"{"pcbs":{"A":"main","B":"sub"}}"#);
     assert!(

@@ -1,7 +1,10 @@
 //! Retain only the summary and pixels of self-contained layouts and fabrication files.
 //! Files that can depend on sibling resources keep the scoped preview path.
 
-use super::{EdaFormat, MAX_BYTES, check_cancelled, fabrication, foreign};
+mod easyeda;
+#[cfg(test)]
+mod tests;
+use super::{EdaFormat, MAX_BYTES, check_cancelled, drawing::Drawing, fabrication, foreign};
 use crate::{
     file_source::{FileSource, ReadCheck, read_held_snapshot},
     preview_cache::Cache,
@@ -29,7 +32,7 @@ static CACHE: Cache<(OsString, [u32; 2]), BoardStrip> = Cache::new(8 << 20);
 pub fn has_routing_preview(path: &Path) -> bool {
     matches!(
         foreign::extension(path),
-        Some("cpa" | "PcbDoc" | "CMPcbDoc" | "CSPcbDoc" | "SWPcbDoc")
+        Some("cpa" | "brd" | "json" | "zip" | "PcbDoc" | "CMPcbDoc" | "CSPcbDoc" | "SWPcbDoc")
     )
 }
 
@@ -60,24 +63,37 @@ pub fn routing_preview(
     Some(strip)
 }
 
+fn routing_drawing(path: &Path, file: &mut std::fs::File, cancel: &AtomicBool) -> Option<Drawing> {
+    // Use the same header check as full import before reading a snapshot.
+    let family = board_header(file, path, false).ok().flatten()?;
+    let limit = match family {
+        "CADSTAR PCB archive" => 512 << 10,
+        "Autodesk EAGLE PCB" | "EasyEDA Standard PCB" => 2 << 20,
+        "Altium Designer PCB" | "CircuitMaker PCB" | "CircuitStudio PCB" | "SOLIDWORKS PCB" => {
+            8 << 20
+        }
+        _ => return None,
+    };
+    let (bytes, _) = read_held_snapshot(file, limit).ok()?;
+    let mut drawing = Drawing::new(ROUTING, family.into(), "mm");
+    match family {
+        "CADSTAR PCB archive" => super::cadstar::draw(&bytes, &mut drawing, cancel)?,
+        "Autodesk EAGLE PCB" => {
+            super::eagle::read(&mut drawing, std::str::from_utf8(&bytes).ok()?, cancel).ok()?
+        }
+        "EasyEDA Standard PCB" => easyeda::draw(&mut drawing, &bytes, limit, cancel)?,
+        _ => super::altium::draw_routing(&bytes, &mut drawing, cancel).ok()?,
+    }
+    Some(drawing)
+}
+
 fn routing_strip(
     path: &Path,
     file: &mut std::fs::File,
     size: [u32; 2],
     cancel: &AtomicBool,
 ) -> Option<BoardStrip> {
-    // The text reader builds a syntax tree. The compound reader opens
-    // only the geometry streams and applies a separate stream budget.
-    let cadstar = foreign::extension(path) == Some("cpa");
-    let limit = if cadstar { 512 << 10 } else { 8 << 20 };
-    let (bytes, _) = read_held_snapshot(file, limit).ok()?;
-    let family = foreign::detect(path, &bytes)?;
-    let mut drawing = super::drawing::Drawing::new(ROUTING, family.into(), "mm");
-    if cadstar {
-        super::cadstar::draw(&bytes, &mut drawing, cancel)?;
-    } else {
-        super::altium::draw_routing(&bytes, &mut drawing, cancel).ok()?;
-    }
+    let mut drawing = routing_drawing(path, file, cancel)?;
     let has_copper = drawing
         .layers
         .keys()
@@ -104,6 +120,32 @@ fn routing_strip(
         },
         image: Some(image),
     })
+}
+
+/// A signed sweep in Cartesian board coordinates. Keep the original
+/// endpoints and never extrapolate unsupported turns from malformed angles.
+pub(super) fn trace(
+    out: &mut Drawing,
+    layer: &str,
+    a: [f64; 2],
+    b: [f64; 2],
+    width: f64,
+    sweep: f64,
+) {
+    if sweep.abs() < 1e-6 {
+        out.line(layer, a, b, width);
+    } else if sweep.abs() < std::f64::consts::TAU {
+        let h = 0.5 / (sweep * 0.5).tan();
+        let center = [
+            (a[0] + b[0]) * 0.5 - (b[1] - a[1]) * h,
+            (a[1] + b[1]) * 0.5 + (b[0] - a[0]) * h,
+        ];
+        if let Some(path) = super::drawing::arc_path(center, a, b, sweep) {
+            for segment in path.windows(2) {
+                out.line(layer, segment[0], segment[1], width);
+            }
+        }
+    }
 }
 
 /// Reuses only recognized, single-source board imports. Unrelated files with
@@ -133,7 +175,11 @@ pub fn read_board_strip(
     }
     check_cancelled(cancel, "EDA read cancelled")?;
     let (mut file, source) = ReadCheck::default().open(path, None, cancel)?;
-    if !standalone && !board_header(&file, path, gbr).map_err(|e| e.to_string())? {
+    if !standalone
+        && board_header(&file, path, gbr)
+            .map_err(|e| e.to_string())?
+            .is_none()
+    {
         return Ok(None);
     }
     let key = (path.file_name().unwrap_or_default().to_owned(), size);
@@ -146,14 +192,18 @@ pub fn read_board_strip(
     Ok(Some(strip))
 }
 
-fn board_header(file: &std::fs::File, path: &Path, gbr: bool) -> std::io::Result<bool> {
+fn board_header(
+    file: &std::fs::File,
+    path: &Path,
+    gbr: bool,
+) -> std::io::Result<Option<&'static str>> {
     let mut prefix = [0; 8192];
     let n = file.read_at(&mut prefix, 0)?;
     let head = &prefix[..n];
     Ok(if gbr {
-        super::is_gerber_gbr_bytes(head)
+        super::is_gerber_gbr_bytes(head).then_some("Gerber")
     } else {
-        foreign::detect(path, head).is_some() || fabrication::detect(path, head).is_some()
+        foreign::detect(path, head).or_else(|| fabrication::detect(path, head))
     })
 }
 

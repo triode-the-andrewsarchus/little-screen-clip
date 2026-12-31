@@ -1,9 +1,8 @@
 //! Single-file schematic readers. Symbols are only resolved within the snapshot.
-mod eagle;
 mod exchange;
 #[cfg(test)]
 mod tests;
-use super::{check_cancelled, drawing::Drawing};
+use super::{check_cancelled, drawing::Drawing, eagle};
 use std::{path::Path, sync::atomic::AtomicBool};
 
 type Point = [f64; 2];

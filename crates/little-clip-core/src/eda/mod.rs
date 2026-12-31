@@ -4,6 +4,7 @@ mod altium;
 mod cadstar;
 mod chip;
 pub mod drawing;
+mod eagle;
 mod fabrication;
 mod foreign;
 pub use foreign::EasyEdaLayout;

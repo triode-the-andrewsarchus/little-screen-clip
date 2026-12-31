@@ -1,8 +1,11 @@
-//! Autodesk EAGLE XML. A part names a device set; a gate selects the
-//! symbol within the original library. No external DTD or library is read.
-use super::{Drawing, Point, check_cancelled};
+//! File-local EAGLE boards, libraries and schematics. Boards use embedded
+//! package lands. Schematic gates use symbols in the original library.
+mod board;
+use super::{check_cancelled, drawing::Drawing};
 use roxmltree::Node;
 use std::{collections::BTreeMap, sync::atomic::AtomicBool};
+
+type Point = [f64; 2];
 
 #[derive(Clone, Copy, Default)]
 struct Placement {
@@ -131,6 +134,9 @@ pub(super) fn read(d: &mut Drawing, text: &str, cancel: &AtomicBool) -> Result<(
     .map_err(|e| e.to_string())?;
     if !doc.root_element().has_tag_name("eagle") {
         return Err("Expected EAGLE XML".into());
+    }
+    if d.name == super::strip::ROUTING {
+        return board::draw(d, &doc, cancel);
     }
     if d.units == "cells" {
         return library(d, &doc, cancel);

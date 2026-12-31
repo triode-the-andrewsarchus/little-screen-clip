@@ -69,6 +69,13 @@ pub(super) fn project(bytes: &[u8]) -> Result<(&'static str, Vec<u8>), String> {
         }
         return Ok(("epro", bytes.to_vec()));
     }
+    Ok(("json", standard_project(archive, MAX_BYTES)?))
+}
+
+pub(in crate::eda) fn standard_project(
+    mut archive: Project<'_>,
+    limit: usize,
+) -> Result<Vec<u8>, String> {
     // Do not let the native importer recurse through arbitrary nested ZIPs.
     // A Standard backup may wrap one project ZIP containing one board JSON.
     let nested = archive
@@ -76,19 +83,18 @@ pub(super) fn project(bytes: &[u8]) -> Result<(&'static str, Vec<u8>), String> {
         .flatten()
         .find(|n| n.ends_with(".zip"))
         .map(|s| s.into_owned());
-    let board = if let Some(name) = nested {
+    if let Some(name) = nested {
         if archive.len() != 1 {
             return Err("Export a single EasyEDA project for preview".into());
         }
-        let data = zip_content::entry(&mut archive, &name, MAX_BYTES)?;
-        standard_json(zip_content::archive(&data)?)?
+        let data = zip_content::entry(&mut archive, &name, limit)?;
+        standard_json(zip_content::archive(&data)?, limit)
     } else {
-        standard_json(archive)?
-    };
-    Ok(("json", board))
+        standard_json(archive, limit)
+    }
 }
 
-fn standard_json(mut archive: Project<'_>) -> Result<Vec<u8>, String> {
+fn standard_json(mut archive: Project<'_>, limit: usize) -> Result<Vec<u8>, String> {
     let mut names = archive
         .file_names()
         .flatten()
@@ -101,7 +107,7 @@ fn standard_json(mut archive: Project<'_>) -> Result<Vec<u8>, String> {
         return Err("EasyEDA archive contains multiple layouts. Export one for preview.".into());
     }
     drop(names);
-    let bytes = zip_content::entry(&mut archive, &name, MAX_BYTES)?;
+    let bytes = zip_content::entry(&mut archive, &name, limit)?;
     if easyeda_kind(&bytes) != Some(3) {
         return Err("Expected an EasyEDA Standard board".into());
     }
