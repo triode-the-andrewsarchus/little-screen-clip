@@ -1,4 +1,5 @@
 //! Bounded video decoding with actual source clocks and display orientation.
+pub(super) mod bpg;
 mod preview;
 use clip_media_protocol::{VideoFrame, VideoFrameInfo, VideoStream};
 use ffmpeg::{Rescale, codec, filter, format, frame, media};
@@ -454,11 +455,6 @@ struct FrameFilter {
 }
 impl FrameFilter {
     fn new(decoded: &frame::Video, source_info: &VideoSource, spec: &str) -> Result<Self> {
-        let mut graph = filter::Graph::new();
-        // SAFETY: this new graph is exclusively owned and not yet configured.
-        unsafe {
-            (*graph.as_mut_ptr()).nb_threads = 1;
-        }
         let aspect = decoded.aspect_ratio();
         let aspect = if aspect.numerator() > 0 && aspect.denominator() > 0 {
             aspect
@@ -477,11 +473,20 @@ impl FrameFilter {
             aspect,
             source_info.rate
         );
+        Self::from_buffer(&args, spec)
+    }
+
+    fn from_buffer(args: &str, spec: &str) -> Result<Self> {
+        let mut graph = filter::Graph::new();
+        // SAFETY: this new graph is exclusively owned and not yet configured.
+        unsafe {
+            (*graph.as_mut_ptr()).nb_threads = 1;
+        }
         let source = graph
             .add(
                 &filter::find("buffer").ok_or("Video buffer unavailable")?,
                 "in",
-                &args,
+                args,
             )
             .map_err(message)?;
         let sink = graph

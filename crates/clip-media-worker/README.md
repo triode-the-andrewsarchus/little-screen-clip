@@ -21,6 +21,13 @@ network access through FFmpeg, output muxers or playback stack. It retains
 the PNG/JPEG encoders, orientation, scaling and timeline filters. The system
 worker still handles playback, exports and unsupported preview inputs.
 
+For BPG still images, Files runs `bpg-plane WIDTH HEIGHT rgba|gray LENGTH`
+in its read-only image sandbox. The input is exactly one reconstructed HEVC
+picture on stdin. The worker removes coding-block padding and writes tightly
+packed rows on stdout. It accepts no paths or filter expressions. The host
+combines optional alpha or white planes and uses the system FFmpeg command
+when the private helper is unavailable.
+
 The initial build downloads a checksum-pinned archive into
 `target/media-preview-source`. Install NASM, make, a C compiler, binutils,
 pkg-config and development files for bzip2, zlib, liblzma, dav1d, libopenmpt,

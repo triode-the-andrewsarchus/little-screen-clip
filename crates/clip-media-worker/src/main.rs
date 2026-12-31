@@ -45,6 +45,11 @@ fn run() -> Result<(), String> {
     rustix::thread::set_no_new_privs(true).map_err(|e| e.to_string())?;
     let arguments: Vec<_> = std::env::args().skip(1).collect();
     match arguments.first().map(String::as_str) {
+        Some("bpg-plane") => video::bpg::render(
+            &arguments[1..],
+            &mut std::io::stdin().lock(),
+            &mut std::io::stdout().lock(),
+        ),
         #[cfg(feature = "playback-export")]
         Some("render-audio") => render_command(&arguments),
         #[cfg(feature = "playback-export")]

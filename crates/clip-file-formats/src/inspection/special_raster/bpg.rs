@@ -7,6 +7,7 @@ use super::{
     AtomicBool, File, FileExt, ImageThumbnail, Inspection, Ordering, Report, finish, sandbox,
     thumbnail,
 };
+use little_clip_core::media_backend::{bpg_plane_size, preferred_preview};
 
 const MAX_FILE: u64 = 64 << 20;
 const MAX_EXTENSIONS: usize = 16 << 20;
@@ -162,39 +163,58 @@ impl Picture {
         Ok(streams)
     }
 
-    fn decode(&self, src: &[u8], token: &AtomicBool) -> Result<ImageThumbnail, String> {
+    fn decode(
+        &self,
+        src: &[u8],
+        (width, height): (u32, u32),
+        token: &AtomicBool,
+    ) -> Result<ImageThumbnail, String> {
         let mut streams = self.streams(src, token)?.into_iter();
-        // Keep each raw pipe below the 32 MiB sandbox budget. For very large
-        // sources do one reduction before combining planes and resizing in Rust.
-        let shrink = if self.width * self.height > 8_000_000 {
-            2
-        } else {
-            1
-        };
-        let (width, height) = (self.width.div_ceil(shrink), self.height.div_ceil(shrink));
         let mut filter = format!("crop={}:{}:0:0:exact=1", self.width, self.height);
-        if shrink > 1 {
+        if (width, height) != (self.width, self.height) {
             filter.push_str(&format!(",scale={width}:{height}:flags=area"));
         }
-        let raw = decode_plane(streams.next().unwrap(), "rgba", &filter, token)?;
+        let raw = self.decode_plane(streams.next().unwrap(), "rgba", &filter, token)?;
         let mut image =
             image::RgbaImage::from_raw(width, height, raw).ok_or("Incomplete BPG frame")?;
         if let Some(stream) = streams.next() {
-            let plane = decode_plane(stream, "gray", &filter, token)?;
+            let plane = self.decode_plane(stream, "gray", &filter, token)?;
             apply_plane(&mut image, &plane, self.extra)?;
         }
         Ok(thumbnail(image, self.extra == 3))
     }
-}
 
-fn decode_plane(
-    stream: Vec<u8>,
-    format: &str,
-    filter: &str,
-    token: &AtomicBool,
-) -> Result<Vec<u8>, String> {
-    let request = sandbox::request(true)
-        .args([
+    fn decode_plane(
+        &self,
+        stream: Vec<u8>,
+        format: &str,
+        filter: &str,
+        token: &AtomicBool,
+    ) -> Result<Vec<u8>, String> {
+        let len = stream.len();
+        let request = sandbox::request(true).stdin_bytes(stream);
+        if let Some(worker) = preferred_preview() {
+            let output = request
+                .clone()
+                .arg("--ro-bind")
+                .arg(worker)
+                .args(["/reader", "--", "/reader", "bpg-plane"])
+                .arg(self.width.to_string())
+                .arg(self.height.to_string())
+                .arg(format)
+                .arg(len.to_string())
+                .run_cancellable(token)
+                .map_err(|e| e.to_string())?;
+            // Older helpers can reject this command. Never retry a signal,
+            // timeout, cancellation or partial reply.
+            if output.status.code() != Some(1)
+                || !output.stdout.is_empty()
+                || output.stdout_truncated
+            {
+                return sandbox::checked_output(output);
+            }
+        }
+        let request = request.args([
             "/usr/bin/ffmpeg",
             "-nostdin",
             "-loglevel",
@@ -221,10 +241,10 @@ fn decode_plane(
             "-f",
             "rawvideo",
             "pipe:1",
-        ])
-        .stdin_bytes(stream);
-    sandbox::output(request, token)
-        .map_err(|_| "FFmpeg HEVC unavailable or damaged BPG frame".into())
+        ]);
+        sandbox::output(request, token)
+            .map_err(|_| "FFmpeg HEVC unavailable or damaged BPG frame".into())
+    }
 }
 
 fn apply_plane(image: &mut image::RgbaImage, plane: &[u8], extra: u8) -> Result<(), String> {
@@ -263,16 +283,15 @@ pub(super) fn read(file: &File, token: &AtomicBool) -> Result<Inspection, String
     let mut src = bytes.as_slice();
     let mut report = Report::new("BPG");
     let image = Picture::header(&mut src, &mut report)?;
-    let preview = if size > MAX_FILE
-        || image.width.max(image.height) > 32768
-        || image.width * image.height > 32_000_000
+    let preview = if let Some(dimensions) =
+        bpg_plane_size(image.width, image.height).filter(|_| size <= MAX_FILE)
     {
-        Err("Image exceeds preview limits".into())
-    } else {
         if image.has_extensions {
             extensions(chunk(&mut src, MAX_EXTENSIONS)?, &mut report)?;
         }
-        image.decode(src, token)
+        image.decode(src, dimensions, token)
+    } else {
+        Err("Image exceeds preview limits".into())
     };
     finish(report, preview, token)
 }

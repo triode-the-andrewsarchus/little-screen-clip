@@ -25,6 +25,16 @@ pub const MAX_POSTER_BYTES: usize = 256 * 1024;
 /// Source pixel budget for browser playback and its automatic previews.
 pub const MAX_PLAYBACK_PIXELS: u64 = 4096 * 2160;
 
+/// Visible BPG plane size after removing HEVC padding. Reduce large planes
+/// before transport to keep the RGBA reply within the 32 MiB pipe budget.
+pub fn bpg_plane_size(width: u32, height: u32) -> Option<(u32, u32)> {
+    if width.min(height) == 0 || width.max(height) > 32768 || width * height > 32_000_000 {
+        return None;
+    }
+    let divisor = if width * height > 8_000_000 { 2 } else { 1 };
+    Some((width.div_ceil(divisor), height.div_ceil(divisor)))
+}
+
 /// Tests the shared source dimensions before admitting a browser decoder.
 pub fn playback_dimensions(width: u64, height: u64) -> bool {
     (1..=4096).contains(&width)
@@ -249,6 +259,17 @@ pub fn parse_video_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bpg_bounds_apply_before_multiplication_and_reduction_rounds_up() {
+        assert_eq!(bpg_plane_size(4000, 2000), Some((4000, 2000)));
+        assert_eq!(bpg_plane_size(4001, 2001), Some((2001, 1001)));
+        assert_eq!(bpg_plane_size(8000, 4000), Some((4000, 2000)));
+        assert_eq!(bpg_plane_size(8001, 4000), None);
+        assert_eq!(bpg_plane_size(0, 1), None);
+        assert_eq!(bpg_plane_size(32769, 1), None);
+        assert_eq!(bpg_plane_size(u32::MAX, u32::MAX), None);
+    }
 
     #[test]
     fn automatic_video_budget_checks_both_edges_and_area_without_overflow() {

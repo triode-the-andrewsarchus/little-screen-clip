@@ -4,7 +4,7 @@ use crate::process::{CommandError, CommandOutput, CommandRequest, bundled_compan
 pub use clip_media_protocol::playback;
 pub use clip_media_protocol::{
     AUDIO_FORMATS, AudioFilter, AudioInput, AudioRender, EncodedVideoFrame, VIDEO_FORMATS,
-    VideoFrame, VideoPreview, VideoStream, VideoTimeline, playback_dimensions,
+    VideoFrame, VideoPreview, VideoStream, VideoTimeline, bpg_plane_size, playback_dimensions,
 };
 use clip_media_protocol::{
     MAX_PCM_BYTES, MAX_POSTER_BYTES, MAX_PROBE_BYTES, POSTER_EDGE, timeline,
@@ -149,7 +149,9 @@ fn cached_probe(
     })
 }
 
-fn preferred_preview() -> Option<PathBuf> {
+/// Find the private preview executable for direct requests or a read-only
+/// bind into a stricter decoder sandbox. Honor the user's worker overrides.
+pub fn preferred_preview() -> Option<PathBuf> {
     if std::env::var_os("LITTLE_CLIP_MEDIA_WORKER").is_some()
         || std::env::var_os("LITTLE_CLIP_MEDIA_PREVIEW").is_some_and(|v| v == "0")
     {
