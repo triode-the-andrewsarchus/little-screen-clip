@@ -54,7 +54,10 @@ impl Selection {
             Sense::click_and_drag(),
         );
         let modified = ui.input(|i| i.modifiers.ctrl || i.modifiers.command || i.modifiers.shift);
-        let (dragging, range) = preview_copy::drag_range(ui, &interaction, focus_id(), modified);
+        let (dragging, range) =
+            preview_copy::drag_range_by(ui, &interaction, focus_id(), modified, |point| {
+                document.fraction(rect, point)
+            });
         if let Some((start, end)) = range {
             let bins =
                 document.display_range(start, width).start..document.display_range(end, width).end;
@@ -109,7 +112,18 @@ impl Selected {
     ) -> (bool, bool) {
         let (first, last) = self.lines;
         let extent = document.display_extent(&self.bins, width);
-        preview_copy::paint_range(ui, interaction.rect, extent);
+        if document.inline() {
+            let mut span = interaction.rect;
+            span.min.y = egui::lerp(interaction.rect.y_range(), extent.0);
+            span.max.y = egui::lerp(interaction.rect.y_range(), extent.1);
+            ui.painter_at(interaction.rect).rect_filled(
+                span,
+                2.,
+                ui.visuals().selection.stroke.color.gamma_multiply(0.25),
+            );
+        } else {
+            preview_copy::paint_range(ui, interaction.rect, extent);
+        }
         let mut copy = preview_copy::paint_range_footer(
             ui,
             interaction.rect,
@@ -172,9 +186,28 @@ mod tests {
 
     #[test]
     fn reverse_minimap_drag_keeps_both_lines_and_copies_the_original_bytes() {
+        reverse_drag(
+            "one\r\n二\rthree\nfour",
+            egui::pos2(375., 140.),
+            egui::pos2(275., 140.),
+            400,
+        );
+    }
+
+    #[test]
+    fn vertical_drag_on_short_text_keeps_both_lines_and_original_endings() {
+        reverse_drag(
+            "one\r\n二\rthree\n",
+            egui::pos2(120., 175.),
+            egui::pos2(120., 145.),
+            3,
+        );
+    }
+
+    fn reverse_drag(text: &str, start: egui::Pos2, end: egui::Pos2, width: usize) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("lines.txt");
-        std::fs::write(&path, "one\r\n二\rthree\nfour").unwrap();
+        std::fs::write(&path, text).unwrap();
         let cancel = AtomicBool::new(false);
         let entry = crate::file_manager::filesystem::read_directory(dir.path(), &cancel)
             .unwrap()
@@ -184,8 +217,6 @@ mod tests {
         let ctx = egui::Context::default();
         let mut selection = Selection::default();
         let rect = Rect::from_min_size(egui::pos2(100.0, 100.0), egui::vec2(400.0, 80.0));
-        let start = egui::pos2(375.0, 140.0);
-        let end = egui::pos2(275.0, 140.0);
         let button = |pos, pressed| egui::Event::PointerButton {
             pos,
             pressed,
@@ -217,7 +248,7 @@ mod tests {
                             selection.show(
                                 ui,
                                 rect,
-                                400,
+                                width,
                                 &entry,
                                 &document,
                                 &mut row,

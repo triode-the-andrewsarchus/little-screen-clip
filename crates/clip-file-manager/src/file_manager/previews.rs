@@ -1290,15 +1290,23 @@ impl EntryPreviews {
                 palette,
             )
         });
-        let (width, height) = raster_dimensions(ui, rect);
-        let colors = super::text_strip::palette_colors(palette);
-        let source = Source::TextRaster {
-            document: document.clone(),
-            width,
-            height,
-            colors,
+        let (rect, width) = if document.inline() {
+            (
+                document.paint_inline(ui, rect, palette),
+                document.lines as u32,
+            )
+        } else {
+            let (width, height) = raster_dimensions(ui, rect);
+            let colors = super::text_strip::palette_colors(palette);
+            let source = Source::TextRaster {
+                document: document.clone(),
+                width,
+                height,
+                colors,
+            };
+            self.paint_raster(ui, rect, id, (width, height, colors.to_vec()), source);
+            (rect, width)
         };
-        self.paint_raster(ui, rect, id, (width, height, colors.to_vec()), source);
         if document.diagram.is_some() {
             crate::icons::Icon::Alert.paint(
                 ui.painter(),
@@ -1321,7 +1329,6 @@ impl EntryPreviews {
             );
         // Use the same painted band for hover, double-click and drag, even
         // when a single screen pixel covers several source lines.
-        let fraction_at = |x: f32| ((x - rect.left()) / rect.width()).clamp(0.0, 1.0);
         let line = ui
             .ctx()
             .pointer_interact_pos()
@@ -1330,11 +1337,11 @@ impl EntryPreviews {
                     && document.diagram.is_none()
                     && rect.intersect(ui.clip_rect()).contains(*point)
             })
-            .map(|point| document.line_at(fraction_at(point.x), width as usize));
-        let hovered = !engaged && super::ui::preview_hovered(ui, rect);
+            .map(|point| document.line_at(document.fraction(rect, point), width as usize));
+        let hovered = !engaged && !document.inline() && super::ui::preview_hovered(ui, rect);
         if hovered {
             let point = ui.ctx().pointer_hover_pos().unwrap_or(rect.min);
-            let fraction = fraction_at(point.x);
+            let fraction = document.fraction(rect, point);
             ui.painter().line_segment(
                 [
                     egui::pos2(point.x, rect.top()),
@@ -2452,12 +2459,25 @@ mod tests {
     }
 
     #[test]
+    fn short_text_draws_without_a_minimap_job() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("steps.txt"), "First\nSecond\nThird\n").unwrap();
+        let entry = single_entry(dir.path());
+        let ctx = egui::Context::default();
+        let mut previews = EntryPreviews::default();
+        let id = previews.identity(&entry);
+        await_listing(&mut previews, &ctx, &entry);
+        paint_text_row(&mut previews, &ctx, &entry, 400.);
+        assert!(!previews.raster_sizes.contains_key(&id));
+    }
+
+    #[test]
     fn text_highlight_refresh_keeps_the_outline_texture_until_colors_arrive() {
         use std::sync::Arc;
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join("staged.rs"),
-            "fn staged_strip_example() -> u8 { 37 }\n",
+            "fn staged_strip_example() -> u8 {\n    let answer = 37;\n    answer\n}\n",
         )
         .unwrap();
         let entry = single_entry(dir.path());

@@ -560,3 +560,18 @@ fn shadowed_extensions_resolve_via_core_language_detection_and_highlight_c_block
     let multimarkdown = document("notes.mmd", b"# Notes\n\nPlain markdown paragraph.\n");
     assert_eq!(multimarkdown.language, "Markdown");
 }
+
+#[test]
+fn inline_source_uses_vertical_bands_and_larger_files_keep_horizontal_bins() {
+    let d = document("short.txt", "North\r\n東\nSouth\n".as_bytes());
+    let rect = egui::Rect::from_min_max(egui::pos2(10., 20.), egui::pos2(200., 80.));
+    assert!(d.inline());
+    for (y, line) in [(20., 1), (39., 1), (40., 2), (60., 3), (80., 3)] {
+        for x in [11., 189.] {
+            let pos = egui::pos2(x, y);
+            assert_eq!(d.line_at(d.fraction(rect, pos), 3), line);
+        }
+    }
+    assert!(document("config.toml", b"enabled = true").inline());
+    assert!(!document("long.txt", b"one\ntwo\nthree\nfour\n").inline());
+}

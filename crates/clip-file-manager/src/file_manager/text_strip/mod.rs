@@ -139,6 +139,15 @@ impl ExcerptLine {
                 ..Default::default()
             },
         );
+        self.append_source(&mut job, font_id, palette);
+        job
+    }
+    fn append_source(
+        &self,
+        job: &mut egui::text::LayoutJob,
+        font_id: &egui::FontId,
+        palette: &little_clip_core::palette::AppPalette,
+    ) {
         for (text, category) in self.spans() {
             job.append(
                 text,
@@ -153,8 +162,6 @@ impl ExcerptLine {
                 },
             );
         }
-
-        job
     }
 }
 
@@ -171,6 +178,53 @@ impl Bin {
 }
 
 impl Document {
+    pub(super) fn inline(&self) -> bool {
+        (1..=3).contains(&self.lines) && self.diagram.is_none()
+    }
+
+    /// Use a complete line per band. The same bands drive opening and selection.
+    pub(super) fn paint_inline(
+        &self,
+        ui: &egui::Ui,
+        rect: egui::Rect,
+        palette: &little_clip_core::palette::AppPalette,
+    ) -> egui::Rect {
+        let h = (rect.height() / self.lines as f32).clamp(1., 20.);
+        let area = egui::Rect::from_center_size(
+            rect.center(),
+            egui::vec2(rect.width(), h * self.lines as f32),
+        );
+        let painter = ui.painter_at(rect);
+        let font = egui::FontId::monospace((h - 3.).clamp(9., 14.));
+        for (i, line) in self
+            .minimap
+            .bins
+            .iter()
+            .flat_map(|b| &b.excerpt)
+            .enumerate()
+        {
+            let mut job = egui::text::LayoutJob::default();
+            line.append_source(&mut job, &font, palette);
+            job.wrap = egui::text::TextWrapping::truncate_at_width((rect.width() - 16.).max(1.));
+            let galley = painter.layout_job(job);
+            let top = area.top() + i as f32 * h + (h - galley.size().y) * 0.5;
+            painter.galley(
+                egui::pos2(rect.left() + 8., top),
+                galley,
+                ui.visuals().text_color(),
+            );
+        }
+        area
+    }
+
+    pub(super) fn fraction(&self, rect: egui::Rect, pos: egui::Pos2) -> f32 {
+        if self.inline() {
+            ((pos.y - rect.top()) / rect.height()).clamp(0., 1.)
+        } else {
+            ((pos.x - rect.left()) / rect.width()).clamp(0., 1.)
+        }
+    }
+
     pub(super) fn excerpt(&self, count: usize) -> Vec<ExcerptLine> {
         self.minimap
             .bins
