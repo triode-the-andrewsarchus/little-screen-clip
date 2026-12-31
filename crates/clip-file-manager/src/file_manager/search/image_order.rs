@@ -152,7 +152,7 @@ impl ImageOrder {
         }
     }
     pub fn order(&self, directory: &Directory, visible: &mut [usize], descending: bool) {
-        sorting::Sort::default().apply(directory, visible);
+        sorting::Sort::default().apply(directory, visible, None);
         visible.sort_by(|&a, &b| {
             sorting::available(
                 self.value(&directory.entries[a]),

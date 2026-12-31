@@ -989,25 +989,33 @@ impl FileManager {
             })
             .unwrap_or_default();
         if let Some(directory) = &self.directory {
-            self.sort.apply(directory, &mut self.visible);
-            self.search.filter(directory, &mut self.visible);
+            self.metadata.classify(directory);
+            self.sort
+                .apply(directory, &mut self.visible, Some(&self.metadata.families));
+            self.search
+                .filter(directory, &mut self.visible, &self.metadata.families);
             self.single_family = self
                 .search
                 .applied
                 .is_none()
-                .then(|| sorting::single_family(directory, &self.visible))
+                .then(|| sorting::single_family(&self.metadata.families, &self.visible))
                 .flatten();
             self.search.answers.reconcile(directory, &self.visible);
             self.search.answers.sort(directory, &mut self.visible);
             self.metadata.reconcile(directory, &self.visible);
             if self.single_family.is_some() || self.grouped_by_type() {
                 if self.grouped_by_type() {
-                    sorting::apply_group_sorts(&self.group_sorts, directory, &mut self.visible);
+                    sorting::apply_group_sorts(
+                        &self.group_sorts,
+                        directory,
+                        &mut self.visible,
+                        &self.metadata.families,
+                    );
                 } else if self.single_family.is_some()
                     && self.sort.column == sorting::Column::Type
                     && self.sort.descending
                 {
-                    self.sort.apply_in_group(directory, &mut self.visible);
+                    self.sort.apply(directory, &mut self.visible, None);
                 }
                 self.metadata.order(directory, &mut self.visible);
             }
@@ -1071,7 +1079,10 @@ impl FileManager {
     }
 
     pub(super) fn inline_image_masonry_active(&self) -> bool {
-        self.inline_image_masonry && self.inline_image_masonry_available() && self.grouped_by_type()
+        self.inline_image_masonry
+            && self.inline_image_masonry_available()
+            && self.grouped_by_type()
+            && !self.metadata.has_non_photo_image
     }
 
     pub(in crate::file_manager) fn inline_image_masonry(&self) -> bool {
@@ -1112,19 +1123,20 @@ impl FileManager {
             let mut pos = 0;
             while pos < self.visible.len() {
                 let entry = &directory.entries[self.visible[pos]];
-                let family = sort.and_then(|s| s.group_at(directory, &self.visible, pos));
-                if allow_inline_masonry && sorting::family(entry) == sorting::Category::Image {
+                let family =
+                    sort.and_then(|s| s.group_at(&self.metadata.families, &self.visible, pos));
+                if allow_inline_masonry
+                    && self.metadata.families[self.visible[pos]] == sorting::Category::Image
+                {
                     let mut end = pos + 1;
                     while end < self.visible.len() {
                         if sort
-                            .and_then(|s| s.group_at(directory, &self.visible, end))
+                            .and_then(|s| s.group_at(&self.metadata.families, &self.visible, end))
                             .is_some()
                         {
                             break;
                         }
-                        if sorting::family(&directory.entries[self.visible[end]])
-                            != sorting::Category::Image
-                        {
+                        if self.metadata.families[self.visible[end]] != sorting::Category::Image {
                             break;
                         }
                         end += 1;
@@ -1173,7 +1185,7 @@ impl FileManager {
                     let mut end = pos + 1;
                     while end < self.visible.len() {
                         if sort
-                            .and_then(|s| s.group_at(directory, &self.visible, end))
+                            .and_then(|s| s.group_at(&self.metadata.families, &self.visible, end))
                             .is_some()
                         {
                             break;

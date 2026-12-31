@@ -11,7 +11,8 @@ fn reflowable_book(entry: &Entry) -> bool {
     })
 }
 pub(super) fn supported(entry: &Entry) -> bool {
-    little_clip_core::audio::is_audio_path(&entry.path)
+    super::identify::candidate(entry)
+        || little_clip_core::audio::is_audio_path(&entry.path)
         || entry.is_vcv_patch()
         || entry.is_photo()
         || entry.is_video()
@@ -27,21 +28,13 @@ pub(super) fn load(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
     }
     super::super::filesystem::check_revision(&entry.path, entry.revision)?;
     let source = crate::file_source::FileSource::capture(&entry.path)?;
-    let mut summary = match sorting::family(entry) {
-        Category::Audio => audio(entry, cancel),
-        Category::VcvRack => vcv_patch(entry, cancel)?,
-        Category::Image | Category::Design => photo(entry, cancel)?,
-        Category::Video => video(entry, cancel)?,
-        Category::Book | Category::Document => document(entry, cancel)?,
-        Category::Geography => geography(entry)?,
-        Category::Brushes => Summary {
-            brush_count: Some(
-                little_clip_core::brushes::count_brushes(&entry.path, cancel)? as u64,
-            ),
-            ..Default::default()
-        },
-        _ => return Err("No metadata header reader for this content family".into()),
+    let mut summary = match super::identify::probe(entry, cancel)? {
+        Some(result) => result,
+        None => read_tags(entry, cancel)?,
     };
+    if summary.family == Some(sorting::family(entry)) {
+        summary.family = None;
+    }
     source.check()?;
     super::super::filesystem::check_revision(&entry.path, entry.revision)?;
     if cancel.load(Ordering::Relaxed) {
@@ -58,6 +51,31 @@ pub(super) fn load(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
         *text = text.trim().chars().take(512).collect();
     }
     Ok(summary)
+}
+
+fn read_tags(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
+    Ok(match sorting::family(entry) {
+        Category::Audio => audio(entry, cancel),
+        Category::VcvRack => vcv_patch(entry, cancel)?,
+        Category::Image | Category::Design if entry.is_photo() => photo(entry, cancel)?,
+        Category::Video => video(entry, cancel)?,
+        Category::Book | Category::Document
+            if little_clip_core::pdf::is_pdf_path(&entry.path)
+                || reflowable_book(entry)
+                || little_clip_core::notebook::is_candidate_path(&entry.path) =>
+        {
+            document(entry, cancel)?
+        }
+        Category::Geography => geography(entry)?,
+        Category::Brushes => Summary {
+            brush_count: Some(
+                little_clip_core::brushes::count_brushes(&entry.path, cancel)? as u64,
+            ),
+            ..Default::default()
+        },
+        // An inconclusive hint leaves the ordinary type intact.
+        _ => Summary::default(),
+    })
 }
 fn audio(entry: &Entry, cancel: &AtomicBool) -> Summary {
     let metadata = super::super::music::preview::metadata(&entry.path, cancel);

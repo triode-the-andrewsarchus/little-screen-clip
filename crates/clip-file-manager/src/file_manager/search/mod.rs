@@ -159,7 +159,12 @@ impl Search {
             here.accept(sources);
         }
     }
-    pub(super) fn filter(&self, directory: &Directory, visible: &mut Vec<usize>) {
+    pub(super) fn filter(
+        &self,
+        directory: &Directory,
+        visible: &mut Vec<usize>,
+        families: &[super::sorting::Category],
+    ) {
         let Some(query) = &self.applied else { return };
         visible.retain(|index| query.local_rank(&directory.entries[*index]).is_some());
         if let Some(sort) = query
@@ -168,7 +173,7 @@ impl Search {
         {
             self.images.order(directory, visible, sort.descending);
         } else if let Some(sort) = super::sorting::for_query(query) {
-            sort.apply(directory, visible);
+            sort.apply(directory, visible, Some(families));
         } else if !self.result_order.is_empty() {
             visible.sort_by_key(|index| {
                 self.result_order

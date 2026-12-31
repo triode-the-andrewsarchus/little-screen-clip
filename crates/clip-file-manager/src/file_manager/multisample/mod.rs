@@ -127,6 +127,16 @@ pub(super) fn read_if_identified(path: &Path, token: &AtomicBool) -> Option<Docu
         .any(|i| !i.regions.is_empty())
         .then_some(mapping.document)
 }
+/// Count mapped regions before the strip discards hidden instruments and samples.
+pub(super) fn inventory(path: &Path, token: &AtomicBool) -> Result<(usize, usize), String> {
+    let mapping = read(path, token)?;
+    let instruments = &mapping.document.instruments;
+    Ok((
+        instruments.len(),
+        instruments.iter().map(|i| i.regions.len()).sum(),
+    ))
+}
+
 pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
     match read(path, token) {
         Ok(mapping) => preview(mapping.document),

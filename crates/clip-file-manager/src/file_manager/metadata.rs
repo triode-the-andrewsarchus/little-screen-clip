@@ -12,6 +12,7 @@ use std::{
     time::Duration,
 };
 
+mod identify;
 mod read;
 
 const CAPACITY: usize = 8192;
@@ -35,6 +36,14 @@ pub(super) enum Field {
     Author,
     Pages,
     BrushCount,
+    Console,
+    Creator,
+    Greetings,
+    Lore,
+    Nodes,
+    Links,
+    Instruments,
+    Regions,
     TrackStart,
     TrackEnd,
     Latitude,
@@ -49,6 +58,10 @@ impl Field {
     pub fn for_family(family: Category) -> &'static [Self] {
         match family {
             Category::Audio => &Self::AUDIO,
+            Category::CharacterCard => &[Self::Title, Self::Creator, Self::Greetings, Self::Lore],
+            Category::Cartridge => &[Self::Console, Self::Title],
+            Category::Workflow => &[Self::Nodes, Self::Links],
+            Category::Multisample => &[Self::Instruments, Self::Regions],
             Category::VcvRack => &Self::VCV_RACK,
             Category::Image | Category::Design => &[Self::Width, Self::Height, Self::Pixels],
             Category::Video => &[Self::Duration, Self::Width, Self::Height, Self::Codec],
@@ -82,6 +95,14 @@ impl Field {
             Self::Author => "Author",
             Self::Pages => "Pages",
             Self::BrushCount => "Brush count",
+            Self::Console => "Console",
+            Self::Creator => "Creator",
+            Self::Greetings => "Greetings",
+            Self::Lore => "Lore entries",
+            Self::Nodes => "Nodes",
+            Self::Links => "Links",
+            Self::Instruments => "Instruments",
+            Self::Regions => "Regions",
             Self::TrackStart => "Start time",
             Self::TrackEnd => "End time",
             Self::Latitude => "Lat",
@@ -94,6 +115,7 @@ impl Field {
 }
 #[derive(Clone, Default)]
 struct Summary {
+    family: Option<Category>,
     artist: String,
     album: String,
     genre: String,
@@ -108,6 +130,13 @@ struct Summary {
     author: String,
     pages: Option<u64>,
     brush_count: Option<u64>,
+    console: Option<&'static str>,
+    greetings: Option<u64>,
+    lore: Option<u64>,
+    nodes: Option<u64>,
+    links: Option<u64>,
+    instruments: Option<u64>,
+    regions: Option<u64>,
     track_times: Option<[chrono::DateTime<chrono::Utc>; 2]>,
     coordinates: Option<[i64; 2]>,
     positions: Option<u64>,
@@ -127,7 +156,8 @@ impl Summary {
             Field::Genre => Some(&self.genre),
             Field::Codec => Some(&self.codec),
             Field::Title => Some(&self.title),
-            Field::Author => Some(&self.author),
+            Field::Author | Field::Creator => Some(&self.author),
+            Field::Console => self.console,
             _ => None,
         }
     }
@@ -145,6 +175,12 @@ impl Summary {
                 .map(|(width, height)| u64::from(width) * u64::from(height)),
             Field::Pages => self.pages,
             Field::BrushCount => self.brush_count,
+            Field::Greetings => self.greetings,
+            Field::Lore => self.lore,
+            Field::Nodes => self.nodes,
+            Field::Links => self.links,
+            Field::Instruments => self.instruments,
+            Field::Regions => self.regions,
             Field::Positions => self.positions,
             Field::Shapes => self.shapes,
             _ => None,
@@ -203,6 +239,11 @@ impl Summary {
 }
 #[derive(Default)]
 pub(super) struct Metadata {
+    /// Frozen for one layout, including its sorting, headers and hit targets.
+    pub(super) families: Vec<Category>,
+    family_dirty: bool,
+    /// Some image strips (e.g. CorelDRAW) need readers unavailable to the gallery.
+    pub(super) has_non_photo_image: bool,
     path: PathBuf,
     context: PreviewContext,
     values: HashMap<Key, ResultSummary>,
@@ -246,22 +287,34 @@ impl Metadata {
                 progress.0 = 0;
             }
             self.order_dirty = false;
+            self.family_dirty = false;
             self.last_order = None;
             self.path = path.into();
         }
         changed
     }
+    pub fn classify(&mut self, directory: &Directory) {
+        self.families.clear();
+        self.families.extend(directory.entries.iter().map(|entry| {
+            (!self.values.is_empty() && self.path == directory.path)
+                .then(|| self.values.get(&key(entry))?.as_ref().ok()?.family)
+                .flatten()
+                .unwrap_or_else(|| sorting::family(entry))
+        }));
+        self.family_dirty = false;
+    }
+
     pub fn reconcile(&mut self, directory: &Directory, visible: &[usize]) {
         let mut candidates = Vec::new();
         self.total = 0;
         self.progress.clear();
+        self.has_non_photo_image = false;
         for &index in visible {
+            self.has_non_photo_image |=
+                self.families[index] == Category::Image && !directory.entries[index].is_photo();
             if eligible(&directory.entries[index]) {
                 self.total += 1;
-                self.progress
-                    .entry(sorting::family(&directory.entries[index]))
-                    .or_default()
-                    .1 += 1;
+                self.progress.entry(self.families[index]).or_default().1 += 1;
                 if candidates.len() < CAPACITY {
                     candidates.push(index);
                 }
@@ -281,7 +334,7 @@ impl Metadata {
         for &index in &self.candidates {
             let entry = &directory.entries[index];
             if self.values.contains_key(&key(entry)) {
-                self.progress.entry(sorting::family(entry)).or_default().0 += 1;
+                self.progress.entry(self.families[index]).or_default().0 += 1;
             }
         }
     }
@@ -309,8 +362,8 @@ impl Metadata {
         }
         // Tags can finish in small batches. Paint them immediately, but coalesce
         // sorting so large listings do not rebuild on every completed header.
-        let reorder = !self.sorts.is_empty()
-            && self.order_dirty
+        let needs_order = self.family_dirty || (!self.sorts.is_empty() && self.order_dirty);
+        let reorder = needs_order
             && self
                 .last_order
                 .is_none_or(|at| at.elapsed() >= Duration::from_millis(200));
@@ -318,7 +371,7 @@ impl Metadata {
             self.order_dirty = false;
             self.last_order = Some(std::time::Instant::now());
         }
-        if !self.pending.is_empty() || (self.order_dirty && !self.sorts.is_empty()) {
+        if !self.pending.is_empty() || needs_order {
             ctx.request_repaint_after(Duration::from_millis(30));
         }
         reorder
@@ -332,12 +385,11 @@ impl Metadata {
                     self.cursor = 0;
                     continue;
                 }
-                let old = self.values.insert(
-                    key(&entry),
-                    result
-                        .map_err(|error| format!("{error:?}"))
-                        .and_then(|value| value),
-                );
+                let summary = result
+                    .map_err(|error| format!("{error:?}"))
+                    .and_then(|value| value);
+                self.family_dirty |= summary.as_ref().is_ok_and(|data| data.family.is_some());
+                let old = self.values.insert(key(&entry), summary);
                 if old.is_none() {
                     self.progress.entry(sorting::family(&entry)).or_default().0 += 1;
                 }
@@ -400,13 +452,8 @@ impl Metadata {
         self.last_order = Some(std::time::Instant::now());
     }
     pub fn order(&self, directory: &Directory, visible: &mut [usize]) {
-        for group in visible.chunk_by_mut(|a, b| {
-            sorting::family(&directory.entries[*a]) == sorting::family(&directory.entries[*b])
-        }) {
-            let Some(&(field, descending)) = self
-                .sorts
-                .get(&sorting::family(&directory.entries[group[0]]))
-            else {
+        for group in visible.chunk_by_mut(|a, b| self.families[*a] == self.families[*b]) {
+            let Some(&(field, descending)) = self.sorts.get(&self.families[group[0]]) else {
                 continue;
             };
             let mut keys = group
@@ -465,7 +512,7 @@ impl Metadata {
                 break;
             };
             let active = self.sort(family).filter(|sort| sort.0 == field);
-            let response = super::ui::sort_heading(ui, cell, ui.make_persistent_id(("metadata_sort", field)), field.label(), active.map(|sort| sort.1), true, colors)
+            let response = super::ui::sort_heading(ui, cell, ui.make_persistent_id(("metadata_sort", family, field)), field.label(), active.map(|sort| sort.1), true, colors)
                 .on_hover_text(format!("Sort this family by {}; missing values stay last. Right-click for filename order. {}", field.label(), self.status(family)));
             if response.clicked() {
                 clicked = Some(field);
@@ -558,6 +605,7 @@ mod tests {
     fn family_metadata_sorts_stably_and_keeps_missing_failures_and_other_families_last() {
         let (_folder, directory) = fixture();
         let mut state = summaries(&directory);
+        state.classify(&directory);
         for field in Field::AUDIO {
             state.toggle_sort(Category::Audio, field);
             for descending in [false, true] {
@@ -569,7 +617,7 @@ mod tests {
                     column: sorting::Column::Type,
                     descending: false,
                 }
-                .apply(&directory, &mut visible);
+                .apply(&directory, &mut visible, Some(&state.families));
                 state.order(&directory, &mut visible);
                 let names = visible
                     .iter()
@@ -606,6 +654,7 @@ mod tests {
         state.configure(&directory.path, &PreviewContext::default());
         assert!(state.values.is_empty());
         state = summaries(&directory);
+        state.classify(&directory);
         let stale = directory.entries[0].clone();
         directory.entries[0].revision = stale.revision.wrapping_add(1);
         state.reconcile(
@@ -664,6 +713,7 @@ mod tests {
         for entry in directory.entries.iter().take(CAPACITY) {
             state.values.insert(key(entry), Ok(Summary::default()));
         }
+        state.classify(&directory);
         state.reconcile(&directory, &visible);
         assert_eq!(state.candidates.len(), CAPACITY);
         assert_eq!(state.total, CAPACITY + 3);
@@ -680,6 +730,7 @@ mod tests {
         state.retire();
         assert_eq!(state.cursor, 0);
         assert_eq!(state.values.len(), CAPACITY);
+        state.classify(&directory);
         state.reconcile(&directory, &[CAPACITY]);
         assert!(state.values.is_empty());
         assert_eq!(state.total, 1);
@@ -704,6 +755,7 @@ mod tests {
             );
         }
         let mut visible = vec![0, 1, 2];
+        state.classify(&directory);
         state.reconcile(&directory, &visible);
         assert!(state.status(Category::Image).starts_with("Metadata 3/3"));
         assert!(state.status(Category::Audio).starts_with("Metadata 0/0"));
@@ -837,6 +889,7 @@ mod tests {
         );
 
         let visible_all = (0..directory.entries.len()).collect::<Vec<_>>();
+        state.classify(&directory);
         state.reconcile(&directory, &visible_all);
         assert!(state.status(Category::VcvRack).starts_with("Metadata 4/4"));
         assert!(state.status(Category::Audio).starts_with("Metadata 0/0"));
@@ -852,7 +905,7 @@ mod tests {
                 column: sorting::Column::Type,
                 descending: false,
             }
-            .apply(&directory, &mut visible);
+            .apply(&directory, &mut visible, Some(&state.families));
             state.order(&directory, &mut visible);
             visible
                 .iter()

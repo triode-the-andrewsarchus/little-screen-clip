@@ -50,22 +50,21 @@ pub(super) fn default_group_sort(family: Category) -> Sort {
 }
 
 impl Sort {
-    pub fn apply(self, directory: &Directory, visible: &mut [usize]) {
-        self.apply_with_mode(directory, visible, false);
-    }
-
-    pub fn apply_in_group(self, directory: &Directory, group: &mut [usize]) {
-        self.apply_with_mode(directory, group, true);
-    }
-
-    fn apply_with_mode(self, directory: &Directory, visible: &mut [usize], in_group: bool) {
+    /// Use the same classification snapshot for the whole list. Within a
+    /// group (None), Type means extension order and never changes the group.
+    pub fn apply(
+        self,
+        directory: &Directory,
+        visible: &mut [usize],
+        families: Option<&[Category]>,
+    ) {
         // Normalize once per entry, rather than allocating inside O(n log n)
         // comparisons. Type categories reuse the browser's path classifiers.
         let mut keys: Vec<_> = visible
             .iter()
             .map(|index| {
                 let entry = &directory.entries[*index];
-                let kind = (self.column == Column::Type && !in_group).then(|| family(entry));
+                let kind = families.map(|groups| groups[*index]);
                 let ext = (self.column == Column::Type).then(|| extension_key(entry));
                 (*index, entry, entry.name.to_lowercase(), kind, ext)
             })
@@ -73,7 +72,7 @@ impl Sort {
         keys.sort_by(|a, b| {
             let primary = match self.column {
                 Column::Name => directed(natural_cmp(&a.2, &b.2), self.descending),
-                Column::Type if in_group => directed(a.4.cmp(&b.4), self.descending),
+                Column::Type if families.is_none() => directed(a.4.cmp(&b.4), self.descending),
                 Column::Type => {
                     directed(a.3.cmp(&b.3), self.descending).then_with(|| a.4.cmp(&b.4))
                 }
@@ -104,16 +103,15 @@ pub(super) fn apply_group_sorts(
     group_sorts: &std::collections::HashMap<Category, Sort>,
     directory: &Directory,
     visible: &mut [usize],
+    families: &[Category],
 ) {
     if group_sorts.is_empty() {
         return;
     }
-    for group in visible
-        .chunk_by_mut(|&a, &b| family(&directory.entries[a]) == family(&directory.entries[b]))
-    {
-        let group_family = family(&directory.entries[group[0]]);
+    for group in visible.chunk_by_mut(|&a, &b| families[a] == families[b]) {
+        let group_family = families[group[0]];
         if let Some(&sort) = group_sorts.get(&group_family) {
-            sort.apply_in_group(directory, group);
+            sort.apply(directory, group, None);
         }
     }
 }
@@ -143,6 +141,8 @@ pub(super) enum Category {
     Playlist,
     VcvRack,
     Image,
+    CharacterCard,
+    Workflow,
     Design,
     Color,
     Brushes,
@@ -174,12 +174,15 @@ pub(super) enum Category {
     Book,
     Presentation,
     Correspondence,
+    Sidecar,
     Document,
     Text,
     Chess,
     Cartridge,
     GameData,
     Application,
+    Firmware,
+    Diagnostics,
     Disk,
     Archive,
     Binary,
@@ -195,6 +198,29 @@ pub(super) fn family(entry: &Entry) -> Category {
         return Category::System;
     }
     let format = entry.document_format();
+    if format == Some(Format::Eda)
+        && matches!(
+            file_format::lowercase_extension(&entry.path).as_deref(),
+            Some("gh" | "ghx" | "slvs")
+        )
+    {
+        return Category::Cad;
+    }
+    if format == Some(Format::Reference) {
+        match file_format::artwork_probe_extension(&entry.path) {
+            Some("pxd") => return Category::Design,
+            Some("wfm" | "dupx") => return Category::Image,
+            Some(_) => return Category::Cad,
+            None => {}
+        }
+        if entry
+            .path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("pgm"))
+        {
+            return Category::Multisample;
+        }
+    }
     format
         .and_then(document_family)
         .or_else(|| artwork_or_project(entry))
@@ -244,7 +270,15 @@ fn artwork_or_project(entry: &Entry) -> Option<Category> {
     if entry.is_scene() {
         return Some(scene_family(path));
     }
-    if little_clip_core::diagram::Format::from_path(path).is_some() {
+    if little_clip_core::diagram::Format::from_path(path).is_some()
+        || path
+            .file_stem()
+            .and_then(|stem| std::path::Path::new(stem).extension())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("drawio"))
+            && path.extension().is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("png") || ext.eq_ignore_ascii_case("svg")
+            })
+    {
         return Some(Category::Diagram);
     }
     if little_clip_core::document::is_presentation(path) {
@@ -292,6 +326,12 @@ fn named_family(ext: &str) -> Option<Category> {
     Some(match ext {
         "apk" | "appimage" | "appx" | "msix" | "msi" | "deb" | "rpm" | "pkg.tar.zst"
         | "pkg.tar.xz" | "jar" | "war" | "ear" | "crx" | "xpi" => C::Application,
+        "s19" | "s28" | "s37" | "srec" | "uf2" | "dtsi" | "dtb" | "svd" => C::Firmware,
+        "buildinfo" | "pkginfo" | "install" => C::Application,
+        "iq" | "cu8" | "cs8" | "cs16" | "cf32" => C::IqCapture,
+        "sfzi" => C::Multisample,
+        "torrent" => C::Archive,
+        "blocks" | "sb3" => C::Workflow,
         "iso" | "squashfs" | "sqfs" | "dmg" | "chd" | "ova" | "ovf" | "vbox" | "vdi" | "vmdk"
         | "qcow2" => C::Disk,
         "zip" | "tar" | "gz" | "bz2" | "xz" | "zst" | "tgz" | "tbz" | "tbz2" | "txz" | "tzst"
@@ -322,6 +362,7 @@ fn named_family(ext: &str) -> Option<Category> {
         | "vstpreset" | "wt" => C::AudioProject,
         "eph" | "horizons" | "oem" | "kvn" => C::Geography,
         "xmind" => C::Diagram,
+        "xmp" | "cpg" | "aae" | "pp3" => C::Sidecar,
         "har" => C::PacketCapture,
         "dbc" => C::CanCapture,
         "nbt" | "mcr" | "schematic" | "schem" | "litematic" | "mcworld" | "mctemplate"
@@ -359,11 +400,11 @@ fn ordinary_family(entry: &Entry, format: Option<Format>) -> Category {
 
 // Evaluated when the visible inventory changes, rather than scanning it on
 // every frame. Empty lists have no family header.
-pub(super) fn single_family(directory: &Directory, visible: &[usize]) -> Option<Category> {
-    let first = family(directory.entries.get(*visible.first()?)?);
+pub(super) fn single_family(families: &[Category], visible: &[usize]) -> Option<Category> {
+    let first = *families.get(*visible.first()?)?;
     visible
         .iter()
-        .all(|&index| family(&directory.entries[index]) == first)
+        .all(|&index| families[index] == first)
         .then_some(first)
 }
 
@@ -378,6 +419,8 @@ impl Category {
             Self::Playlist => "Playlists & streaming",
             Self::VcvRack => "VCV Rack",
             Self::Image => "Images",
+            Self::CharacterCard => "Character cards",
+            Self::Workflow => "Workflows",
             Self::Design => "Creative projects",
             Self::Color => "Color profiles & palettes",
             Self::Brushes => "Brushes",
@@ -409,12 +452,15 @@ impl Category {
             Self::Book => "Books, comics & PDFs",
             Self::Presentation => "Presentations",
             Self::Correspondence => "Mail, contacts & calendars",
+            Self::Sidecar => "Metadata sidecars",
             Self::Document => "Documents",
             Self::Text => "Text & code",
             Self::Chess => "Chess",
             Self::Cartridge => "Game ROMs",
             Self::GameData => "Game assets & saves",
             Self::Application => "Applications & packages",
+            Self::Firmware => "Firmware & boot files",
+            Self::Diagnostics => "Profiles & crash dumps",
             Self::Disk => "Disk images & VMs",
             Self::Archive => "Archives",
             Self::Binary => "Binary files",
@@ -427,17 +473,15 @@ impl Category {
 impl Sort {
     pub fn group_at(
         self,
-        directory: &Directory,
+        families: &[Category],
         visible: &[usize],
         index: usize,
     ) -> Option<Category> {
         if self.column != Column::Type {
             return None;
         }
-        let current = family(directory.entries.get(*visible.get(index)?)?);
-        let previous = index
-            .checked_sub(1)
-            .map(|index| family(&directory.entries[visible[index]]));
+        let current = *families.get(*visible.get(index)?)?;
+        let previous = index.checked_sub(1).map(|index| families[visible[index]]);
         (previous != Some(current)).then_some(current)
     }
 }

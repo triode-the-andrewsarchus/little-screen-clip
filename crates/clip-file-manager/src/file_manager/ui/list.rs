@@ -959,9 +959,9 @@ impl FileManager {
                     return clicked;
                 }
                 if list_row.side_by_side {
-                    let first_entry = &directory.entries[visible[list_row.entries.start]];
-                    let columns = columns
-                        .for_family(typed.then_some(super::super::sorting::family(first_entry)));
+                    let columns = columns.for_family(
+                        typed.then(|| metadata.families[visible[list_row.entries.start]]),
+                    );
                     let (rect, clicked) = group_header(
                         ui,
                         rect,
@@ -985,8 +985,7 @@ impl FileManager {
                 }
                 let index = list_row.entries.start;
                 let entry = &directory.entries[visible[index]];
-                let columns =
-                    columns.for_family(typed.then_some(super::super::sorting::family(entry)));
+                let columns = columns.for_family(typed.then(|| metadata.families[visible[index]]));
                 let family = list_row.group;
                 previews.columns = columns;
                 let (rect, clicked) = group_header(
@@ -2130,8 +2129,8 @@ mod tests {
         assert!(manager.list_rows[1].side_by_side);
         assert_eq!(manager.list_rows[1].entries, 1..4);
 
-        // Overriding Text & code to Name separates a.rackdiag from c.rackdiag/d.rackdiag.
-        GroupSort::GroupFile(Category::Text, Column::Name).apply(&mut manager);
+        // Overriding Diagrams to Name separates a.rackdiag from c.rackdiag/d.rackdiag.
+        GroupSort::GroupFile(Category::Diagram, Column::Name).apply(&mut manager);
         assert_eq!(
             names_in(&manager),
             vec![
@@ -2167,7 +2166,7 @@ mod tests {
             .unwrap(),
             Navigation::New,
         );
-        assert_eq!(single.single_family, Some(Category::Text));
+        assert_eq!(single.single_family, Some(Category::Diagram));
         single.sort_by(Column::Type);
         assert_eq!(
             names_in(&single),
@@ -2663,7 +2662,7 @@ mod tests {
         let row_b = manager.row_for_visible(vis_b);
         assert_eq!(
             manager.location().unwrap().scroll,
-            manager.list_offsets[row_b] + 8.0
+            manager.list_offsets[row_b] + manager.list_rows[row_b].content_offset() + 8.0
         );
         assert!(manager.restore_scroll);
         assert!(!manager.reveal_selection);

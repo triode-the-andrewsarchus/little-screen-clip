@@ -1835,13 +1835,14 @@ fn family_headers_are_virtualized_once_per_family_and_preserve_selection() {
     ];
     for descending in [false, true] {
         manager.sort_by(Column::Type);
-        let directory = manager.directory.as_ref().unwrap();
         let actual = manager
             .visible
             .iter()
             .enumerate()
             .filter_map(|(position, _)| {
-                manager.sort.group_at(directory, &manager.visible, position)
+                manager
+                    .sort
+                    .group_at(&manager.metadata.families, &manager.visible, position)
             })
             .collect::<Vec<_>>();
         let mut expected = groups.to_vec();
