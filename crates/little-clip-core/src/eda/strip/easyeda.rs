@@ -73,17 +73,26 @@ fn record(out: &mut Drawing, item: &str) -> Option<()> {
     let mut fields = item.split('~');
     let f: [&str; 12] = std::array::from_fn(|_| fields.next().unwrap_or_default());
     match f[0] {
-        "TRACK" => track(out, trace_layer(f[2])?, mm(f[1])?, f[4])?,
-        "ARC" => arc(out, trace_layer(f[2])?, mm(f[1])?, f[4])?,
+        "TRACK" | "ARC" => {
+            let layer = trace_layer(f[2])?;
+            let width = mm(f[1])?;
+            if f[0] == "TRACK" {
+                track(out, layer, width, f[4])
+            } else {
+                arc(out, layer, width, f[4])
+            }
+        }
         "VIA" => {
             let at = point(f[1], f[2])?;
-            out.circle("Vias", at, mm(f[3])? * 0.5, true);
-            out.circle("Drills", at, mm(f[5])?, true);
+            let diameter = mm(f[3])?;
+            let drill = mm(f[5])?;
+            out.circle("Vias", at, diameter * 0.5, true);
+            out.circle("Drills", at, drill, true);
+            Some(())
         }
-        "PAD" => pad(out, &f)?,
-        _ => {}
+        "PAD" => pad(out, &f),
+        _ => None,
     }
-    Some(())
 }
 
 fn track(out: &mut Drawing, layer: &str, width: f64, points: &str) -> Option<()> {

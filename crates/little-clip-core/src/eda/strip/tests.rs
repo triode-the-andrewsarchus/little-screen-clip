@@ -12,7 +12,9 @@ fn eagle_uses_only_placed_contacts_and_transforms_the_mirrored_footprint() {
         <libraries><library name="A"><packages>
         <package name="p"><smd x="1" y="3" dx="4" dy="2" layer="1"/></package>
         <package name="ignored"><pad x="200" y="100" drill="2"/></package>
-        </packages></library></libraries>
+        </packages>
+        <metadata><package name="p"><pad x="800" y="400" drill="1"/></package></metadata>
+        </library></libraries>
         <elements><element library="A" package="p" x="10" y="20" rot="MR90"/></elements>
         </board></drawing></eagle>"#;
     let mut drawing = routing();
@@ -33,7 +35,7 @@ fn easyeda_routes_saved_copper_and_nested_lands_only_in_board_documents() {
         "TRACK~1~3~silk~100 10 400 400",
         "LIB~3~2~X#@$PAD~RECT~100~10~4~6~1~A~2~0~~0",
         "ARC~1~1~A~M 100 10 A 10 10 0 0 0 120 10",
-        "VIA~120~10~3~A~0.75"]}"##;
+        "VIA~120~10~3~A~0.75","VIA~900~800~3~A~"]}"##;
     let mut drawing = routing();
     easyeda::draw(&mut drawing, body, 4096, &false.into()).unwrap();
     let drawing = drawing.finish(&[]).unwrap();

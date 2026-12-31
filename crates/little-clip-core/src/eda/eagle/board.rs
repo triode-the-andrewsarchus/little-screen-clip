@@ -60,48 +60,59 @@ fn wire(out: &mut Drawing, n: Node<'_, '_>) -> Option<()> {
     Some(())
 }
 
+// Match the named collection and its immediate entries only. Metadata and
+// nested descriptions must not shadow a referenced package.
+fn members<'a, 'input>(
+    node: Node<'a, 'input>,
+    group: &'static str,
+    item: &'static str,
+) -> impl Iterator<Item = Node<'a, 'input>> {
+    node.children()
+        .filter(move |n| n.has_tag_name(group))
+        .flat_map(|n| n.children())
+        .filter(move |n| n.has_tag_name(item))
+}
+
 fn contacts(out: &mut Drawing, board: Node<'_, '_>, cancel: &AtomicBool) -> Result<(), String> {
     let mut packages = BTreeMap::new();
-    for group in board.children().filter(|n| n.has_tag_name("libraries")) {
-        for library in group.children().filter(|n| n.has_tag_name("library")) {
+    for library in members(board, "libraries", "library") {
+        let Some(lib) = library.attribute("name") else {
+            continue;
+        };
+        for pkg in members(library, "packages", "package") {
             check_cancelled(cancel, "EAGLE routing cancelled")?;
-            for pkg in library.descendants().filter(|n| n.has_tag_name("package")) {
-                if let (Some(lib), Some(name)) = (library.attribute("name"), pkg.attribute("name"))
-                {
-                    packages.insert((lib, name), pkg);
-                }
+            if let Some(name) = pkg.attribute("name") {
+                packages.insert((lib, name), pkg);
             }
         }
     }
     // Repeated placements must not expand a single large package without bound.
     let mut budget = 100_000;
-    for group in board.children().filter(|n| n.has_tag_name("elements")) {
-        for part in group.children().filter(|n| n.has_tag_name("element")) {
-            check_cancelled(cancel, "EAGLE routing cancelled")?;
-            let (Some(lib), Some(name), Some(p)) = (
-                part.attribute("library"),
-                part.attribute("package"),
-                Placement::from(part),
-            ) else {
-                continue;
-            };
-            let Some(pkg) = packages.get(&(lib, name)) else {
-                continue;
-            };
-            for node in pkg.children() {
-                if budget == 0 {
-                    return Ok(());
+    for part in members(board, "elements", "element") {
+        check_cancelled(cancel, "EAGLE routing cancelled")?;
+        let (Some(lib), Some(name), Some(p)) = (
+            part.attribute("library"),
+            part.attribute("package"),
+            Placement::from(part),
+        ) else {
+            continue;
+        };
+        let Some(pkg) = packages.get(&(lib, name)) else {
+            continue;
+        };
+        for node in pkg.children() {
+            if budget == 0 {
+                return Ok(());
+            }
+            budget -= 1;
+            match node.tag_name().name() {
+                "smd" => {
+                    smd(out, node, p);
                 }
-                budget -= 1;
-                match node.tag_name().name() {
-                    "smd" => {
-                        smd(out, node, p);
-                    }
-                    "pad" => {
-                        hole(out, node, p, "Through pads");
-                    }
-                    _ => {}
+                "pad" => {
+                    hole(out, node, p, "Through pads");
                 }
+                _ => {}
             }
         }
     }
