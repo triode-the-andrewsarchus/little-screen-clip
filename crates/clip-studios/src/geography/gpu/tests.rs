@@ -1,6 +1,6 @@
 //! Opt-in native renderer checks, isolated from the desktop/compositor.
-use super::headless::Headless;
 use super::*;
+use crate::gl_mesh::headless::Headless;
 
 #[test]
 fn current_raster_tiles_are_never_eviction_candidates() {

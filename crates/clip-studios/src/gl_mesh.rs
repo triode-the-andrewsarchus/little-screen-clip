@@ -1,6 +1,9 @@
 //! OpenGL shader compilation and vertex buffer ownership for studio callbacks.
 use egui_glow::glow::{self, HasContext};
 
+#[cfg(any(test, feature = "docs"))]
+pub(crate) mod headless;
+
 pub struct Mesh {
     pub program: glow::Program,
     pub vao: glow::VertexArray,

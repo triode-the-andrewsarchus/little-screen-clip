@@ -1,7 +1,7 @@
 //! GPU map resources owned by the desktop's current OpenGL context.
 //! Workers deliver source tiles; callbacks upload each tile once and draw it with
 //! camera uniforms. No framebuffer readback or per-camera CPU raster is involved.
-#[cfg(any(test, feature = "docs"))]
+#[cfg(feature = "docs")]
 pub(crate) mod headless;
 mod nucleus;
 mod sky;
