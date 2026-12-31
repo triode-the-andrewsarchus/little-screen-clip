@@ -25,7 +25,8 @@ impl Box2 {
 pub(super) struct Paper {
     pub svg: String,
     face: Face<'static>,
-    has_shadow: bool,
+    gradients: Vec<String>,
+    label_extent: (i32, i32),
     pub size: i32,
 }
 
@@ -34,7 +35,8 @@ impl Paper {
         Some(Self {
             svg: String::new(),
             face: Face::parse(GRAPHVIZ_FONT_BYTES[1], 0).ok()?,
-            has_shadow: false,
+            gradients: Vec::new(),
+            label_extent: (i32::MAX, 0),
             size,
         })
     }
@@ -46,10 +48,18 @@ impl Paper {
         {
             return None;
         }
-        Some(format!(
+        let svg = format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" font-family="Arimo" font-size="{}" text-anchor="middle">{}</svg>"#,
             self.size, self.svg
-        ))
+        );
+        // Addresses can extend past the outermost column. Only pay for
+        // another layout pass if a label approaches the horizontal edge.
+        if self.label_extent.0 < 4 || self.label_extent.1 > width - 4 {
+            let (fitted, warnings) =
+                crate::diagram::compose_metric([svg], Vec::new(), None).ok()?;
+            return warnings.is_empty().then_some(fitted);
+        }
+        Some(svg)
     }
 
     pub fn rect(&mut self, box_: Box2, fill: &str, stroke: &str) -> Option<()> {
@@ -61,33 +71,74 @@ impl Paper {
         .ok()
     }
 
-    pub fn shadow(&mut self, box_: Box2, opacity: f32) -> Option<()> {
-        // A solid foreground hides everything except the rim. Trace four
-        // short gradients instead of filtering a whole plane for each box.
-        // Stops sample the original 4.2-unit Gaussian across ±3 deviations.
-        if !self.has_shadow {
-            self.svg.push_str(r#"<defs><linearGradient id="shadow" gradientUnits="userSpaceOnUse" x1="-12" x2="12" y1="0" y2="0">"#);
+    pub fn ellipse(&mut self, area: Box2, fill: &str, stroke: &str) -> Option<()> {
+        let (rx, ry) = (area.w / 2, area.h / 2);
+        write!(
+            self.svg,
+            r#"<ellipse cx="{}" cy="{}" rx="{rx}" ry="{ry}" fill="{fill}" stroke="{stroke}"/>"#,
+            area.x + rx,
+            area.y + ry
+        )
+        .ok()
+    }
+
+    pub fn backdrop(&mut self, area: Box2, fill: &str) -> Option<()> {
+        self.rim(area, fill, 1.)?;
+        self.rect(
+            Box2 {
+                x: area.x + 12,
+                y: area.y + 12,
+                w: area.w - 24,
+                h: area.h - 24,
+            },
+            fill,
+            "none",
+        )
+    }
+
+    pub fn shadow(&mut self, area: Box2, opacity: f32) -> Option<()> {
+        // A solid foreground hides the center of the shadow.
+        self.rim(
+            Box2 {
+                x: area.x + 3,
+                y: area.y + 6,
+                ..area
+            },
+            "black",
+            opacity,
+        )
+    }
+
+    /// Trace four short gradients instead of filtering a whole plane
+    /// for each box. Stops sample the original Gaussian (sigma 4.2).
+    fn rim(&mut self, area: Box2, fill: &str, opacity: f32) -> Option<()> {
+        let Box2 { x: l, y: t, w, h } = area;
+        if w.min(h) < 24 {
+            return None;
+        }
+        let id = if let Some(i) = self.gradients.iter().position(|c| c == fill) {
+            i
+        } else {
+            let id = self.gradients.len();
+            self.gradients.push(fill.to_owned());
+            write!(self.svg,r#"<defs><linearGradient id="rim{id}" gradientUnits="userSpaceOnUse" x1="-12" x2="12" y1="0" y2="0">"#).ok()?;
             for (i, alpha) in [1., 0.984, 0.923, 0.762, 0.5, 0.238, 0.077, 0.016, 0.]
                 .into_iter()
                 .enumerate()
             {
                 write!(
                     self.svg,
-                    r#"<stop offset="{}" stop-opacity="{alpha}"/>"#,
+                    r#"<stop offset="{}" stop-color="{fill}" stop-opacity="{alpha}"/>"#,
                     i as f32 / 8.
                 )
                 .ok()?;
             }
             self.svg.push_str("</linearGradient></defs>");
-            self.has_shadow = true;
-        }
-        let Box2 { x, y, w, h } = box_;
-        if w.min(h) < 24 {
-            return None;
-        }
-        let (l, t, r, b) = (x + 3, y + 6, x + 3 + w, y + 6 + h);
+            id
+        };
+        let (r, b) = (l + w, t + h);
         for (x, y, len, angle) in [(r, t, h, 0), (r, b, w, 90), (l, b, h, 180), (l, t, w, 270)] {
-            write!(self.svg, r#"<path transform="translate({x} {y}) rotate({angle})" d="M-12 12L8 -8Q12 -4 12 0V{len}q0 4 -4 8l-20 -20Z" fill="url(#shadow)" fill-opacity="{opacity}"/>"#).ok()?;
+            write!(self.svg, r#"<path transform="translate({x} {y}) rotate({angle})" d="M-12 12L8 -8Q12 -4 12 0V{len}q0 4 -4 8l-20 -20Z" fill="url(#rim{id})" fill-opacity="{opacity}"/>"#).ok()?;
         }
         Some(())
     }
@@ -115,17 +166,44 @@ impl Paper {
         Some((px(advance), px(max.into()) - px(min.into())))
     }
 
+    /// Long unbroken labels such as IPv6 addresses wrap between glyphs.
+    pub fn prefix<'a>(&self, text: &'a str, limit: i32) -> Option<(&'a str, &'a str)> {
+        if self.measure(text)?.0 <= limit {
+            return Some((text, ""));
+        }
+        if !text.is_ascii() || text.contains(' ') {
+            return None;
+        }
+        let mut lo = 0;
+        let mut hi = text.len();
+        while lo + 1 < hi {
+            let mid = lo.midpoint(hi);
+            if self.measure(&text[..mid])?.0 <= limit {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        (lo > 0).then(|| text.split_at(lo))
+    }
+
     pub fn text(&mut self, box_: Box2, text: &str) -> Option<()> {
+        if text.is_empty() {
+            return Some(());
+        }
         let Box2 { x, y, w, h } = box_;
         let (width, height) = self.measure(text)?;
         if width > w || height > h {
             return None;
         }
-        let center = (x + (w - width + 1) / 2) as f32 + width as f32 / 2.0;
+        let left = x + (w - width + 1) / 2;
+        let center = left as f32 + width as f32 / 2.;
+        self.label_extent.0 = self.label_extent.0.min(left);
+        self.label_extent.1 = self.label_extent.1.max(left + width);
         let baseline = y + (h + height + 1) / 2;
         write!(
             self.svg,
-            r#"<text x="{center}" y="{baseline}">{}</text>"#,
+            r#"<text textLength="{width}" x="{center}" y="{baseline}">{}</text>"#,
             escape(text)
         )
         .ok()

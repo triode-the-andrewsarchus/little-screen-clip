@@ -75,6 +75,69 @@ fn staggered_devices_share_their_columns_and_automatic_units() {
 }
 
 #[test]
+fn networks_share_hosts_and_reserve_groups_before_placing_neighbors() {
+    example(
+        Format::Nwdiag,
+        include_str!("../../../../../../docs/examples/diagrams/service.nwdiag"),
+        (912, 888),
+    );
+    let svg = drawing(
+        Format::Nwdiag,
+        r#"{ network { A; B; C; D; } group { B; D; } network { A; } network { A; } }"#,
+    )
+    .unwrap();
+    assert_eq!(svg.matches(">A</text>").count(), 1);
+    assert!(svg.contains(r#"x="508" y="180">D</text>"#));
+    assert!(svg.contains(r#"x="660" y="180">C</text>"#));
+    assert!(svg.contains("a8 8 0 0 1 0 16"));
+    assert!(svg.contains("M212 196L212 244"));
+}
+
+#[test]
+fn peers_keep_their_columns_and_ipv6_addresses_wrap_once() {
+    example(
+        Format::Nwdiag,
+        "{ network { web01 [address=192.168.0.1]; web02 [address=2001:0db8:bd05:01d2:288a:1fc0:0001:10ee]; } }",
+        (1029, 600),
+    );
+    let svg = drawing(
+        Format::Nwdiag,
+        r#"nwdiag {
+       A [shape=ellipse]; A -- B -- A;
+       network lan { B; C [address=::1,color=blue]; }
+    }"#,
+    )
+    .unwrap();
+    assert!(svg.contains("0 0 456 588"));
+    assert!(svg.contains(r#"<ellipse cx="204" cy="176""#));
+    assert!(svg.contains("M204 196L204 248"));
+    assert!(svg.contains("M204 248L204 300"));
+    assert!(svg.contains(">::1</text>"));
+}
+
+#[test]
+fn incomplete_links_and_unsupported_network_features_use_the_reference_renderer() {
+    for src in [
+        "{ network { } }",
+        "{ network { one; } orphan; }",
+        "{ network { one; } one -- one; }",
+        "{ network { one; } two -> three; }",
+        "{ network { one [address=not:valid]; } }",
+        "{ network { one; } group { group { one; } } }",
+        "{ network { one; } group { one; } group { one; } }",
+        "{ network { one [shape=unsupported]; } }",
+        "{ default_fontfamily=serif; network { one; } }",
+    ] {
+        assert!(drawing(Format::Nwdiag, src).is_none(), "{src}");
+    }
+    let chain = (0..34)
+        .map(|i| i.to_string())
+        .collect::<Vec<_>>()
+        .join(" -- ");
+    assert!(drawing(Format::Nwdiag, &format!("{{ {chain}; }}")).is_none());
+}
+
+#[test]
 fn markup_is_text_and_unknown_features_never_produce_partial_previews() {
     let svg = drawing(
         Format::Packetdiag,
