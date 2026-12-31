@@ -243,6 +243,7 @@ function build_if_needed() {
     fi
     ensure_preview_worker "$DAEMON_BIN" clip-diagram-worker clip-diagrams
     ensure_preview_worker "$WORKBENCH_BIN" clip-preview-exec clip-preview-exec
+    ensure_preview_worker "$WORKBENCH_BIN" clip-scad-worker clip-scad-worker
     ensure_preview_worker "$DAEMON_BIN" clip-notebook-worker little-clip-core
     ensure_preview_worker "$WORKBENCH_BIN" clip-notebook-worker little-clip-core
     ensure_preview_worker "$DAEMON_BIN" clip-scene-worker little-clip-scene
@@ -434,6 +435,7 @@ function run_file_manager() {
     ensure_preview_worker "$file_manager_bin" clip-archive-worker clip-archive-worker
     ensure_preview_worker "$file_manager_bin" clip-table-worker clip-table-worker
     ensure_preview_worker "$file_manager_bin" clip-font-worker clip-font-worker
+    ensure_preview_worker "$file_manager_bin" clip-scad-worker clip-scad-worker
     ensure_preview_worker "$file_manager_bin" clip-sprite-worker clip-file-formats
     ensure_preview_worker "$file_manager_bin" clip-notebook-worker little-clip-core
     ensure_media_worker "$file_manager_bin"

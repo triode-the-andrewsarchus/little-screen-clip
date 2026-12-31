@@ -215,6 +215,11 @@ fn load_mesh(
         Model3d::load_cached_input_cancellable(path, input, 256 * 1024 * 1024, token)?
     };
     cancelled(token)?;
+    // The viewer can still open and inspect the script. Empty projections
+    // would hide the diagnostic and report four successful strip images.
+    if let Some(error) = &mesh.details.scad_error {
+        return Err(format!("OpenSCAD source only\n{error}"));
+    }
     Ok(mesh)
 }
 

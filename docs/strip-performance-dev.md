@@ -44,6 +44,19 @@ The 26 examples that took at least 100 ms to appear were 15 scenes, eight diagra
 
 The simple XCF, HDF5, NetCDF-4 and PFA/PFB/SFD examples now take 1.1–9.7 ms. Their readers still delegate complex composites, unsupported dataset layouts and unusual fonts. HDF4 remains a separate path at 74–76 ms. The Samsung SRW showed a provisional embedded picture in 1.1 ms and settled in 211 ms. The Phase One IIQ took 31 ms in the sweep and 14 ms in isolation. Camera metadata and the final thumbnail still come from the complete read.
 
+### OpenSCAD follow-up
+
+After the sweep, the [NeoSCAD worker](../crates/clip-scad-worker/README.md) replaced the OpenSCAD 2021.01 CLI on the default path. In two alternating pairs of release runs, these were the mean first-open times from Files. For batches, the clock stops when every row has content. The distinct scripts change the flange diameter.
+
+| Flange preview | CLI | Rust worker | Speedup |
+| --- | ---: | ---: | ---: |
+| First angle | 548 ms | 28.4 ms | 19.3× |
+| Four angles | 570 ms | 54.4 ms | 10.5× |
+| Ten copies | 665 ms | 183 ms | 3.6× |
+| Ten different diameters | 2,730 ms | 243 ms | 11.2× |
+
+The flange and 48 installed examples also ran against OpenSCAD 2026.11 RC1. The worker matched bounds, surface area and volume on 40 solids within 0.005% (absolute tolerance 0.00005 near zero). All five flat drawings matched on outline and segment counts, bounds, length and area. The installed CLI handled a custom system font and a legacy `polyhedron(triangles=…)` call. An echo-only file and a clock missing `MCAD/fonts.scad` had no geometry. Files reports a source-only preview in these cases.
+
 ### Reading the 60 Hz table
 
 - `first_ms` and `settled_ms` give the medians across first opens. The adjacent counts and ranges show run-to-run variation. `isolated_first_ms` covers 85 selected cases with three more fresh processes each, including every diagram. All processes warm common UI resources with a small text file before timing.
@@ -176,7 +189,7 @@ Build the usual native helpers and install the readers you want to exercise as d
 cargo build --release --locked -p clip-file-manager -p clip-preview-exec \
     -p clip-archive-worker -p clip-media-worker -p clip-diagrams -p little-clip-scene \
     -p little-clip-core -p clip-file-formats -p clip-table-worker -p clip-font-worker \
-    --features clip-file-manager/docs
+    -p clip-scad-worker --features clip-file-manager/docs
 python3 scripts/strip_benchmark.py --repeat 3 > target/strips.jsonl
 python3 scripts/strip_benchmark.py --batch 10 --repeat 3 \
     --interval-us 16667 --select '^(pdf|raster|audio|source-rs|coreldraw)$'

@@ -8,6 +8,7 @@ use std::{fs::File, os::unix::fs::FileExt, path::Path, sync::atomic::AtomicBool,
 
 pub(super) const INPUT: usize = 64 << 20;
 const OUTPUT: usize = 48 << 20;
+pub(super) const TIMEOUT: Duration = Duration::from_secs(18);
 
 pub(super) fn source(path: &Path, input: &mut File, limit: usize) -> Result<Vec<u8>, String> {
     if nx_name(path) && !nx_input(path, input) {
@@ -181,13 +182,34 @@ fn resource_root() -> Result<&'static str, String> {
 }
 
 pub(crate) fn sandbox(work_dir: &str) -> Result<CommandRequest, String> {
+    Ok(isolated(work_dir)?
+        .args([
+            "--ro-bind",
+            "/usr/bin/sh",
+            "/shell",
+            "--ro-bind",
+            "/usr/bin/cat",
+            "/print",
+            "--dev",
+            "/dev",
+            "--size",
+            "67108864",
+            "--tmpfs",
+            "/tmp",
+        ])
+        .args(["--ro-bind-try", "/usr/share/tcltk", "/usr/share/tcltk"]))
+}
+
+/// A pipe-only worker needs the dynamic loader, without a shell, devices,
+/// writable scratch space, project directories or a host procfs.
+pub(super) fn isolated(work_dir: &str) -> Result<CommandRequest, String> {
     if rustix::process::geteuid().is_root() {
         return Err("CAD conversion requires an unprivileged session".into());
     }
     let mut request = CommandRequest::helper("/usr/bin/bwrap")
         .preview_worker()
         .current_dir("/")
-        .timeout(Duration::from_secs(18))
+        .timeout(TIMEOUT)
         .max_output_bytes(OUTPUT)
         .max_stderr_bytes(4096)
         .resource_limit(Resource::Cpu, 12)
@@ -208,31 +230,11 @@ pub(crate) fn sandbox(work_dir: &str) -> Result<CommandRequest, String> {
             "--setenv",
             "LC_ALL",
             "C",
-            "--ro-bind",
-            "/usr/bin/sh",
-            "/shell",
-            "--ro-bind",
-            "/usr/bin/cat",
-            "/print",
-            "--dev",
-            "/dev",
-            "--size",
-            "67108864",
-            "--tmpfs",
-            "/tmp",
             "--chdir",
             work_dir,
         ]);
-    for path in [
-        "/usr/lib",
-        "/usr/lib64",
-        "/lib",
-        "/lib64",
-        "/usr/share/tcltk",
-    ] {
-        if Path::new(path).is_dir() {
-            request = request.args(["--ro-bind", path, path]);
-        }
+    for path in ["/usr/lib", "/usr/lib64", "/lib", "/lib64"] {
+        request = request.args(["--ro-bind-try", path, path]);
     }
     Ok(request)
 }

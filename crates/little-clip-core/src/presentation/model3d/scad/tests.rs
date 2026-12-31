@@ -56,7 +56,7 @@ fn only_self_contained_reproducible_geometry_can_be_shared() {
 }
 
 #[test]
-#[ignore = "Requires OpenSCAD and bubblewrap"]
+#[ignore = "Requires clip-scad-worker or OpenSCAD, and bubblewrap"]
 fn scad_solid_flat_and_pinned_module_variation() {
     let cancel = AtomicBool::new(false);
     let mesh = Model3d::load_bytes(EXAMPLE.as_bytes(), "scad", "flange".into()).unwrap();

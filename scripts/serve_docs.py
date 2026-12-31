@@ -56,6 +56,10 @@ def isolated_readers(command, target, name):
     # the executables and trusted runtime used by the selected example.
     command.extend(['--ro-bind', '/usr/bin/bwrap', '/usr/bin/bwrap'])
     if name == 'viewer-openscad':
+        worker = target / 'debug/clip-scad-worker'
+        if worker.is_file() and 'LITTLE_CLIP_OPENSCAD_ROOT' not in os.environ:
+            command.extend(['--ro-bind', worker, '/clip-scad-worker'])
+            return
         default = '/usr' if Path('/usr/bin/openscad').is_file() else target / 'openscad/usr'
         prefix = Path(os.environ.get('LITTLE_CLIP_OPENSCAD_ROOT', default))
         command.extend(['--ro-bind', '/usr/bin/sh', '/usr/bin/sh',

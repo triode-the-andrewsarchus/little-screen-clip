@@ -8,6 +8,7 @@ members = [
     "crates/clip-archive-worker",
     "crates/clip-table-worker",
     "crates/clip-font-worker",
+    "crates/clip-scad-worker",
     "crates/clip-optics",
     "crates/little-clip-core",
     "crates/little-clip-driver",
@@ -106,6 +107,9 @@ opt-level = 3
 opt-level = 3
 
 [patch.crates-io]
+# NeoSCAD uses its patched kernels for cancellation and polygon clipping.
+manifold-rust = { git = "https://github.com/neoscad/neoscad", rev = "551bfcea09e63a202cac3f201439a7c86f922889" }
+clipper2-rust = { git = "https://github.com/neoscad/neoscad", rev = "551bfcea09e63a202cac3f201439a7c86f922889" }
 # Keep the proc_macro re-export legal until GnomedDev/proc-macro-error-2#14 ships.
 proc-macro-error2 = { git = "https://github.com/GnomedDev/proc-macro-error-2", rev = "53ff94b61c678593158db1a3d50269c6f0de0db7" }
 fuser = { path = "vendor/fuser" }

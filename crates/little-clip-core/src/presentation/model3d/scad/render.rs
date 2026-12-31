@@ -1,9 +1,11 @@
 use super::{Geometry, Script};
 use crate::model3d::{cad, dxf};
+use crate::{CommandOutput, CommandRequest, process::bundled_worker};
 use std::{
     io::{Seek, Write},
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
+    time::Instant,
 };
 
 fn installation() -> Result<PathBuf, String> {
@@ -23,8 +25,7 @@ fn installation() -> Result<PathBuf, String> {
     Ok(root)
 }
 
-fn request(script: &Script) -> Result<crate::CommandRequest, String> {
-    let root = installation()?;
+fn request(script: &Script, root: &Path) -> Result<CommandRequest, String> {
     let mut request = cad::sandbox("/project")?
         .arg("--ro-bind")
         .arg(root.join("bin/openscad"))
@@ -89,39 +90,143 @@ pub(super) fn geometry(
     source: Vec<u8>,
     token: &AtomicBool,
 ) -> Result<Geometry, String> {
+    let start = Instant::now();
+    let installed = installation();
+    // An explicit installation selects the user's exact OpenSCAD version.
+    if std::env::var_os("LITTLE_CLIP_OPENSCAD_ROOT").is_none()
+        && let Some(worker) = native_worker()
+    {
+        let output = native_request(&worker, script, &source, installed.is_ok())?
+            .run_cancellable(token)
+            .map_err(|err| format!("Isolated NeoSCAD render failed ({err})"))?;
+        if installed.is_err() || !unsupported(&output) {
+            return decode(output, Format::Tagged);
+        }
+    }
+    official(script, &installed?, source, token, start)
+}
+
+fn official(
+    script: &Script,
+    root: &Path,
+    source: Vec<u8>,
+    token: &AtomicBool,
+    start: Instant,
+) -> Result<Geometry, String> {
+    let run = |command: &str, input: Vec<u8>| {
+        let remaining = cad::TIMEOUT
+            .checked_sub(start.elapsed())
+            .ok_or("OpenSCAD ran out of time")?;
+        request(script, root)?
+            .arg(command)
+            .stdin_bytes(input)
+            .timeout(remaining)
+            .run_cancellable(token)
+            .map_err(|e| format!("Isolated OpenSCAD render failed ({e})"))
+    };
     // The binary STL writer seeks back to fill the count, so use a private
     // size-limited tmpfs file rather than streaming directly into the pipe.
     const EXPORT: &str = "/openscad --export-format binstl -o /tmp/out.stl .preview.scad >&2 && exec /print /tmp/out.stl";
-    let export = request(script)?
-        .arg(EXPORT)
-        .stdin_bytes(source.clone())
-        .run_cancellable(token)
-        .map_err(|e| format!("Isolated OpenSCAD render failed ({e})"))?;
-    let flat = !export.status.success() && export.stderr_lossy().contains("not a 3D object");
-    let output = if flat {
-        request(script)?
-            .arg("/openscad -o /tmp/out.dxf .preview.scad >&2 && exec /print /tmp/out.dxf")
-            .stdin_bytes(source)
-            .run_cancellable(token)
-            .map_err(|e| e.to_string())?
-    } else {
-        export
-    };
+    let export = run(EXPORT, source.clone())?;
+    if export.status.code() == Some(1)
+        && !export.stdout_truncated
+        && export
+            .stderr_lossy()
+            .lines()
+            .any(|line| line.starts_with("Current top level object is not a 3D object"))
+    {
+        let output = run(
+            "/openscad -o /tmp/out.dxf .preview.scad >&2 && exec /print /tmp/out.dxf",
+            source,
+        )?;
+        return decode(output, Format::Dxf);
+    }
+    decode(export, Format::Stl)
+}
+
+fn native_worker() -> Option<PathBuf> {
+    let mut host = std::env::current_exe().ok()?;
+    if cfg!(test) && host.parent()?.ends_with("deps") {
+        host.pop();
+    }
+    bundled_worker(&host, "clip-scad-worker")
+}
+
+fn native_request(
+    worker: &Path,
+    script: &Script,
+    source: &[u8],
+    system_fonts: bool,
+) -> Result<CommandRequest, String> {
+    let mut request = cad::isolated("/")?.arg("--ro-bind").arg(worker).args([
+        "/scad",
+        "--setenv",
+        "RAYON_NUM_THREADS",
+        "2",
+        "--setenv",
+        "MALLOC_ARENA_MAX",
+        "2",
+        "--",
+        "/scad",
+    ]);
+    if system_fonts {
+        request = request.arg("--prefer-system-fonts");
+    }
+    request = request.arg("--render-v1");
+    // Concatenate the bounded, revision-checked snapshots. The worker
+    // resolves even computed includes against this in-memory project only.
+    let total: usize = script.resources.iter().map(|(_, bytes)| bytes.len()).sum();
+    let mut input = Vec::with_capacity(total + source.len());
+    for (name, bytes) in &script.resources {
+        request = request.arg(format!("{}:{name}", bytes.len()));
+        input.extend_from_slice(bytes);
+    }
+    input.extend_from_slice(source);
+    Ok(request.stdin_bytes(input))
+}
+
+// Only an explicit unsupported reply permits trying a second evaluator.
+fn unsupported(output: &CommandOutput) -> bool {
+    output.status.code() == Some(3)
+        && output.stdout.is_empty()
+        && !output.stdout_truncated
+        && !output.stderr_truncated
+}
+
+enum Format {
+    Stl,
+    Dxf,
+    Tagged,
+}
+
+fn decode(output: CommandOutput, format: Format) -> Result<Geometry, String> {
     if output.stdout_truncated {
         return Err("OpenSCAD geometry exceeds the preview budget".into());
     }
     let stderr = output.stderr_lossy();
-    if !output.status.success() || stderr.contains("ERROR:") {
+    if !output.status.success() || stderr.lines().any(|line| line.starts_with("ERROR:")) {
         return Err(format!(
             "OpenSCAD could not render this design. {}",
             stderr.trim()
         ));
     }
-    let mut data = if flat {
-        dxf::parse(&output.stdout)?
-    } else {
-        cad::binary_mesh(&output.stdout)?
+    let mut data = match format {
+        Format::Dxf => dxf::parse(&output.stdout)?,
+        Format::Stl => cad::binary_mesh(&output.stdout)?,
+        Format::Tagged => match output.stdout.split_at_checked(4) {
+            Some((b"STL\0", bytes)) => cad::binary_mesh(bytes)?,
+            Some((b"DXF\0", bytes)) => dxf::parse(bytes)?,
+            _ => return Err("Invalid NeoSCAD geometry reply".into()),
+        },
     };
+    data.details.add(
+        "Renderer",
+        if matches!(format, Format::Tagged) {
+            "NeoSCAD"
+        } else {
+            "OpenSCAD"
+        },
+    );
     for warning in stderr.lines().filter(|s| s.contains("WARNING:")).take(6) {
         data.details.add("Warning", warning);
     }

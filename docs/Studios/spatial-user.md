@@ -24,7 +24,7 @@ Drag to orbit, right- or middle-drag to pan and scroll to zoom. Turn off **Auto-
 
 ## OpenSCAD
 
-Try a wider flange. Drag **diameter**, choose a different pattern under **holes**, then turn **collar** off. The previous mesh stays visible while OpenSCAD rebuilds the preview. **Reset values** restores the supplied dimensions without moving the camera. Changes stay in this viewer.
+Try a wider flange. Drag **diameter**, choose a different pattern under **holes**, then turn **collar** off. The previous mesh stays visible while Files rebuilds the preview. **Reset values** restores the supplied dimensions without moving the camera. Changes stay in this viewer.
 
 ![OpenSCAD flange with adjustable parameters](screen:viewer-openscad)
 

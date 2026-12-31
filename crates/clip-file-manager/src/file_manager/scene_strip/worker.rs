@@ -214,6 +214,30 @@ mod tests {
     use super::*;
     use std::{fs, sync::mpsc};
 
+    #[test]
+    fn source_only_scad_reports_the_reason_without_publishing_empty_views() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing.scad");
+        fs::write(&path, "include <../outside.scad>\ncube();").unwrap();
+        let entry = fs::read_dir(dir.path()).unwrap().next().unwrap().unwrap();
+        let revision = filesystem::read_entry(entry, false).revision;
+        let (tx, rx) = mpsc::sync_channel(5);
+        let result = run(
+            &path,
+            revision,
+            AppPalette::default(),
+            ReadCheck::default(),
+            &false.into(),
+            tx,
+        );
+        assert!(
+            result
+                .unwrap_err()
+                .contains("Unavailable external OpenSCAD reference")
+        );
+        assert_eq!(rx.try_iter().count(), 0);
+    }
+
     fn survey_views(path: &Path) -> Vec<Progress> {
         let entry = fs::read_dir(path.parent().unwrap())
             .unwrap()

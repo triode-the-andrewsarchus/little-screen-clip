@@ -1,0 +1,19 @@
+[package]
+name = "clip-scad-worker"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+# Keep the evaluator, its file system and both geometry patches in the root
+# manifest at the same revision. No CLI, GPU, disk access or server features.
+neoscad-eval = { git = "https://github.com/neoscad/neoscad", rev = "551bfcea09e63a202cac3f201439a7c86f922889" }
+neoscad-geom = { git = "https://github.com/neoscad/neoscad", rev = "551bfcea09e63a202cac3f201439a7c86f922889" }
+neoscad-lang = { git = "https://github.com/neoscad/neoscad", rev = "551bfcea09e63a202cac3f201439a7c86f922889" }
+neoscad-text = { git = "https://github.com/neoscad/neoscad", rev = "551bfcea09e63a202cac3f201439a7c86f922889" }
+neoscad-assets = { git = "https://github.com/neoscad/neoscad", rev = "551bfcea09e63a202cac3f201439a7c86f922889" }
+
+[lints]
+workspace = true

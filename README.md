@@ -84,11 +84,13 @@ PCB import needs KiCad 10 or later with `/usr/bin/kicad-cli pcb import`.
 Install bubblewrap for these conversions. For chip layouts, install pip for
 the system Python and run `scripts/prepare_klayout.sh`.
 
-OpenSCAD previews use the OpenSCAD command line and bubblewrap. Install
-`openscad` or point `LITTLE_CLIP_OPENSCAD_ROOT` at a trusted absolute prefix
-containing `bin/openscad` and any private libraries under `lib`. Local builds also check
-`target/openscad/usr` if the system executable is missing. Source and
-parameter inspection still work without the renderer.
+OpenSCAD previews use bubblewrap and the [NeoSCAD worker](crates/clip-scad-worker/README.md).
+The launcher builds it automatically. With Cargo, build `-p clip-scad-worker`
+alongside Files. Install `openscad` for system font matching and compatibility
+with older scripts. To force a specific OpenSCAD installation, set
+`LITTLE_CLIP_OPENSCAD_ROOT` to a trusted absolute prefix containing
+`bin/openscad` and any private libraries under `lib`. Local builds also check
+`target/openscad/usr`. Source and parameter inspection work without a renderer.
 
 Static scene previews use bubblewrap, Python 3, NumPy and Pillow. For
 IFC, COLLADA, 3DS and X3D install the Assimp CLI (`assimp` on Arch or
