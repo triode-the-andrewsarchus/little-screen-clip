@@ -59,11 +59,16 @@ impl Source {
         let start_ms =
             ((number(&stream["start_time"]).unwrap_or(container_start) - container_start).max(0.0)
                 * 1000.0) as u64;
-        let cuda_codec = matches!(stream["codec_name"].as_str(), Some("h264" | "hevc"));
         let cuda_format = stream["cuda_420"].as_bool().unwrap_or(false);
-        let small_h264 = stream["codec_name"] == "h264" && width * height <= 1920 * 1080;
-        let software = small_h264 || (cuda_codec && !cuda_format);
-        let gpu_scale = cuda_codec && cuda_format && !software;
+        let (software, gpu_scale) = match stream["codec_name"].as_str() {
+            // VP8 keyframes can change dimensions down to one pixel. NVDEC can
+            // drop those frames or report a clean EOS after decoding earlier
+            // frames, too late for the normal hardware preroll retry.
+            Some("vp8") => (true, false),
+            Some("h264") if width * height <= 1920 * 1080 => (true, false),
+            Some("h264" | "hevc") => (!cuda_format, cuda_format),
+            _ => (false, false),
+        };
         Ok(Self {
             file,
             start_ms,

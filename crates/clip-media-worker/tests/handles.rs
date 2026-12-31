@@ -1070,6 +1070,32 @@ mod playback {
         player.until(|packet| packet.bytes > 0)
     }
     #[test]
+    fn vp8_playback_survives_single_pixel_frames_and_restores_the_original_height() {
+        let path = std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/resize.webm"
+        ));
+        let mut player = Player::source(
+            path,
+            Settings {
+                duration_ms: 1000,
+                ..Player::settings(0)
+            },
+        );
+        let (start, _) = player.until(|packet| packet.bytes > 0);
+        assert_eq!((start.width, start.height), (320, 180));
+        let (line, _) = player.until(|packet| packet.height == 1 || packet.ended);
+        assert_eq!((line.width, line.height), (320, 1), "{line:?}");
+        let (restored, _) = player.until(|packet| packet.height == 180 || packet.ended);
+        assert_eq!(
+            (restored.width, restored.height),
+            (320, 180),
+            "{restored:?}"
+        );
+        assert!(restored.position_ms >= 750);
+    }
+
+    #[test]
     fn one_shot_playback_stops_at_the_exclusive_selection_edge() {
         let span = 720..1550;
         let mut player = Player::open(Settings {
