@@ -174,34 +174,69 @@ fn cad_checks_headers_before_invoking_helpers() {
 #[test]
 #[ignore = "Requires Open CASCADE DRAW, bubblewrap and unprivileged user namespaces"]
 fn isolated_cad_import_recovers_dimensions_and_faces() {
+    let data = super::cad::unpack(fixture!("box-cad.zip"), &["igs"], 32 << 10).unwrap();
+    let mesh = load("iges", &data).unwrap();
+    assert_eq!(mesh.triangles.len(), 12);
+    assert_eq!(mesh.size, Vec3::new(25., 15., 4.));
+    assert_eq!(mesh.format, ModelFormat::Iges);
+    assert_eq!(mesh.name, "sample");
+
+    // An inline comment inside an entity is legal, but the bounded index
+    // intentionally leaves this syntax to the general STEP parser.
+    let part = super::cad::unpack(fixture!("box-cad.zip"), &["step"], 32 << 10).unwrap();
+    let commented = std::str::from_utf8(&part).unwrap().replacen(
+        "ADVANCED_FACE(",
+        "ADVANCED_FACE(/* surface */",
+        1,
+    );
+    let cad = load("stp", commented.as_bytes()).unwrap();
+    assert_eq!(cad.size, mesh.size);
+    assert_eq!(cad.triangles.len(), mesh.triangles.len());
+    assert!(
+        cad.details
+            .properties
+            .iter()
+            .any(|(_, v)| v.contains("Open CASCADE ·"))
+    );
+}
+
+#[test]
+fn planar_step_variants_recover_closed_faces_without_external_tools() {
     // Generated in DRAWEXE 7.9 using box b 25 15 4, stepwrite a b box.step
     // and igeswrite b box.igs. Author and timestamps have been normalized.
-    let bytes = fixture!("box-cad.zip");
-    let mut archive = crate::zip_content::archive(bytes).unwrap();
-    for (member, ext, format) in [
-        ("box.step", "stp", ModelFormat::Step),
-        ("box.step", "p21", ModelFormat::Step),
-        ("box.step", "stpz", ModelFormat::StepZip),
-        ("box.igs", "iges", ModelFormat::Iges),
+    let raw = super::cad::unpack(fixture!("box-cad.zip"), &["step"], 32 << 10).unwrap();
+    let zipped = package(&[("ISO-10303.p21", &raw)]);
+    for (data, ext, format) in [
+        (&raw, "stp", ModelFormat::Step),
+        (&raw, "p21", ModelFormat::Step),
+        (&zipped, "stpz", ModelFormat::StepZip),
     ] {
-        let data = crate::zip_content::entry(&mut archive, member, 32 << 10).unwrap();
-        let data = if format == ModelFormat::StepZip {
-            package(&[("ISO-10303.p21", &data)])
-        } else {
-            data
-        };
-        let mesh = load(ext, &data).unwrap();
+        let mesh = load(ext, data).unwrap();
         assert_eq!(mesh.triangles.len(), 12);
         assert_eq!(mesh.format, format);
         assert_eq!(mesh.size, Vec3::new(25., 15., 4.));
         assert_eq!(mesh.name, "sample");
+        assert!(
+            mesh.details
+                .properties
+                .iter()
+                .any(|(_, value)| value == "Planar STEP faces")
+        );
+        let mut area = 0.;
+        for t in &mesh.triangles {
+            let cross = (t.v2 - t.v1).cross(t.v3 - t.v1);
+            assert!(cross.dot(t.normal) > 0.);
+            assert!(cross.dot(t.v1 - mesh.center) > 0.);
+            area += cross.length() * 0.5;
+        }
+        assert_eq!(area, 1070.);
         if ext == "stp" {
-            let copy = Model3d::load_bytes(&data, ext, "renamed".into()).unwrap();
+            let copy = Model3d::load_bytes(data, ext, "renamed".into()).unwrap();
             assert_eq!(copy.name, "renamed");
             assert_eq!(copy.size, mesh.size);
             // A same-length change, including all corresponding pcurves,
             // must never reuse the geometry of the previous part.
-            let wider = std::str::from_utf8(&data).unwrap().replace("25.", "35.");
+            let wider = std::str::from_utf8(data).unwrap().replace("25.", "35.");
             let changed = Model3d::load_bytes(wider.as_bytes(), ext, "sample".into()).unwrap();
             assert_eq!(changed.size, Vec3::new(35., 15., 4.));
         }

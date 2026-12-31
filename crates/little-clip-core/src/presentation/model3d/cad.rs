@@ -32,6 +32,14 @@ pub(super) fn load(
         ModelFormat::Parasolid => parasolid(bytes, &mut details, token)?,
         _ => bytes,
     };
+    if format.is_step()
+        && let Some(model) = super::step::display(&bytes, format, token)?
+        && !model.is_step_outline()
+    {
+        let mut mesh = std::sync::Arc::unwrap_or_clone(model);
+        mesh.name = name;
+        return Ok(mesh);
+    }
     let command = draw_command(format, &bytes, &mut details)?;
     let mut mesh = Model3d::convert_standalone(name, bytes, format, token, |bytes| {
         let data = tessellate(bytes, command, token)?;
@@ -92,7 +100,7 @@ pub(super) fn binary_mesh(data: &[u8]) -> Result<super::import::Geometry, String
     })
 }
 
-fn step_header(bytes: &[u8], details: &mut Details) -> Result<(), String> {
+pub(super) fn step_header(bytes: &[u8], details: &mut Details) -> Result<(), String> {
     let text = String::from_utf8_lossy(&bytes[..bytes.len().min(128 << 10)]);
     let text = text.trim_start_matches('\u{feff}').trim_start();
     if !text.starts_with("ISO-10303-21;") {

@@ -29,6 +29,7 @@ pub use rig::{DisplayPose, Joint, Rig};
 mod obj;
 mod ply;
 mod printing;
+mod step;
 mod vrm;
 
 use std::collections::HashMap;
@@ -90,6 +91,23 @@ struct ModelCache {
 }
 
 impl ModelCache {
+    fn remember(path: &Path, identity: Option<ModelCacheIdentity>, model: &Arc<Model3d>) {
+        if model.cacheable()
+            && !model.is_step_outline()
+            && let Some(identity) = identity
+        {
+            let mut guard = MODEL_CACHE.lock().unwrap_or_else(|p| p.into_inner());
+            let cache = guard.get_or_insert_with(ModelCache::default);
+            cache.insert(
+                path.to_path_buf(),
+                identity,
+                Arc::clone(model),
+                MODEL_CACHE_MAX_BYTES,
+                MODEL_CACHE_MAX_ENTRIES,
+            );
+        }
+    }
+
     fn lookup(path: &Path, identity: Option<&ModelCacheIdentity>) -> Option<Arc<Model3d>> {
         let mut guard = MODEL_CACHE.lock().unwrap_or_else(|p| p.into_inner());
         let cache = guard.as_mut()?;
@@ -503,6 +521,11 @@ pub enum ModelFormat {
 }
 
 impl ModelFormat {
+    /// STEP physical files and their single-model ZIP containers.
+    pub fn is_step(self) -> bool {
+        matches!(self, Self::Step | Self::StepZip)
+    }
+
     /// Returns a short human-readable format badge.
     pub fn badge_label(&self) -> &'static str {
         match self {
@@ -932,19 +955,8 @@ impl Model3d {
         if token.load(Ordering::Relaxed) {
             return Err("Model loading cancelled".into());
         }
-        if newly_loaded
-            && model.cacheable()
-            && let Some(identity) = identity
-        {
-            let mut guard = MODEL_CACHE.lock().unwrap_or_else(|p| p.into_inner());
-            let cache = guard.get_or_insert_with(ModelCache::default);
-            cache.insert(
-                path.to_path_buf(),
-                identity,
-                Arc::clone(&model),
-                MODEL_CACHE_MAX_BYTES,
-                MODEL_CACHE_MAX_ENTRIES,
-            );
+        if newly_loaded {
+            ModelCache::remember(path, identity, &model);
         }
         Ok(model)
     }
@@ -1081,6 +1093,9 @@ impl Model3d {
 
     /// Counts primitives by type for model badges and thumbnails.
     pub fn summary(&self) -> String {
+        if self.is_step_outline() {
+            return "STEP edges · refining surfaces".into();
+        }
         if self.details.scad_error.is_some() {
             return "Source only".into();
         }
