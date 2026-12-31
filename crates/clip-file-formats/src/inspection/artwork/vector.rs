@@ -9,7 +9,8 @@ use super::{AtomicBool, Drawing, File, Inspection, sandbox};
 use crate::inspection::{field_at, le16_at, le32_at};
 use little_clip_core::CommandRequest;
 use std::{
-    os::unix::fs::FileExt,
+    io::Write,
+    os::{fd::AsRawFd, unix::fs::FileExt},
     sync::atomic::Ordering,
     time::{Duration, Instant},
 };
@@ -26,6 +27,24 @@ struct Render<'a> {
     deadline: Instant,
 }
 
+// Bubblewrap copies these bounded bytes to its private tmpfs. Pass an
+// independent read-only description at offset zero and leave stdin free for
+// the launcher. Only the memfd created here is ever reopened.
+fn private_file(
+    request: CommandRequest,
+    destination: &'static str,
+    bytes: &[u8],
+) -> std::io::Result<CommandRequest> {
+    let mut file = File::from(rustix::fs::memfd_create(
+        "clip-drawing",
+        rustix::fs::MemfdFlags::CLOEXEC,
+    )?);
+    file.write_all(bytes)?;
+    let reader = File::open(format!("/proc/self/fd/{}", file.as_raw_fd()))?;
+    let (request, fd) = request.inherit_handle(&reader)?;
+    Ok(request.arg("--file").arg(fd.to_string()).arg(destination))
+}
+
 impl Render<'_> {
     fn run(&self, request: CommandRequest, args: &[&str], limit: usize) -> Result<Vec<u8>> {
         let remaining = self.deadline.saturating_duration_since(Instant::now());
@@ -34,7 +53,8 @@ impl Render<'_> {
         }
         // The private cache handles uncached fonts. Never load personal
         // font settings or walk the host's home directory.
-        let request = request
+        let request = private_file(request, "/tmp/fonts.conf", FONT_CONFIG)
+            .map_err(|error| error.to_string())?
             .args([
                 "--ro-bind-try",
                 "/var/cache/fontconfig",
@@ -45,11 +65,7 @@ impl Render<'_> {
                 "--setenv",
                 "FONTCONFIG_FILE",
                 "/tmp/fonts.conf",
-                "--file",
-                "0",
-                "/tmp/fonts.conf",
             ])
-            .stdin_bytes(FONT_CONFIG)
             .args(args.iter().copied())
             .timeout(remaining.min(Duration::from_secs(5)))
             .max_output_bytes(limit);

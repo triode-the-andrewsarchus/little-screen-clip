@@ -1,12 +1,9 @@
 //! Converters emit an intermediate SVG. Only the isolated rasterizer parses
 //! that document. The inspection reads a small sample of literal colors.
-use super::{Drawing, File, MAX_PNG, Render, Result, sandbox};
+use super::{Drawing, MAX_PNG, Render, Result, private_file, sandbox};
 use crate::inspection::artwork::Element;
 use regex::bytes::Regex;
-use std::{
-    io::{Seek, Write},
-    sync::LazyLock,
-};
+use std::sync::LazyLock;
 
 const SVG_LIMIT: usize = 32 << 20;
 
@@ -55,23 +52,9 @@ fn single_drawing(xhtml: &[u8]) -> Option<&[u8]> {
 }
 
 fn rasterize(render: &Render<'_>, svg: &[u8]) -> Result<Vec<u8>> {
-    // Copy the bounded bytes into a private tmpfs file through a descriptor.
-    // No drawing-controlled path or reference is opened by the application.
-    let mut source = File::from(
-        rustix::fs::memfd_create("drawing.svg", rustix::fs::MemfdFlags::CLOEXEC)
-            .map_err(|e| e.to_string())?,
-    );
-    source
-        .write_all(svg)
-        .and_then(|_| source.rewind())
-        .map_err(|e| e.to_string())?;
-    let (request, fd) = sandbox::request(true)
-        .inherit_handle(&source)
-        .map_err(|e| e.to_string())?;
-    let request = request
-        .arg("--file")
-        .arg(fd.to_string())
-        .arg("/tmp/design.svg");
+    let request = private_file(sandbox::request(true), "/tmp/design.svg", svg)
+        .map_err(|error| error.to_string())?;
+
     let edge = render.edge.to_string();
     render.run(
         request,
