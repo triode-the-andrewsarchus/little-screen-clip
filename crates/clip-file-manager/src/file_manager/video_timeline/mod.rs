@@ -2,7 +2,7 @@
 mod backend;
 mod dispatch;
 pub(super) mod selection;
-use super::{filesystem::Entry, media::VideoMetadata};
+use super::{filesystem::Entry, media::VideoMetadata, shelf::preview::FrameQueue};
 use egui::{Context, TextureHandle};
 use little_clip_core::{BackgroundJobs, ImageThumbnail, JobError};
 use std::{
@@ -163,33 +163,50 @@ impl Previews {
         // Posters have already been queued. Only now is the visible decoder
         // budget known, including on the first frame after navigation.
         let peers = keys.len().clamp(1, *dispatch::FILE_LIMIT);
-        for &(entry, layout) in entries {
-            if let Some(layout) = layout {
+        let mut requests = self.timeline_requests(entries);
+        for (entry, layout) in requests.drain_free(self.pending.len()) {
+            if self.pending.len() >= peers {
+                break;
+            }
+            if !self.pending.contains_key(&entry.path) {
                 self.request(entry, layout, peers);
             }
         }
     }
-    fn request(&mut self, entry: &Entry, layout: StripLayout, peers: usize) {
-        if self
-            .pending
-            .get(&entry.path)
-            .is_some_and(|pending| pending.revision == entry.revision && pending.layout == layout)
-        {
-            return;
-        }
-        self.pending.remove(&entry.path);
-        if let Some(cached) = self.ready.get(&entry.path) {
-            if cached.revision != entry.revision {
-                self.ready.remove(&entry.path);
-            } else if cached.value.as_ref().map_or(true, |ready| {
-                cached.width >= layout.columns(ready.metadata.display_aspect)
-            }) {
-                return;
+
+    // Cancel mismatched resolutions before admission. A previous texture can
+    // stay on screen during a resize, while metadata alone leaves a strip blank.
+    fn timeline_requests<'a>(
+        &mut self,
+        entries: &[(&'a Entry, Option<StripLayout>)],
+    ) -> FrameQueue<(&'a Entry, StripLayout), { dispatch::MAX_FILES }> {
+        let mut requests = FrameQueue::default();
+        for &(entry, layout) in entries {
+            let Some(layout) = layout else { continue };
+            if self
+                .pending
+                .get(&entry.path)
+                .is_some_and(|p| p.layout == layout)
+            {
+                continue;
             }
+            self.pending.remove(&entry.path);
+            let first = match self.ready.get(&entry.path) {
+                None => true,
+                Some(cached) => {
+                    let Ok(ready) = &cached.value else { continue };
+                    if cached.width >= layout.columns(ready.metadata.display_aspect) {
+                        continue;
+                    }
+                    ready.texture.is_none()
+                }
+            };
+            requests.offer(first, || (entry, layout));
         }
-        if self.pending.len() >= *dispatch::FILE_LIMIT {
-            return;
-        }
+        requests
+    }
+
+    fn request(&mut self, entry: &Entry, layout: StripLayout, peers: usize) {
         let path = entry.path.clone();
         let revision = entry.revision;
         let context = self.context.clone();
@@ -440,12 +457,9 @@ mod tests {
         layout.width = 100_000.0;
         assert_eq!(layout.columns(1.0), 16_384);
     }
-    #[test]
-    fn partial_textures_update_before_completion_and_retire_with_the_job() {
-        let source = tempfile::NamedTempFile::new().unwrap();
-        let path = source.path().to_path_buf();
-        let metadata = Arc::new(VideoMetadata {
-            source: FileSource::capture(&path).unwrap(),
+    fn metadata(path: &Path) -> Arc<VideoMetadata> {
+        Arc::new(VideoMetadata {
+            source: FileSource::capture(path).unwrap(),
             dimensions: (640, 360),
             display_aspect: 16.0 / 9.0,
             duration_ms: 1000,
@@ -456,7 +470,64 @@ mod tests {
             description: String::new(),
             audio_description: String::new(),
             audio_tracks: 0,
-        });
+        })
+    }
+
+    #[test]
+    fn empty_timelines_and_metadata_precede_resize_work() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a.mp4", "b.mp4", "c.mp4"] {
+            std::fs::write(dir.path().join(name), b"").unwrap();
+        }
+        let entries = crate::file_manager::filesystem::read_directory(dir.path(), &false.into())
+            .unwrap()
+            .entries;
+        let ctx = Context::default();
+        let mut previews = Previews::default();
+        let layout = StripLayout {
+            width: 512.,
+            height: 90.,
+            pixels_per_point: 1.,
+            decimation: 1,
+        };
+        for (i, entry) in entries.iter().take(2).enumerate() {
+            previews.ready.insert(
+                entry.path.clone(),
+                Cached {
+                    revision: entry.revision,
+                    width: if i == 0 { 64 } else { 0 },
+                    value: Ok(Ready {
+                        metadata: metadata(&entry.path),
+                        texture: (i == 0).then(|| {
+                            ctx.load_texture(
+                                "old",
+                                egui::ColorImage::filled([1, 1], egui::Color32::WHITE),
+                                Default::default(),
+                            )
+                        }),
+                        error: None,
+                        refining: false,
+                    }),
+                },
+            );
+        }
+        let entries = entries
+            .iter()
+            .map(|entry| (entry, Some(layout)))
+            .collect::<Vec<_>>();
+        let mut jobs = previews.timeline_requests(&entries);
+        let scheduled = jobs
+            .drain_free(0)
+            .map(|(entry, _)| entry.name.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(scheduled, ["b.mp4", "c.mp4", "a.mp4"]);
+    }
+
+    #[test]
+    fn partial_textures_update_before_completion_and_retire_with_the_job() {
+        let source = tempfile::NamedTempFile::new().unwrap();
+        let path = source.path().to_path_buf();
+        let metadata = metadata(&path);
         let pool = BackgroundJobs::new(1, 1);
         let (gate, wait) = mpsc::sync_channel::<()>(1);
         let task = Task::start(&pool, Duration::from_secs(5), move |_| {

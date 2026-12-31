@@ -12,8 +12,8 @@ use little_clip_core::jobs::JobReceiver;
 use little_clip_core::{
     BackgroundJobs, ClipItem, ClipPayload, ImageThumbnail, JobError, JobTicket, SlotId,
 };
-pub(in crate::file_manager) use priority::FrameQueue;
 use priority::NextPass;
+pub(in crate::file_manager) use priority::{FrameQueue, StripCells};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;

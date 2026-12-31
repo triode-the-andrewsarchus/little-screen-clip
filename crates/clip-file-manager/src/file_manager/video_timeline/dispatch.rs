@@ -2,10 +2,11 @@
 use super::super::media::VideoMetadata;
 use std::sync::LazyLock;
 
+pub(super) const MAX_FILES: usize = 4;
 pub(super) static FILE_LIMIT: LazyLock<usize> = LazyLock::new(|| {
     std::thread::available_parallelism()
-        .map_or(4, usize::from)
-        .clamp(1, 4)
+        .map_or(MAX_FILES, usize::from)
+        .clamp(1, MAX_FILES)
 });
 
 #[derive(Clone, Copy)]

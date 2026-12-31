@@ -57,6 +57,25 @@ impl<T, const SLOTS: usize> FrameQueue<T, SLOTS> {
     }
 }
 
+/// Libraries share the ordinary preview workers. Give each strip its
+/// first visible swatch before filling in the rest of any one library.
+pub(in crate::file_manager) type StripCells =
+    FrameQueue<(uuid::Uuid, super::Source), PREVIEW_WORKERS>;
+
+impl StripCells {
+    pub fn submit(
+        &mut self,
+        cache: &mut Previews,
+        visible: &std::collections::BTreeSet<uuid::Uuid>,
+    ) {
+        for (id, source) in self.drain_free(cache.pending.len()) {
+            if visible.contains(&id) {
+                cache.request(id, source);
+            }
+        }
+    }
+}
+
 type Load = Box<dyn FnOnce(&AtomicBool) -> Data + Send>;
 
 pub(super) struct NextPass {
@@ -212,6 +231,38 @@ mod tests {
         jobs.offer(true, || 2);
         assert_eq!(jobs.drain_free(4).count(), 0);
         assert!(jobs.is_empty());
+    }
+
+    #[test]
+    fn strip_cells_keep_one_per_row_ahead_of_extras_and_drop_hidden_work() {
+        let ids = (1..=6).map(Uuid::from_u128).collect::<Vec<_>>();
+        let mut requests = StripCells::default();
+        let mut cache = Previews::default();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample.mtl");
+        std::fs::write(&path, b"newmtl amber\nKd 0.8 0.4 0.2\n").unwrap();
+        let cell = |i: usize| {
+            (
+                ids[i],
+                super::super::Source::Material(
+                    crate::file_manager::material_strip::Request::Library(path.clone()),
+                ),
+            )
+        };
+        for i in 0..4 {
+            requests.offer(i == 0, || cell(i));
+        }
+        requests.offer(true, || cell(4));
+        requests.offer(true, || cell(5));
+        requests.submit(&mut cache, &ids.iter().copied().collect());
+        assert_eq!(cache.pending.len(), PREVIEW_WORKERS);
+        assert!(cache.is_pending(ids[0]) && cache.is_pending(ids[1]));
+        assert!(cache.is_pending(ids[4]) && cache.is_pending(ids[5]));
+        assert!(!cache.is_pending(ids[2]));
+        cache.clear();
+        requests.offer(true, || cell(3));
+        requests.submit(&mut cache, &Default::default());
+        assert!(!cache.has_pending() && requests.is_empty());
     }
 
     #[test]

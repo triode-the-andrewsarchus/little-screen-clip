@@ -3,7 +3,7 @@ mod viewer;
 use super::{
     filesystem::Entry,
     media::PreviewData,
-    shelf::preview::{HoverRaster, Previews as Cache, Ready, Source},
+    shelf::preview::{HoverRaster, Previews as Cache, Ready, Source, StripCells},
 };
 use crate::{icons::Icon, ui_appearance::WorkbenchColors};
 use egui::{Color32, FontId, Rect, Sense, Ui, pos2, vec2};
@@ -90,6 +90,7 @@ struct StrokeRaster {
 pub(super) struct Previews {
     pub(in crate::file_manager) context: super::search::PreviewContext,
     cache: Cache,
+    requests: StripCells,
     strokes: BTreeMap<(uuid::Uuid, usize), StrokeRaster>,
     hover: HoverRaster,
     recent: VecDeque<uuid::Uuid>,
@@ -149,6 +150,7 @@ impl Previews {
             .collect();
         self.cache
             .retain_with_ready(&visible_rasters, |id| recent_rasters.contains(&id));
+        self.requests.submit(&mut self.cache, &visible_rasters);
         self.strokes.retain(|_, raster| {
             visible_rasters.contains(&raster.id) || recent_rasters.contains(&raster.id)
         });
@@ -233,6 +235,7 @@ impl Previews {
             let texture = self.stroke_texture(
                 source,
                 &entry.path,
+                shown.first() == Some(&index),
                 StrokeRequest {
                     library: library.clone(),
                     index,
@@ -274,6 +277,7 @@ impl Previews {
         &mut self,
         source: uuid::Uuid,
         path: &Path,
+        first: bool,
         request: StrokeRequest,
     ) -> Option<&egui::TextureHandle> {
         let new_raster = || StrokeRaster {
@@ -295,10 +299,12 @@ impl Previews {
         }
         let id = record.id;
         if self.cache.needs(id) {
-            self.cache.request(
-                id,
-                Source::BrushStroke(request).checked(path, &self.context),
-            );
+            self.requests.offer(first, || {
+                (
+                    id,
+                    Source::BrushStroke(request).checked(path, &self.context),
+                )
+            });
         }
         self.cache.get(id)?.texture.as_ref()
     }

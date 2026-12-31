@@ -2,7 +2,7 @@
 mod render;
 use super::{
     filesystem::Entry,
-    shelf::preview::{HoverRaster, Previews as Cache, Ready, Source},
+    shelf::preview::{HoverRaster, Previews as Cache, Ready, Source, StripCells},
 };
 use crate::{icons::Icon, ui_appearance::WorkbenchColors};
 use egui::{FontId, Rect, Ui, pos2, vec2};
@@ -23,6 +23,7 @@ pub(in crate::file_manager) enum Request {
 pub(super) struct Previews {
     pub(in crate::file_manager) context: super::search::PreviewContext,
     cache: Cache,
+    requests: StripCells,
     spheres: BTreeMap<(uuid::Uuid, usize), (u32, uuid::Uuid)>,
     hover: HoverRaster,
 }
@@ -45,8 +46,9 @@ impl Previews {
     pub fn retain(&mut self, visible: &BTreeSet<uuid::Uuid>) {
         self.spheres
             .retain(|(source, _), _| visible.contains(source));
-        self.cache
-            .retain(&self.spheres.values().map(|(_, id)| *id).collect());
+        let visible_rasters = self.spheres.values().map(|(_, id)| *id).collect();
+        self.cache.retain(&visible_rasters);
+        self.requests.submit(&mut self.cache, &visible_rasters);
         self.hover.retain(|source| visible.contains(&source));
     }
     #[expect(
@@ -107,14 +109,16 @@ impl Previews {
             }
             let id = record.1;
             if self.cache.needs(id) {
-                self.cache.request(
-                    id,
-                    Source::Material(Request::Sphere {
-                        material: material.clone(),
-                        edge,
-                    })
-                    .checked(&entry.path, &self.context),
-                );
+                self.requests.offer(shown.first() == Some(&index), || {
+                    (
+                        id,
+                        Source::Material(Request::Sphere {
+                            material: material.clone(),
+                            edge,
+                        })
+                        .checked(&entry.path, &self.context),
+                    )
+                });
             }
             let size = cell.height().min(cell.width() - 16.0).max(1.0);
             let sphere = Rect::from_min_size(cell.min, vec2(size, size));
