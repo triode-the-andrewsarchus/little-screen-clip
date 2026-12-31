@@ -41,6 +41,19 @@ pub(super) fn load_decoder(
     Ok(decoder)
 }
 
+// Rodio's clear waits for the device callback. Even append can wait after
+// stop if the previous source hasn't drained. Retire a busy queue without
+// touching the shared device, then stage the next source while paused.
+pub(super) fn reset_output(slot: &mut Option<Player>, create: fn() -> Option<Player>, volume: f32) {
+    if slot.as_ref().is_some_and(|player| !player.empty()) {
+        *slot = create();
+    }
+    if let Some(player) = slot {
+        player.pause();
+        player.set_volume(volume);
+    }
+}
+
 impl AudioPreviewState {
     pub fn toggle_play(&mut self) {
         if self.is_playing || self.playback_load.is_some() {
@@ -182,13 +195,7 @@ impl AudioPreviewState {
             return;
         }
 
-        let reload = self.playback_load.is_some()
-            || (self.is_playing
-                && self
-                    .player
-                    .as_ref()
-                    .is_some_and(|p| p.try_seek(Duration::from_secs_f32(clamped)).is_err()));
-        if reload {
+        if self.playback_load.is_some() || self.is_playing {
             self.start_file_playback(clamped);
         }
     }
@@ -214,9 +221,7 @@ impl AudioPreviewState {
         prepare: impl FnOnce(&AtomicBool) -> Result<PreparedPlayback, String> + Send + 'static,
     ) {
         self.playback_load = None;
-        if let Some(player) = &self.player {
-            player.clear();
-        }
+        reset_output(&mut self.player, self.player_factory, self.volume);
         self.is_playing = false;
         self.playback_start_instant = None;
         let task = little_clip_core::jobs::task::Task::start(
@@ -245,7 +250,11 @@ impl AudioPreviewState {
                     match source {
                         PreparedPlayback::File(decoder) => {
                             player.append(ChannelMonitorSource::new(
-                                EditedPreviewSource::new(decoder, Arc::clone(&self.playback_edits)),
+                                EditedPreviewSource::new(
+                                    decoder,
+                                    Arc::clone(&self.playback_edits),
+                                    position,
+                                ),
                                 Arc::clone(&self.channel_tools.monitor),
                             ))
                         }

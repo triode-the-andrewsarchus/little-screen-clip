@@ -863,6 +863,67 @@ fn deferred_playback_opens_a_checked_seekable_decoder_and_rejects_stale_sources(
 }
 
 #[test]
+fn studio_seek_and_restart_do_not_wait_for_a_stalled_device() {
+    let (done, received) = std::sync::mpsc::channel();
+    let thread = std::thread::spawn(move || {
+        let (_dir, path) = generate_fixture_wav("seek-idle", 0.5);
+        let mut state = AudioPreviewState::from_completed_source(
+            path,
+            "Idle device".into(),
+            None,
+            Arc::new(empty_audio_analysis()),
+        );
+        state.duration_sec = 0.5;
+        state.volume = 0.25;
+        let (player, _undrained) = Player::new();
+        state.player = Some(player);
+        state.player_factory = || Some(Player::new().0);
+        let ctx = egui::Context::default();
+        for offset in [0.0, 0.125, 0.25, 0.0] {
+            if offset == 0.0 {
+                state.stop();
+                state.play();
+            } else {
+                state.seek_to(offset);
+            }
+            assert!(state.playback_load.is_some());
+            while state.playback_load.is_some() {
+                state.poll_file_playback(&ctx);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert!(state.is_playing);
+            assert_eq!(state.playback_start_offset_sec, offset);
+            let output = state.player.as_ref().unwrap();
+            assert!(!output.is_paused());
+            assert_eq!(output.len(), 1);
+            assert_eq!(output.volume(), 0.25);
+        }
+        state.stop();
+        done.send(()).unwrap();
+    });
+    received
+        .recv_timeout(Duration::from_secs(5))
+        .expect("playback waited on the audio device");
+    thread.join().unwrap();
+}
+
+#[test]
+fn starting_inside_an_edit_uses_the_original_track_position() {
+    let (edits, preview) = preview_source_with_region(AudioRegionEdit {
+        start_sec: 1.0,
+        end_sec: 1.25,
+        gain_db: f32::NEG_INFINITY,
+        ..Default::default()
+    });
+    let mut decoder = preview.inner;
+    decoder.try_seek(Duration::from_secs(1)).unwrap();
+    let mut resumed = EditedPreviewSource::new(decoder, edits, 1.0);
+    assert_eq!(resumed.next(), Some(0.0));
+    assert_eq!(resumed.next(), Some(0.0));
+    assert_eq!(resumed.next(), Some(0.5));
+}
+
+#[test]
 fn stopped_or_replaced_playback_loads_cannot_later_install_a_decoder() {
     let (_dir, path) = generate_fixture_wav("cancel-playback", 0.1);
     let mut state = AudioPreviewState::from_completed_source(

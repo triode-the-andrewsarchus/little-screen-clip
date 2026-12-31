@@ -411,7 +411,10 @@ struct EditedPreviewSource<S> {
 }
 
 impl<S: Source> EditedPreviewSource<S> {
-    fn new(inner: S, shared: Arc<PlaybackEdits>) -> Self {
+    fn new(inner: S, shared: Arc<PlaybackEdits>, offset_sec: f32) -> Self {
+        // The loader already positioned the decoder. Region edits use the
+        // original track's time even when playback began in the middle.
+        let frame = (f64::from(offset_sec) * f64::from(inner.sample_rate().get())) as u64;
         let duration_sec = inner
             .total_duration()
             .map(|duration| duration.as_secs_f32())
@@ -422,7 +425,7 @@ impl<S: Source> EditedPreviewSource<S> {
             generation: u64::MAX,
             track_gain_db: 0.0,
             regions: Vec::new(),
-            frame: 0,
+            frame,
             channel: 0,
             gain_db: 0.0,
             soft_clip: false,

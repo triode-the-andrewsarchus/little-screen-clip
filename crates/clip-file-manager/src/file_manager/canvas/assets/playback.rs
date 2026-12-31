@@ -1,5 +1,6 @@
 //! Canvas owns one explicitly requested player. Closing it or changing the
 //! selection drops the loader, the audio output or the GStreamer session.
+mod audio;
 use super::*;
 use crate::{
     audio_preview,
@@ -12,7 +13,7 @@ use clip_file_formats::reference::TrackSpan;
 use rodio::Source;
 
 enum AudioSelection {
-    Whole,
+    Whole(FileSource),
     Chapter(Option<Duration>),
 }
 
@@ -23,13 +24,14 @@ enum Input {
 
 enum State {
     Opening(Task<Result<Input, String>>),
-    Audio(rodio::Player, Option<Duration>),
+    Audio(Box<audio::Track>),
     Video(Box<Session>),
     Error(String),
 }
 
 pub(in crate::file_manager) struct Playback {
     pub name: String,
+    sources: Arc<DocumentResources>,
     state: State,
 }
 
@@ -41,9 +43,8 @@ fn open(
 ) -> Result<Input, String> {
     let file = sources.open_reference(name).map_err(|e| e.to_string())?;
     if little_clip_core::audio::is_audio_path(Path::new(name)) {
-        let input = little_clip_core::audio::audio_input_from_file(file, token)?;
-        let mut decoder =
-            audio_preview::decode_audio_source(input.stream).map_err(|e| e.to_string())?;
+        let source = FileSource::capture_file(&file)?;
+        let mut decoder = audio::decode(file, token)?;
         let selection = if let Some(span) = span {
             let duration = decoder.total_duration();
             let end = match (span.end, duration) {
@@ -58,7 +59,7 @@ fn open(
             }
             AudioSelection::Chapter(end.map(|end| end - span.start))
         } else {
-            AudioSelection::Whole
+            AudioSelection::Whole(source)
         };
         return Ok(Input::Audio(Box::new(decoder), selection));
     }
@@ -79,21 +80,7 @@ impl Input {
                 let Some(player) = crate::ui_ext::new_shared_audio_player() else {
                     return State::Error("No audio output device available".into());
                 };
-                match selection {
-                    AudioSelection::Whole => {
-                        let duration = decoder.total_duration();
-                        player.append(*decoder);
-                        State::Audio(player, duration)
-                    }
-                    AudioSelection::Chapter(limit) => {
-                        if let Some(length) = limit {
-                            player.append((*decoder).take_duration(length));
-                        } else {
-                            player.append(*decoder);
-                        }
-                        State::Audio(player, None)
-                    }
-                }
+                State::Audio(Box::new(audio::Track::new(player, *decoder, selection)))
             }
             Self::Video(meta) => State::Video(Box::new(Session::new(
                 &meta,
@@ -118,11 +105,13 @@ impl Playback {
         span: Option<TrackSpan>,
     ) -> Self {
         let key = name.to_owned();
+        let root = sources.clone();
         let task = Task::start(&VIDEOS, Duration::from_secs(15), move |token| {
-            open(&sources, &key, span, token)
+            open(&root, &key, span, token)
         });
         Self {
             name: name.to_owned(),
+            sources,
             state: State::Opening(task),
         }
     }
@@ -153,20 +142,19 @@ impl Playback {
                     return false;
                 }
             }
-            State::Audio(player, _) => {
-                if player.empty() {
-                    return false;
-                }
-                if !player.is_paused() {
-                    ctx.request_repaint_after(Duration::from_millis(80));
-                }
-            }
+            State::Audio(track) => match track.poll(ctx, crate::ui_ext::new_shared_audio_player) {
+                Ok(active) => return active,
+                Err(error) => self.state = State::Error(error),
+            },
             State::Error(_) => {}
         }
         true
     }
-    pub(in crate::file_manager::canvas) fn scrub(&self, ui: &mut Ui, rect: Rect) {
-        let State::Audio(player, Some(duration)) = &self.state else {
+    pub(in crate::file_manager::canvas) fn scrub(&mut self, ui: &mut Ui, rect: Rect) {
+        let State::Audio(track) = &mut self.state else {
+            return;
+        };
+        let Some(duration) = track.duration() else {
             return;
         };
         let response = ui.interact(
@@ -178,12 +166,13 @@ impl Playback {
             && let Some(pointer) = response.interact_pointer_pos()
         {
             let t = ((pointer.x - rect.left()) / rect.width()).clamp(0., 1.);
-            if let Err(err) = player.try_seek(duration.mul_f32(t)) {
-                ui.weak(err.to_string());
+            if t.is_finite() {
+                track.seek(&self.sources, &self.name, duration.mul_f32(t));
+                ui.ctx().request_repaint();
             }
         }
         let ratio =
-            (player.get_pos().as_secs_f32() / duration.as_secs_f32().max(0.001)).clamp(0., 1.);
+            (track.position().as_secs_f32() / duration.as_secs_f32().max(0.001)).clamp(0., 1.);
         ui.painter_at(rect).vline(
             rect.left() + rect.width() * ratio,
             rect.y_range(),
@@ -195,26 +184,25 @@ impl Playback {
             State::Opening(_) => {
                 ui.spinner();
             }
-            State::Audio(player, duration) => {
-                let paused = player.is_paused();
-                if ui.button(if paused { "Resume" } else { "Pause" }).clicked() {
-                    if paused {
-                        player.play();
-                    } else {
-                        player.pause();
-                    }
+            State::Audio(track) => {
+                if ui
+                    .button(if track.paused { "Resume" } else { "Pause" })
+                    .clicked()
+                {
+                    track.toggle_pause();
                 }
-                if let Some(length) = duration {
-                    let mut position = player.get_pos().as_secs_f32();
+                if let Some(length) = track.duration() {
+                    let mut position = track.position().as_secs_f32();
                     if ui
                         .add(
                             egui::Slider::new(&mut position, 0.0..=length.as_secs_f32())
                                 .suffix(" s"),
                         )
                         .changed()
-                        && let Err(error) = player.try_seek(Duration::from_secs_f32(position))
+                        && let Ok(position) = Duration::try_from_secs_f32(position)
                     {
-                        ui.weak(error.to_string());
+                        track.seek(&self.sources, &self.name, position);
+                        ui.ctx().request_repaint();
                     }
                 }
             }

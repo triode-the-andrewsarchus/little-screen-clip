@@ -207,7 +207,7 @@ pub(super) fn preview_source_with_region(
         std::num::NonZeroU32::new(4).unwrap(),
         vec![0.5; 8],
     );
-    let preview = EditedPreviewSource::new(source, Arc::clone(&shared));
+    let preview = EditedPreviewSource::new(source, Arc::clone(&shared), 0.0);
     (shared, preview)
 }
 

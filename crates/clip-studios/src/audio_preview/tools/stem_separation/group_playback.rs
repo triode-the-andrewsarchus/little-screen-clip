@@ -1,6 +1,6 @@
 //! One guarded worker prepares the audible stem group before any player starts.
 use super::*;
-use crate::audio_preview::playback::{FileDecoder, load_decoder};
+use crate::audio_preview::playback::{FileDecoder, load_decoder, reset_output};
 
 #[derive(Clone, PartialEq)]
 struct GroupInput {
@@ -86,11 +86,8 @@ impl AudioPreviewState {
 
     fn queue_group_playback(&mut self, offset: f32) {
         self.stem_separation.group_load = None;
-        for stem in &self.stem_separation.stems {
-            if let Some(player) = &stem.group_player {
-                player.clear();
-                player.pause();
-            }
+        for stem in &mut self.stem_separation.stems {
+            reset_output(&mut stem.group_player, self.player_factory, self.volume);
         }
         let inputs = self.group_inputs();
         let captured = inputs.clone();
