@@ -184,9 +184,13 @@ pub fn run_worker_cli() -> bool {
         if let Some(frame) = request.chart_frame {
             return render_chart_frame(request.format, &request.source, frame);
         }
-        if request.strip && request.format == Format::Umlet {
+        if request.strip {
             validate_source(request.format, &request.source)?;
-            if let Some(rendered) = umlet::preview::render(&request.source) {
+            let preview = match request.format {
+                Format::Umlet => umlet::preview::render(&request.source),
+                format => blockdiag::preview::render(format, &request.source),
+            };
+            if let Some(rendered) = preview {
                 return Ok(rendered);
             }
         }

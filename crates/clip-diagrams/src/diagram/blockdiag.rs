@@ -1,5 +1,6 @@
 //! Canonical BlockDiag-family grammars/layouts in an isolated local Python child.
 
+pub(super) mod preview;
 mod sources;
 
 const BOOTSTRAP: &str = concat!(
