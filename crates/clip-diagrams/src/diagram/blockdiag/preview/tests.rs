@@ -233,6 +233,89 @@ world"""]; }"#,
 }
 
 #[test]
+fn graph_examples_keep_group_bypasses_and_lane_headers() {
+    let pipeline = include_str!("../../../../../../docs/examples/diagrams/pipeline.blockdiag");
+    let review = include_str!("../../../../../../docs/examples/diagrams/review.actdiag");
+    example(Format::Blockdiag, pipeline, (1536, 384));
+    example(Format::Actdiag, review, (896, 720));
+    let svg = drawing(Format::Blockdiag, pipeline).unwrap();
+    assert!(svg.contains("M472 130L520 130L520 210L780 210L780 130L796 130"));
+    assert!(svg.contains(">Validation</text>"));
+    assert!(svg.contains("M472 130L552 130"));
+    let svg = drawing(Format::Actdiag, review).unwrap();
+    assert!(svg.contains("M128 160L128 180L320 180L320 192"));
+    assert!(svg.contains(">Author</text>"));
+    assert!(svg.contains(">Editor</text>"));
+    assert!(svg.contains("M224 38V340"));
+}
+
+#[test]
+fn multiple_loop_entrances_and_nested_groups_keep_their_rows() {
+    for src in [
+        "diagram admin { A -> B, C; D -> B -> C -> D; Z; }",
+        "{ A -> B -> C -> B; A -> D -> C -> D; Z; }",
+        "{ A -> C; A -> B -> C; C -> A; Z; }",
+    ] {
+        let svg = drawing(Format::Blockdiag, src).unwrap();
+        assert!(svg.contains("0 0 640 280"), "{src}");
+        assert!(svg.contains(r#"x="128" y="224">Z</text>"#));
+    }
+    let svg = drawing(
+        Format::Blockdiag,
+        "{group {A -> B -> C -> D;} C -> E; A -> F -> G -> H; group {G; H;} }",
+    )
+    .unwrap();
+    assert!(svg.contains(r#"x="896.5" y="64">F</text>"#));
+    assert!(svg.contains(r#"y="144">E</text>"#));
+    let svg = drawing(Format::Actdiag, "{a -> b; lane { a; } lane { b; }}").unwrap();
+    assert!(svg.contains(">Lane 2</text>"));
+}
+
+#[test]
+fn graph_decorations_preserve_bounded_styles_and_text() {
+    let src = r#"blockdiag {
+        class emphasis [color=blue, style=dashed];
+        a [class=emphasis,stacked,numbered=1];
+        b [shape=flowchart.database,style="2,2,4,2"];
+        c [shape=ellipse, rotate=90, label="<c>"];
+        a -> b [label="truncation with many words",hstyle=aggregation];
+        b >-< c;
+    }"#;
+    let svg = drawing(Format::Blockdiag, src).unwrap();
+    assert!(svg.contains("rotate(90,"));
+    assert!(svg.contains(" ...</text>"));
+    assert!(svg.contains("&lt;c&gt;"));
+    assert_eq!(svg.matches(r#"fill="blue""#).count(), 3);
+    assert!(svg.contains(r#"stroke-dasharray="2,2,4,2""#));
+    assert!(render(Format::Blockdiag, src).is_some());
+}
+
+#[test]
+fn graph_fallback_is_whole_document_and_caps_expansion() {
+    for src in [
+        "{a -> b; b [icon=external];}",
+        "{a [label=\"朝食\"]; b;}",
+        "{a [style=\"5,2;url(bad)\"];}",
+        "{a [textcolor=\"url(external)\"];}",
+        "{a [width=9999999];}",
+        "{a -> b [from=right,to=top];}",
+        "{class x [color=red]; a [class=missing];}",
+        "{group left {a;} group right {a;}}",
+        "{a -> b; group {b; bad=option;}}",
+        "{a -> b [label=\"ok\",unknown];}",
+    ] {
+        assert!(drawing(Format::Blockdiag, src).is_none(), "{src}");
+    }
+    let row = ["item"; 16].join(",");
+    let repeated = format!("{{{}}}", format!("{row} -> {row};").repeat(5));
+    assert!(drawing(Format::Blockdiag, &repeated).is_none());
+    let many = (1..=128).map(|i| format!("n{i};")).collect::<String>();
+    let src = format!("{{node_height=24;span_height=32;{many}}}");
+    assert!(drawing(Format::Blockdiag, &src).is_some());
+    assert!(drawing(Format::Blockdiag, &format!("{{{many} extra;}}")).is_none());
+}
+
+#[test]
 fn markup_is_text_and_unknown_features_never_produce_partial_previews() {
     let svg = drawing(
         Format::Packetdiag,

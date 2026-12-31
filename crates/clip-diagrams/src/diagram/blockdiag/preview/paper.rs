@@ -8,7 +8,7 @@ use std::fmt::Write;
 type Glyph = (u16, u8, u8, i8, u8);
 static METRICS: [[Glyph; 95]; 25] = include!(concat!(env!("OUT_DIR"), "/arimo_metrics.rs"));
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct Box2 {
     pub x: i32,
     pub y: i32,
@@ -175,7 +175,15 @@ impl Paper {
         if self.measure(text)?.0 <= limit {
             return Some((text, ""));
         }
-        if !text.is_ascii() || text.contains(' ') {
+        if text.contains(' ') {
+            return None;
+        }
+        self.split_at_width(text, limit)
+    }
+
+    /// Find the longest fitting prefix of an overlong ASCII label.
+    pub fn split_at_width<'a>(&self, text: &'a str, limit: i32) -> Option<(&'a str, &'a str)> {
+        if !text.is_ascii() {
             return None;
         }
         let mut lo = 0;
@@ -211,6 +219,19 @@ impl Paper {
             escape(text)
         )
         .ok()
+    }
+
+    pub fn rotated_text(&mut self, area: Box2, angle: i32, label: &str) -> Option<()> {
+        let (x, y, w, h) = match angle {
+            90 => (area.x + area.w, area.y, area.h, area.w),
+            180 => (area.x + area.w, area.y + area.h, area.w, area.h),
+            270 => (area.x, area.y + area.h, area.h, area.w),
+            _ => return None,
+        };
+        write!(self.svg, r#"<g transform="rotate({angle},{x},{y})">"#).ok()?;
+        self.text(Box2 { x, y, w, h }, label)?;
+        self.svg.push_str("</g>");
+        Some(())
     }
 
     /// Size an equipment or field label together with its optional units.

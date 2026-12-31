@@ -123,22 +123,7 @@ impl Part<'_> {
         if self.rotation == 0 {
             return paper.fitted(area, self.label, "");
         }
-        let (x, y, w, h) = match self.rotation {
-            90 => (right, y, area.h, area.w),
-            180 => (right, bottom, area.w, area.h),
-            270 => (x, bottom, area.h, area.w),
-            _ => return None,
-        };
-        use std::fmt::Write;
-        write!(
-            paper.svg,
-            r#"<g transform="rotate({},{x},{y})">"#,
-            self.rotation
-        )
-        .ok()?;
-        paper.text(Box2 { x, y, w, h }, self.label)?;
-        paper.svg.push_str("</g>");
-        Some(())
+        paper.rotated_text(area, self.rotation, self.label)
     }
 }
 

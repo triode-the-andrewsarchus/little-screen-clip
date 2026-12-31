@@ -98,16 +98,6 @@ struct Layout<'a> {
     lifeline_end: i32,
 }
 
-fn text_size(paper: &Paper, text: &str) -> Option<(i32, i32)> {
-    let (mut width, mut height) = (0, 0);
-    for line in label_lines(text) {
-        let (w, h) = paper.measure(line)?;
-        width = width.max(w);
-        height += h + 2;
-    }
-    Some((width, height - 2))
-}
-
 pub(super) fn draw(s: &str, doc: &Document) -> Option<String> {
     let mut seq = Sequence::read(s, doc)?;
     let mut paper = Paper::new(seq.size)?;

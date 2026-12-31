@@ -1,6 +1,7 @@
 //! Native, passive previews of the BlockDiag family. Each dialect must
 //! account for the entire source. An unknown feature, ambiguous layout or
 //! exceeded limit returns control to the isolated reference renderer.
+mod flow;
 mod network;
 mod packet;
 mod paper;
@@ -46,6 +47,7 @@ pub(in crate::diagram) fn render(format: Format, source: &str) -> Option<Rendere
 
 fn drawing(format: Format, source: &str) -> Option<String> {
     let draw = match format {
+        Format::Blockdiag | Format::Actdiag => flow::draw,
         Format::Nwdiag => network::draw,
         Format::Packetdiag => packet::draw,
         Format::Rackdiag => rack::draw,
@@ -55,26 +57,16 @@ fn drawing(format: Format, source: &str) -> Option<String> {
     if source.len() > 32 * 1024 {
         return None;
     }
-    // All six grammars allow an omitted dialect or a generic "diagram"
-    // heading. Supply it on the preview copy so the scanner also knows
-    // when to keep an unquoted equipment or field name as a phrase.
     let flavor = format.source_extension()?;
     let source = source.trim_start_matches('\u{feff}').trim_start();
-    let headed;
-    let source = if let Some(body) = source
-        .strip_prefix("diagram")
-        .unwrap_or(source)
-        .trim_start()
-        .strip_prefix('{')
-    {
-        headed = format!("{flavor} {{{body}");
-        &headed
-    } else {
-        source
-    };
+    let headed = normalize_heading(source, flavor);
+    let source = headed.as_deref().unwrap_or(source);
     let doc = Document::read(source).ok()?;
     let root = &doc.sections.first()?.heading;
-    if root.terms.len() != 1
+    let named = matches!(format, Format::Blockdiag | Format::Actdiag)
+        && root.terms.len() == 2
+        && name(source, root, 1).is_some();
+    if (!named && root.terms.len() != 1)
         || root.term(source, 0)? != flavor
         || root.append.is_some()
         || doc.entries.len() > 256
@@ -83,6 +75,17 @@ fn drawing(format: Format, source: &str) -> Option<String> {
         return None;
     }
     draw(source, &doc)
+}
+
+// Supply missing and generic headings on a preview copy so the scanner
+// knows when to keep an unquoted equipment or field name as a phrase.
+fn normalize_heading(source: &str, flavor: &str) -> Option<String> {
+    if source.starts_with('{') {
+        return Some(format!("{flavor} {source}"));
+    }
+    let body = source.strip_prefix("diagram")?;
+    (body.starts_with('{') || body.starts_with(char::is_whitespace))
+        .then(|| format!("{flavor}{body}"))
 }
 
 fn number(s: &str, low: i32, high: i32) -> Option<i32> {
@@ -198,6 +201,16 @@ fn options<'a>(s: &'a str, entry: &Entry) -> Option<Vec<(&'a str, Option<&'a str
 
 fn label_lines(s: &str) -> impl Iterator<Item = &str> {
     s.split("\\n").flat_map(|v| v.split('\n'))
+}
+
+fn text_size(paper: &Paper, text: &str) -> Option<(i32, i32)> {
+    let (mut width, mut height) = (0, 0);
+    for line in label_lines(text) {
+        let (w, h) = paper.measure(line)?;
+        width = width.max(w);
+        height += h + 2;
+    }
+    Some((width, height - 2))
 }
 
 fn option_text<'a>(k: &str, v: &'a str, multiline: bool) -> Option<&'a str> {
