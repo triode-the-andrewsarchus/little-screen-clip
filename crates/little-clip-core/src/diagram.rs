@@ -1,6 +1,9 @@
 //! Diagram syntax identities shared by Markdown and standalone file viewers.
 use std::{ops::Range, path::Path};
 
+/// Source-preserving scanner for the six BlockDiag languages.
+pub mod blocks;
+
 /// Bounded WaveJSON parsing shared by rendering and graphical editing.
 pub mod wavejson;
 
@@ -34,6 +37,25 @@ pub fn fits_character_grid(format: Format, width: usize, height: usize) -> bool 
         GRID_AXIS_LIMIT
     };
     width <= GRID_AXIS_LIMIT && height <= max_rows && width * height <= 32_768
+}
+
+/// Return a physical line if the statement begins at its first non-space.
+pub fn entry_line(s: &str, span: Range<usize>) -> Option<Range<usize>> {
+    let start = s.get(..span.start)?.rfind('\n').map_or(0, |i| i + 1);
+    let end = s
+        .get(span.end..)?
+        .find('\n')
+        .map_or(s.len(), |i| span.end + i + 1);
+    s[start..span.start].trim().is_empty().then_some(start..end)
+}
+
+/// Preserve the source's line ending when inserting diagram statements.
+pub fn source_newline(source: &str) -> &'static str {
+    if source.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    }
 }
 
 /// Apply disjoint UTF-8 byte ranges from a single source revision. Insertions

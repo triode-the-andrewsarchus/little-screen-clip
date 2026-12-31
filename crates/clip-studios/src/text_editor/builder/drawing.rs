@@ -4,6 +4,7 @@
 use super::*;
 use canvas::{Pick, View};
 pub(super) use clip_ui::ui_ext::drag_position;
+pub(super) use little_clip_core::diagram::entry_line;
 pub(super) mod measure;
 pub(super) mod plane;
 mod title;
@@ -304,16 +305,6 @@ pub(super) fn series(p: &AppPalette, index: usize) -> egui::Color32 {
         &h.warm_attention,
     ];
     clip_ui::hex_to_c32(colors[index % colors.len()])
-}
-
-/// Return the physical source line when it contains a standalone statement.
-pub(super) fn entry_line(s: &str, span: Range<usize>) -> Option<Range<usize>> {
-    let start = s.get(..span.start)?.rfind('\n').map_or(0, |i| i + 1);
-    let end = s
-        .get(span.end..)?
-        .find('\n')
-        .map_or(s.len(), |i| span.end + i + 1);
-    s[start..span.start].trim().is_empty().then_some(start..end)
 }
 
 /// Move complete physical lines as one edit. Preserve the relative

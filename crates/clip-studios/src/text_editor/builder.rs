@@ -4,7 +4,10 @@ use crate::shell::StudioPanelLayout;
 use clip_ui::buttons::ButtonRole;
 use egui::{self, Align2, FontId, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use little_clip_core::{
-    BackgroundJobs, JobError, diagram::Format, jobs::task::Task, palette::AppPalette,
+    BackgroundJobs, JobError,
+    diagram::{Format, blocks, source_newline as newline},
+    jobs::task::Task,
+    palette::AppPalette,
 };
 use std::{ops::Range, sync::Arc, time::Duration};
 
@@ -13,7 +16,6 @@ mod architecture;
 mod ascii;
 mod bit_grid;
 mod block_grid;
-mod blocks;
 mod canvas;
 pub(super) use canvas::Shape as CanvasShape;
 mod chart;
@@ -647,14 +649,6 @@ fn swap(s: &str, [first, last]: [Range<usize>; 2]) -> String {
             (first, s[last].into()),
         ],
     )
-}
-
-fn newline(source: &str) -> &'static str {
-    if source.contains("\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    }
 }
 
 fn insert(source: &str, at: usize, statement: &str) -> String {

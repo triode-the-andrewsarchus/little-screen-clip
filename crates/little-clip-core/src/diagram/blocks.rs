@@ -1,26 +1,29 @@
 //! Source ranges for the BlockDiag family. Quoted delimiters, comments
 //! and multiline options must never become extra graph elements.
-use super::*;
+//! All byte ranges refer to the original source passed to [`Document::read`].
+//! The scanner finds statements for editing. Renderers must still check the
+//! grammar and semantics of the particular dialect they support.
+use super::{entry_line, source_newline};
 use regex::Regex;
-use std::sync::LazyLock;
+use std::{ops::Range, sync::LazyLock};
 
 mod scan;
 
 #[derive(Default)]
-pub(super) struct Document {
+pub struct Document {
     pub sections: Vec<Section>,
     pub entries: Vec<Entry>,
 }
 
 #[derive(Default)]
-pub(super) struct Section {
+pub struct Section {
     pub parent: usize,
     pub heading: Entry,
     pub body: Range<usize>,
 }
 
 #[derive(Default, Clone)]
-pub(super) struct Entry {
+pub struct Entry {
     pub owner: usize,
     pub span: Range<usize>,
     pub terms: Vec<Range<usize>>,
@@ -28,7 +31,7 @@ pub(super) struct Entry {
     pub append: Option<usize>,
 }
 
-pub(super) fn content(s: &str, span: Range<usize>) -> Range<usize> {
+pub fn content(s: &str, span: Range<usize>) -> Range<usize> {
     let raw = &s[span.clone()];
     for delimiter in ["\"\"\"", "'''", "\"", "'"] {
         if raw.starts_with(delimiter)
@@ -41,7 +44,7 @@ pub(super) fn content(s: &str, span: Range<usize>) -> Range<usize> {
     span
 }
 
-pub(super) fn value(s: &str, r: Range<usize>) -> &str {
+pub fn value(s: &str, r: Range<usize>) -> &str {
     &s[content(s, r)]
 }
 
@@ -72,7 +75,7 @@ impl Entry {
         if let Some(after) = tail.trim_start_matches([' ', '\t']).strip_prefix(';') {
             span.end = s.len() - after.len();
         }
-        if let Some(line) = drawing::entry_line(s, span.clone())
+        if let Some(line) = entry_line(s, span.clone())
             && s[span.end..line.end].trim().is_empty()
         {
             return line;
@@ -107,7 +110,7 @@ impl Section {
             .map(|line| &line[..line.len() - line.trim_start().len()])
             .filter(|w| w.len() > parent.len());
         let indent = prefix.map_or_else(|| format!("{parent}  "), str::to_owned);
-        let nl = newline(s);
+        let nl = source_newline(s);
         let line = body
             .lines()
             .map(|line| format!("{indent}{line}{nl}"))
@@ -141,7 +144,9 @@ impl Document {
             .property(s, section, key)
             .map(|r| (r, token.clone()))
             .unwrap_or_else(|| self.sections[section].insertion(s, &format!("{key} = {token};")));
-        replace(s, range, &text)
+        let mut result = s.to_owned();
+        result.replace_range(range, &text);
+        result
     }
 }
 
