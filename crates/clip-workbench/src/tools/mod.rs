@@ -91,6 +91,7 @@ pub(super) struct Tools {
     hardware: hardware::State,
     receiver: hardware::Receiver,
     globe: Option<Box<clip_studios::geography::Viewer>>,
+    model_gpu: Option<clip_studios::model3d_view::GpuRuntime>,
     globe_gpu: Option<clip_studios::geography::Runtime>,
     selected: HashMap<Category, usize>,
     audio: live_audio::State,

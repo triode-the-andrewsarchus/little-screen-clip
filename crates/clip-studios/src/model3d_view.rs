@@ -1,9 +1,12 @@
 //! 3D model inspection and orbital viewport workbench view.
 //!
-//! Renders 3D triangle meshes (STL, OBJ, glTF/GLB, static FBX) using software projection,
-//! painter's algorithm depth sorting, directional shading with material tinting,
-//! wireframe mode, and background async asset parsing.
+//! Full OBJ and STEP scenes use resident OpenGL geometry when available.
+//! Inline views and the software fallback share the same orbital camera.
 
+mod gpu;
+mod projection;
+pub use gpu::GpuRuntime;
+use projection::View;
 mod scad;
 mod scene;
 mod spatial;
@@ -185,20 +188,17 @@ impl InlineModel3dPreview {
             egui::StrokeKind::Middle,
         );
         let accent = crate::hex_to_c32(&palette.harmonies.base);
-        render_mesh_projection(
-            &self.mesh,
-            &painter,
-            rect.shrink(crate::ui_ext::SPACE_XS),
-            self.pan_offset,
-            self.zoom,
-            self.yaw,
-            self.pitch,
-            self.wireframe,
-            self.up_axis,
+        View {
+            rect: rect.shrink(crate::ui_ext::SPACE_XS),
+            pan: self.pan_offset,
+            zoom: self.zoom,
+            yaw: self.yaw,
+            pitch: self.pitch,
+            wireframe: self.wireframe,
+            axis: self.up_axis,
             accent,
-            INLINE_MODEL3D_TRIANGLE_BUDGET,
-            None,
-        );
+        }
+        .paint(&self.mesh, &painter, None, None);
         response
     }
 }
@@ -793,167 +793,24 @@ impl Model3dViewerState {
                 ) {
                     self.auto_rotate = false;
                 }
-                let budget = self
-                    .config
-                    .as_ref()
-                    .map(|c| c.workbench_triangle_limit)
-                    .unwrap_or(150_000);
-
-                render_mesh_projection(
+                View {
+                    rect: canvas_rect,
+                    pan: self.pan_offset,
+                    zoom: self.zoom,
+                    yaw: self.yaw,
+                    pitch: self.pitch,
+                    wireframe: self.wireframe,
+                    axis: self.up_axis,
+                    accent,
+                }
+                .paint(
                     mesh,
                     &painter,
-                    canvas_rect,
-                    self.pan_offset,
-                    self.zoom,
-                    self.yaw,
-                    self.pitch,
-                    self.wireframe,
-                    self.up_axis,
-                    accent,
-                    budget,
+                    self.config.as_ref(),
                     Some((&self.spatial, response.dragged() || self.auto_rotate)),
                 );
             });
         });
-    }
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Studio rendering keeps source geometry, display state and host interaction outputs explicit"
-)]
-fn render_mesh_projection(
-    mesh: &Model3d,
-    painter: &egui::Painter,
-    canvas_rect: egui::Rect,
-    pan_offset: Vec2,
-    zoom: f32,
-    yaw: f32,
-    pitch: f32,
-    wireframe: bool,
-    up_axis: UpAxis,
-    accent: Color32,
-    budget: usize,
-    spatial: Option<(&spatial::Controls, bool)>,
-) {
-    let center = canvas_rect.center() + pan_offset;
-    // Keep the entire bounding sphere visible through a complete orbit.
-    let fit =
-        if spatial.is_some() && (mesh.format.is_spatial() || mesh.format == ModelFormat::ThreeMf) {
-            0.90 / mesh.size.length().max(0.001)
-        } else {
-            0.4 / mesh.max_dimension.max(0.001)
-        };
-    let base_scale = canvas_rect.width().min(canvas_rect.height()) * fit;
-    let scale = base_scale * zoom;
-
-    let cy = yaw.cos();
-    let sy = yaw.sin();
-    let cx = pitch.cos();
-    let sx = pitch.sin();
-
-    let project = |v: &Vec3| -> (Pos2, f32) {
-        let (off_x, off_y, off_z) = match up_axis {
-            UpAxis::ZUp => (
-                v.x - mesh.center.x,
-                v.z - mesh.center.z,
-                -(v.y - mesh.center.y),
-            ),
-            UpAxis::YUp => (
-                v.x - mesh.center.x,
-                v.y - mesh.center.y,
-                v.z - mesh.center.z,
-            ),
-        };
-        let rx = off_x * cy + off_z * sy;
-        let rz1 = -off_x * sy + off_z * cy;
-        let ry = off_y * cx - rz1 * sx;
-        let rz = off_y * sx + rz1 * cx;
-
-        let px = center.x + rx * scale;
-        let py = center.y - ry * scale;
-        (Pos2::new(px, py), rz)
-    };
-
-    if !mesh.details.marks.is_empty() {
-        spatial::ProjectedMarks {
-            controls: spatial.map(|(state, _)| state),
-            moving: spatial.is_some_and(|(_, moving)| moving),
-            zoom,
-            budget,
-        }
-        .paint(mesh, painter, accent, project);
-    }
-
-    let selection = scene::Selection::new(mesh, spatial.map(|(controls, _)| &controls.scene));
-    let total_tris = selection.range.len();
-    let skip_step = triangle_sample_step(total_tris, budget);
-
-    let mut projected_tris = Vec::with_capacity(total_tris / skip_step + 1);
-    for i in selection.range.clone().step_by(skip_step) {
-        let t = &mesh.triangles[i];
-        let (p1, z1) = project(&t.v1);
-        let (p2, z2) = project(&t.v2);
-        let (p3, z3) = project(&t.v3);
-        let avg_z = (z1 + z2 + z3) / 3.0;
-
-        let (raw_nx, raw_ny, raw_nz) = match up_axis {
-            UpAxis::ZUp => (t.normal.x, t.normal.z, -t.normal.y),
-            UpAxis::YUp => (t.normal.x, t.normal.y, t.normal.z),
-        };
-        let nx = raw_nx * cy + raw_nz * sy;
-        let nz1 = -raw_nx * sy + raw_nz * cy;
-        let ny = raw_ny * cx - nz1 * sx;
-        let nz = raw_ny * sx + nz1 * cx;
-        let rotated_normal = Vec3::new(nx, ny, nz).facing_viewer();
-
-        projected_tris.push((avg_z, [p1, p2, p3], rotated_normal, i));
-    }
-
-    projected_tris.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-
-    let light_dir = Vec3::new(0.4, 0.7, 0.6).normalize();
-
-    if wireframe {
-        let stroke = Stroke::new(1.0_f32, accent);
-        for (_, pts, _, _) in &projected_tris {
-            painter.line_segment([pts[0], pts[1]], stroke);
-            painter.line_segment([pts[1], pts[2]], stroke);
-            painter.line_segment([pts[2], pts[0]], stroke);
-        }
-    } else {
-        let mut mesh_shape = egui::epaint::Mesh::with_texture(selection.texture);
-        for &(_, pts, norm, index) in &projected_tris {
-            let (tri_color, uv) = selection.surface(index);
-            let dot = (norm.x * light_dir.x + norm.y * light_dir.y + norm.z * light_dir.z).max(0.0);
-            let ambient = 0.25;
-            let intensity = (ambient + dot * 0.75).clamp(0.0, 1.0);
-
-            let (br, bg_val, bb) = if let Some(c) = tri_color {
-                (c[0] * 255.0, c[1] * 255.0, c[2] * 255.0)
-            } else {
-                (accent.r() as f32, accent.g() as f32, accent.b() as f32)
-            };
-            let face_color = Color32::from_rgb(
-                (br * intensity).clamp(0.0, 255.0) as u8,
-                (bg_val * intensity).clamp(0.0, 255.0) as u8,
-                (bb * intensity).clamp(0.0, 255.0) as u8,
-            );
-
-            let idx = mesh_shape.vertices.len() as u32;
-            for (pos, uv) in pts.into_iter().zip(uv) {
-                mesh_shape.vertices.push(egui::epaint::Vertex {
-                    pos,
-                    uv,
-                    color: face_color,
-                });
-            }
-            mesh_shape
-                .indices
-                .extend_from_slice(&[idx, idx + 1, idx + 2]);
-        }
-
-        painter.add(egui::Shape::mesh(mesh_shape));
     }
 }
 

@@ -2285,6 +2285,7 @@ dependencies = [
 name = "clip-studios"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "chrono",
  "clip-diagrams",
  "clip-docs",

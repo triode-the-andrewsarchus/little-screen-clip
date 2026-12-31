@@ -1361,6 +1361,7 @@ pub fn run_workbench() -> Result<(), eframe::Error> {
 
     let options = eframe::NativeOptions {
         viewport: workbench_viewport(little_clip_core::detect_session_kind()),
+        depth_buffer: 24,
         persist_window: false,
         ..Default::default()
     };

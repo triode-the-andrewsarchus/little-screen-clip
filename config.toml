@@ -148,9 +148,14 @@ editor = "code"
 # Default: 10000
 preview_triangle_limit = 10000
 
-# Maximum triangle count rendered in the interactive 3D workbench studio viewer.
+# Maximum triangle count for software rendering in the interactive 3D viewer.
 # Default: 150000
 workbench_triangle_limit = 150000
+
+# OBJ and STEP on desktop OpenGL 3.3 with a depth buffer. Capped at one
+# million faces (64 MB). Use 0 for software only. If omitted, the GPU
+# also uses workbench_triangle_limit.
+gpu_triangle_limit = 1000000
 
 [file_manager]
 # Drum-pad rows, bottom to top. Logical characters respect hardware remapping.

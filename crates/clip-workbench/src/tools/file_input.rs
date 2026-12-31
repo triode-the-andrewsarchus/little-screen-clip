@@ -76,11 +76,19 @@ impl Tools {
     pub(crate) fn attach(&mut self, cc: &eframe::CreationContext<'_>) {
         self.drops.target = wayland_drop::Target::new(cc);
         if let Some((gl, _)) = cc.gl.as_ref().zip(cc.get_proc_address.as_deref()) {
+            self.model_gpu = Some(clip_studios::model3d_view::GpuRuntime::install(
+                &cc.egui_ctx,
+                gl,
+            ));
             self.globe_gpu = Some(clip_studios::geography::Runtime::install(&cc.egui_ctx, gl));
             self.optics_glow = Some(super::science::GlowGpuRuntime::install(&cc.egui_ctx, gl));
         }
     }
     pub(crate) fn release_gpu(&mut self, gl: Option<&eframe::glow::Context>) {
+        if let (Some(runtime), Some(gl)) = (self.model_gpu.take(), gl) {
+            // SAFETY: eframe holds the workbench context current through on_exit.
+            unsafe { runtime.destroy(gl) };
+        }
         if let (Some(mut runtime), Some(gl)) = (self.globe_gpu.take(), gl) {
             // SAFETY: eframe retains the owning GL context as current during on_exit.
             unsafe { runtime.destroy(gl) };

@@ -686,6 +686,11 @@ pub struct Model3dConfig {
         alias = "workbench_triangle_limit"
     )]
     pub workbench_triangle_limit: usize,
+
+    /// Optional GPU budget for the full viewer. Existing configuration files
+    /// without this setting retain their original workbench limit.
+    #[serde(default)]
+    pub gpu_triangle_limit: Option<usize>,
 }
 
 fn default_preview_triangle_limit() -> usize {
@@ -701,6 +706,7 @@ impl Default for Model3dConfig {
         Self {
             preview_triangle_limit: default_preview_triangle_limit(),
             workbench_triangle_limit: default_workbench_triangle_limit(),
+            gpu_triangle_limit: Some(1_000_000),
         }
     }
 }
@@ -1929,6 +1935,7 @@ appearance = "light"
         let default_cfg: AppConfig = toml::from_str("").unwrap();
         assert_eq!(default_cfg.model3d.preview_triangle_limit, 10_000);
         assert_eq!(default_cfg.model3d.workbench_triangle_limit, 150_000);
+        assert_eq!(default_cfg.model3d.gpu_triangle_limit, Some(1_000_000));
 
         let custom_toml = r#"
 [model3d]
@@ -1938,6 +1945,9 @@ workbench_triangle_limit = 80000
         let custom_cfg: AppConfig = toml::from_str(custom_toml).unwrap();
         assert_eq!(custom_cfg.model3d.preview_triangle_limit, 4000);
         assert_eq!(custom_cfg.model3d.workbench_triangle_limit, 80_000);
+        assert_eq!(custom_cfg.model3d.gpu_triangle_limit, None);
+        let gpu: Model3dConfig = toml::from_str("gpu_triangle_limit = 500000").unwrap();
+        assert_eq!(gpu.gpu_triangle_limit, Some(500_000));
 
         // Test alias support: triangle_limit under [model_3d]
         let alias_toml = r#"

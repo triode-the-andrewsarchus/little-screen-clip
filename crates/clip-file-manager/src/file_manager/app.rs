@@ -72,6 +72,7 @@ impl DropDestination {
 struct FileManagerApp {
     webviews: egui_webview::WebViews,
     vector_runtime: Option<clip_ui::vectors::Runtime>,
+    model_runtime: Option<clip_studios::model3d_view::GpuRuntime>,
     map_runtime: Option<clip_studios::geography::Runtime>,
     embroidery_runtime: Option<super::embroidery::gpu::Runtime>,
     browser: FileManager,
@@ -101,6 +102,10 @@ impl FileManagerApp {
                         )
                         .ok()
                 });
+        let model_runtime = cc
+            .gl
+            .as_ref()
+            .map(|gl| clip_studios::model3d_view::GpuRuntime::install(ctx, gl));
         let map_runtime = cc
             .gl
             .as_ref()
@@ -177,6 +182,7 @@ impl FileManagerApp {
         Self {
             webviews: egui_webview::WebViews::new(ctx, cc.embedded_views()),
             vector_runtime,
+            model_runtime,
             map_runtime,
             embroidery_runtime,
             browser,
@@ -924,6 +930,10 @@ impl eframe::App for FileManagerApp {
         // Retire outstanding reads and release the shared text encoder even
         // when Files exits directly from the similarity view.
         self.browser.retire_media_previews();
+        if let (Some(runtime), Some(gl)) = (self.model_runtime.take(), gl) {
+            // SAFETY: eframe holds the Files context current through on_exit.
+            unsafe { runtime.destroy(gl) };
+        }
         if let (Some(runtime), Some(gl)) = (&mut self.embroidery_runtime, gl) {
             // SAFETY: eframe retains this host's owning current context through on_exit.
             unsafe { runtime.destroy(gl) };
@@ -1163,6 +1173,7 @@ mod media_view_removal_tests {
         let mut app = FileManagerApp {
             webviews: egui_webview::WebViews::new(&cc.egui_ctx, cc.embedded_views()),
             vector_runtime: None,
+            model_runtime: None,
             map_runtime: None,
             embroidery_runtime: None,
             browser: FileManager::default(),
