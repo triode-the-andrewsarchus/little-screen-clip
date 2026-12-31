@@ -771,7 +771,6 @@ impl FileManager {
         self.containers.protect(selected);
         let sort = self.list_sort();
         let grouped = self.grouped_by_type();
-        let typed = grouped || self.single_family.is_some();
         let inline_masonry_active = self.inline_image_masonry_active();
         let masonry_unit = self.inline_masonry_unit.max(1.0);
         let check_color = crate::ui_ext::contrast_text_c32(colors.accent, None, palette);
@@ -840,7 +839,12 @@ impl FileManager {
                 let list_row = &list_rows[visual_index];
                 let index = list_row.entries.start;
                 let entry = &directory.entries[visible[index]];
-                let columns = columns.for_family(typed.then(|| metadata.families[visible[index]]));
+                // A single family already has its columns set by list_header.
+                let columns = if grouped {
+                    columns.for_family(metadata.families.get(visible[index]).copied())
+                } else {
+                    columns
+                };
                 previews.columns = columns;
                 let (rect, clicked) = group_header(
                     ui,
