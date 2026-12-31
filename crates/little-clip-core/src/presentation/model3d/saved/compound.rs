@@ -93,7 +93,7 @@ fn properties(view: &mut Preview, doc: &mut Ole<'_>, name: &str) {
             view.details.push((label.into(), value));
         }
         if view.image.is_none() && id == if name == EDGE { 10 } else { 17 } {
-            view.image = clipboard_image(field);
+            view.image = crate::compound::clipboard_image(field, picture);
         }
     }
 }
@@ -121,18 +121,4 @@ fn label(stream: &str, id: usize) -> Option<&'static str> {
         .iter()
         .find(|(key, _)| *key == id)
         .map(|(_, label)| *label)
-}
-
-fn clipboard_image(field: &[u8]) -> Option<crate::ImageThumbnail> {
-    if u32_at(field, 0)? != 71 {
-        return None;
-    }
-    let bytes = field.get(8..)?.get(..u32_at(field, 4)?)?;
-    if let Some(start) = locate(bytes, PNG, 96) {
-        return picture(&bytes[start..]);
-    }
-    // VT_CF may have a platform marker and a clipboard format before the DIB.
-    [8, 4, 0]
-        .into_iter()
-        .find_map(|at| picture(bytes.get(at..)?))
 }

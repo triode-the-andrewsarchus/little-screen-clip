@@ -11,11 +11,9 @@ mod tests;
 
 use crate::{
     ImageThumbnail,
-    compound::{u32_at, wide},
+    compound::{PNG, locate, u32_at, wide},
 };
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, codecs::bmp::BmpDecoder};
 use std::{
-    io::Cursor,
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -23,7 +21,6 @@ use std::{
 /// Maximum admitted document snapshot, including any compressed package.
 pub const MAX_BYTES: usize = 64 << 20;
 const IMAGE_BYTES: usize = 8 << 20;
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 const ZIP: &[u8] = b"PK\x03\x04";
 const OLE: &[u8] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
 const SLDBLOCK: &[u8] = b"\x14\0\x06\0\x08\0";
@@ -217,32 +214,11 @@ fn cancelled(cancel: &AtomicBool) -> Result<(), String> {
     }
 }
 
-fn locate(haystack: &[u8], needle: &[u8], limit: usize) -> Option<usize> {
-    haystack[..haystack.len().min(limit)]
-        .windows(needle.len())
-        .position(|w| w == needle)
-}
 /// Decode only known image encodings at validated preview locations. No SVG,
 /// external image converters or fallback document detection here.
 fn picture(data: &[u8]) -> Option<ImageThumbnail> {
     let data = &data[..data.len().min(IMAGE_BYTES)];
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(4096);
-    limits.max_image_height = Some(4096);
-    limits.max_alloc = Some(64 << 20);
-    let image = if matches!(u32_at(data, 0), Some(40 | 108 | 124)) {
-        let mut decoder = BmpDecoder::new_without_file_header(Cursor::new(data)).ok()?;
-        decoder.set_limits(limits).ok()?;
-        DynamicImage::from_decoder(decoder).ok()?
-    } else {
-        let fmt = image::guess_format(data).ok()?;
-        if !matches!(fmt, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Bmp) {
-            return None;
-        }
-        let mut reader = ImageReader::with_format(Cursor::new(data), fmt);
-        reader.limits(limits);
-        reader.decode().ok()?
-    };
+    let image = crate::compound::decode_picture(data, 4096, 64 << 20)?;
     let rgba = if image.width().max(image.height()) > 1536 {
         image.thumbnail(1536, 1536).to_rgba8()
     } else {

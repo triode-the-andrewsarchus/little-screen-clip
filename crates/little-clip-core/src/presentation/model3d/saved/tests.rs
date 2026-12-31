@@ -1,6 +1,7 @@
 use super::super::import_tests::package;
 use super::*;
-use std::io::Write;
+use image::ImageFormat;
+use std::io::{Cursor, Write};
 
 fn snapshot(extension: &str, bytes: &[u8]) -> Result<Preview, String> {
     read(

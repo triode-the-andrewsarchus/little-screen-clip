@@ -75,7 +75,10 @@ fn package(
     .into_iter()
     .find_map(|name| {
         let bytes = zip_content::entry(&mut archive, name, 1 << 20).ok()?;
-        saved_thumbnail(&bytes)
+        match image::guess_format(&bytes).ok()? {
+            image::ImageFormat::Png | image::ImageFormat::Jpeg => saved_thumbnail(&bytes),
+            _ => None,
+        }
     });
     if cancel.load(Ordering::Relaxed) {
         return None;
@@ -139,17 +142,7 @@ fn theme_accents(bytes: &[u8]) -> Option<ImageThumbnail> {
 }
 
 fn saved_thumbnail(bytes: &[u8]) -> Option<ImageThumbnail> {
-    let format = image::guess_format(bytes).ok()?;
-    if !matches!(format, image::ImageFormat::Png | image::ImageFormat::Jpeg) {
-        return None;
-    }
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(2048);
-    limits.max_image_height = Some(2048);
-    limits.max_alloc = Some(16 << 20);
-    let mut reader = image::ImageReader::with_format(Cursor::new(bytes), format);
-    reader.limits(limits);
-    let image = reader.decode().ok()?.thumbnail(256, 192);
+    let image = compound::decode_picture(bytes, 2048, 16 << 20)?.thumbnail(256, 192);
     Some(ImageThumbnail::from_rgba(image.to_rgba8()))
 }
 
@@ -240,11 +233,14 @@ fn legacy(bytes: &[u8], word: bool) -> Option<OfficeSummary> {
             label: "Document excerpt",
         });
     }
-    let properties = compound::stream(&mut doc, compound::SUMMARY, 256 << 10)?;
+    // Office often stores an uncompressed slide bitmap alongside the title.
+    let properties = compound::stream(&mut doc, compound::SUMMARY, 2 << 20)?;
+    let mut thumbnail = None;
     let mut parts = Vec::new();
     for (id, field) in compound::properties(&properties) {
         match id {
             2..=4 => parts.extend(compound::text(field)),
+            17 => thumbnail = compound::clipboard_image(field, saved_thumbnail),
             15 if compound::u32_at(field, 0) == Some(3) => {
                 if let Some(words @ 1..=0x7fff_ffff) = compound::u32_at(field, 4) {
                     parts.push(format!("{words} words"));
@@ -254,9 +250,13 @@ fn legacy(bytes: &[u8], word: bool) -> Option<OfficeSummary> {
         }
     }
     Some(OfficeSummary {
-        thumbnail: None,
+        label: if thumbnail.is_some() {
+            "Saved preview"
+        } else {
+            "Saved properties"
+        },
+        thumbnail,
         excerpt: compact(&parts.join(" · ")),
-        label: "Saved properties",
     })
 }
 
@@ -315,6 +315,65 @@ mod tests {
         ] {
             assert!(flat_rtf(input.as_bytes()).is_none());
         }
+    }
+
+    #[test]
+    fn legacy_slides_use_only_the_saved_bitmap_and_keep_properties_on_failure() {
+        use std::io::Write;
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("slides.pps");
+        let mut bmp = Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(512, 288, image::Rgb([180, 51, 77]))
+            .write_to(&mut bmp, image::ImageFormat::Bmp)
+            .unwrap();
+        // Clipboard format 8 stores the DIB without a BMP file header.
+        let dib = &bmp.get_ref()[14..];
+        let size = dib.len() as u32;
+        let mut data = vec![0; 48];
+        data[..2].copy_from_slice(&[0xfe, 0xff]);
+        data[44..48].copy_from_slice(&48u32.to_le_bytes());
+        for word in [
+            56 + size,
+            2,
+            17,
+            24,
+            2,
+            40 + size,
+            71,
+            8 + size,
+            u32::MAX,
+            8,
+        ] {
+            data.extend(word.to_le_bytes());
+        }
+        data.extend(dib);
+        data.extend(30u32.to_le_bytes());
+        data.extend(8u32.to_le_bytes());
+        data.extend(b"Orchard\0");
+        assert!(data.len() > 256 << 10);
+        let read = |properties: &[u8]| {
+            let mut cfb = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+            cfb.create_stream("PowerPoint Document")
+                .unwrap()
+                .write_all(b"slide")
+                .unwrap();
+            cfb.create_stream(compound::SUMMARY)
+                .unwrap()
+                .write_all(properties)
+                .unwrap();
+            std::fs::write(&file, cfb.into_inner().into_inner()).unwrap();
+            office_summary(&file, &AtomicBool::new(false)).unwrap()
+        };
+        let summary = read(&data);
+        assert_eq!(summary.excerpt, "Orchard");
+        let image = summary.thumbnail.unwrap();
+        assert_eq!((image.width, image.height), (256, 144));
+        assert_eq!(&image.premultiplied_rgba[..4], &[180, 51, 77, 255]);
+        // One byte beyond the thumbnail would include the next property.
+        data[76..80].copy_from_slice(&(9 + size).to_le_bytes());
+        let invalid = read(&data);
+        assert!(invalid.thumbnail.is_none());
+        assert_eq!(invalid.excerpt, "Orchard");
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Bounded, read-only access to named streams and first-section property sets
 //! shared by saved CAD documents and legacy Office previews.
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, codecs::bmp::BmpDecoder};
 use std::io::{Cursor, Read};
 
 pub(crate) type Ole<'a> = cfb::CompoundFile<Cursor<&'a [u8]>>;
@@ -68,16 +69,81 @@ pub(crate) fn properties(data: &[u8]) -> Vec<(usize, &[u8])> {
     let Some(table) = section.get(8..8 + n * 8) else {
         return fields;
     };
+    // Include unknown properties when delimiting byte ranges. A malformed
+    // clipboard length must never expose a picture from the next field.
+    let entries = table.as_chunks::<8>().0;
+    let mut bounds = entries
+        .iter()
+        .filter_map(|e| u32_at(e, 4))
+        .filter(|&offset| (8 + table.len()..section.len()).contains(&offset))
+        .collect::<Vec<_>>();
+    bounds.push(section.len());
+    bounds.sort_unstable();
     let mut seen = [false; 256];
-    for entry in table.as_chunks::<8>().0 {
+    for entry in entries {
         let Some(id) = u32_at(entry, 0) else { continue };
         if id >= seen.len() || std::mem::replace(&mut seen[id], true) {
             continue;
         }
-        let Some(field) = u32_at(entry, 4).and_then(|start| section.get(start..)) else {
+        let Some(start) = u32_at(entry, 4) else {
             continue;
         };
+        let Ok(index) = bounds.binary_search(&start) else {
+            continue;
+        };
+        let Some(&end) = bounds.get(index + 1) else {
+            continue;
+        };
+        let field = &section[start..end];
         fields.push((id, field));
     }
     fields
+}
+
+pub(crate) const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+pub(crate) fn locate(haystack: &[u8], needle: &[u8], limit: usize) -> Option<usize> {
+    haystack[..haystack.len().min(limit)]
+        .windows(needle.len())
+        .position(|w| w == needle)
+}
+
+/// Decode only a recognized preview at the named property's declared offset.
+/// Accept platform and format words in front of a bitmap, never an attachment.
+pub(crate) fn clipboard_image(
+    field: &[u8],
+    picture: impl Fn(&[u8]) -> Option<crate::ImageThumbnail>,
+) -> Option<crate::ImageThumbnail> {
+    if u32_at(field, 0)? != 71 {
+        return None;
+    }
+    let bytes = field.get(8..)?.get(..u32_at(field, 4)?)?;
+    if let Some(start) = locate(bytes, PNG, 96) {
+        return picture(&bytes[start..]);
+    }
+    // VT_CF may have a platform marker and a clipboard format before the DIB.
+    [8, 4, 0]
+        .into_iter()
+        .find_map(|at| picture(bytes.get(at..)?))
+}
+
+/// Read only saved raster data, with the caller's dimension and allocation budgets.
+pub(crate) fn decode_picture(data: &[u8], edge: u32, max_alloc: u64) -> Option<DynamicImage> {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(edge);
+    limits.max_image_height = Some(edge);
+    limits.max_alloc = Some(max_alloc);
+    if matches!(u32_at(data, 0), Some(40 | 108 | 124)) {
+        let mut decoder = BmpDecoder::new_without_file_header(Cursor::new(data)).ok()?;
+        decoder.set_limits(limits).ok()?;
+        DynamicImage::from_decoder(decoder).ok()
+    } else {
+        let fmt = image::guess_format(data).ok()?;
+        if !matches!(fmt, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Bmp) {
+            return None;
+        }
+        let mut reader = ImageReader::with_format(Cursor::new(data), fmt);
+        reader.limits(limits);
+        reader.decode().ok()
+    }
 }
