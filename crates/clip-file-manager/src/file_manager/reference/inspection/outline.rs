@@ -3,6 +3,23 @@ use super::*;
 use clip_file_formats::inspection::{Row, arrays::Arrays};
 
 impl Inspector {
+    pub(super) fn collection(
+        &mut self,
+        ui: &mut Ui,
+        ready: &Ready,
+        doc: &Report,
+        c: WorkbenchColors,
+    ) -> bool {
+        if let Some(stack) = &doc.layers {
+            self.layer_view(ui, ready, doc, stack, c);
+        } else if let Visual::Arrays(arrays) = &doc.visual {
+            self.datasets(ui, doc, arrays, c);
+        } else {
+            return false;
+        }
+        true
+    }
+
     pub(super) fn datasets(
         &mut self,
         ui: &mut Ui,

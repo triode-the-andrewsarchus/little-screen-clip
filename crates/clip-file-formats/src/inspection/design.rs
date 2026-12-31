@@ -1,16 +1,18 @@
-//! Saved document previews. Only a Pixelmator bundle's database and named
-//! Quick Look pictures may cross the sandbox boundary. Never read layer files.
+//! Keep the isolated reader pinned to the database and Quick Look images.
+//! Only the full viewer can load individual, validated bitmap members.
 mod affinity;
+pub mod layers;
 mod pixlr;
 
 use super::{AtomicBool, File, FileSource, Inspection, Ordering, Visual, artwork, sandbox};
 use little_clip_core::kernel_interface::DocumentResources;
-use std::io::{self, Read};
+use std::io::{self, Read, Seek};
 use std::os::unix::fs::FileExt;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 const SCRIPT: &str = concat!(
     include_str!("artwork_packet.py"),
+    include_str!("design/layers.py"),
     include_str!("design/reader.py")
 );
 
@@ -26,8 +28,59 @@ pub(super) fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<In
     if !prefix.starts_with(b"PK\x03\x04") && &prefix != b"PXMDMETA" {
         return Err("Unrecognized image document".into());
     }
-    let packet = sandbox::run(file, SCRIPT, &[], true, cancel)?;
-    let mut result = artwork::decode(&packet, cancel)?;
+    pixelmator(file, None, cancel, false)
+}
+
+/// Opt in only on open. Scrolling and Canvas use the saved composite.
+pub fn read_layered_design(
+    file: &mut File,
+    ext: &str,
+    cancel: &AtomicBool,
+    root: Option<&DocumentResources>,
+) -> Result<Inspection, String> {
+    let source = FileSource::capture_file(file)?;
+    let mut prefix = [0; 1];
+    file.read_at(&mut prefix, 0).map_err(|e| e.to_string())?;
+    let doc = match (ext, root) {
+        ("pxd", _) if prefix[0] == 0x78 => pixlr::read(file, cancel)?,
+        ("pxd" | "pxm", _) => pixelmator(file, None, cancel, true)?,
+        ("pxd-directory" | "pxm-directory", Some(dir)) => bundle(file, dir, cancel, true)?,
+        _ => return Err("No accessible Pixelmator package".into()),
+    };
+    source.check_file(file)?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Cancelled design preview".into());
+    }
+    Ok(doc)
+}
+
+fn pixelmator(
+    file: &File,
+    root: Option<&DocumentResources>,
+    cancel: &AtomicBool,
+    full: bool,
+) -> Result<Inspection, String> {
+    let args = if full {
+        vec!["layers".to_owned()]
+    } else {
+        vec![]
+    };
+    let packet = sandbox::run(file, SCRIPT, &args, true, cancel)?;
+    let mut result = if full {
+        match layers::decode(&packet, root, cancel) {
+            Ok(result) => result,
+            Err(_) if !cancel.load(Ordering::Relaxed) => {
+                // Unknown layer schema must not disable a readable saved picture.
+                let mut saved = pixelmator(file, None, cancel, false)?;
+                saved.report.limited = true;
+                saved.report.summary += " · Layer data unavailable";
+                return Ok(saved);
+            }
+            Err(error) => return Err(error),
+        }
+    } else {
+        artwork::decode(&packet, cancel)?
+    };
     if result.image.is_none() {
         result.report.visual = Visual::List;
         result.report.summary += " · No saved preview available";
@@ -41,6 +94,15 @@ pub(super) fn read_directory(
     file: &File,
     dir: &DocumentResources,
     cancel: &AtomicBool,
+) -> Result<Inspection, String> {
+    bundle(file, dir, cancel, false)
+}
+
+fn bundle(
+    file: &File,
+    dir: &DocumentResources,
+    cancel: &AtomicBool,
+    full: bool,
 ) -> Result<Inspection, String> {
     let marker = FileSource::capture_file(file)?;
     let mut source = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
@@ -58,10 +120,11 @@ pub(super) fn read_directory(
         store(&mut snapshot, name, &handle, &identity, cancel)?;
         members.push((name, identity));
     }
-    let result = read(
+    let result = pixelmator(
         snapshot.finish().map_err(|e| e.to_string())?,
-        "bundle",
+        Some(dir),
         cancel,
+        full,
     )?;
     for (name, identity) in members {
         let current = dir.open_reference(name).map_err(|e| e.to_string())?;
@@ -113,7 +176,11 @@ fn store(
             SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
         )
         .map_err(|e| e.to_string())?;
-    io::copy(&mut file.take(size), writer).map_err(|e| e.to_string())?;
+    let mut input = file;
+    input.rewind().map_err(|e| e.to_string())?;
+    if io::copy(&mut input.take(size), writer).map_err(|e| e.to_string())? != size {
+        return Err("Truncated Pixelmator member".into());
+    }
     identity.check_file(file)
 }
 

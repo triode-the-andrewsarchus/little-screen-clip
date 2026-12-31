@@ -28,6 +28,7 @@ pub use software::LIBARCHIVE_READER;
 mod astronomy;
 mod correspondence;
 mod design;
+pub use design::{layers as design_layers, read_layered_design};
 mod games;
 pub mod graph;
 mod models;
@@ -68,6 +69,7 @@ pub struct Report {
     pub visual: Visual,
     pub storage: storage::Storage,
     pub boot: Option<Box<boot::Index>>,
+    pub layers: Option<Box<design_layers::Stack>>,
     pub profile: Option<Box<profile::Profile>>,
     pub branches: Vec<hardware::Branch>,
     pub register_bits: Vec<hardware::RegisterLayout>,
@@ -278,6 +280,10 @@ impl Report {
                 .sum::<usize>()
             + self.lane_colors.len() * 32
             + self.storage.heap_bytes()
+            + self
+                .layers
+                .as_deref()
+                .map_or(0, design_layers::Stack::heap_bytes)
             + self
                 .profile
                 .as_deref()

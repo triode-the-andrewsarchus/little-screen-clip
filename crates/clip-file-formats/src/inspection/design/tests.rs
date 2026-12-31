@@ -98,9 +98,31 @@ fn classic_and_pro_archives_match_their_directory_bundles() {
             .extract(folder.path())
             .unwrap();
         let root = DocumentResources::in_directory(folder.path()).unwrap();
-        let metadata = root.open_reference(marker).unwrap();
+        let mut metadata = root.open_reference(marker).unwrap();
         let bundle = read_directory(&metadata, &root, &token).unwrap();
+        let layered = read_layered_design(&mut file, ext, &token, None).unwrap();
+        let directory = read_layered_design(
+            &mut metadata,
+            &format!("{ext}-directory"),
+            &token,
+            Some(&root),
+        )
+        .unwrap();
+        for viewer in [&layered, &directory] {
+            let stack = viewer.report.layers.as_ref().unwrap();
+            assert_eq!(stack.size, [520., 320.]);
+            assert_eq!(stack.items.len(), 4);
+            assert!(
+                stack
+                    .items
+                    .iter()
+                    .all(|l| matches!(l.content, layers::Content::Unavailable))
+            );
+            assert_eq!(viewer.report.rows[0].name, "Sky");
+            assert!(viewer.image.is_some());
+        }
         for result in [&packed, &bundle] {
+            assert!(result.report.layers.is_none());
             assert_eq!(result.report.title, title);
             assert_eq!(result.report.summary, "520 × 320 px · 4 layers");
             assert_eq!(result.report.rows[1].name, "Sky");

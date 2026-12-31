@@ -3,6 +3,7 @@ mod artwork;
 pub(in crate::file_manager) mod binary;
 mod blocks;
 mod graph;
+mod layers;
 mod levels;
 mod outline;
 mod paging;
@@ -24,6 +25,7 @@ pub(in crate::file_manager) struct Inspector {
     pager: paging::Reader,
     artwork: artwork::State,
     arrays: arrays::State,
+    layers: layers::State,
     voxel: voxel::State,
     blocks: blocks::State,
     levels: levels::State,
@@ -97,8 +99,7 @@ impl Inspector {
             return;
         }
         self.prepare_selection(doc);
-        if let Visual::Arrays(arrays) = &doc.visual {
-            self.datasets(ui, doc, arrays, c);
+        if self.collection(ui, ready, doc, c) {
             return;
         }
         if self.document_text(ui, doc, c) {
@@ -489,7 +490,11 @@ impl Inspector {
                 let r = &doc.rows[i];
                 let active = i == self.selected;
                 let response = if let Some(colors) = sidebar {
-                    outline::row(ui, h, i, r, active, colors)
+                    ui.horizontal(|ui| {
+                        self.layers.visibility(ui, i, &r.name);
+                        outline::row(ui, h, i, r, active, colors)
+                    })
+                    .inner
                 } else {
                     let button = egui::Button::selectable(
                         active,

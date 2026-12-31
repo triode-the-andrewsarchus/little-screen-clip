@@ -24,9 +24,9 @@ pub(super) fn identified(
     let mut file = little_clip_core::file_source::open_regular_file(path, true).ok()?;
     let source = little_clip_core::file_source::FileSource::capture_file(&file).ok()?;
     let ext = probe::recognize(&file, path, token)?;
-    let result = if full && (ext.starts_with("boot-") || ext.starts_with("capture-")) {
-        clip_file_formats::inspection::read(&mut file, ext, token).map(preview_data)
-    } else if !full && cacheable(ext) {
+    let result = if full {
+        inspect_viewer(&mut file, ext, token, None)
+    } else if cacheable(ext) {
         cached_report(&source, ext, token, || {
             clip_file_formats::inspection::read_strip(&mut file, ext, token).map(preview_data)
         })
@@ -41,6 +41,22 @@ pub(super) fn identified(
 
 pub(super) mod inspection;
 pub(super) use inspection::{Inspector, canvas_image};
+
+fn inspect_viewer(
+    file: &mut std::fs::File,
+    ext: &str,
+    token: &AtomicBool,
+    companions: Option<&DocumentResources>,
+) -> Result<PreviewData, String> {
+    if matches!(ext, "pxd" | "pxm" | "pxd-directory" | "pxm-directory") {
+        clip_file_formats::inspection::read_layered_design(file, ext, token, companions)
+            .map(preview_data)
+    } else if ext.starts_with("boot-") || ext.starts_with("capture-") {
+        clip_file_formats::inspection::read(file, ext, token).map(preview_data)
+    } else {
+        inspect(file, ext, token, companions)
+    }
+}
 
 pub(super) fn inspect(
     file: &mut std::fs::File,
@@ -145,7 +161,11 @@ fn read_inspection(
     } else {
         None
     };
-    let data = inspect(&mut file, ext, token, companions.as_ref())?;
+    let data = if focus.is_some() {
+        inspect_viewer(&mut file, ext, token, companions.as_ref())?
+    } else {
+        inspect(&mut file, ext, token, companions.as_ref())?
+    };
     source.check()?;
     Ok(data)
 }
@@ -441,7 +461,11 @@ mod cache_tests {
         let strip = read(false);
         let content = strip.reference().unwrap();
         assert!(Arc::ptr_eq(content, read(false).reference().unwrap()));
-        assert!(!Arc::ptr_eq(content, read(true).reference().unwrap()));
+        let full = read(true);
+        let layered = full.reference().unwrap();
+        assert!(!Arc::ptr_eq(content, layered));
+        assert!(matches!(layered.as_ref(),Content::Inspection(report) if report.layers.is_some()));
+        assert!(matches!(content.as_ref(),Content::Inspection(report) if report.layers.is_none()));
         std::fs::write(&path, b"cdef extern int x").unwrap();
         assert!(identified(&path, &token, false).is_none());
     }

@@ -110,7 +110,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [x] Embedded full-resolution `mergedimage.png` and optional `Thumbnails/thumbnail.png`
       - [ ] Rendering from individual layers without a saved composite, editable layers and OpenRaster export
     - [x] `.afphoto`, `.afdesign`, `.afpub` — Affinity suite. Read the current embedded thumbnail and container metadata. No native layer reconstruction.
-    - [x] `.pxd`, `.pxm` — Pixelmator Pro and Classic files and package directories, Quick Look pictures and SQLite layer records. Recognized Pixlr PXD composites also open.
+    - [x] `.pxd`, `.pxm` — Pixelmator Pro and Classic files and package directories, Quick Look pictures and searchable layer records. The full viewer can toggle Classic 8-bit BGRA bitmaps and matching masks, Pro vector fills, approximate text, and groups without changing the file. Unsupported layer payloads (including Pro raster tiles) and flattened-only files retain the saved preview where available. Recognized Pixlr PXD composites also open.
     - [x] `.cgm` — Computer Graphics Metafile. Binary encoding only, with record inspection and a rendered import.
     - [x] `.dpx` — Digital Picture Exchange. An 8-bit display copy of the first image element, SMPTE timecode, edge code, colorimetry and film metadata when present. A signature-confirmed .dupx alias is accepted.
     - [x] `.drm` — Procreate Dreams. Experimental Valkyrie container and bounded embedded PNG inspection only. Synthetic fixture, no timeline decoding.

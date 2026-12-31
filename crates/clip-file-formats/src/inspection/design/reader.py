@@ -34,41 +34,50 @@ def member(d, z, name):
     return d.entry(z, name)
 
 
-def pro_dimensions(db):
+def pro_dimensions(d, db):
     size = db.execute("SELECT value FROM document_info WHERE key='size' LIMIT 1").fetchone()
     dimensions = ""
     if size and isinstance(size[0], bytes) and len(size[0]) >= 28 and size[0].startswith(b"4-tPzSDB"):
         width, height = struct.unpack_from("<QQ", size[0], 12)
+        d.size = width, height
         dimensions = f"{width} × {height} px · "
     return dimensions
 
 
+def pro_row(d, layer, attrs, kind, parent, position):
+    name = attrs.get("name", b"")
+    label = ""
+    if name.startswith(b"4-tPnrtS") and len(name) >= 16:
+        length, = struct.unpack_from("<I", name, 12)
+        label = name[16:16+length].decode("utf-8", "replace").strip("\0")
+    description = {1: "Bitmap", 2: "Text", 3: "Vector", 4: "Group"}.get(kind, "Layer")
+    flags = attrs.get("flags", b"")
+    if len(flags) >= 13 and flags.startswith(b"4-tP46IU") and not flags[12] & 1:
+        description += " · hidden"
+    opacity = attrs.get("opacity", b"")
+    detail = f"Layer {layer} · position {position}\nParent: {parent or 'Canvas'}"
+    if opacity.startswith(b"4-tPcpOL"):
+        detail += f"\nOpacity {int.from_bytes(opacity[12:14], 'little')}%"
+    d.row(label or f"Layer {layer}", description, detail, 0)
+
+
 def pro_layers(d, db):
-    dimensions = pro_dimensions(db)
+    dimensions = pro_dimensions(d, db)
     attributes = {}
     for layer, key, value in db.execute(
             "SELECT layer_id, key, value FROM layer_info "
             "WHERE key IN ('name','flags','opacity') AND length(value)<=4096 LIMIT 24576"):
         if isinstance(value, bytes) and len(value) >= 14:
             attributes.setdefault(layer, {})[key] = value
-    for layer, kind, parent, position in db.execute(
-            "SELECT id, type, substr(parent_identifier,1,128), index_at_parent "
+    if FULL_LAYERS:
+        pro_geometry(db, attributes)
+    for layer, kind, parent, position, identifier in db.execute(
+            "SELECT id, type, substr(parent_identifier,1,128), index_at_parent, substr(identifier,1,128) "
             "FROM document_layers ORDER BY index_at_parent LIMIT 8193"):
         attrs = attributes.get(layer, {})
-        name = attrs.get("name", b"")
-        label = ""
-        if name.startswith(b"4-tPnrtS") and len(name) >= 16:
-            length, = struct.unpack_from("<I", name, 12)
-            label = name[16:16+length].decode("utf-8", "replace").strip("\0")
-        description = {1: "Bitmap", 2: "Text", 3: "Vector", 4: "Group"}.get(kind, "Layer")
-        flags = attrs.get("flags", b"")
-        if len(flags) >= 13 and flags.startswith(b"4-tP46IU") and not flags[12] & 1:
-            description += " · hidden"
-        opacity = attrs.get("opacity", b"")
-        detail = f"Layer {layer} · position {position}\nParent: {parent or 'Canvas'}"
-        if opacity.startswith(b"4-tPcpOL"):
-            detail += f"\nOpacity {int.from_bytes(opacity[12:14], 'little')}%"
-        d.row(label or f"Layer {layer}", description, detail, 0)
+        pro_row(d, layer, attrs, kind, parent, position)
+        if FULL_LAYERS and len(d.layers) < len(d.rows):
+            d.layers.append(pro_entry(identifier, parent, kind, attrs))
     return dimensions
 
 
@@ -76,15 +85,17 @@ def classic_layers(d, db):
     size = db.execute("SELECT value FROM document_info WHERE name='PTImageIOFormatDocumentSizeInfoKey' AND length(value)<=128 LIMIT 1").fetchone()
     dimensions = ""
     if size and isinstance(size[0], str):
+        d.size = classic_pair(size[0])
         parts = size[0].strip("{}").split(",")
         if len(parts) == 2:
             dimensions = f"{parts[0].strip()} × {parts[1].strip()} px · "
     attributes = {}
     for layer, key, value in db.execute(
             "SELECT layer_uuid, name, value FROM layer_info "
-            "WHERE typeof(value)='text' AND length(value)<=4096 AND length(layer_uuid)<=256 "
+            "WHERE typeof(value) IN ('text','integer','real') AND length(value)<=4096 AND length(layer_uuid)<=256 "
             "AND name IN ('PTImageIOFormatLayerNameInfoKey','PTImageIOFormatLayerOriginInfoKey',"
-            "'PTImageIOFormatLayerSizeInfoKey') LIMIT 24576"):
+            "'PTImageIOFormatLayerSizeInfoKey','PTImageIOFormatLayerIsVisibleInfoKey',"
+            "'PTImageIOFormatLayerOpacityInfoKey') LIMIT 40960"):
         field = key.removeprefix("PTImageIOFormatLayer").removesuffix("InfoKey")
         attributes.setdefault(layer, {})[field] = value
     for layer, kind, parent, position in db.execute(
@@ -96,8 +107,40 @@ def classic_layers(d, db):
         for field in ("Origin", "Size"):
             if field in attrs:
                 detail += f"\n{field}: {attrs[field]}"
-        d.row(attrs.get("Name") or layer, description, detail, 0)
+        d.row(attrs.get("Name") or ("Layer mask" if description == "mask.bitmap" else layer), description, detail, 0)
+        if FULL_LAYERS and len(d.layers) < len(d.rows):
+            d.layers.append(classic_entry(layer, parent, description, attrs))
     return dimensions
+
+
+def saved_preview(d, z, names):
+    for picture_name in ("Preview.tiff", "Thumbnail.webp", "Thumbnail.tiff", "Thumbnail.png", "Icon.webp", "Icon.tiff"):
+        path = "QuickLook/" + picture_name
+        if path not in names:
+            continue
+        try:
+            picture(d, member(d, z, path))
+        except (OSError, ValueError, zipfile.BadZipFile, ImportError):
+            d.limited = True
+            continue
+        if d.images:
+            if not FULL_LAYERS:
+                d.row("Saved preview", picture_name, path, 0)
+            break
+
+
+def layer_records(d, db, pro, key):
+    d.title = "Pixelmator Pro" if pro else "Pixelmator Classic"
+    d.size = None
+    d.layers = []
+    if not FULL_LAYERS:
+        d.row("Canvas", d.title, "Layer records from " + key, 0)
+    dimensions = pro_layers(d, db) if pro else classic_layers(d, db)
+    count = len(d.rows) if FULL_LAYERS else len(d.rows) - 1
+    if not d.rows:
+        d.row("Canvas", d.title, "Layer records from " + key, 0)
+    d.limited |= count > 8192
+    d.summary = f"{dimensions}{count} layer{'s' if count != 1 else ''}"
 
 
 def pixelmator(d, f):
@@ -117,24 +160,10 @@ def pixelmator(d, f):
         db.execute("PRAGMA trusted_schema=OFF")
         db.execute("PRAGMA query_only=ON")
         db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 16 << 20)
-        d.title = "Pixelmator Pro" if pro else "Pixelmator Classic"
-        d.row("Canvas", d.title, "Layer records from " + key, 0)
-        dimensions = pro_layers(d, db) if pro else classic_layers(d, db)
-        count = len(d.rows) - 1
-        d.limited |= count > 8192
-        d.summary = f"{dimensions}{count} layer{'s' if count != 1 else ''}"
-        for picture_name in ("Preview.tiff", "Thumbnail.webp", "Thumbnail.tiff", "Thumbnail.png", "Icon.webp", "Icon.tiff"):
-            path = "QuickLook/" + picture_name
-            if path not in names:
-                continue
-            try:
-                picture(d, member(d, z, path))
-            except (OSError, ValueError, zipfile.BadZipFile, ImportError):
-                d.limited = True
-                continue
-            if d.images:
-                d.row("Saved preview", picture_name, path, 0)
-                break
+        layer_records(d, db, pro, key)
+        saved_preview(d, z, names)
+        if FULL_LAYERS:
+            write_layers(d, z)
 
 
 def design():
