@@ -125,36 +125,23 @@ pub(super) fn render(
     token: &AtomicBool,
 ) -> Result<(usize, Vec<u8>), String> {
     let selected = Index::open(file)?.locate(page, token)?;
-    let temp = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
-    let (request, fd) = sandbox::input(file)?
-        .inherit_handle(temp.as_file())
-        .map_err(|e| e.to_string())?;
-    // xpstopng pads its suffix to the page count of the selected document.
-    // Grant write access only to that single retained output.
+    // Keep the output on the isolated tmpfs. Sending just the read-only
+    // input lets the preview launcher start without forking the UI process.
+    // xpstopng pads the output suffix to the selected document's page count.
     let digits = selected.count.ilog10() as usize + 1;
     let output = format!("/tmp/page-{:0digits$}.png", selected.index);
-    let index = selected.index.to_string();
-    let command = request
-        .args([
-            "--bind-fd",
-            &fd.to_string(),
-            &output,
-            "/usr/bin/xpstopng",
-            "-d",
-            &selected.doc.to_string(),
-            "-f",
-            &index,
-            "-l",
-            &index,
-            "-r",
-            if large { "140" } else { "32" },
-            "/input",
-            "/tmp/page",
-        ])
-        .max_output_bytes(1024);
-    sandbox::output(command, token)?;
-    let bytes = crate::inspection::bytes(&mut temp.into_file(), 32 << 20)?;
-    Ok((selected.total, bytes))
+    let command = sandbox::input(file)?.args([
+        "/usr/bin/sh",
+        "-ec",
+        r#"/usr/bin/xpstopng -d "$1" -f "$2" -l "$2" -r "$3" /input /tmp/page >&2
+           exec /usr/bin/cat -- "$4""#,
+        "xps-preview",
+        &selected.doc.to_string(),
+        &selected.index.to_string(),
+        if large { "140" } else { "32" },
+        &output,
+    ]);
+    Ok((selected.total, sandbox::output(command, token)?))
 }
 
 #[cfg(test)]

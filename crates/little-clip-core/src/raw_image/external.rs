@@ -89,6 +89,7 @@ fn gpr_tools() -> Result<PathBuf, String> {
 
 fn sandbox(file: &std::fs::File) -> Result<CommandRequest, String> {
     let (request, fd) = CommandRequest::helper("/usr/bin/bwrap")
+        .preview_worker()
         .resource_limit(Resource::Cpu, 30)
         .resource_limit(Resource::As, 3 << 30)
         .resource_limit(Resource::Fsize, 192 << 20)
