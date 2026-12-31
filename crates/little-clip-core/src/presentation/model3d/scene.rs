@@ -81,29 +81,58 @@ impl SceneFormat {
             _ => self.badge().to_ascii_lowercase(),
         };
         let path = format!("/asset/__preview__.{extension}");
-        request.args([
-            "--ro-bind-data",
-            "0",
-            &path,
-            "--chdir",
-            "/asset",
-            "--",
-            "/usr/bin/python3",
-            "-IB",
-            "-c",
-            if self == Self::Dgn {
-                include_str!("dgn.py")
+        let request = request.args(["--ro-bind-data", "0", &path, "--chdir", "/asset"]);
+        if matches!(self, Self::Ifc | Self::Collada | Self::ThreeDs | Self::X3d)
+            && let Some(worker) = super::model_worker("clip-scene-worker")
+        {
+            let request = request.arg("--ro-bind").arg(worker).arg("/scene").args([
+                "--ro-bind",
+                "/usr/bin/sh",
+                "/shell",
+                "--setenv",
+                "RAYON_NUM_THREADS",
+                "1",
+                "--",
+                "/shell",
+                "-c",
+                ASSIMP,
+                "assimp",
+                &path,
+            ]);
+            return if self == Self::Ifc {
+                request.arg(include_str!("scene.py"))
             } else {
-                include_str!("scene.py")
-            },
-            &path,
-        ])
+                request
+            };
+        }
+        let reader = if self == Self::Dgn {
+            include_str!("dgn.py")
+        } else {
+            include_str!("scene.py")
+        };
+        request.args(["--", "/usr/bin/python3", "-IB", "-c", reader, &path])
     }
 
     pub(super) fn is_usd(self) -> bool {
         matches!(self, Self::Usd | Self::Usda | Self::Usdc | Self::Usdz)
     }
 }
+
+// Both commands run under the original sandbox, deadline and resource limits.
+// $1 is a fixed /asset path. Only IFC supplies $2, the bundled specialist.
+// A signal, malformed export or worker failure must not start a second reader.
+const ASSIMP: &str = r#"
+if /usr/bin/assimp export "$1" /tmp/converted.json -fassjson -tri >/dev/null; then
+    /scene --assimp-v1 "$1" < /tmp/converted.json
+    rc=$?
+    [ "$rc" -eq 3 ] || exit "$rc"
+else
+    rc=$?
+    [ "$rc" -lt 128 ] || exit "$rc"
+fi
+[ "$1" = /asset/__preview__.ifc ] || exit "$rc"
+exec /usr/bin/python3 -IB -c "$2" "$1" --ifc-only
+"#;
 
 /// Optional diffuse atlas for the studio. Compact strips use the centroid
 /// colors baked into the triangles by the same conversion.

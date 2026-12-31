@@ -83,6 +83,20 @@ Six alternating pairs of fresh processes compared this policy with `6e7907987`. 
 
 Restricting the process to four logical CPUs kept the original two slots. Across four alternating pairs the ten different scripts showed content in 106.5 ms compared with 107.3 ms.
 
+### Assimp scenes
+
+The [scene worker](../crates/little-clip-scene/src/bin/assimp/mod.rs) reads Assimp’s staged export directly. Four alternating pairs of release runs compared this change with `f0999051e`. The batch column measures the wait for the last of ten copies to show its first view.
+
+| Input | First view, ms | Four views, ms | Ten visible, ms |
+| --- | ---: | ---: | ---: |
+| Collada beacon | 84.2 → 12.7 | 85.3 → 13.3 | 100.3 → 22.7 |
+| 3DS beacon | 81.4 → 12.1 | 82.5 → 13.5 | 97.8 → 22.4 |
+| X3D beacon | 80.3 → 11.4 | 82.5 → 12.9 | 97.4 → 24.0 |
+| IFC tower | 85.3 → 14.6 | 85.3 → 15.1 | 93.5 → 22.3 |
+| IFCZIP via IfcOpenShell | 169.5 → 167.5 | 171.6 → 169.6 | 189.5 → 192.1 |
+
+Of 39 additional [Assimp samples](https://github.com/assimp/assimp/tree/af54993b308899ae95c08b6f14a40aa961d93eb2/test/models), 34 produced geometry. Both paths returned identical metadata, groups, coordinates and colors across 72,310 triangles. The installed Assimp crashed inside the sandbox on four Collada inputs on both paths. One X3D drawing contained lines only. Six generated texture cases also matched on UVs, with at most one level of difference per sampled color channel. Individual pixels near transparency boundaries can differ more after resizing.
+
 ### Reading the 60 Hz table
 
 - `first_ms` and `settled_ms` give the medians across first opens. The adjacent counts and ranges show run-to-run variation. `isolated_first_ms` covers 85 selected cases with three more fresh processes each, including every diagram. All processes warm common UI resources with a small text file before timing.

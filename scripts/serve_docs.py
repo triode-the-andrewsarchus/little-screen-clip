@@ -69,6 +69,11 @@ def isolated_readers(command, target, name):
         if prefix != Path('/usr'):
             command.extend(['--ro-bind-try', prefix / 'lib', '/cad/lib'])
         return
+    if name == 'viewer-ifc':
+        worker = target / 'debug/clip-scene-worker'
+        if worker.is_file():
+            command.extend(['--ro-bind', worker, '/clip-scene-worker',
+                            '--ro-bind', '/usr/bin/sh', '/usr/bin/sh'])
     packages = Path(os.environ.get('LITTLE_CLIP_TABLE_PACKAGES', target / 'table-packages'))
     command.extend(['--ro-bind', '/usr/bin/python3', '/usr/bin/python3',
                     '--ro-bind-try', '/usr/bin/assimp', '/usr/bin/assimp'])

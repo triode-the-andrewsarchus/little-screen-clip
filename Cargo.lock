@@ -8067,14 +8067,18 @@ name = "little-clip-scene"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "clip-kernels",
  "clip-orbit",
  "flate2",
  "image 0.25.10",
  "little-clip-core",
  "nalgebra 0.35.0",
  "oxideav-gltf",
+ "percent-encoding",
  "ply-rs-bw",
  "pollster",
+ "regex",
+ "serde",
  "serde_json",
  "spark-lib",
  "tempfile",

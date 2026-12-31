@@ -6,6 +6,7 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+clip-kernels = { path = "../clip-kernels" }
 clip-orbit = { path = "../clip-orbit" }
 little-clip-core = { path = "../little-clip-core" }
 image.workspace = true
@@ -17,7 +18,10 @@ bytemuck = "1.25"
 flate2 = "1.1"
 zstd.workspace = true
 spark-lib = { git = "https://github.com/sparkjsdev/spark", rev = "f5368253780bed4d863c96b1fdea9dd3d614d131", default-features = false, features = ["gsplat", "sogs", "ply"] }
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+serde.workspace = true
+regex.workspace = true
+percent-encoding.workspace = true
 zip.workspace = true
 
 oxideav-gltf = { version = "=0.0.4", default-features = false }

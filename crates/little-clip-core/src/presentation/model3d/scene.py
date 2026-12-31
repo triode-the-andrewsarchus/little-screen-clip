@@ -211,12 +211,15 @@ def legacy(scene, path):
 def ifc(scene, path):
     # Preserve the fast import on older projects. Assimp does not handle
     # several newer IFC schemas and representation types.
-    try:
-        legacy(scene, path)
-        if scene.count:
-            return
-    except (FileNotFoundError, subprocess.CalledProcessError):
-        pass
+    if sys.argv[2:] == ["--ifc-only"]:
+        ifc_header(scene, path)
+    else:
+        try:
+            legacy(scene, path)
+            if scene.count:
+                return
+        except (FileNotFoundError, subprocess.CalledProcessError):
+            pass
     try:
         import ifcopenshell.geom
         import ifcopenshell.util.element

@@ -1,6 +1,6 @@
 use super::{Geometry, Script};
 use crate::model3d::{cad, dxf};
-use crate::{CommandOutput, CommandRequest, process::bundled_worker};
+use crate::{CommandOutput, CommandRequest};
 use std::{
     io::{Seek, Write},
     path::{Path, PathBuf},
@@ -94,7 +94,7 @@ pub(super) fn geometry(
     let installed = installation();
     // An explicit installation selects the user's exact OpenSCAD version.
     if std::env::var_os("LITTLE_CLIP_OPENSCAD_ROOT").is_none()
-        && let Some(worker) = native_worker()
+        && let Some(worker) = crate::model3d::model_worker("clip-scad-worker")
     {
         let output = native_request(&worker, script, &source, installed.is_ok())?
             .run_cancellable(token)
@@ -142,14 +142,6 @@ fn official(
         return decode(output, Format::Dxf);
     }
     decode(export, Format::Stl)
-}
-
-fn native_worker() -> Option<PathBuf> {
-    let mut host = std::env::current_exe().ok()?;
-    if cfg!(test) && host.parent()?.ends_with("deps") {
-        host.pop();
-    }
-    bundled_worker(&host, "clip-scad-worker")
 }
 
 fn native_request(

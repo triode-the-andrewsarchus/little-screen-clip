@@ -41,6 +41,15 @@ use std::sync::{
 };
 use std::time::SystemTime;
 
+// Cargo puts test executables in deps, one directory below the workers.
+fn model_worker(name: &str) -> Option<PathBuf> {
+    let mut host = std::env::current_exe().ok()?;
+    if cfg!(any(test, feature = "test-support")) && host.parent()?.ends_with("deps") {
+        host.pop();
+    }
+    crate::process::bundled_worker(&host, name)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FileRevision {
     device: u64,
