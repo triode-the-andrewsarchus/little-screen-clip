@@ -29,7 +29,12 @@ fn request(script: &Script) -> Result<crate::CommandRequest, String> {
         .arg("--ro-bind")
         .arg(root.join("bin/openscad"))
         .arg("/openscad")
+        // Recent OpenSCAD versions ask Boost for their own executable
+        // location at startup. Give it a fixed answer without mounting procfs.
         .args([
+            "--symlink",
+            "/openscad",
+            "/proc/self/exe",
             "--setenv",
             "QT_QPA_PLATFORM",
             "offscreen",
