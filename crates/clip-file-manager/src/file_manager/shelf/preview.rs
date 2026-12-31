@@ -12,6 +12,7 @@ use little_clip_core::jobs::JobReceiver;
 use little_clip_core::{
     BackgroundJobs, ClipItem, ClipPayload, ImageThumbnail, JobError, JobTicket, SlotId,
 };
+pub(in crate::file_manager) use priority::FrameQueue;
 use priority::NextPass;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -160,7 +161,7 @@ pub(in crate::file_manager) fn load_engineering(
 // One visible burst can keep the four decoder threads busy between UI frames.
 // This bounds in-flight results, not worker concurrency. Offscreen jobs still retire.
 const VISIBLE_BURST: usize = 10;
-const PREVIEW_WORKERS: usize = 4;
+pub(in crate::file_manager) const PREVIEW_WORKERS: usize = 4;
 
 impl Source {
     fn is_gallery(&self) -> bool {
@@ -806,6 +807,8 @@ pub(in crate::file_manager) struct Previews {
     drop_cpu_images: BTreeSet<uuid::Uuid>,
     last_used: BTreeMap<uuid::Uuid, u64>,
     access_tick: u64,
+    // First pages use the photo workers but live in the paginated row cache.
+    pub(in crate::file_manager) first_pages: usize,
     budget: Option<(usize, usize)>,
     #[cfg(test)]
     test_completed: Vec<(uuid::Uuid, Result<Data, JobError>)>,
@@ -886,6 +889,7 @@ impl Previews {
         self.ready.clear();
         self.pending.clear();
         self.drop_cpu_images.clear();
+        self.first_pages = 0;
         self.last_used.clear();
     }
     pub fn invalidate(&mut self, id: uuid::Uuid) {

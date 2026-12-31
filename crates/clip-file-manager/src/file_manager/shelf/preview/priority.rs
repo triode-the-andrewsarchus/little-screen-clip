@@ -15,6 +15,48 @@ pub(super) fn colors() -> &'static BackgroundJobs {
     &COLORS
 }
 
+/// One paint's bounded nominations for a shared set of worker slots.
+/// First views take precedence over additional cells and quality upgrades.
+/// Display order breaks ties. Draining discards unused nominations so the
+/// next paint can reflect scrolling, a new revision, or different geometry.
+pub(in crate::file_manager) struct FrameQueue<T, const SLOTS: usize> {
+    first: Vec<T>,
+    details: Vec<T>,
+}
+
+impl<T, const SLOTS: usize> Default for FrameQueue<T, SLOTS> {
+    fn default() -> Self {
+        Self {
+            first: Vec::new(),
+            details: Vec::new(),
+        }
+    }
+}
+
+impl<T, const SLOTS: usize> FrameQueue<T, SLOTS> {
+    pub fn offer(&mut self, first: bool, job: impl FnOnce() -> T) {
+        let candidates = if first {
+            &mut self.first
+        } else {
+            &mut self.details
+        };
+        if candidates.len() < SLOTS {
+            candidates.push(job());
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.first.is_empty() && self.details.is_empty()
+    }
+
+    pub fn drain_free(&mut self, busy: usize) -> impl Iterator<Item = T> {
+        self.first
+            .drain(..)
+            .chain(self.details.drain(..))
+            .take(SLOTS.saturating_sub(busy))
+    }
+}
+
 type Load = Box<dyn FnOnce(&AtomicBool) -> Data + Send>;
 
 pub(super) struct NextPass {
@@ -65,7 +107,7 @@ impl Previews {
             .filter(move |p| ptr::eq(executor, p.executor))
     }
 
-    pub(super) fn pending_on(&self, executor: &BackgroundJobs) -> usize {
+    pub(in crate::file_manager) fn pending_on(&self, executor: &BackgroundJobs) -> usize {
         self.on(executor)
             .filter(|p| !matches!(p.receiver, Delivery::Waiting(_)))
             .count()
@@ -98,10 +140,15 @@ impl Previews {
             }
         }
         waiting.sort_unstable_by_key(|&(shown, order, ..)| (shown, order));
-        for (_, _, id, executor, shared) in waiting {
+        for (shown, _, id, executor, shared) in waiting {
             // Grammar workers are independent. For the shared text and
             // photo workers leave the queue free for first views.
-            let slots = if shared {
+            let slots = if shown
+                && self.first_pages > 0
+                && ptr::eq(executor, super::gallery_preview_jobs())
+            {
+                PREVIEW_WORKERS.saturating_sub(self.first_pages)
+            } else if shared {
                 PREVIEW_WORKERS
             } else {
                 VISIBLE_BURST
@@ -148,6 +195,23 @@ mod tests {
                 Ready::new(Data::new("first".into(), String::new(), Icon::Text)),
             );
         }
+    }
+
+    #[test]
+    fn frame_queue_is_bounded_and_never_replays_stale_work() {
+        let mut jobs = FrameQueue::<_, 3>::default();
+        for i in 0..3 {
+            jobs.offer(false, || i);
+        }
+        jobs.offer(false, || {
+            panic!("a full queue should not build another job")
+        });
+        jobs.offer(true, || 9);
+        assert_eq!(jobs.drain_free(1).collect::<Vec<_>>(), [9, 0]);
+        assert!(jobs.is_empty());
+        jobs.offer(true, || 2);
+        assert_eq!(jobs.drain_free(4).count(), 0);
+        assert!(jobs.is_empty());
     }
 
     #[test]

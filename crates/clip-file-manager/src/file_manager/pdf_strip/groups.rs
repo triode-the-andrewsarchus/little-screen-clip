@@ -1,6 +1,6 @@
 //! Open each document once per run of visible pages. A file owns at most one
 //! group. Dropping its record cancels the worker and retires its page IDs.
-use super::{BTreeMap, Icon, Path, PreviewData, Previews};
+use super::{BTreeMap, Icon, Path, PreviewData, Previews, Source};
 use crate::file_manager::{search::PreviewContext, shelf::preview::gallery_preview_jobs};
 use little_clip_core::{ImageThumbnail, JobError, jobs::task::Task};
 use std::time::Duration;
@@ -63,27 +63,25 @@ impl File {
         (count > 1).then_some((first, count))
     }
 
-    pub fn grouped(
-        &mut self,
-        path: &Path,
-        context: &PreviewContext,
-        cache: &Previews,
-        available: bool,
-    ) -> bool {
+    pub fn has_picture(&self, cache: &Previews) -> bool {
+        self.pages
+            .values()
+            .any(|id| cache.get(*id).is_some_and(|ready| ready.texture.is_some()))
+    }
+
+    pub fn unfinished(&self, cache: &Previews) -> bool {
+        self.pending() || self.pages.values().any(|id| cache.get(*id).is_none())
+    }
+
+    pub fn request(&mut self, path: &Path, context: &PreviewContext, cache: &mut Previews) {
         if self.pending() {
-            return true;
+            return;
         }
-        if self.single_only
-            || !(little_clip_core::pdf::is_pdf_path(path)
+        let can_group = !self.single_only
+            && (little_clip_core::pdf::is_pdf_path(path)
                 || little_clip_core::notebook::is_candidate_path(path)
-                || little_clip_core::document::is_office_document(path))
-        {
-            return false;
-        }
-        let Some((first, count)) = self.next_run(cache) else {
-            return false;
-        };
-        if available {
+                || little_clip_core::document::is_office_document(path));
+        if can_group && let Some((first, count)) = self.next_run(cache) {
             let path = path.to_path_buf();
             let edge = self.edge;
             let context = context.clone();
@@ -97,8 +95,17 @@ impl File {
                 },
             );
             self.group = Some(Group { first, work });
+        } else if let Some((&page, &id)) = self.pages.iter().find(|(_, id)| cache.needs(**id)) {
+            cache.request(
+                id,
+                Source::PdfPage {
+                    path: path.to_owned(),
+                    page,
+                    edge: self.edge,
+                }
+                .checked(path, context),
+            );
         }
-        true
     }
 
     pub fn poll(&mut self, ctx: &egui::Context, cache: &mut Previews) {

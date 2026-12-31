@@ -7,7 +7,9 @@ use super::{
     filesystem::Entry,
     media::PreviewData,
     preview_copy,
-    shelf::preview::{HoverRaster, Previews, Source},
+    shelf::preview::{
+        FrameQueue, HoverRaster, PREVIEW_WORKERS, Previews, Source, gallery_preview_jobs,
+    },
 };
 use crate::{icons::Icon, ui_appearance::WorkbenchColors};
 pub(super) use selection::focus_id;
@@ -25,6 +27,7 @@ pub(super) struct Pages {
     hover: HoverRaster,
     files: BTreeMap<PathBuf, groups::File>,
     summaries: BTreeMap<PathBuf, uuid::Uuid>,
+    requests: FrameQueue<(PathBuf, uuid::Uuid), PREVIEW_WORKERS>,
 }
 impl Pages {
     #[cfg(feature = "docs")]
@@ -59,6 +62,7 @@ impl Pages {
         self.hover.clear();
         self.files.clear();
         self.summaries.clear();
+        self.requests = FrameQueue::default();
         self.selection = Default::default();
     }
     pub fn retain(&mut self, paths: &BTreeSet<PathBuf>) {
@@ -74,6 +78,28 @@ impl Pages {
                 .chain(self.summaries.values().copied())
                 .collect(),
         );
+        let busy = self.cache.pending_on(gallery_preview_jobs())
+            + self.files.values().filter(|file| file.pending()).count();
+        for (path, identity) in self.requests.drain_free(busy) {
+            if let Some(file) = self.files.get_mut(&path)
+                && file.identity == identity
+            {
+                file.request(&path, &self.context, &mut self.cache);
+            }
+        }
+    }
+
+    // Page headers use a separate executor. Do not put slow photo analysis
+    // in front of the first page between header and thumbnail delivery.
+    pub(super) fn first_pages(&self) -> usize {
+        self.files
+            .iter()
+            .filter(|(path, file)| {
+                self.summary(path).is_none()
+                    && !file.has_picture(&self.cache)
+                    && file.unfinished(&self.cache)
+            })
+            .count()
     }
     #[expect(
         clippy::too_many_arguments,
@@ -171,7 +197,7 @@ impl Pages {
         slots: &[Option<usize>],
     ) {
         let edge = (128.0 * ctx.pixels_per_point()).ceil().clamp(64.0, 256.0) as u32;
-        let available = self.files.values().filter(|file| file.pending()).count() < 4;
+        let has_summary = self.summary(&entry.path).is_some();
         let record = self
             .files
             .entry(entry.path.clone())
@@ -183,21 +209,14 @@ impl Pages {
             *record = groups::File::new(identity, edge);
         }
         record.sync(slots, &mut self.cache);
-        if record.grouped(&entry.path, &self.context, &self.cache, available) {
+        if record.unfinished(&self.cache) {
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
-            return;
-        }
-        for (&page, &id) in &record.pages {
-            if self.cache.needs(id) {
-                self.cache.request(
-                    id,
-                    Source::PdfPage {
-                        path: entry.path.clone(),
-                        page,
-                        edge,
-                    }
-                    .checked(&entry.path, &self.context),
-                );
+            if !record.pending() && record.pages.values().any(|id| self.cache.needs(*id)) {
+                let first = !has_summary
+                    && !record.has_picture(&self.cache)
+                    && !record.pages.values().any(|id| self.cache.is_pending(*id));
+                self.requests
+                    .offer(first, || (entry.path.clone(), identity));
             }
         }
     }
@@ -339,4 +358,60 @@ pub(super) fn load_page(
         Err(error) => data.text = error,
     }
     data
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::file_manager::filesystem;
+    use uuid::Uuid;
+
+    #[test]
+    fn first_pages_and_single_page_fallbacks_share_slots_before_later_groups() {
+        let root = tempfile::tempdir().unwrap();
+        for i in 0..=PREVIEW_WORKERS {
+            std::fs::write(root.path().join(format!("{i}.pdf")), b"").unwrap();
+        }
+        let rows = filesystem::read_directory(root.path(), &AtomicBool::new(false))
+            .unwrap()
+            .entries;
+        let ctx = egui::Context::default();
+        let mut pages = Pages::default();
+        let id = Uuid::new_v4();
+        let first = &rows[0].path;
+        let mut file = groups::File::new(id, 128);
+        let slots = [Some(1), None, Some(4), Some(5)];
+        file.sync(&slots, &mut pages.cache);
+        let mut data = PreviewData::new(String::new(), String::new(), Icon::Pdf);
+        data.image = Some(little_clip_core::ImageThumbnail::from_rgba(
+            image::RgbaImage::new(3, 4),
+        ));
+        pages.cache.complete(&ctx, file.pages[&1], Ok(data));
+        pages.files.insert(first.clone(), file);
+
+        pages.request_pages(&ctx, &rows[0], id, &slots);
+        for (index, entry) in rows.iter().enumerate().skip(1) {
+            let count = if index == 1 { 1 } else { 2 };
+            pages.request_pages(&ctx, entry, Uuid::new_v4(), &[Some(1), Some(2)][..count]);
+        }
+        let visible = rows.iter().map(|row| row.path.clone()).collect();
+        assert_eq!(pages.first_pages(), PREVIEW_WORKERS);
+        pages.retain(&visible);
+        assert!(!pages.files[first].pending());
+        assert!(pages.cache.is_pending(pages.files[&rows[1].path].pages[&1]));
+        assert!(
+            rows[2..]
+                .iter()
+                .all(|entry| pages.files[&entry.path].pending())
+        );
+
+        // Still-visible requests are resubmitted by the next paint. The
+        // hidden rows lose their slots before remaining work is admitted.
+        pages.request_pages(&ctx, &rows[0], id, &slots);
+        pages.retain(&BTreeSet::from([first.clone()]));
+        assert!(pages.files[first].pending());
+        assert_eq!(pages.first_pages(), 0);
+        assert!(!pages.cache.has_pending());
+        assert!(pages.requests.is_empty());
+    }
 }

@@ -1,4 +1,5 @@
 //! Four progressive orbit views and one coalesced live hover renderer.
+use super::shelf::preview::FrameQueue;
 mod backend;
 #[cfg(test)]
 pub(super) fn test_first_frame(entry: &Entry) -> Result<image::RgbaImage, String> {
@@ -72,7 +73,7 @@ pub(super) struct Previews {
     context: super::search::PreviewContext,
     files: BTreeMap<PathBuf, Cached>,
     hover: hover::Hover,
-    surfaces: Vec<(PathBuf, u64)>,
+    surfaces: FrameQueue<(PathBuf, u64), ORDINARY>,
 }
 impl Previews {
     #[cfg(feature = "docs")]
@@ -92,7 +93,7 @@ impl Previews {
     pub fn clear(&mut self) {
         self.files.clear();
         self.hover.clear();
-        self.surfaces.clear();
+        self.surfaces = FrameQueue::default();
     }
     pub fn finish_frame(&mut self, visible: &BTreeSet<PathBuf>) {
         self.files.retain(|path, _| visible.contains(path));
@@ -108,7 +109,7 @@ impl Previews {
             .filter_map(|c| c.pending.as_ref())
             .filter(|p| p.work == Work::Ordinary)
             .count();
-        for (path, revision) in self.surfaces.drain(..).take(ORDINARY.saturating_sub(busy)) {
+        for (path, revision) in self.surfaces.drain_free(busy) {
             if let Some(cached) = self.files.get_mut(&path)
                 && cached.pending.is_none()
                 && cached.tried_step
@@ -151,9 +152,8 @@ impl Previews {
             } else if cached.pending.is_some() || cached.complete {
                 return;
             } else if cached.tried_step && cached.metadata.is_some() {
-                if self.surfaces.len() < ORDINARY {
-                    self.surfaces.push((entry.path.clone(), entry.revision));
-                }
+                self.surfaces
+                    .offer(false, || (entry.path.clone(), entry.revision));
                 return;
             }
         }

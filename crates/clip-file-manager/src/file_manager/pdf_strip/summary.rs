@@ -38,11 +38,7 @@ impl Pages {
     // first rendered page. It cannot activate a page hover or copy action.
     pub(super) fn waiting_summary(&mut self, path: &Path, identity: Uuid) -> Option<&Ready> {
         let id = *self.summaries.get(path)?;
-        let page_ready = self.files.get(path)?.pages.values().any(|page| {
-            self.cache
-                .get(*page)
-                .is_some_and(|ready| ready.texture.is_some())
-        });
+        let page_ready = self.files.get(path)?.has_picture(&self.cache);
         if id != identity || page_ready {
             self.summaries.remove(path);
             self.cache.invalidate(id);

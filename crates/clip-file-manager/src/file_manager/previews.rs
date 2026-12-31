@@ -2,7 +2,7 @@
 use super::{
     content::Payload,
     filesystem::Entry,
-    shelf::preview::{Previews, Source},
+    shelf::preview::{PREVIEW_WORKERS, Previews, Source},
 };
 use little_clip_core::catalog_metadata::CatalogEntryStatus;
 use std::collections::{BTreeMap, BTreeSet};
@@ -415,6 +415,16 @@ impl EntryPreviews {
         self.identities
             .retain(|_, (_, id, _)| ids.contains(id) || recent_brushes.contains(id));
         self.gallery_sizes.retain(|path, _| visible.contains(path));
+        // The final slot stays usable while other workers read PDF headers.
+        let headers = self
+            .identities
+            .iter()
+            .filter(|(path, (_, id, _))| {
+                self.cache.get(*id).is_none() && little_clip_core::pdf::is_pdf_path(path)
+            })
+            .take(PREVIEW_WORKERS - 1)
+            .count();
+        self.cache.first_pages = headers + self.pdf_pages.first_pages();
         self.cache
             .retain_with_ready(&ids, |id| recent_brushes.contains(&id));
         self.vcv_hover.retain(&ids);
