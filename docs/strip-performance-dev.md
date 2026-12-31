@@ -299,7 +299,9 @@ To exercise a whole local folder in one browser, pass its path explicitly. The h
 python3 scripts/strip_benchmark.py --scroll-directory "$HOME/Documents/type_testing/all" --scroll-frames 2400 --repeat 1
 ```
 
-`setup_us` includes directory reading and browser setup. `entries` counts the eligible rows, `visited` counts distinct rows that reached the viewport and `painted` counts those that showed useful content while visible. For each visited row that never showed content, `missed` pairs its zero-based list index with the number of frames it was visible. A fast pass can skip rows or retire work early. Increase `--scroll-frames` up to 7200 to move more slowly. The usual sixteen-file cap still applies to simultaneous mixed views and batches.
+`setup_us` includes directory reading and browser setup. Match each `scroll_us` and `scroll_thread_us` sample to its start time in `scroll_started_us` (microseconds on the monotonic clock) and the zero-based row indices in `onscreen`. These let you align stalls with local profiler samples without including filenames in the report.
+
+`entries` counts the eligible rows, `visited` counts distinct rows that reached the viewport and `painted` counts those that showed useful content while visible. For each visited row that never showed content, `missed` pairs its zero-based list index with the number of frames it was visible. A fast pass can skip rows or retire work early. Increase `--scroll-frames` up to 7200 to move more slowly. The usual sixteen-file cap still applies to simultaneous mixed views and batches.
 
 ## Reading the case table
 

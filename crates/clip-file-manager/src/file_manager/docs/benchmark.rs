@@ -157,15 +157,22 @@ impl Case {
         }
         let mut exposures = vec![0_usize; count];
         let mut painted = vec![false; count];
-        let mut offsets = Vec::new();
-        let mut frame_us = Vec::new();
-        let mut thread_us = Vec::new();
-        let mut coverage = Vec::new();
+        let mut offsets = Vec::with_capacity(self.scroll_frames);
+        let mut frame_us = Vec::with_capacity(self.scroll_frames);
+        let mut thread_us = Vec::with_capacity(self.scroll_frames);
+        let mut coverage = Vec::with_capacity(self.scroll_frames);
+        let mut started_us = Vec::with_capacity(self.scroll_frames);
+        let mut visible = Vec::with_capacity(self.scroll_frames);
         for frame in 0..self.scroll_frames {
             let t = frame as f32 / (self.scroll_frames - 1) as f32;
             let travel = (browser.list_offsets.last().copied().unwrap_or_default() - 480.).max(0.);
             browser.location_mut().unwrap().scroll = travel * (1. - (2. * t - 1.).abs());
             browser.restore_scroll = true;
+            // Keep the same clock as external profilers. A frame number
+            // alone drifts as soon as a draw exceeds the target interval.
+            let timestamp = Duration::try_from(clock_gettime(ClockId::Monotonic))
+                .map_err(|error| error.to_string())?;
+            started_us.push(timestamp.as_micros());
             let start = Instant::now();
             let frame = draw(browser, ctx, palette, 520.);
             frame_us.push(frame.wall_us);
@@ -184,6 +191,7 @@ impl Case {
                 })
                 .count();
             coverage.push([loaded, frame.onscreen.len()]);
+            visible.push(frame.onscreen);
             std::thread::sleep(Duration::from_micros(16_667).saturating_sub(start.elapsed()));
         }
         if !offsets.iter().any(|y| *y > 0.) {
@@ -198,6 +206,7 @@ impl Case {
         let painted = painted.iter().filter(|&&shown| shown).count();
         Ok(json!({
             "scroll_us": frame_us, "scroll_thread_us": thread_us,
+            "scroll_started_us": started_us, "onscreen": visible,
             "offsets": offsets, "coverage": coverage, "entries": count,
             "visited": painted + missed.len(), "painted": painted, "missed": missed,
         }))
@@ -291,7 +300,7 @@ fn draw(
     let colors = WorkbenchColors::from_palette(palette);
     let mut offset = 0.;
     let mut onscreen = Vec::new();
-    let output = ctx.run_ui(raw, |root| {
+    let mut output = ctx.run_ui(raw, |root| {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(colors.canvas))
             .show(root, |ui| {
@@ -304,6 +313,8 @@ fn draw(
     let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
     let wall_us = start.elapsed().as_micros() as u64;
     let elapsed = clock_gettime(ClockId::ThreadCPUTime) - cpu;
+    // This headless host measures tessellation without a GPU backend.
+    output.textures_delta.clear();
     DrawnFrame {
         primitives,
         offset,
@@ -463,6 +474,26 @@ mod tests {
                 .all(|entry| !entry.symlink && entry.path.parent() == Some(folder))
         );
         assert!(entries.iter().any(|entry| entry.path == package));
+        let (ctx, palette) = appearance();
+        let report = case.measure(&ctx, &palette).unwrap();
+        let starts = report["scroll_started_us"].as_array().unwrap();
+        let rows = report["onscreen"].as_array().unwrap();
+        assert_eq!(starts.len(), case.scroll_frames);
+        assert!(starts.windows(2).all(|ab| ab[0].as_u64() < ab[1].as_u64()));
+        assert_eq!(rows.len(), case.scroll_frames);
+        for (i, frame) in rows.iter().enumerate() {
+            let indices = frame.as_array().unwrap();
+            assert_eq!(
+                indices.len() as u64,
+                report["coverage"][i][1].as_u64().unwrap()
+            );
+            assert!(
+                indices
+                    .iter()
+                    .all(|n| n.as_u64().unwrap() < entries.len() as u64)
+            );
+        }
+        assert!(!report.to_string().contains(folder.to_str().unwrap()));
         case.scroll_frames = 0;
         assert!(case.browser().is_err());
         case.directory = false;
