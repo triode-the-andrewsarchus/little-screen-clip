@@ -577,7 +577,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.brep`, `.brp` — tessellated Open CASCADE boundary representations.
     - [x] `.sat`, `.sab` — ACIS text and binary headers, topology records and local point ranges. Decoded field comparison.
       - [ ] Solid geometry, transforms and trimmed faces.
-    - [x] `.usd`, `.usda`, `.usdc`, `.usdz` — static OpenUSD scene at the start time. Inspect prim paths, mesh cages, basic solids, diffuse colors, available textures and packed USDZ maps.
+    - [x] `.usd`, `.usda`, `.usdc`, `.usdz` — static OpenUSD scene at the start time. Inspect prim paths, mesh cages, basic solids, diffuse colors, available textures and packed USDZ maps. Single-layer scenes use the Rust scene worker where supported. Composed stages still need the OpenUSD Python bindings.
       - [x] Layer metadata (`metersPerUnit`, `upAxis`, `defaultPrim`, `doc`, `comment`)
       - [ ] Animated playback, subdivision, complex shader graphs and external resources for standalone USDC.
     - Scene conversion runs offline in bubblewrap. The input limit is 96 MiB with up to one million triangles and 16 texture tiles. See the [optional readers](../README.md#optional-file-readers).

@@ -1,16 +1,20 @@
-//! One disposable GPU bake or sandboxed conversion of Assimp's scene data.
+//! One disposable GPU bake or sandboxed import of a scene.
 mod assimp;
 mod scene;
+mod usd;
 use little_clip_scene::{OrbitCamera, SceneError, SplatRenderer, SplatScene};
 use std::{path::Path, process::ExitCode, sync::Arc};
 
 fn run() -> Result<ExitCode, SceneError> {
     little_clip_core::process::restrict_decoder().map_err(SceneError::Invalid)?;
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if let [mode, input] = args.as_slice()
-        && mode == "--assimp-v1"
-    {
-        return assimp::convert(Path::new(input)).map_err(SceneError::Invalid);
+    if let [mode, input] = args.as_slice() {
+        if mode == "--assimp-v1" {
+            return assimp::convert(Path::new(input)).map_err(SceneError::Invalid);
+        }
+        if mode == "--usd-v1" {
+            return usd::convert(Path::new(input)).map_err(SceneError::Invalid);
+        }
     }
     let [input, extension, width, height, output] = args.as_slice() else {
         return Err(SceneError::Invalid(

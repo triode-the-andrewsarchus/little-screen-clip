@@ -20,6 +20,15 @@ pub(crate) struct Maps {
 
 impl Maps {
     pub fn tile(&mut self, header: &mut Header, source: &str) -> Option<[u32; 2]> {
+        self.tile_from(header, source, || picture(source))
+    }
+
+    pub fn tile_from(
+        &mut self,
+        header: &mut Header,
+        source: &str,
+        load: impl FnOnce() -> Option<RgbaImage>,
+    ) -> Option<[u32; 2]> {
         if let Some(tile) = self.tiles.get(source) {
             return Some(*tile);
         }
@@ -27,7 +36,7 @@ impl Maps {
         if slot >= 16 {
             return None;
         }
-        let Some(image) = picture(source) else {
+        let Some(image) = load() else {
             header.detail("Unavailable texture", source);
             return None;
         };
@@ -103,7 +112,15 @@ fn picture(source: &str) -> Option<RgbaImage> {
     if !metadata.is_file() || metadata.len() > 16 << 20 {
         return None;
     }
-    let reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    decode_picture(ImageReader::open(path).ok()?)
+}
+
+pub(crate) fn picture_bytes(bytes: &[u8]) -> Option<RgbaImage> {
+    decode_picture(ImageReader::new(std::io::Cursor::new(bytes)))
+}
+
+fn decode_picture(reader: ImageReader<impl std::io::BufRead + std::io::Seek>) -> Option<RgbaImage> {
+    let reader = reader.with_guessed_format().ok()?;
     let decoder = reader.into_decoder().ok()?;
     let (w, h) = decoder.dimensions();
     if w == 0 || h == 0 || u64::from(w) * u64::from(h) > 16_777_216 {

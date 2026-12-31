@@ -82,7 +82,7 @@ impl SceneFormat {
         };
         let path = format!("/asset/__preview__.{extension}");
         let request = request.args(["--ro-bind-data", "0", &path, "--chdir", "/asset"]);
-        if matches!(self, Self::Ifc | Self::Collada | Self::ThreeDs | Self::X3d)
+        if (self.is_usd() || matches!(self, Self::Ifc | Self::Collada | Self::ThreeDs | Self::X3d))
             && let Some(worker) = super::model_worker("clip-scene-worker")
         {
             let request = request.arg("--ro-bind").arg(worker).arg("/scene").args([
@@ -95,11 +95,11 @@ impl SceneFormat {
                 "--",
                 "/shell",
                 "-c",
-                ASSIMP,
-                "assimp",
+                if self.is_usd() { USD } else { ASSIMP },
+                "scene",
                 &path,
             ]);
-            return if self == Self::Ifc {
+            return if self == Self::Ifc || self.is_usd() {
                 request.arg(include_str!("scene.py"))
             } else {
                 request
@@ -132,6 +132,16 @@ else
 fi
 [ "$1" = /asset/__preview__.ifc ] || exit "$rc"
 exec /usr/bin/python3 -IB -c "$2" "$1" --ifc-only
+"#;
+
+// Keep composition and uncommon USD features in the reference importer.
+// Only the worker's explicit decline authorizes a second reader. Neither
+// malformed geometry nor a crashed or cancelled import gets a fresh budget.
+const USD: &str = r#"
+/scene --usd-v1 "$1"
+rc=$?
+[ "$rc" -eq 3 ] || exit "$rc"
+exec /usr/bin/python3 -IB -c "$2" "$1"
 "#;
 
 /// Optional diffuse atlas for the studio. Compact strips use the centroid
@@ -579,7 +589,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "Requires bubblewrap, Python NumPy, Pillow and OpenUSD"]
+    #[ignore = "Requires bubblewrap and the scene worker or Python OpenUSD"]
     fn usd_encodings_apply_stage_units_and_world_transforms() {
         for ext in ["usda", "usdc", "usdz", "usd"] {
             let scene = if ext == "usd" {
@@ -599,6 +609,39 @@ mod tests {
             assert_eq!(data.groups.len(), 3);
             assert_eq!(data.atlas.is_some(), ext == "usdz");
         }
+    }
+
+    #[test]
+    #[ignore = "Requires bubblewrap, Python NumPy and OpenUSD for composition"]
+    fn composed_usd_rereads_only_staged_sibling_layers() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("assembly.usda");
+        let part = folder.path().join("part.usda");
+        std::fs::write(
+            &path,
+            b"#usda 1.0\n(subLayers = [@part.usda@])\ndef Cube \"Local\" {}\n",
+        )
+        .unwrap();
+        std::fs::write(&part, b"#usda 1.0\ndef Cube \"Part\" {}\n").unwrap();
+        let groups = || {
+            let model = Model3d::load_file(&path).unwrap();
+            let mut labels = model
+                .details
+                .scene
+                .unwrap()
+                .groups
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect::<Vec<_>>();
+            labels.sort();
+            labels
+        };
+        assert_eq!(groups(), ["/Local", "/Part"]);
+        std::fs::write(&part, b"#usda 1.0\ndef Cube \"Next\" {}\n").unwrap();
+        assert_eq!(groups(), ["/Local", "/Next"]);
+        std::fs::remove_file(&part).unwrap();
+        std::os::unix::fs::symlink("/dev/null", &part).unwrap();
+        assert_eq!(groups(), ["/Local"]);
     }
 
     #[test]

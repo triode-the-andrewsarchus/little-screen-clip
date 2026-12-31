@@ -42,9 +42,6 @@ impl Header {
     }
 
     pub fn group(&mut self, label: &str, depth: usize, start: usize, end: usize) {
-        if label.is_empty() || start >= end || self.groups.len() >= 512 {
-            return;
-        }
         let name = if let Some(storey) = label.strip_prefix("IfcBuildingStorey") {
             let rest = storey.strip_prefix('_').unwrap_or(storey);
             let (title, guid) = rest.rsplit_once('_').unwrap_or(("", rest));
@@ -58,8 +55,14 @@ impl Header {
         } else {
             return;
         };
-        self.groups
-            .push((name.chars().take(128).collect(), start, end));
+        let name = name.chars().take(128).collect();
+        self.range(name, start, end);
+    }
+
+    pub fn range(&mut self, name: String, start: usize, end: usize) {
+        if !name.is_empty() && start < end && self.groups.len() < 512 {
+            self.groups.push((name, start, end));
+        }
     }
 
     fn building(&mut self, bytes: &[u8]) -> Result<(), regex::Error> {

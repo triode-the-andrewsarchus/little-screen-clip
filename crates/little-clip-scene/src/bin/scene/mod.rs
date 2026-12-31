@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 mod materials;
 mod metadata;
-pub(crate) use materials::{Maps, Material};
+pub(crate) use materials::{Maps, Material, picture_bytes};
 pub(crate) use metadata::Header;
 use std::io::{self, Read, Write};
 
