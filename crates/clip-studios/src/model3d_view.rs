@@ -706,7 +706,7 @@ impl Model3dViewerState {
             }
 
             if let Some((controls, script)) = self.scad.as_mut().zip(mesh.details.scad.as_deref()) {
-                controls.show(ui, script);
+                controls.show(ui, script, &mesh.details.scad_libraries);
             }
             self.spatial.show(ui, mesh);
             source_details(ui, mesh, &mut self.plates);

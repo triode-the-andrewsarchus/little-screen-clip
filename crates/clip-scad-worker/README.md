@@ -11,8 +11,10 @@ starts a disposable, offline process with CPU, address space, time and output li
 The renderer sees an in-memory project. The `--render-v1` arguments give the byte count
 and relative name of each captured attachment, separated by the first colon.
 Standard input contains those snapshots in order followed by the main source.
-No script can request more files from the host. The result starts with `STL` or
-`DXF` and a zero byte. One evaluation handles either dimension. Diagnostics use stderr.
+No script can request more files from the host. Each built-in source used
+adds a `LIB` record with a zero byte, its relative name and a final zero byte.
+The geometry follows with a `STL` or `DXF` tag and a zero byte. One evaluation
+handles either dimension. Diagnostics use stderr.
 Exit code 3 with empty stdout permits a compatibility retry. Crashes, timeouts,
 resource limits and malformed output end the request.
 
@@ -26,4 +28,6 @@ The worker is [GPL-3.0-or-later](../../vendor/ditaa/licenses/GPL-3.0.txt).
 Keep the [NeoSCAD notices](licenses/NeoSCAD-NOTICE.txt), [font license](licenses/Liberation-Fonts-OFL-1.1.txt),
 [kernel licenses](licenses/) and matching source with distributions. The dependency
 revisions and checksums are in the workspace lockfile. The worker uses the fonts
-from `neoscad-assets` and leaves its MCAD library unmounted.
+and [MCAD library](licenses/MCAD-LGPL-2.1.txt) from `neoscad-assets`. It searches
+local snapshots before the bundled scripts. A local copy at the same relative
+path overrides a library module the next time the project opens.

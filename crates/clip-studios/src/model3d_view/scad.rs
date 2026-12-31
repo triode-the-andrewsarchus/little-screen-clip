@@ -74,29 +74,30 @@ impl Controls {
         }
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, script: &Script) {
+    pub fn show(&mut self, ui: &mut egui::Ui, script: &Script, libraries: &[String]) {
         if ui.available_width() < 550. {
             egui::CollapsingHeader::new("OpenSCAD")
                 .default_open(true)
                 .show(ui, |ui| {
                     ui.set_max_height((ui.available_height() * 0.44).max(0.));
-                    self.panel(ui, script);
+                    self.panel(ui, script, libraries);
                 });
         } else {
             egui::Panel::left(ui.scope_id().with("scad"))
                 .default_size(310.)
                 .size_range(215.0..=ui.available_width() * 0.66)
-                .show(ui, |ui| self.panel(ui, script));
+                .show(ui, |ui| self.panel(ui, script, libraries));
         }
     }
 
-    fn panel(&mut self, ui: &mut egui::Ui, script: &Script) {
-        if !script.missing.is_empty() {
+    fn panel(&mut self, ui: &mut egui::Ui, script: &Script, libraries: &[String]) {
+        let missing: Vec<_> = script.unresolved(libraries).collect();
+        if !missing.is_empty() {
             ui.colored_label(
                 ui.visuals().warn_fg_color,
                 format!(
                     "Incomplete preview · {} missing files (see Outline)",
-                    script.missing.len()
+                    missing.len()
                 ),
             );
         }
@@ -121,7 +122,7 @@ impl Controls {
         }
         match self.page {
             Page::Customize => self.customize(ui, script),
-            Page::Outline => self.outline(ui, script),
+            Page::Outline => self.outline(ui, script, &missing, libraries),
             Page::Source => self.code(ui, script),
         }
     }
@@ -170,7 +171,13 @@ impl Controls {
         }
     }
 
-    fn outline(&mut self, ui: &mut egui::Ui, script: &Script) {
+    fn outline(
+        &mut self,
+        ui: &mut egui::Ui,
+        script: &Script,
+        missing: &[&str],
+        libraries: &[String],
+    ) {
         egui::ScrollArea::vertical()
             .id_salt("outline")
             .min_scrolled_height(0.)
@@ -193,10 +200,17 @@ impl Controls {
                 if script.symbols.is_empty() {
                     ui.weak("No declarations");
                 }
-                if !script.missing.is_empty() {
+                if !missing.is_empty() {
                     ui.separator();
                     ui.strong("Missing or unavailable");
-                    for name in &script.missing {
+                    for &name in missing {
+                        ui.label(name);
+                    }
+                }
+                if !libraries.is_empty() {
+                    ui.separator();
+                    ui.strong("Bundled libraries");
+                    for name in libraries {
                         ui.label(name);
                     }
                 }
@@ -334,7 +348,7 @@ fn highlight(
 }
 
 #[test]
-#[ignore = "Requires bubblewrap and OpenSCAD"]
+#[ignore = "Requires bubblewrap and either clip-scad-worker or OpenSCAD"]
 fn regeneration_replaces_geometry_and_reset_reuses_the_original() {
     let original = Arc::new(
         Model3d::load_bytes(

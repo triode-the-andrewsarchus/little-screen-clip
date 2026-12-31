@@ -603,6 +603,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
         - [x] Embedded preview render (`thumbnails/Thumbnail.png`)
       - [x] `.scad` — isolated OpenSCAD rendering to a solid mesh or flat DXF, shared by Files and Canvas. Inspect highlighted source, jump to module and function declarations, adjust top-level literals and reset the preview without writing the script.
         - [x] Native [NeoSCAD worker](../crates/clip-scad-worker/README.md) for both dimensions. The OpenSCAD CLI handles system fonts and unsupported language features when installed.
+        - [x] Bundled MCAD scripts for `include` and `use`. Project snapshots take priority. Outline distinguishes bundled sources, local files and unresolved references.
         - [x] Groups, descriptions, ranges, choices, booleans, text and short numeric vectors. Up to 128 controls in a 1 MiB script. Local literal references can supply up to 32 files totaling 16 MiB.
         - [ ] Computed import paths, system libraries, saved parameter presets and source editing.
       - [x] `.ifc` — static IFC meshes and selectable building storeys where available through Assimp.

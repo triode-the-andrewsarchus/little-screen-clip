@@ -1,5 +1,5 @@
-//! One isolated OpenSCAD render. Only the snapshots on stdin exist in
-//! NeoSCAD's in-memory filesystem. No host, network or GPU features.
+//! One isolated OpenSCAD render. NeoSCAD sees only snapshots from stdin
+//! and its built-in library. No host filesystem, network or GPU features.
 #![forbid(unsafe_code)]
 
 mod engine;
@@ -87,11 +87,15 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
         Err(engine::Failure::Failed) => return Ok(ExitCode::FAILURE),
         Ok(geometry) => geometry,
     };
-    let (kind, bytes) = encode(root)?;
-    if bytes.len() > MAX_OUTPUT {
+    let (kind, bytes) = encode(root.geometry)?;
+    let header = 4 + root.libraries.iter().map(|s| s.len() + 5).sum::<usize>();
+    if header + bytes.len() > MAX_OUTPUT {
         return Err("OpenSCAD output exceeds the preview budget".into());
     }
     let mut out = io::stdout().lock();
+    for name in root.libraries {
+        write!(out, "LIB\0{name}\0")?;
+    }
     out.write_all(kind)?;
     out.write_all(&bytes)?;
     Ok(ExitCode::SUCCESS)

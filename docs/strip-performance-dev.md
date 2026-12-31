@@ -55,7 +55,7 @@ After the sweep, the [NeoSCAD worker](../crates/clip-scad-worker/README.md) repl
 | Ten copies | 665 ms | 183 ms | 3.6× |
 | Ten different diameters | 2,730 ms | 243 ms | 11.2× |
 
-The flange and 48 installed examples also ran against OpenSCAD 2026.11 RC1. The worker matched bounds, surface area and volume on 40 solids within 0.005% (absolute tolerance 0.00005 near zero). All five flat drawings matched on outline and segment counts, bounds, length and area. The installed CLI handled a custom system font and a legacy `polyhedron(triangles=…)` call. An echo-only file and a clock missing `MCAD/fonts.scad` had no geometry. Files reports a source-only preview in these cases.
+The flange and 48 installed examples also ran against OpenSCAD 2026.11 RC1. The worker matched bounds, surface area and volume on 41 solids within 0.005% (absolute tolerance 0.00005 near zero). The clock comparison supplied the same `MCAD/fonts.scad` to both renderers. All five flat drawings matched on outline and segment counts, bounds, length and area. The installed 2021.01 CLI handled a custom system font and a legacy `polyhedron(triangles=…)` call. Files displayed all four angles for all 48 examples with geometry. The echo-only example opened as source.
 
 ### Reading the 60 Hz table
 

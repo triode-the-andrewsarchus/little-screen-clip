@@ -25,6 +25,10 @@ pub struct Details {
     /// Immutable script and admitted resources for local parameter changes.
     #[serde(skip)]
     pub scad: Option<std::sync::Arc<super::scad::Script>>,
+    /// Built-in library sources actually loaded by this render. Missing
+    /// project paths remain on the script so a new local override is found.
+    #[serde(skip)]
+    pub scad_libraries: Box<[String]>,
     /// An unavailable renderer or invalid script still has inspectable source.
     #[serde(skip)]
     pub scad_error: Option<String>,
@@ -55,6 +59,11 @@ impl Details {
 
     pub(super) fn retained_bytes(&self) -> usize {
         self.marks.capacity() * std::mem::size_of::<Mark>()
+            + self
+                .scad_libraries
+                .iter()
+                .map(|s| size_of::<String>() + s.capacity())
+                .sum::<usize>()
             + self.scene.as_ref().map_or(0, |s| s.retained_bytes())
             + self
                 .scad

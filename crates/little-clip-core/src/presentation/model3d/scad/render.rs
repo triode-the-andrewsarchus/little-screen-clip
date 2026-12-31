@@ -174,7 +174,7 @@ fn native_request(
     }
     request = request.arg("--render-v1");
     // Concatenate the bounded, revision-checked snapshots. The worker
-    // resolves even computed includes against this in-memory project only.
+    // resolves references within this in-memory project and its built-ins.
     let total: usize = script.resources.iter().map(|(_, bytes)| bytes.len()).sum();
     let mut input = Vec::with_capacity(total + source.len());
     for (name, bytes) in &script.resources {
@@ -199,6 +199,53 @@ enum Format {
     Tagged,
 }
 
+fn tagged(mut bytes: &[u8]) -> Result<Geometry, String> {
+    let mut libraries = Vec::new();
+    while let Some(rest) = bytes.strip_prefix(b"LIB\0") {
+        let len = rest
+            .iter()
+            .take(513)
+            .position(|&b| b == 0)
+            .ok_or("Invalid library record")?;
+        let name = std::str::from_utf8(&rest[..len]).map_err(|_| "Invalid library name")?;
+        if libraries.len() >= 64
+            || !name.starts_with("MCAD/")
+            || !name.ends_with(".scad")
+            || !Path::new(name)
+                .components()
+                .all(|p| matches!(p, std::path::Component::Normal(_)))
+        {
+            return Err("Invalid NeoSCAD library".into());
+        }
+        libraries.push(name.to_owned());
+        bytes = &rest[len + 1..];
+    }
+    let mut data = match bytes.split_at_checked(4) {
+        Some((b"STL\0", body)) => cad::binary_mesh(body)?,
+        Some((b"DXF\0", body)) => dxf::parse(body)?,
+        _ => return Err("Invalid NeoSCAD geometry reply".into()),
+    };
+    data.details.scad_libraries = libraries.into_boxed_slice();
+    Ok(data)
+}
+
+#[test]
+fn malformed_library_headers_are_rejected_before_geometry() {
+    for bad in [
+        b"LIB\0MCAD/partial.scad".as_slice(),
+        b"LIB\0MCAD/../hidden.scad\0",
+        b"LIB\0/etc/secret.scad\0",
+        b"LIB\0MCAD/invalid\xff.scad\0",
+        b"LIB\0MCAD/other.png\0",
+        &b"LIB\0MCAD/units.scad\0".repeat(65),
+    ] {
+        let Err(error) = tagged(bad) else {
+            panic!("unexpected geometry")
+        };
+        assert!(error.contains("library"), "{error}");
+    }
+}
+
 fn decode(output: CommandOutput, format: Format) -> Result<Geometry, String> {
     if output.stdout_truncated {
         return Err("OpenSCAD geometry exceeds the preview budget".into());
@@ -213,11 +260,7 @@ fn decode(output: CommandOutput, format: Format) -> Result<Geometry, String> {
     let mut data = match format {
         Format::Dxf => dxf::parse(&output.stdout)?,
         Format::Stl => cad::binary_mesh(&output.stdout)?,
-        Format::Tagged => match output.stdout.split_at_checked(4) {
-            Some((b"STL\0", bytes)) => cad::binary_mesh(bytes)?,
-            Some((b"DXF\0", bytes)) => dxf::parse(bytes)?,
-            _ => return Err("Invalid NeoSCAD geometry reply".into()),
-        },
+        Format::Tagged => tagged(&output.stdout)?,
     };
     data.details.add(
         "Renderer",

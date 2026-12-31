@@ -34,6 +34,15 @@ impl Script {
         self.resources.iter().map(|(name, _)| name.as_str())
     }
 
+    /// Paths without a local snapshot or a library loaded by this render.
+    pub fn unresolved<'a>(&'a self, libraries: &'a [String]) -> impl Iterator<Item = &'a str> {
+        self.missing.iter().map(String::as_str).filter(|path| {
+            !libraries
+                .iter()
+                .any(|library| path.trim_start_matches("./") == library)
+        })
+    }
+
     pub(super) fn retained_bytes(&self) -> usize {
         self.source.capacity()
             + self
@@ -159,9 +168,13 @@ impl Script {
         let info = &mut data.details;
         info.scad = Some(Arc::clone(self));
         info.scad_error = error;
-        if !self.missing.is_empty() {
-            info.add("Missing files", self.missing.join(", "));
+        let missing: Vec<_> = self.unresolved(&info.scad_libraries).collect();
+        if !missing.is_empty() {
+            info.add("Missing files", missing.join(", "));
             info.properties.rotate_right(1);
+        }
+        if !info.scad_libraries.is_empty() {
+            info.add("Bundled libraries", info.scad_libraries.join(", "));
         }
         info.add("Parameters", self.parameters.len().to_string());
         info.add(

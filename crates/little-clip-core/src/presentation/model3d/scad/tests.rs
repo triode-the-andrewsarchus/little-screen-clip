@@ -90,6 +90,38 @@ fn scad_solid_flat_and_pinned_module_variation() {
 }
 
 #[test]
+#[ignore = "Requires clip-scad-worker and bubblewrap with the default renderer"]
+fn bundled_mcad_fills_missing_modules_without_masking_local_overrides() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("part.scad");
+    std::fs::write(
+        &path,
+        "include <MCAD/units.scad>\nuse <missing.scad>\ncube(cm);",
+    )
+    .unwrap();
+    let first = Model3d::load_cached(&path).unwrap();
+    assert_eq!(first.size.x, 10., "{:?}", first.details.scad_error);
+    assert_eq!(&*first.details.scad_libraries, &["MCAD/units.scad"]);
+    let script = first.details.scad.as_ref().unwrap();
+    assert_eq!(
+        script
+            .unresolved(&first.details.scad_libraries)
+            .collect::<Vec<_>>(),
+        ["missing.scad"]
+    );
+    std::fs::create_dir(dir.path().join("MCAD")).unwrap();
+    std::fs::write(dir.path().join("MCAD/units.scad"), "cm=7;").unwrap();
+    let next = Model3d::load_cached(&path).unwrap();
+    assert_eq!(next.size.x, 7.);
+    assert!(next.details.scad_libraries.is_empty());
+    // A parameter edit in the already open viewer still sees the snapshot.
+    let again = script
+        .regenerate("part".into(), &[], &false.into())
+        .unwrap();
+    assert_eq!(again.size.x, 10.);
+}
+
+#[test]
 fn signature_and_scope_survive_multiline_declarations() {
     let s = Script::parse("width=3;\nfunction f(x=abs(-1))=x+1;\nheight=4;\nmodule\n brick(size) { local=1; }\nlength=7;").unwrap();
     assert_eq!(s.symbols[0].signature, "f(x=abs(-1))");

@@ -9,15 +9,17 @@ use lang::{
     Program, deps,
     diag::{DiagCode, Diagnostic, Severity},
     loader::LibraryPath,
-    vfs::MemFs,
+    vfs::{MemFs, Overlay},
 };
 use std::{
+    collections::BTreeSet,
     path::Path,
     sync::{Arc, atomic::AtomicBool},
     time::{Instant, SystemTime},
 };
 
 const DIRECTORY: &str = "/project";
+const LIBRARIES: &str = "/libraries";
 // OpenSCAD terminates the main file and each used library before -D overrides.
 const SUFFIX: &[u8] = b"\n\x03\n";
 
@@ -33,6 +35,7 @@ struct Diagnostics {
     errors: bool,
     unsupported: bool,
     printed: usize,
+    libraries: BTreeSet<String>,
 }
 
 impl Diagnostics {
@@ -53,6 +56,11 @@ impl Diagnostics {
     }
 
     fn check(&mut self, program: &Program) {
+        for (_, file) in program.sources.iter() {
+            if let Ok(path) = file.path.strip_prefix(LIBRARIES) {
+                self.libraries.insert(path.to_string_lossy().into_owned());
+            }
+        }
         self.errors |= program.has_syntax_errors();
         for d in program.openscad_diags() {
             self.report(d.severity, d.line, &d.message);
@@ -98,7 +106,13 @@ fn options(files: Arc<MemFs>) -> Options {
     );
     Options {
         preview: false,
-        fs: files,
+        fs: Arc::new(Overlay::new(
+            files,
+            LIBRARIES,
+            assets::LIBRARIES
+                .iter()
+                .filter(|(name, _)| name.ends_with(".scad")),
+        )),
         interrupt: Some(interrupt),
         guard: Some(Arc::new(guard)),
         rng_seed: SystemTime::now()
@@ -112,7 +126,8 @@ fn options(files: Arc<MemFs>) -> Options {
 fn evaluate(options: &Options, log: &mut Diagnostics) -> Result<eval::Evaluation, Failure> {
     let fs = &*options.fs;
     let dir = Path::new(DIRECTORY);
-    let libs = LibraryPath(vec![dir.into()]);
+    // Project snapshots take priority over the read-only bundled MCAD tree.
+    let libs = LibraryPath(vec![dir.into(), LIBRARIES.into()]);
     let path = dir.join(super::MAIN);
     let mut source = fs.read(&path).map_err(|_| Failure::Failed)?;
     source.extend_from_slice(SUFFIX);
@@ -238,11 +253,20 @@ fn build(
     })
 }
 
-pub(super) fn render(files: MemFs, system_fonts: bool) -> Result<Geometry, Failure> {
+pub(super) struct Rendered {
+    pub geometry: Geometry,
+    pub libraries: BTreeSet<String>,
+}
+
+pub(super) fn render(files: MemFs, system_fonts: bool) -> Result<Rendered, Failure> {
     eval::with_stack(eval::DEFAULT_THREAD_STACK, move || {
         let options = options(Arc::new(files));
         let mut log = Diagnostics::default();
         let ev = evaluate(&options, &mut log)?;
-        build(&ev.root, options, &mut log, system_fonts)
+        let geometry = build(&ev.root, options, &mut log, system_fonts)?;
+        Ok(Rendered {
+            geometry,
+            libraries: log.libraries,
+        })
     })
 }

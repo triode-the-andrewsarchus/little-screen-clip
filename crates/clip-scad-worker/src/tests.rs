@@ -34,7 +34,7 @@ fn bounded_attachments_are_the_only_files_in_the_project() {
     );
     assert!(!files.exists(Path::new("/proc/self/exe")));
     assert!(!files.exists(Path::new("/etc/passwd")));
-    let (kind, bytes) = encode(render(files, true).unwrap()).unwrap();
+    let (kind, bytes) = encode(render(files, true).unwrap().geometry).unwrap();
     assert_eq!(kind, b"DXF\0");
     let outline = std::str::from_utf8(&bytes).unwrap();
     assert!(outline.contains("LWPOLYLINE"));
@@ -62,7 +62,7 @@ fn malformed_or_excessive_snapshots_are_refused() {
 #[test]
 fn solid_geometry_is_binary_stl_and_echo_cannot_contaminate_it() {
     let files = snapshots(&[], br#"echo("ERROR: test"); cube([2,3,4]);"#).unwrap();
-    let (kind, bytes) = encode(render(files, true).unwrap()).unwrap();
+    let (kind, bytes) = encode(render(files, true).unwrap().geometry).unwrap();
     assert_eq!(kind, b"STL\0");
     assert_eq!(&bytes[80..84], &12u32.to_le_bytes());
     assert_eq!(bytes.len(), 84 + 12 * 50);
@@ -92,7 +92,7 @@ fn evaluated_labels_choose_the_font_backend_only_in_the_selected_tree() {
         !label(str("Liberation", " Serif:style=Bold"));
     "#;
     let root = render(snapshots(&[], source).unwrap(), true).unwrap();
-    let (kind, _) = encode(root).unwrap();
+    let (kind, _) = encode(root.geometry).unwrap();
     assert_eq!(kind, b"DXF\0");
 
     let custom = br#"f="Bitstream"; text("M",font=str(f," Vera Sans"));"#;
@@ -112,9 +112,21 @@ fn text_and_boolean_cutouts_survive_export() {
                 text("O",size=16,halign="center",valign="center");
         }"#;
     let root = render(snapshots(&[], script).unwrap(), true).unwrap();
-    let (_, bytes) = encode(root).unwrap();
+    let (_, bytes) = encode(root.geometry).unwrap();
     assert!(
         bytes.len() > 84 + 50 * 50,
         "a cube without lettering has only 12 triangles"
     );
+}
+
+#[test]
+fn project_libraries_override_bundled_mcad_and_only_loaded_sources_are_reported() {
+    let main = b"include <MCAD/units.scad>\nassert(cm==10); cube(cm);";
+    let builtin = render(snapshots(&[], main).unwrap(), true).unwrap();
+    assert_eq!(builtin.libraries, ["MCAD/units.scad".to_owned()].into());
+
+    let local = b"cm=7;";
+    let main = b"include <MCAD/units.scad>\nassert(cm==7); cube(cm);";
+    let project = snapshots(&["5:MCAD/units.scad"], &[local.as_slice(), main].concat()).unwrap();
+    assert!(render(project, true).unwrap().libraries.is_empty());
 }

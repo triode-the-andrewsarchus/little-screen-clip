@@ -28,6 +28,8 @@ Try a wider flange. Drag **diameter**, choose a different pattern under **holes*
 
 ![OpenSCAD flange with adjustable parameters](screen:viewer-openscad)
 
+Open **Outline** to see which files supplied the model. Files checks the project first, then uses the bundled MCAD library for matching scripts. Reopen the model to pick up a new local copy. Parameter edits in the open viewer keep using the same files.
+
 **Outline** lists definitions and local files. Choose a definition to jump to its line in **Source**. The source tab always shows the original script. A missing renderer or a script error can leave only this source view. Keep referenced files beneath the script folder. Network resources and system-wide libraries are unavailable in the preview.
 
 ## Published drawings
