@@ -283,7 +283,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
         - [x] Excalidraw whiteboards (`excalidraw`) — native bounded rendering with handwriting, raster assets and diagnostics; native vector creation/movement/style/text/resize with exact shared undo; advanced editor parity remains future work
         - [x] WaveDrom digital timing diagrams (`wavedrom`)
         - [x] Structurizr software architecture (`structurizr`) — native C4/dynamic/filtered/custom/deployment previews and source/live editor; external image views/themes are not fetched
-        - [x] BlockDiag family (`blockdiag`, `seqdiag`, `actdiag`, `nwdiag`, `packetdiag`, `rackdiag`) — canonical grammars/layouts through the bounded local Python/Pillow companion
+        - [x] BlockDiag family (`blockdiag`, `seqdiag`, `actdiag`, `nwdiag`, `packetdiag`, `rackdiag`) — [native Rust strips](strip-performance-dev.md#blockdiag-family) with the bounded Python/Pillow renderer for unsupported layouts, editing and export
         - [x] Bytefield packet layouts (`bytefield`) — pinned upstream Clojure DSL in bounded hostless QuickJS; shared source/live and rendered previews
         - [x] Ditaa ASCII art diagrams (`ditaa`) — canonical separate Java companion; shared source/live, list/hover and both Markdown previews
         - [x] Erd entity-relationship diagrams (`erd`) — native canonical bracket/entity parser, styled tables, exact cardinalities and shared source/live previews

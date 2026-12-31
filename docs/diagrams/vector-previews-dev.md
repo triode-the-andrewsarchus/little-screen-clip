@@ -5,15 +5,20 @@ artwork. The same path paints Markdown diagrams/equations,
 standalone source previews, file-manager strips and their enlarged hover views.
 Files fits the entire drawing into the row and again into the hover popup.
 When the row has spare width, up to ten enlarged sections follow the
-overview, with a small overlap to help track connections. These sections
-sample successive regions of the existing PNG texture. The cache accounts
-for its mipmap levels. Only the overview and the popup request vector paint,
-so additional sections require no extra scene traversal or background job.
+overview, with a small overlap to help track connections. The overview,
+sections and popup reuse the same vector scene where possible. Each can
+fall back to the corresponding region of the worker's raster texture.
 The popup reserves space for the first note. The editor keeps all notes.
 Small thumbnail dimensions no longer determine native artwork resolution.
 Files and the editor paint D2 with its native scene raster. The single-board
 editor keeps D2 SVG geometry for picking, since that geometry alone omits
 rich labels and local icon substitutions.
+
+For Files strips, the host can request [packed pixels](../../crates/clip-diagram-protocol/src/strip.rs).
+The worker sends the SVG, dimensions and warnings with a single zstd frame
+of premultiplied RGBA. The host bounds the reply at 8 MiB and checks the
+dimensions before decompressing at most 1,536 × 1,024 pixels. D2 and older
+workers still supply PNG. Editors and exports keep their original protocol.
 
 Pikchr and svgbob previously returned text-bearing SVG. Their exports now reuse
 the bundled-font outlines prepared for raster painting. Already outlined

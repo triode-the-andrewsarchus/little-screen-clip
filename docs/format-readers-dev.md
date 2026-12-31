@@ -41,6 +41,7 @@ This audit covers loading files in Files, the shared readers used by Canvas, and
 
 ## Where Python supplies a specialist library
 
+- For BlockDiag, ActDiag, SeqDiag, NwDiag, PacketDiag and RackDiag, Files first attempts [Rust strip layout](../crates/clip-diagrams/src/diagram/blockdiag/preview.rs) in the isolated worker. It reuses the source scanner and bundled font metrics. Inputs over 32 KiB, unsupported labels, fonts and layout features send the whole drawing to the reference companion. Keep Python/Pillow for those cases and for the editor and export. [Paired release measurements](strip-performance-dev.md#blockdiag-family) include both approaches.
 - `clip-font-worker` converts standard Type 1 PFA and PFB outlines and FontForge SFD foregrounds to bounded OpenType faces in a read-only sandbox. Keep fontTools for unusual transforms, multiple masters, unsupported sources and installations without the worker.
 - Keep KLayout for chip layouts, GIMP for complex XCF composites and specialist CAD, scene and diagram adapters where their importers provide missing format support.
 - The [native array readers](../crates/clip-file-formats/src/inspection/arrays/native.rs) handle common numeric MATLAB Level 5, classic NetCDF, Zarr v2/v3 and GRIB inputs. They use positional reads and limit ordinary file inputs to 16 MiB. Directory Zarr has separate limits for metadata and requested chunks. Unsupported catalogs go to the specialist reader as a unit so variable indices and slice selection stay consistent.
