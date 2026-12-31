@@ -16,7 +16,7 @@ use std::{
 const MAX_ENTRIES: usize = 128;
 type Slot<T> = Arc<Mutex<Option<Arc<T>>>>;
 
-fn check_cancelled(cancel: &AtomicBool) -> Result<(), String> {
+pub(crate) fn check_cancelled(cancel: &AtomicBool) -> Result<(), String> {
     if cancel.load(Ordering::Relaxed) {
         return Err("Preview cancelled".into());
     }

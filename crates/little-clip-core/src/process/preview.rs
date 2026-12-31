@@ -3,7 +3,7 @@
 //! needs to change limits, arm the parent guard or publish descriptor numbers.
 use super::{Command, CommandError, CommandOutput, CommandRequest, Stdio};
 use std::{
-    os::{fd::AsRawFd, unix::fs::MetadataExt},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
     time::Instant,
@@ -103,8 +103,8 @@ impl CommandRequest {
         }
         let host = std::env::current_exe().ok()?;
         let helper = bundled_worker(&host, "clip-preview-exec")?;
-        let (fd, stdin) = self.preview_input()?;
-        let header = clip_preview_exec::header(self.die_with_parent, fd, &self.resource_limits)?;
+        let (fds, stdin) = self.preview_input()?;
+        let header = clip_preview_exec::header(self.die_with_parent, &fds, &self.resource_limits)?;
         let mut command = Command::new(helper);
         command
             .args(header)
@@ -115,18 +115,13 @@ impl CommandRequest {
         Some(command)
     }
 
-    fn preview_input(&self) -> Option<(Option<i32>, Stdio)> {
-        use rustix::fs::{OFlags, fcntl_getfl};
+    fn preview_input(&self) -> Option<(Vec<i32>, Stdio)> {
         match self.content_inputs.as_slice() {
             [] if self.die_with_parent || !self.resource_limits.is_empty() => {
-                Some((None, self.standard_input()))
+                Some((Vec::new(), self.standard_input()))
             }
-            [file] if self.stdin.is_none() && file.metadata().ok()?.is_file() => {
-                let flags = fcntl_getfl(file.as_ref()).ok()?;
-                if flags.intersects(OFlags::ACCMODE | OFlags::PATH) {
-                    return None;
-                }
-                Some((Some(file.as_raw_fd()), Stdio::from(file.try_clone().ok()?)))
+            [_, ..] if self.stdin.is_none() => {
+                clip_preview_exec::forward_inputs(&self.content_inputs).ok()
             }
             _ => None,
         }
@@ -208,13 +203,13 @@ mod tests {
     }
 
     #[test]
-    fn only_a_single_read_only_input_can_borrow_unused_stdin() {
+    fn only_read_only_inputs_can_borrow_unused_stdin() {
         let temp = tempfile::NamedTempFile::new().unwrap();
         let request = CommandRequest::new("cat")
             .preview_worker()
             .arg_content_file(temp.path())
             .unwrap();
-        assert!(request.preview_input().unwrap().0.is_some());
+        assert_eq!(request.preview_input().unwrap().0.len(), 1);
         assert!(
             request
                 .clone()
@@ -222,18 +217,20 @@ mod tests {
                 .preview_input()
                 .is_none()
         );
+        let pair = request.clone().arg_content_file(temp.path()).unwrap();
+        assert_eq!(pair.preview_input().unwrap().0.len(), 2);
+        assert!(pair.stdin_bytes(b"data").preview_input().is_none());
+        let writable = CommandRequest::new("cat")
+            .arg_owned_content_file(temp.reopen().unwrap())
+            .unwrap();
+        assert!(writable.preview_input().is_none());
         assert!(
-            request
-                .clone()
+            writable
                 .arg_content_file(temp.path())
                 .unwrap()
                 .preview_input()
                 .is_none()
         );
-        let writable = CommandRequest::new("cat")
-            .arg_owned_content_file(temp.reopen().unwrap())
-            .unwrap();
-        assert!(writable.preview_input().is_none());
         assert_eq!(request.supervised_command(false).get_program(), "cat");
         assert_eq!(request.build_command().get_program(), "cat");
         assert!(

@@ -4,7 +4,7 @@
     clippy::disallowed_methods,
     reason = "Integration test invoking the launcher binary built by Cargo"
 )]
-use clip_preview_exec::header;
+use clip_preview_exec::{forward_inputs, header};
 use rustix::process::Resource;
 use std::{
     ffi::OsString,
@@ -31,7 +31,7 @@ fn restores_pinned_input_limits_and_parent_signal_before_exec() {
         (Resource::Core, 0),
     ];
     let child = Command::new(HELPER)
-        .args(header(true, Some(53), &limits).unwrap())
+        .args(header(true, &[53], &limits).unwrap())
         .args([
             "python3",
             "-I",
@@ -63,9 +63,76 @@ print(os.getpid())
 }
 
 #[test]
+fn preserves_two_open_files_and_the_workspace_lock_when_descriptors_overlap() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("document");
+    std::fs::write(&path, b"original").unwrap();
+    let lease = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+    let files = [
+        File::open(&path).unwrap(),
+        File::open(lease.path()).unwrap(),
+    ];
+    files[1].try_lock_shared().unwrap();
+    let (_, stdin) = forward_inputs(&files).unwrap();
+    drop(files);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(&path, b"changed").unwrap();
+    let output = Command::new(HELPER)
+        .args(header(true, &[4, 3], &[]).unwrap())
+        .args([
+            "python3",
+            "-I",
+            "-S",
+            "-c",
+            r#"
+import fcntl, os, sys
+assert os.read(0, 1) == b""
+assert os.read(4, 32) == b"original"
+assert os.path.samefile(3, sys.argv[1])
+with open(sys.argv[1], "rb") as f:
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        pass
+    else:
+        raise AssertionError("lost workspace lock")
+"#,
+        ])
+        .arg(lease.path())
+        .stdin(stdin)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    lease.as_file().try_lock().unwrap();
+}
+
+#[test]
+fn mismatched_count_bad_slots_and_writable_inputs_never_reach_the_reader() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let read = || File::open(file.path()).unwrap();
+    assert!(forward_inputs(&[read(), file.reopen().unwrap()]).is_err());
+    assert!(forward_inputs(&std::array::from_fn::<_, 9, _>(|_| read())).is_err());
+    for targets in [&[3, 4, 5][..], &[5, 5], &[2, 3], &[4, i32::MAX], &[4]] {
+        let (_, stdin) = forward_inputs(&[read(), read()]).unwrap();
+        let out = Command::new(HELPER)
+            .args(header(false, targets, &[]).unwrap())
+            .args(["printf", "started"])
+            .stdin(stdin)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(126));
+        assert!(out.stdout.is_empty());
+    }
+}
+
+#[test]
 fn preserves_piped_input_and_non_utf8_arguments_without_a_shell() {
     let mut child = Command::new(HELPER)
-        .args(header(true, None, &[]).unwrap())
+        .args(header(true, &[], &[]).unwrap())
         .arg("cat")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -75,7 +142,7 @@ fn preserves_piped_input_and_non_utf8_arguments_without_a_shell() {
     assert_eq!(child.wait_with_output().unwrap().stdout, b"diagram\0");
     let literal = b"--\xff$()";
     let out = Command::new(HELPER)
-        .args(header(false, None, &[]).unwrap())
+        .args(header(false, &[], &[]).unwrap())
         .args(["printf", "%s"])
         .arg(OsString::from_vec(literal.to_vec()))
         .output()
@@ -85,7 +152,7 @@ fn preserves_piped_input_and_non_utf8_arguments_without_a_shell() {
 
 #[test]
 fn bad_setup_or_an_unknown_protocol_cannot_run_the_reader() {
-    let args = header(true, Some(31), &[]).unwrap();
+    let args = header(true, &[31], &[]).unwrap();
     for (i, value) in [
         (0, "--preview-v9"),
         (1, "4294967295"),
@@ -103,5 +170,5 @@ fn bad_setup_or_an_unknown_protocol_cannot_run_the_reader() {
         assert_eq!(out.status.code(), Some(126));
         assert!(out.stdout.is_empty());
     }
-    assert!(header(false, None, &[(Resource::Nofile, 10)]).is_none());
+    assert!(header(false, &[], &[(Resource::Nofile, 10)]).is_none());
 }

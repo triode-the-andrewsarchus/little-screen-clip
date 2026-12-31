@@ -8,6 +8,7 @@ use crate::staging::ArtifactStore;
 use std::path::Path;
 #[cfg(any(test, feature = "office-preview"))]
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 mod formats;
@@ -74,7 +75,7 @@ pub fn is_office_mime(mime: &str) -> bool {
 }
 
 mod cache;
-pub use cache::{RenderedPdf, ensure_rendered_pdf};
+pub use cache::{RenderedPdf, ensure_rendered_pdf, ensure_rendered_pdf_cancellable};
 
 /// Attempts to render an office document into a paginated PDF.
 ///
@@ -87,15 +88,31 @@ pub use cache::{RenderedPdf, ensure_rendered_pdf};
 /// Returns an error if the input is unreadable, its package type is invalid, or
 /// conversion fails.
 pub fn render_to_pdf(input: &Path, output_pdf: &Path) -> Result<(), String> {
-    match render_with_libreoffice(input, output_pdf) {
-        Ok(()) => Ok(()),
-        Err(error) => render_with_rdocx(input, output_pdf)
-            .map_err(|native_error| format!("{error}. {native_error}")),
+    convert_to_pdf(input, output_pdf, None)
+}
+
+// Only a regenerable private preview can be abandoned. An explicit export
+// must always finish and report the result of writing its destination.
+fn convert_to_pdf(
+    input: &Path,
+    output_pdf: &Path,
+    preview: Option<&AtomicBool>,
+) -> Result<(), String> {
+    let Err(error) = render_with_libreoffice(input, output_pdf, preview) else {
+        return Ok(());
+    };
+    if let Some(cancel) = preview {
+        crate::preview_cache::check_cancelled(cancel)?;
     }
+    render_with_rdocx(input, output_pdf).map_err(|native_error| format!("{error}. {native_error}"))
 }
 
 /// Attempts conversion using a system-installed LibreOffice / soffice binary.
-fn render_with_libreoffice(input: &Path, output_pdf: &Path) -> Result<(), String> {
+fn render_with_libreoffice(
+    input: &Path,
+    output_pdf: &Path,
+    preview: Option<&AtomicBool>,
+) -> Result<(), String> {
     let store = ArtifactStore::new().map_err(|e| e.to_string())?;
     let workspace = store
         .create_temporary_workspace("document_preview", "libreoffice_out")
@@ -134,9 +151,11 @@ fn render_with_libreoffice(input: &Path, output_pdf: &Path) -> Result<(), String
         .arg("--outdir")
         .arg(out_dir);
 
-    let output = request
-        .run()
-        .map_err(|e| format!("Failed to run {binary}: {e}"))?;
+    let output = match preview {
+        Some(cancel) => request.preview_worker().run_cancellable(cancel),
+        None => request.run(),
+    }
+    .map_err(|e| format!("Failed to run {binary}: {e}"))?;
 
     if !output.status.success() {
         return Err(format!(
@@ -515,6 +534,9 @@ mod tests {
                 &binary,
                 r#"#!/bin/sh
 : > "$LITTLE_CLIP_OFFICE_PIN_TEST/child-ran"
+if [ -f "$LITTLE_CLIP_OFFICE_PIN_TEST/pause" ]; then
+    exec /bin/sleep 10
+fi
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --convert-to) shift ;;
@@ -559,7 +581,7 @@ printf '%%PDF-1.4\nfixture\n' > "$outdir/converted.pdf"
         let input = root.join("source.rtf");
         let output = root.join("result.pdf");
         std::fs::write(&input, "original input").unwrap();
-        render_with_libreoffice(&input, &output).unwrap();
+        render_with_libreoffice(&input, &output, Some(&AtomicBool::new(false))).unwrap();
         assert_eq!(
             std::fs::read(root.join("observed")).unwrap(),
             b"original input"
@@ -569,10 +591,31 @@ printf '%%PDF-1.4\nfixture\n' > "$outdir/converted.pdf"
         let protected = root.join("protected.rtf");
         std::os::unix::fs::symlink("/proc/uptime", &protected).unwrap();
         let rejected = root.join("rejected.pdf");
-        let error = render_with_libreoffice(&protected, &rejected).unwrap_err();
+        let error = render_with_libreoffice(&protected, &rejected, None).unwrap_err();
         assert!(error.contains("inspection-only"), "{error}");
         assert!(!root.join("child-ran").exists());
         assert!(!rejected.exists());
+
+        // A cancelled LibreOffice run must never proceed to the native RTF
+        // converter, even when the document would be a valid fallback.
+        std::fs::write(root.join("pause"), b"").unwrap();
+        std::fs::write(&input, br"{\rtf1\ansi Test}").unwrap();
+        let cancel = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let job = scope.spawn(|| convert_to_pdf(&input, &rejected, Some(&cancel)));
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while !root.join("child-ran").exists() && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(job.join().unwrap().unwrap_err(), "Preview cancelled");
+        });
+        assert!(root.join("child-ran").exists());
+        assert!(!rejected.exists());
+        assert_eq!(
+            ensure_rendered_pdf_cancellable(&input, &cancel).unwrap_err(),
+            "Preview cancelled"
+        );
     }
 
     #[test]
@@ -594,7 +637,7 @@ printf '%%PDF-1.4\nfixture\n' > "$outdir/converted.pdf"
                 "{}.pdf",
                 input.extension().unwrap().to_string_lossy()
             ));
-            render_with_libreoffice(&input, &output).unwrap();
+            render_with_libreoffice(&input, &output, Some(&AtomicBool::new(false))).unwrap();
             assert!(std::fs::read(output).unwrap().starts_with(b"%PDF-"));
         }
     }

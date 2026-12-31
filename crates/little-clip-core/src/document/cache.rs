@@ -1,6 +1,7 @@
 //! Converted PDFs with bounded storage and reader-aware eviction.
 use crate::{
     file_source::FileSource,
+    preview_cache::check_cancelled,
     staging::{cache::CacheBudget, dirs_or_fallback_cache},
 };
 use sha2::{Digest, Sha256};
@@ -9,6 +10,7 @@ use std::{
     io,
     os::{fd::AsRawFd, unix::ffi::OsStrExt},
     path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
 };
 
 static BUDGET: CacheBudget = CacheBudget::new(512 * 1024 * 1024);
@@ -67,6 +69,19 @@ impl Drop for RenderedPdf {
 /// Returns an error if the guarded source, cache directory, conversion, or
 /// completed PDF cannot be read, or if the source changes during conversion.
 pub fn ensure_rendered_pdf(input: &Path) -> Result<RenderedPdf, String> {
+    ensure_rendered_pdf_cancellable(input, &AtomicBool::new(false))
+}
+
+/// Acquire a cached Office preview or render it while the row remains active.
+/// Cancellation stops the external process group and skips native fallback.
+///
+/// # Errors
+/// Reports cancellation or the same errors as [`ensure_rendered_pdf`].
+pub fn ensure_rendered_pdf_cancellable(
+    input: &Path,
+    cancel: &AtomicBool,
+) -> Result<RenderedPdf, String> {
+    check_cancelled(cancel)?;
     let source = FileSource::capture(input)?;
     let mut hasher = Sha256::new();
     hasher.update(b"office-preview-v2");
@@ -78,9 +93,13 @@ pub fn ensure_rendered_pdf(input: &Path) -> Result<RenderedPdf, String> {
     let cache_dir = dirs_or_fallback_cache()
         .join("little-screen-clip")
         .join("office_previews");
-    ensure_in(input, &source, &cache_dir, &name, |output| {
-        super::render_to_pdf(input, output)
-    })
+    let pdf = ensure_in(input, &source, &cache_dir, &name, |output| {
+        check_cancelled(cancel)?;
+        super::convert_to_pdf(input, output, Some(cancel))?;
+        check_cancelled(cancel)
+    })?;
+    check_cancelled(cancel)?;
+    Ok(pdf)
 }
 
 fn ensure_in(

@@ -28,7 +28,7 @@ fn read<K: Eq, T>(
         if pdf::is_pdf_path(path) {
             generate(path)
         } else {
-            let document = document::ensure_rendered_pdf(path)?;
+            let document = document::ensure_rendered_pdf_cancellable(path, cancel)?;
             generate(document.as_path())
         }
     })?;

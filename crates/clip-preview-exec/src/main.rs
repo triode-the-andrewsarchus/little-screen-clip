@@ -1,16 +1,12 @@
 //! Apply child-only setup outside the multithreaded GUI. This process
 //! replaces itself with the selected reader. It never starts a grandchild.
 #![forbid(unsafe_code)]
-use clip_preview_exec::{LIMITS, VERSION};
-use rustix::{
-    io::{FdFlags, fcntl_dupfd_cloexec, fcntl_setfd},
-    process::{Pid, Rlimit, Signal, getppid, set_parent_process_death_signal, setrlimit},
-};
+use clip_preview_exec::{LIMITS, VERSION, restore_inputs};
+use rustix::process::{Pid, Rlimit, Signal, getppid, set_parent_process_death_signal, setrlimit};
 use std::{
     ffi::OsString,
-    fs::File,
     io::{self, Error, ErrorKind},
-    os::{fd::AsRawFd, unix::process::CommandExt},
+    os::unix::process::CommandExt,
     str::FromStr,
 };
 
@@ -31,23 +27,6 @@ fn guard_parent(expected: u32) -> io::Result<()> {
         }
     }
     Ok(())
-}
-
-// The GUI's copy stays CLOEXEC. The child receives the same open file on
-// stdin. Restore the exact descriptor used in argv, leaving other fds alone.
-fn restore_file(fd: i32) -> io::Result<Option<File>> {
-    if fd == 0 {
-        return Ok(None);
-    }
-    if fd < 3 {
-        return Err(invalid());
-    }
-    let file = File::from(fcntl_dupfd_cloexec(io::stdin(), fd)?);
-    if file.as_raw_fd() != fd || !file.metadata()?.is_file() {
-        return Err(invalid());
-    }
-    fcntl_setfd(&file, FdFlags::empty())?;
-    Ok(Some(file))
 }
 
 fn limits(args: &mut impl Iterator<Item = OsString>) -> io::Result<()> {
@@ -82,10 +61,10 @@ fn run() -> io::Result<()> {
         return Err(invalid());
     }
     guard_parent(number(args.next())?)?;
-    let input = restore_file(number(args.next())?)?;
+    let inputs = restore_inputs(&args.next().ok_or_else(invalid)?)?;
     limits(&mut args)?;
     let mut command = std::process::Command::new(args.next().ok_or_else(invalid)?);
-    if input.is_some() {
+    if !inputs.is_empty() {
         command.stdin(std::process::Stdio::null());
     }
     Err(command.args(args).exec())
