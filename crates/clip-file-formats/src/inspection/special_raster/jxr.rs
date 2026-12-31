@@ -1,7 +1,7 @@
 //! JPEG XR and HD Photo. Read the first image directory without following
 //! embedded paths. The only native codec here runs in a disposable sandbox.
 use super::{AtomicBool, File, FileExt, ImageThumbnail, Inspection, Report, sandbox};
-use std::{collections::BTreeMap, io::BufReader};
+use std::{collections::BTreeMap, io::Cursor};
 use tiff::{
     ColorType,
     decoder::{Decoder, DecodingResult, Limits},
@@ -193,34 +193,27 @@ fn pixel_format(guid: [u8; 16]) -> (&'static str, bool) {
 }
 
 fn decode(file: &File, info: &Header, token: &AtomicBool) -> Result<ImageThumbnail> {
-    // JxrDecApp needs a seekable output file. Pass both descriptors as pinned
-    // mounts and let only the isolated decoder write to the temporary file.
-    let temp = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
+    // Keep the seekable TIFF inside the sandbox. Passing a writable host
+    // file would force the opener to fork instead of using the read-only
+    // preview launcher. Only the bounded TIFF stream comes back to Files.
     let (req, input) = sandbox::request(true)
         .inherit_handle(file)
-        .map_err(|e| e.to_string())?;
-    let (req, output) = req
-        .inherit_handle(temp.as_file())
         .map_err(|e| e.to_string())?;
     let shift = info.edge.div_ceil(1440).next_power_of_two().ilog2();
     let req = req.args([
         "--ro-bind-fd",
         &input.to_string(),
         "/input.jxr",
-        "--bind-fd",
-        &output.to_string(),
-        "/preview.tif",
-        "/usr/bin/JxrDecApp",
-        "-i",
-        "/input.jxr",
-        "-o",
-        "/preview.tif",
-        "-T",
+        "/usr/bin/sh",
+        "-ec",
+        r#"/usr/bin/JxrDecApp -i /input.jxr -o /tmp/preview.tif -T "$1" >&2
+           exec /usr/bin/cat -- /tmp/preview.tif"#,
+        "jxr-preview",
         &shift.to_string(),
     ]);
-    sandbox::output(req, token)
+    let tiff = sandbox::output(req, token)
         .map_err(|e| format!("JxrDecApp unavailable or decode failed. {e}"))?;
-    let (mut image, premultiplied) = pixels(temp.as_file()).map_err(|e| e.to_string())?;
+    let (mut image, premultiplied) = pixels(tiff).map_err(|e| e.to_string())?;
     if info.orientation & 4 != 0 {
         image = image::imageops::rotate90(&image);
     }
@@ -234,12 +227,12 @@ fn decode(file: &File, info: &Header, token: &AtomicBool) -> Result<ImageThumbna
 }
 
 fn pixels(
-    file: &File,
+    bytes: Vec<u8>,
 ) -> std::result::Result<(image::RgbaImage, bool), Box<dyn std::error::Error>> {
     let mut limits = Limits::default();
     limits.decoding_buffer_size = 32 << 20;
     limits.intermediate_buffer_size = 32 << 20;
-    let mut tiff = Decoder::new(BufReader::new(file))?.with_limits(limits);
+    let mut tiff = Decoder::new(Cursor::new(bytes))?.with_limits(limits);
     let (w, h) = tiff.dimensions()?;
     if w.min(h) == 0 || w.max(h) > 1440 || tiff.get_tag_unsigned::<u16>(Tag::Compression)? != 1 {
         return Err("Unexpected JPEG XR output geometry or compression".into());
