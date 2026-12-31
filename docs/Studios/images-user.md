@@ -24,7 +24,7 @@ The large image is the saved composite. Choose **Top patch**, then **Hidden tint
 
 ## Camera RAW
 
-Compare the [RAW strip](strip:raw) with Picture Studio. The strip and Canvas use the camera’s embedded picture. With no usable embedded picture they show file and camera details. Open the file or double-click its Canvas card to develop the sensor data. Color, framing and dimensions can differ from the camera preview.
+Compare the [RAW strip](strip:raw) with Picture Studio. Files tries the embedded picture first. If it’s missing, the strip can develop a smaller preview in the background. The Photos grid and unfocused Canvas cards still rely on embedded pictures. Open the file or double-click its Canvas card to develop the sensor data. Color, framing and dimensions can differ from the camera preview.
 
 Open **Metadata** and find the synthetic camera name. With ExifTool installed, look for the four-star rating in the separate **XMP sidecar** group. Files checks both `photo.xmp` and `photo.dng.xmp`, including uppercase `.XMP`. Sidecar information stays separate from embedded EXIF, IPTC and XMP. Adjustment settings in a sidecar don’t change the developed pixels.
 
@@ -50,7 +50,9 @@ Open a drawing to zoom into its display copy and inspect the document records be
 
 ## Saved artwork
 
-Affinity previews use the thumbnail referenced by the current save. Pixelmator packages can also include canvas and layer details. On a folder package, click the preview to inspect it or open the folder to browse its members. These readers leave the original layers untouched.
+Affinity previews use the thumbnail referenced by the current save. For a Pixelmator folder package, click **Open folder** to browse its members or click the preview to inspect the artwork.
+
+In **Layers**, toggle a layer to see the effect on the canvas. Use **Saved preview** to compare with the original, **Layer preview** to return to your changes and **Reset visibility** to restore the saved choices. These controls leave the file untouched. The layer preview can approximate text, effects and blending. Files marks a partial preview when it can’t read individual layers.
 
 ![Affinity thumbnail](screen:viewer-affinity)
 

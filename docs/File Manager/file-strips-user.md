@@ -49,7 +49,7 @@ Time runs from left to right. Each timeline fits its own duration, so the same d
 
 Start with the raster image below. Move across the color strip to find where each color came from. Hover over either square to read its hash, or click to copy the value in desktop Files. Widen the window to see more details on the right.
 
-- **Thumbnail** The picture keeps its proportions and follows the file’s orientation. Hover for a larger view. The dimensions describe the image in pixels. For camera RAW files, Files uses an embedded preview when available.
+- **Thumbnail** The picture keeps its proportions and follows the file’s orientation. Hover for a larger view. The dimensions describe the image in pixels. For camera RAW files, Files tries the embedded preview first. A photo without one can take longer to appear while Files develops a small preview.
 - **Color strip** Each stripe averages a small region of the thumbnail. A winding path called a Hilbert curve keeps neighboring regions close together. Hover to highlight the region and see its hex color. Click to copy it in desktop Files.
 - **RGB histogram** The three curves count sampled red, green and blue values. Values run from 0 on the left to 255 on the right. A tall peak means many pixels share that value. The gradient below has a constant blue channel, so blue forms one sharp spike.
 - **Left square · exact hash** Files draws this pattern from the file’s SHA-256 hash. Compare the full values to check for identical files. Even changing only the embedded date can change this square while leaving the picture unchanged.
@@ -91,7 +91,7 @@ For an **AI character card**, hover over the small portrait and move the pointer
 | [Clip Studio Paint](strip:illustration) | .clip | Zoom into the saved canvas preview. Select a layer to inspect its visibility and opacity. |
 | [Sketch layouts](strip:sketch) | .sketch | Choose a page or artboard and switch between the saved image and layer bounds. Select a swatch to read its color. |
 | [InDesign layouts](strip:indesign) | .idml | Choose a spread and select a text frame to read its story. Search for fonts, colors and linked artwork. The outlines show frame bounds. |
-| [Camera RAW](strip:raw) | .raw .cr2 .cr3 .crw .nef .nrw .arw .srf .sr2 .dng .raf .orf .rw2 .pef .srw .iiq .mos .3fr .fff .mrw .x3f .kdc .dcr .dcs .erf .mef .mdc .ari .bay .cap .drf .k25 .gpr .rwl | Embedded photograph or camera details. Open for sensor development and metadata. Coverage depends on the camera. Phase One .cap needs a camera header. SPICE waveforms also use .raw. |
+| [Camera RAW](strip:raw) | .raw .cr2 .cr3 .crw .nef .nrw .arw .srf .sr2 .dng .raf .orf .rw2 .pef .srw .iiq .mos .3fr .fff .mrw .x3f .kdc .dcr .dcs .erf .mef .mdc .ari .bay .cap .drf .k25 .gpr .rwl | Embedded picture or reduced sensor preview. If neither is available, check the camera details. Open for sensor development and metadata. Coverage depends on the camera. Phase One .cap needs a camera header. SPICE waveforms also use .raw. |
 | [Brushes and presets](strip:brushes) | .abr .brush .brushset .kpp .bundle .sut .gbr .gih .vbr .mpyb .myb .afbrushes | Open a library to try up to 256 presets with different colors or overlapping strokes. Gerber artwork can also use .gbr. |
 | [Aseprite animation](strip:sprite) | .aseprite .ase | The first 64 frames use the saved timing. Open the animation to loop an available tag. |
 | [Color palettes](strip:swatches) | .gpl .ase .act .pal | Swatches in file order. Enlarge the preview to see color names. |
@@ -146,7 +146,7 @@ The header tells you what the row counts. A document can have more pages, cells 
 | [HDF datasets](strip:hdf) | .hdf .h4 .hdf4 .h5 .hdf5 | Browse dataset paths and select a numeric array. Move a dimension slider to sample another plane. |
 | [NetCDF variables](strip:netcdf) | .nc .nc4 | Check the units and dimensions, then compare a row profile with the heatmap. |
 | [MATLAB workspaces](strip:matlab) | .mat | Choose a saved variable and inspect a plane, profile or histogram. Large Level 5 arrays can show metadata only. |
-| [Zarr stores](strip:zarr) | .zarr zarr.json .zarray .zgroup | Click a dataset folder’s strip to inspect it. You can also open a metadata file or a zipped store with the .zarr extension. |
+| [Zarr stores](strip:zarr) | .zarr zarr.json .zarray .zgroup | Click the strip to inspect a store or **Open folder** to browse it. Pick an array in **Datasets**. Switch between **Heatmap**, **Profile** and **Histogram**. Files keeps the chart choice as you switch datasets. You can also open a metadata file or a zipped .zarr store. |
 | [Weather fields](strip:weather) | .grib .grib2 .grb .grb2 | Choose a variable, time and level. Point at the grid to see a value and its location. Toggle **Borders** on regular latitude–longitude grids. Some grids have metadata only. |
 | [Model tensors and graphs](strip:tensor-models) | .safetensors .gguf .onnx | Declared tensor shapes, model metadata or graph operators. Inspection does not run the model. |
 | [Chess games](strip:chess) | .pgn | Recorded moves and replayed board positions. |
@@ -172,7 +172,7 @@ Each row fits its subject into the available space. Use the dimensions and units
 
 | Format | File names | Preview |
 | --- | --- | --- |
-| [Motion capture](strip:motion) | .bvh | Orbit the skeleton, inspect a joint and play or scrub poses. |
+| [Motion capture](strip:motion) | .bvh | Hover to loop the motion. Open to orbit the skeleton, inspect a joint and play or scrub poses. |
 | [LiDAR surveys](strip:lidar) | .las .laz | Inspect a sampled point cloud. Switch between elevation, intensity, classification and recorded color when available. |
 | [Robot assemblies](strip:robot) | .urdf .sdf | Move joints and compare visual and collision geometry. |
 | [Level resources](strip:levels) | .wad .pk3 .pk4 | Browse saved maps, plan views and supported textures. |
@@ -201,7 +201,7 @@ Each row fits its subject into the available space. Use the dimensions and units
 | [CAD drawings](strip:cad-drawing) | .dxf | Follow outlines, curved polylines, block instances and saved dimension geometry in ASCII drawings. |
 | [FreeCAD packages](strip:cad-package) | .fcstd | Saved thumbnail and feature properties from the project package. |
 | [Blender](strip:blender) | .blend | Saved preview when embedded in the project. |
-| [Wavefront materials](strip:materials) | .mtl | Material library samples. |
+| [Wavefront materials](strip:materials) | .mtl | Select a material to inspect its shaded sphere, colors and texture references. Click a hex value to copy it. Choose **Source** for the text. |
 | [G-code](strip:toolpath) | .gcode .gco | Inspect the toolpath and read the slicer’s reported time, material and temperatures when available. |
 | [GIS layers](strip:gis) | .osm .gpkg .shp .shx .dbf .prj | Inspect local vector layers and feature properties. Keep shapefile companions together. |
 | [Geographic data](strip:maps) | .gpx .geojson .rctrk .poi .kml .kmz .tcx | Tracks, shapes or points of interest. KML links and overlays stay offline. TCX tracks show gaps where GPS positions are missing. |
@@ -489,7 +489,7 @@ Put a matching image beside a local dump, for example `Night Shift.png` beside `
 
 ### Reading a text minimap
 
-Try moving from left to right across the timetable below. The excerpt moves from the first crossing to the last. Compare it with the single-line language examples farther down the page.
+If a file has three lines or fewer, Files shows the text directly in the strip. Drag vertically to select lines. Longer files use a minimap. Try moving from left to right across the timetable below. The excerpt moves from the first crossing to the last.
 
 - **Line position** Each vertical band represents one line or a group of neighboring lines. The first character sits at the top of the band. Longer lines reach farther down, indentation leaves space above, and blank lines leave gaps.
 - **Color and density** Colors follow the syntax highlighting for the detected language. When several lines share a band, stronger marks show where more of those lines contain text. Hover to see the language, line numbers and a readable excerpt.

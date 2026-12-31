@@ -6,9 +6,15 @@ Open Files with `./launch.sh files`. The address and navigation controls follow 
 
 Select a row to work with the file. A column heading changes the sort order. Try comparing the departure times in the spreadsheet with the text and image previews below it. Each [file strip](file-strips-user.md) has its own controls. Clicking inside a waveform, page or map can work with that part of the file.
 
+Click **Type** to group files by what they contain. For example, a PNG can be a picture, a character card or a ComfyUI workflow. Files checks ambiguous formats in the background, so a row can move to another group as the folder loads.
+
+Click a heading within a group to sort just that group. Try **Greetings** or **Lore entries** for character cards, **Nodes** or **Links** for workflows, **Regions** for multisamples and **Console** for game ROMs. Click again to reverse the order. Missing values stay at the end. Right-click a metadata heading and choose **Filename order** to reset that group.
+
 ![List showing a timetable, text file and photograph](screen:files-list)
 
 On the desktop, **Ctrl+L** focuses the location, **Alt+Up** goes to the parent and **Alt+Left** or **Alt+Right** follows your history. **Ctrl+H** shows hidden entries and **F5** refreshes the folder. Double-click a folder to enter it. When a file opens in a studio, return to the browser to resume at your previous selection.
+
+A Minecraft world, a Zarr store or a Pixelmator document can be a folder with its own preview. Click **Open folder** to browse the files inside, or click the preview beside it to inspect the whole item. Some Zarr stores contain just a metadata file such as `.zarray` or `.zgroup`. Files shows those markers even with hidden files turned off.
 
 ## Columns
 
