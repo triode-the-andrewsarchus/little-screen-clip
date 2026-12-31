@@ -840,8 +840,7 @@ impl FileManager {
                 let list_row = &list_rows[visual_index];
                 let index = list_row.entries.start;
                 let entry = &directory.entries[visible[index]];
-                let columns =
-                    columns.for_family(typed.then_some(metadata.families[visible[index]]));
+                let columns = columns.for_family(typed.then(|| metadata.families[visible[index]]));
                 previews.columns = columns;
                 let (rect, clicked) = group_header(
                     ui,
@@ -1302,6 +1301,24 @@ mod tests {
                 _ => None,
             })
             .unwrap_or_else(|| panic!("missing visible heading {label}"))
+    }
+
+    #[test]
+    fn ungrouped_list_draws_without_classifying_preview_fixtures() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("preview.txt"), "one line").unwrap();
+        let mut manager = FileManager {
+            pending: None,
+            directory: Some(filesystem::read_directory(root.path(), &false.into()).unwrap()),
+            visible: vec![0],
+            ..Default::default()
+        };
+        // Documentation strips and benchmarks provide the entries in display
+        // order. There is no type sort or metadata lookup before drawing.
+        manager.rebuild_list_offsets();
+        let output = list_frame(&mut manager, &egui::Context::default(), vec![]);
+        assert!(manager.metadata.families.is_empty());
+        heading_position(&output, "preview.txt");
     }
 
     #[test]
