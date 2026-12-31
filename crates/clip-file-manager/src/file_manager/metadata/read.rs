@@ -30,9 +30,9 @@ pub(super) fn load(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
     let mut summary = match sorting::family(entry) {
         Category::Audio => audio(entry, cancel),
         Category::VcvRack => vcv_patch(entry, cancel)?,
-        Category::Image => photo(entry, cancel)?,
+        Category::Image | Category::Design => photo(entry, cancel)?,
         Category::Video => video(entry, cancel)?,
-        Category::Document => document(entry, cancel)?,
+        Category::Book | Category::Document => document(entry, cancel)?,
         Category::Geography => geography(entry)?,
         Category::Brushes => Summary {
             brush_count: Some(

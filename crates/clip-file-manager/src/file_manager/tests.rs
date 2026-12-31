@@ -1827,8 +1827,9 @@ fn family_headers_are_virtualized_once_per_family_and_preserve_selection() {
     let plain_height = *manager.list_offsets.last().unwrap();
     let groups = [
         Category::Audio,
+        Category::Multisample,
         Category::Image,
-        Category::Document,
+        Category::Book,
         Category::Text,
         Category::Archive,
     ];

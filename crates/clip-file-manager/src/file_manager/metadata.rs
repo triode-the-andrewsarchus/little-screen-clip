@@ -50,9 +50,9 @@ impl Field {
         match family {
             Category::Audio => &Self::AUDIO,
             Category::VcvRack => &Self::VCV_RACK,
-            Category::Image => &[Self::Width, Self::Height, Self::Pixels],
+            Category::Image | Category::Design => &[Self::Width, Self::Height, Self::Pixels],
             Category::Video => &[Self::Duration, Self::Width, Self::Height, Self::Codec],
-            Category::Document => &[Self::Title, Self::Author, Self::Pages],
+            Category::Book | Category::Document => &[Self::Title, Self::Author, Self::Pages],
             Category::Brushes => &[Self::BrushCount],
             Category::Geography => &[
                 Self::TrackStart,

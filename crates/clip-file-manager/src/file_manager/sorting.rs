@@ -1,4 +1,5 @@
 //! In-memory browser ordering. No file probing or preview readiness dependencies.
+use little_clip_core::file_format::{self, Format};
 pub(super) use little_clip_core::natural_sort::natural_cmp;
 use std::cmp::Ordering;
 
@@ -136,9 +137,16 @@ pub(super) fn available<T: Ord>(a: Option<T>, b: Option<T>, descending: bool) ->
 pub(super) enum Category {
     Folder,
     Audio,
+    Multisample,
+    Notation,
+    AudioProject,
+    Playlist,
     VcvRack,
     Image,
+    Design,
+    Color,
     Brushes,
+    Embroidery,
     AnalysisSession,
     Oscilloscope,
     PowerRecording,
@@ -153,12 +161,26 @@ pub(super) enum Category {
     Flowgraph,
     IqCapture,
     Video,
+    Subtitle,
     Scene,
+    Cad,
     Font,
     Geography,
     Eda,
+    Scientific,
+    Table,
+    Model,
+    Diagram,
+    Book,
+    Presentation,
+    Correspondence,
     Document,
     Text,
+    Chess,
+    Cartridge,
+    GameData,
+    Application,
+    Disk,
     Archive,
     Binary,
     Other,
@@ -167,92 +189,171 @@ pub(super) enum Category {
 
 pub(super) fn family(entry: &Entry) -> Category {
     if entry.directory {
-        Category::Folder
-    } else if entry.system.is_some() || !entry.regular_file {
-        Category::System
-    } else if entry.is_brush() {
-        Category::Brushes
-    } else {
-        format_family(entry)
+        return Category::Folder;
+    }
+    if entry.system.is_some() || !entry.regular_file {
+        return Category::System;
+    }
+    let format = entry.document_format();
+    format
+        .and_then(document_family)
+        .or_else(|| artwork_or_project(entry))
+        .unwrap_or_else(|| ordinary_family(entry, format))
+}
+
+// A document reader describes how to open a file. Only some readers are
+// specific enough to identify the group without looking at the source name.
+fn document_family(format: Format) -> Option<Category> {
+    use Category as C;
+    Some(match format {
+        Format::Reference => return None,
+        Format::Font => C::Font,
+        Format::Multisample => C::Multisample,
+        Format::Book => C::Book,
+        Format::Toolpath => C::Scene,
+        Format::Cartridge => C::Cartridge,
+        Format::Embroidery => C::Embroidery,
+        Format::VcvPatch => C::VcvRack,
+        Format::Database | Format::Spreadsheet => C::Table,
+        Format::Geography => C::Geography,
+        Format::Eda => C::Eda,
+        Format::Mail | Format::Calendar => C::Correspondence,
+        Format::JsonCanvas | Format::ObsidianBase | Format::Notebook => C::Document,
+        Format::Subtitle => C::Subtitle,
+        Format::AnalysisSession => C::AnalysisSession,
+        Format::Oscilloscope => C::Oscilloscope,
+        Format::PowerRecording => C::PowerRecording,
+        Format::Touchstone => C::RfSweep,
+        Format::LogicCapture => C::LogicCapture,
+        Format::PacketCapture => C::PacketCapture,
+        Format::CanCapture => C::CanCapture,
+        Format::PulseSignals => C::PulseSignals,
+        Format::TagCapture => C::TagCapture,
+        Format::OneWire => C::OneWire,
+        Format::RadioProgramming => C::RadioProgramming,
+        Format::Flowgraph => C::Flowgraph,
+        Format::IqCapture => C::IqCapture,
+    })
+}
+
+fn artwork_or_project(entry: &Entry) -> Option<Category> {
+    let path = &entry.path;
+    if entry.is_brush() {
+        return Some(Category::Brushes);
+    }
+    if entry.is_scene() {
+        return Some(scene_family(path));
+    }
+    if little_clip_core::diagram::Format::from_path(path).is_some() {
+        return Some(Category::Diagram);
+    }
+    if little_clip_core::document::is_presentation(path) {
+        return Some(Category::Presentation);
+    }
+    if file_format::is_midi(path) {
+        return Some(Category::Notation);
+    }
+    let extension = file_format::lowercase_extension(path)?;
+    let ext = match extension.as_ref() {
+        "gz" | "xz" | "zst" => file_format::inspection_extension(path).unwrap_or(extension),
+        _ => extension,
+    };
+    named_family(&ext)
+}
+
+fn scene_family(path: &std::path::Path) -> Category {
+    use little_clip_core::model3d::{ModelFormat as Model, SceneFormat as Scene};
+    match Model::from_path(path) {
+        Some(
+            Model::Dxf
+            | Model::Dwg
+            | Model::Step
+            | Model::StepZip
+            | Model::Brep
+            | Model::Scad
+            | Model::Iges
+            | Model::Parasolid
+            | Model::Scene(
+                Scene::Ifc
+                | Scene::IfcZip
+                | Scene::Jt
+                | Scene::Dgn
+                | Scene::Rhino
+                | Scene::SolidPart
+                | Scene::SolidAssembly,
+            ),
+        ) => Category::Cad,
+        _ => Category::Scene,
     }
 }
 
-fn format_family(entry: &Entry) -> Category {
-    if entry.is_vcv_patch() {
-        Category::VcvRack
-    } else if little_clip_core::audio::is_audio_path(&entry.path)
-        || super::midi_strip::is_midi(&entry.path)
-        || entry.is_multisample()
-    {
+fn named_family(ext: &str) -> Option<Category> {
+    use Category as C;
+    Some(match ext {
+        "apk" | "appimage" | "appx" | "msix" | "msi" | "deb" | "rpm" | "pkg.tar.zst"
+        | "pkg.tar.xz" | "jar" | "war" | "ear" | "crx" | "xpi" => C::Application,
+        "iso" | "squashfs" | "sqfs" | "dmg" | "chd" | "ova" | "ovf" | "vbox" | "vdi" | "vmdk"
+        | "qcow2" => C::Disk,
+        "zip" | "tar" | "gz" | "bz2" | "xz" | "zst" | "tgz" | "tbz" | "tbz2" | "txz" | "tzst"
+        | "7z" | "rar" | "cab" => C::Archive,
+        "bdf" | "pcf" | "psf" | "psfu" | "pcf.gz" | "psf.gz" | "psfu.gz" | "fon" | "fnt"
+        | "afm" => C::Font,
+        "icc" | "icm" | "cube" | "gpl" | "ase" | "act" | "pal" => C::Color,
+        "kra" | "ora" | "psd" | "psb" | "xcf" | "ai" | "afdesign" | "afphoto" | "afpub"
+        | "clip" | "drm" | "sketch" | "pxm" | "idml" | "aseprite" => C::Design,
+        "bpg" | "jxr" | "wdp" | "cdr" | "cgm" | "emf" | "wmf" | "eps" | "dpx" | "heics"
+        | "heifs" | "ktx" | "ktx2" | "dds" | "vtf" | "lottie" | "svgz" => C::Image,
+        "sat" | "sab" | "rvt" | "rfa" | "ipt" | "iam" | "idw" | "slddrw" | "skp" | "fcstd"
+        | "f3d" | "f3z" | "dwf" | "dwfx" | "3dxml" | "catpart" | "catdrawing" | "catproduct"
+        | "slvs" | "gh" | "ghx" => C::Cad,
+        "ctb" | "photon" | "pws" | "pwma" => C::Scene,
+        "pdf" | "djv" | "djvu" | "xps" | "oxps" => C::Book,
+        "gslides" => C::Presentation,
+        "musicxml" | "mxl" | "abc" | "ly" | "ily" | "mscz" | "scl" => C::Notation,
+        "pgn" => C::Chess,
+        "arrow" | "feather" | "parquet" | "duckdb" | "ddb" | "gsheet" => C::Table,
+        "hdf" | "h4" | "hdf4" | "h5" | "hdf5" | "nc4" | "zarr" | "grib" | "grib2" | "grb"
+        | "grb2" | "fits" | "xisf" | "lscbench" | "lsccapture" | "lscfield" | "lsclight"
+        | "lscmask" | "lscstokes" => C::Scientific,
+        "gguf" | "onnx" | "safetensors" => C::Model,
+        "vcf" | "vcard" | "mbox" => C::Correspondence,
+        "m3u" | "m3u8" | "pls" | "xspf" | "asx" | "cue" | "m4s" => C::Playlist,
+        "rpp" | "bwproject" | "dawproject" | "als" | "maxpat" | "pd" | "vcvs" | "vcvm" | "sysx"
+        | "vstpreset" | "wt" => C::AudioProject,
+        "eph" | "horizons" | "oem" | "kvn" => C::Geography,
+        "xmind" => C::Diagram,
+        "har" => C::PacketCapture,
+        "dbc" => C::CanCapture,
+        "nbt" | "mcr" | "schematic" | "schem" | "litematic" | "mcworld" | "mctemplate"
+        | "mcpack" | "mcaddon" | "godot" | "tres" | "tscn" | "wad" | "pk3" | "pk4" | "vmf"
+        | "bsp" | "vpk" | "vmt" => C::GameData,
+        _ => return None,
+    })
+}
+
+fn ordinary_family(entry: &Entry, format: Option<Format>) -> Category {
+    let path = &entry.path;
+    if little_clip_core::audio::is_audio_path(path) {
         Category::Audio
     } else if entry.is_photo() {
         Category::Image
     } else if entry.is_video() {
         Category::Video
-    } else if entry.is_scene() || entry.is_blend() || entry.is_material() {
+    } else if entry.is_blend() || entry.is_material() {
         Category::Scene
-    } else if super::font_strip::known(&entry.path) {
-        Category::Font
-    } else {
-        match extension_category(entry) {
-            Category::Other if super::text_strip::known_text(&entry.path) => Category::Text,
-            Category::Other if super::binary_strip::known(&entry.path) => Category::Binary,
-            category => category,
-        }
-    }
-}
-
-fn extension_category(entry: &Entry) -> Category {
-    use super::document_format::Format;
-    match entry.document_format() {
-        Some(
-            Format::Book
-            | Format::Reference
-            | Format::JsonCanvas
-            | Format::ObsidianBase
-            | Format::Toolpath,
-        ) => {
-            return Category::Document;
-        }
-        Some(Format::Cartridge) => return Category::Binary,
-        Some(Format::AnalysisSession) => return Category::AnalysisSession,
-        Some(Format::Oscilloscope) => return Category::Oscilloscope,
-        Some(Format::PowerRecording) => return Category::PowerRecording,
-        Some(Format::Touchstone) => return Category::RfSweep,
-        Some(Format::LogicCapture) => return Category::LogicCapture,
-        Some(Format::PacketCapture) => return Category::PacketCapture,
-        Some(Format::CanCapture) => return Category::CanCapture,
-        Some(Format::PulseSignals) => return Category::PulseSignals,
-        Some(Format::TagCapture) => return Category::TagCapture,
-        Some(Format::OneWire) => return Category::OneWire,
-        Some(Format::RadioProgramming) => return Category::RadioProgramming,
-        Some(Format::Flowgraph) => return Category::Flowgraph,
-        Some(Format::IqCapture) => return Category::IqCapture,
-        _ => {}
-    }
-    if entry.is_eda() {
-        return Category::Eda;
-    }
-    if entry.is_geography() {
-        return Category::Geography;
-    }
-    if entry.is_spreadsheet()
-        || little_clip_core::document::is_office_document(&entry.path)
-        || little_clip_core::notebook::is_candidate_path(&entry.path)
+    } else if entry.is_minecraft() {
+        Category::GameData
+    } else if format == Some(Format::Reference)
+        || little_clip_core::document::is_office_document(path)
+        || little_clip_core::notebook::is_candidate_path(path)
     {
-        return Category::Document;
-    }
-    let extension = entry
-        .path
-        .extension()
-        .map(|v| v.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    match extension.as_str() {
-        "pdf" | "sfz" | "sf2" | "nki" | "sqlite" | "sqlite3" | "db" | "db3" | "ics" | "eml"
-        | "ipynb" => Category::Document,
-        "zip" | "tar" | "gz" | "bz2" | "xz" | "zst" | "tgz" | "tbz" | "tbz2" | "txz" | "tzst"
-        | "7z" | "rar" => Category::Archive,
-        _ => Category::Other,
+        Category::Document
+    } else if super::text_strip::known_text(path) {
+        Category::Text
+    } else if super::binary_strip::known(path) {
+        Category::Binary
+    } else {
+        Category::Other
     }
 }
 
@@ -271,9 +372,16 @@ impl Category {
         match self {
             Self::Folder => "Folders",
             Self::Audio => "Audio",
+            Self::Multisample => "Multisamples",
+            Self::Notation => "Music notation & tuning",
+            Self::AudioProject => "Audio projects & patches",
+            Self::Playlist => "Playlists & streaming",
             Self::VcvRack => "VCV Rack",
             Self::Image => "Images",
+            Self::Design => "Creative projects",
+            Self::Color => "Color profiles & palettes",
             Self::Brushes => "Brushes",
+            Self::Embroidery => "Embroidery",
             Self::AnalysisSession => "Analysis sessions",
             Self::Oscilloscope => "Oscilloscope captures",
             Self::PowerRecording => "Power recordings",
@@ -288,12 +396,26 @@ impl Category {
             Self::Flowgraph => "Signal flowgraphs",
             Self::IqCapture => "SDR recordings",
             Self::Video => "Video",
+            Self::Subtitle => "Subtitles",
             Self::Scene => "3D & materials",
+            Self::Cad => "CAD",
             Self::Font => "Fonts",
             Self::Geography => "Geography",
             Self::Eda => "Electronics & PCB",
+            Self::Scientific => "Scientific data",
+            Self::Table => "Spreadsheets & databases",
+            Self::Model => "AI models",
+            Self::Diagram => "Diagrams",
+            Self::Book => "Books, comics & PDFs",
+            Self::Presentation => "Presentations",
+            Self::Correspondence => "Mail, contacts & calendars",
             Self::Document => "Documents",
             Self::Text => "Text & code",
+            Self::Chess => "Chess",
+            Self::Cartridge => "Game ROMs",
+            Self::GameData => "Game assets & saves",
+            Self::Application => "Applications & packages",
+            Self::Disk => "Disk images & VMs",
             Self::Archive => "Archives",
             Self::Binary => "Binary files",
             Self::Other => "Other files",
@@ -473,6 +595,66 @@ mod tests {
             revision: 0,
             identity: None,
             catalog_status: None,
+        }
+    }
+
+    #[test]
+    fn grouped_list_uses_the_domain_instead_of_the_generic_reader() {
+        use Category as C;
+        let examples = [
+            (
+                C::Multisample,
+                "sfz SF2 nki dspreset dslibrary multisample xrni",
+            ),
+            (
+                C::Cartridge,
+                "nes v64 n64 z64 gba gbc nds sfc smc gen sms gg",
+            ),
+            (
+                C::Application,
+                "apk appimage APPX msix msi deb rpm pkg.tar.zst pkg.tar.xz xpi",
+            ),
+            (
+                C::Font,
+                "bdf fon pcf psf psfu PCF.GZ psf.gz PsFu.Gz fnt ttf eot pfb",
+            ),
+            (C::Book, "pdf epub fb2 cbz cbr cb7 cbt xps djvu"),
+            (
+                C::Design,
+                "clip ai afdesign afphoto afpub psd xcf ora pxm kra",
+            ),
+            (C::Image, "bpg JXR wdp cdr cgm png heifs"),
+            (
+                C::Cad,
+                "CATPart CATProduct iam ipt ifc scad stp 3dm sldasm dwg",
+            ),
+            (C::Scene, "obj fbx ctb photon gcode gco stl 3mf"),
+            (C::Notation, "musicxml mxl abc mscz ly scl mid"),
+            (
+                C::Presentation,
+                "pps ppsm ppsx ppt pptm pptx potx potm odp otp gslides",
+            ),
+            (C::Color, "icc icm cube ase pal"),
+            (C::Chess, "pgn"),
+            (
+                C::Diagram,
+                "mErMaId puml drawio drawio.xml vl.json wire.yaml seqdiag",
+            ),
+            (C::Embroidery, "jef dst pes vp3 10o tap xxx"),
+            (C::Table, "csv tsv ods xls xlsx sqlite parquet"),
+            (C::Document, "doc docx odt ipynb"),
+            (C::Archive, "tar.xz zip gz"),
+        ];
+        for (group, extensions) in examples {
+            for ext in extensions.split_whitespace() {
+                let mut entry = file_entry(&format!("example.{ext}"));
+                assert_eq!(family(&entry), group, "{ext}");
+                entry.directory = true;
+                assert_eq!(family(&entry), C::Folder, "{ext}");
+                entry.directory = false;
+                entry.regular_file = false;
+                assert_eq!(family(&entry), C::System, "{ext}");
+            }
         }
     }
 
