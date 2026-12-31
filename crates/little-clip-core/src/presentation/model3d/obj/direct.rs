@@ -1,6 +1,7 @@
 //! Common OBJ exporters emit positive indices, triangle/quad faces, and
-//! explicit normals. These records can be read in independent line blocks.
-//! Leave other forms to tobj, including generated normals and relative indices.
+//! optional normals. Read independent line blocks before resolving indices.
+//! Leave relative indices, mixed corner formats and other syntax to tobj.
+mod generated;
 use super::super::{
     Triangle, Vec3,
     import::{MAX_FACETS, MAX_VERTICES},
@@ -18,6 +19,7 @@ struct Block<'a> {
     textures: usize,
     libraries: Vec<&'a str>,
     materials: Vec<(usize, &'a str)>,
+    objects: Vec<usize>,
     faces: Vec<&'a str>,
 }
 
@@ -57,7 +59,7 @@ impl<'a> Block<'a> {
                 self.textures += 1;
             }
             // Retain slices into the input until all three index domains are known.
-            "f" if line.len() >= 16 => self.faces.push(&line.trim_start()[1..]),
+            "f" if line.len() >= 7 => self.faces.push(&line.trim_start()[1..]),
             "mtllib" if self.materials.is_empty() => {
                 self.libraries.push(line.trim_start()[6..].trim())
             }
@@ -68,7 +70,12 @@ impl<'a> Block<'a> {
                 }
                 self.materials.push((self.faces.len(), name));
             }
-            "g" | "o" | "s" => {}
+            "g" | "o" => {
+                if self.objects.last() != Some(&self.faces.len()) {
+                    self.objects.push(self.faces.len());
+                }
+            }
+            "s" => {}
             _ if tag.starts_with('#') => {}
             _ => return None,
         }
@@ -113,7 +120,7 @@ impl<'a> Source<'a> {
         }
         let mut positions = Vec::with_capacity(count);
         let normal_count = parts.iter().map(|p| p.normals.len()).sum();
-        if normal_count == 0 || normal_count > MAX_VERTICES {
+        if normal_count > MAX_VERTICES {
             return None;
         }
         let mut normals = Vec::with_capacity(normal_count);
@@ -158,6 +165,9 @@ impl<'a> Source<'a> {
         resources: &Libraries,
         token: &AtomicBool,
     ) -> Option<Vec<Triangle>> {
+        if self.normals.is_empty() {
+            return self.generated(resources, token);
+        }
         let mut lists: Vec<_> = self
             .parts
             .par_iter()
@@ -191,7 +201,6 @@ impl<'a> Source<'a> {
     fn corner(&self, word: &str) -> Option<(Vec3, Vec3)> {
         let (position, rest) = word.split_once('/')?;
         let (texture, normal) = rest.split_once('/')?;
-        let index = |s: &str| s.parse::<u32>().ok()?.checked_sub(1).map(|i| i as usize);
         if self.textures == 0 {
             if !texture.is_empty() {
                 return None;
@@ -211,23 +220,35 @@ impl<'a> Source<'a> {
         color: Option<[f32; 4]>,
         triangles: &mut Vec<Triangle>,
     ) -> Option<()> {
-        let mut words = line.split_ascii_whitespace();
-        let a = self.corner(words.next()?)?;
-        let b = self.corner(words.next()?)?;
-        let c = self.corner(words.next()?)?;
+        let ([a, b, c], fourth) = polygon(line, |word| self.corner(word))?;
         triangles.push(Triangle::oriented(
             [a.0, b.0, c.0],
             Some([a.1, b.1, c.1]),
             color,
         ));
-        if let Some(word) = words.next() {
-            let d = self.corner(word)?;
+        if let Some(d) = fourth {
             triangles.push(Triangle::oriented(
                 [a.0, c.0, d.0],
                 Some([a.1, c.1, d.1]),
                 color,
             ));
         }
-        words.next().is_none().then_some(())
+        Some(())
     }
+}
+
+fn index(s: &str) -> Option<usize> {
+    s.parse::<u32>().ok()?.checked_sub(1).map(|i| i as usize)
+}
+
+fn polygon<T>(line: &str, corner: impl Fn(&str) -> Option<T>) -> Option<([T; 3], Option<T>)> {
+    let mut words = line.split_ascii_whitespace();
+    let a = corner(words.next()?)?;
+    let b = corner(words.next()?)?;
+    let c = corner(words.next()?)?;
+    let d = match words.next() {
+        Some(word) => Some(corner(word)?),
+        None => None,
+    };
+    words.next().is_none().then_some(([a, b, c], d))
 }

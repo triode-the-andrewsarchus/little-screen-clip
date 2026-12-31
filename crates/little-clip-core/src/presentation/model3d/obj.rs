@@ -373,6 +373,67 @@ mod direct_tests {
     }
 
     #[test]
+    fn generated_normals_follow_objects_materials_and_uv_seams() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("part.obj");
+        let mtl = PathBuf::from("part.mtl");
+        std::fs::write(
+            dir.path().join(&mtl),
+            "newmtl red\nKd 1 0 0\nnewmtl green\nKd 0 1 0\n",
+        )
+        .unwrap();
+        let resources = Libraries::open(&path, vec![mtl]).unwrap();
+        let head = "mtllib part.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nv 2 1 0\n";
+        // Degenerate faces pick up the first corner's generated vertex normal.
+        // This exposes accidental smoothing across a seam or between objects.
+        let plain = "f 1 2 3\nf 1 1 2\nf 4 2 1 5\n";
+        let sample = format!(
+            "{head}o part\nusemtl red\n{}usemtl red\nf 1 1 1\ng rim\nf 1 4 2\nf 1 1 2\nusemtl green\nf 1 2 3\nf 1 1 2\nusemtl unknown\nf 1 4 3\nf 1 1 2\n",
+            plain.repeat(11_000)
+        );
+        let seam = format!(
+            "{head}vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nf 1/1 2/2 3/3\nf 1/4 4/2 3/3\nf 1/4 1/4 3/3\nf 1/1 1/1 2/2\n"
+        );
+        let mut fan = format!("{head}{}", "vt 1 1\n".repeat(64));
+        for i in (1..=64).chain((1..=64).rev()) {
+            let end = if i % 2 == 0 { 3 } else { 4 };
+            fan.push_str(&format!("f 1/{i} 2/1 {end}/1\nf 1/{i} 1/{i} 2/1\n"));
+        }
+        for input in [sample.as_bytes(), seam.as_bytes(), fan.as_bytes()] {
+            let token = AtomicBool::new(false);
+            let direct = direct::Source::read(input, &token).unwrap();
+            let actual = direct.triangles(&resources, &token).unwrap();
+            assert_eq!(actual, decode(input, &resources).unwrap());
+            assert!(direct.triangles(&resources, &true.into()).is_none());
+        }
+    }
+
+    #[test]
+    fn generated_normals_reject_bad_corner_indices_and_unsupported_faces() {
+        let token = AtomicBool::new(false);
+        for face in [
+            "0 2 3",
+            "1 2 4",
+            "-1 2 3",
+            "1 2 3 4 5",
+            "1 2",
+            "1/1 2/1 3/2",
+            "1/1 2 3/1",
+            "1//1 2//1 3//1",
+        ] {
+            let uv = if face.contains('/') { "vt 0 0\n" } else { "" };
+            let data = format!("v 0 0 0\nv 1 0 0\nv 0 1 0\n{uv}f {face}");
+            let direct = direct::Source::read(data.as_bytes(), &token);
+            assert!(
+                direct
+                    .and_then(|d| d.triangles(&Libraries::default(), &token))
+                    .is_none(),
+                "{face}"
+            );
+        }
+    }
+
+    #[test]
     fn direct_reader_cannot_bypass_material_confinement() {
         let text = format!("{HEAD}mtllib ../outside.mtl\n{}", QUAD.repeat(7000));
         let error = Model3d::load_bytes(text.as_bytes(), "obj", "guard".into()).unwrap_err();

@@ -1229,31 +1229,43 @@ fn point_bounds(points: impl Iterator<Item = Vec3>) -> Result<[Vec3; 2], String>
 }
 
 fn geometry_to_triangles(geom: &scenix_mesh::Geometry, color: Option<[f32; 4]>) -> Vec<Triangle> {
-    let mut triangles = Vec::with_capacity(geom.indices.len() / 3);
+    use rayon::prelude::*;
     if !geom.indices.is_empty() {
-        for chunk in geom.indices.as_chunks::<3>().0 {
+        let faces = geom.indices.as_chunks::<3>().0;
+        let project = |chunk: &[u32; 3]| {
             let get = |values: &[scenix_math::Vec3]| {
                 let point = |i: u32| values.get(i as usize).map(|v| Vec3::new(v.x, v.y, v.z));
                 Some([point(chunk[0])?, point(chunk[1])?, point(chunk[2])?])
             };
-            if let Some(vertices) = get(&geom.positions) {
-                triangles.push(Triangle::oriented(vertices, get(&geom.normals), color));
-            }
-        }
-    } else {
-        for chunk in geom.positions.as_chunks::<3>().0 {
-            let v1 = Vec3::new(chunk[0].x, chunk[0].y, chunk[0].z);
-            let v2 = Vec3::new(chunk[1].x, chunk[1].y, chunk[1].z);
-            let v3 = Vec3::new(chunk[2].x, chunk[2].y, chunk[2].z);
-            let normal = v2.sub(v1).cross(v3.sub(v1)).normalize();
-            triangles.push(Triangle {
-                normal,
-                v1,
-                v2,
-                v3,
+            Some(Triangle::oriented(
+                get(&geom.positions)?,
+                get(&geom.normals),
                 color,
-            });
-        }
+            ))
+        };
+        return if faces.len() >= 32_768 {
+            faces
+                .par_iter()
+                .with_min_len(4_096)
+                .filter_map(project)
+                .collect()
+        } else {
+            faces.iter().filter_map(project).collect()
+        };
+    }
+    let mut triangles = Vec::with_capacity(geom.positions.len() / 3);
+    for chunk in geom.positions.as_chunks::<3>().0 {
+        let v1 = Vec3::new(chunk[0].x, chunk[0].y, chunk[0].z);
+        let v2 = Vec3::new(chunk[1].x, chunk[1].y, chunk[1].z);
+        let v3 = Vec3::new(chunk[2].x, chunk[2].y, chunk[2].z);
+        let normal = v2.sub(v1).cross(v3.sub(v1)).normalize();
+        triangles.push(Triangle {
+            normal,
+            v1,
+            v2,
+            v3,
+            color,
+        });
     }
     triangles
 }
