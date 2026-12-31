@@ -19,17 +19,19 @@ fn decode_file(path: &std::path::Path) -> Result<AudioDecoder, String> {
     .stream;
     crate::audio_preview::decode_audio_source(source).map_err(|e| e.to_string())
 }
-fn prepare(path: &std::path::Path, range: Option<MusicRange>) -> Result<Prepared, String> {
-    let source = crate::file_source::FileSource::capture(path)?;
-    let decoder = decode_file(path)?;
-    let duration = decoder
-        .total_duration()
-        .map(|d| d.as_secs_f32())
-        .unwrap_or_else(|| {
-            little_clip_core::audio::read_audio_metadata(path)
-                .map_or(0.0, |m| m.duration_ms as f32 / 1000.0)
-        });
-    let prepared = if let Some(range) = range {
+// Seek the pinned decoder on the loader. Player::try_seek waits on the
+// device callback, which might never run again after a backend error.
+fn prepare(
+    path: &std::path::Path,
+    position: f32,
+    range: Option<MusicRange>,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Prepared, String> {
+    let (file, source) = crate::file_source::ReadCheck::default().open(path, None, cancel)?;
+    let input = little_clip_core::audio::audio_input_from_file(file, cancel)?;
+    let mut decoder =
+        crate::audio_preview::decode_audio_source(input.stream).map_err(|e| e.to_string())?;
+    let (offset, limit) = if let Some(range) = range {
         let range = selection::snap(range)?;
         if source != range.source {
             return Err("Audio changed while opening the selection".into());
@@ -39,31 +41,32 @@ fn prepare(path: &std::path::Path, range: Option<MusicRange>) -> Result<Prepared
         if end <= start {
             return Err("Select a non-empty audio range.".into());
         }
-        let mut decoder = decoder;
-        decoder
-            .try_seek(Duration::from_secs_f32(start))
-            .map_err(|e| e.to_string())?;
-        Prepared {
-            audio: Box::new(decoder.take_duration(Duration::from_secs_f32(end - start))),
-            duration,
-            offset: start,
-        }
+        (start, Some(Duration::from_secs_f32(end - start)))
     } else {
-        Prepared {
-            audio: Box::new(decoder),
-            duration,
-            offset: 0.0,
-        }
+        let offset = decoder
+            .total_duration()
+            .map_or(position, |d| position.min(d.as_secs_f32()));
+        (offset, None)
     };
+    if offset > 0.0 {
+        decoder
+            .try_seek(Duration::try_from_secs_f32(offset).map_err(|e| e.to_string())?)
+            .map_err(|e| format!("Cannot seek: {e}"))?;
+    }
     source.check()?;
     if crate::file_source::FileSource::capture(path)? != source {
         return Err("Audio path changed while opening".into());
     }
-    Ok(prepared)
+    Ok(Prepared {
+        audio: match limit {
+            Some(length) => Box::new(decoder.take_duration(length)),
+            None => Box::new(decoder),
+        },
+        offset,
+    })
 }
 struct Prepared {
     audio: Box<dyn Source<Item = f32> + Send>,
-    duration: f32,
     offset: f32,
 }
 
@@ -86,12 +89,9 @@ pub(super) struct Music {
     player: Option<Player>,
     loading: Option<super::preview_job::Task<Result<Prepared, String>>>,
     source_guard: Option<super::search::SourceGuard>,
-    pub duration: f32,
     pub error: Option<String>,
-    seek_pending: Option<f32>,
     copy_job: Option<CopyJob>,
     offset: f32,
-    range_playback: bool,
     snapping: Option<selection::Snapping>,
 }
 impl Music {
@@ -107,46 +107,54 @@ impl Music {
         if self.current.as_deref() == Some(path) && same_source {
             return;
         }
-        self.stop();
-        self.source_guard = guard;
-        self.current = Some(path.to_path_buf());
-        self.load_current();
+        self.play_from(path.to_path_buf(), guard, 0.);
+    }
+    pub fn play_from(
+        &mut self,
+        path: PathBuf,
+        guard: Option<super::search::SourceGuard>,
+        time: f32,
+    ) {
+        if time.is_finite() {
+            self.load(path, guard, time.max(0.), None);
+        }
     }
     pub fn play_range(&mut self, range: MusicRange, guard: Option<super::search::SourceGuard>) {
+        self.load(
+            range.path.clone(),
+            guard,
+            range.start.min(range.end),
+            Some(range),
+        );
+    }
+    fn load(
+        &mut self,
+        path: PathBuf,
+        guard: Option<super::search::SourceGuard>,
+        offset: f32,
+        range: Option<MusicRange>,
+    ) {
         self.stop();
-        self.source_guard = guard;
-        self.current = Some(range.path.clone());
-        self.range_playback = true;
-        self.load(Some(range));
-    }
-    fn load_current(&mut self) {
-        self.load(None);
-    }
-    fn load(&mut self, range: Option<MusicRange>) {
-        self.player = None;
-        self.loading = None;
-        self.duration = 0.0;
-        self.seek_pending = None;
         self.error = None;
-        let Some(path) = self.current.clone() else {
-            return;
-        };
-        let guard = self.source_guard.clone();
-        let loading = super::preview_job::Task::start(
+        self.offset = offset;
+        self.current = Some(path.clone());
+        self.source_guard = guard.clone();
+        self.loading = Some(super::preview_job::Task::start(
             BackgroundJobs::global(),
             Duration::from_secs(30),
             move |cancel| {
                 super::search::SourceGuard::read_checked(guard.as_ref(), cancel, || {
-                    prepare(&path, range)
+                    prepare(&path, offset, range, cancel)
                 })
             },
-        );
-        self.loading = Some(loading);
+        ));
     }
+
     pub fn tick(&mut self, ctx: &egui::Context, selection: &mut Option<MusicRange>) {
         self.tick_with_output(ctx, selection, |source| {
-            let player = crate::ui_ext::new_shared_audio_player()?;
+            let (player, queued) = Player::new();
             player.append(source);
+            crate::ui_ext::connect_shared_audio_source(queued)?;
             Some(player)
         });
     }
@@ -186,16 +194,8 @@ impl Music {
             self.loading = None;
             match result {
                 Ok(prepared) => {
-                    self.duration = prepared.duration;
                     self.offset = prepared.offset;
                     if let Some(player) = output(prepared.audio) {
-                        player.pause();
-                        if let Some(time) = self.seek_pending.take()
-                            && let Err(error) = player
-                                .try_seek(Duration::from_secs_f32(time.clamp(0.0, self.duration)))
-                        {
-                            self.error = Some(error.to_string());
-                        }
                         player.play();
                         self.player = Some(player);
                     } else {
@@ -227,45 +227,20 @@ impl Music {
         self.loading.is_some()
     }
     pub fn position(&self) -> f32 {
-        self.player
-            .as_ref()
-            .map_or(self.seek_pending.unwrap_or(0.0), |p| {
-                self.offset + p.get_pos().as_secs_f32()
-            })
-    }
-    pub fn seek(&mut self, time: f32) {
-        if !time.is_finite() {
-            return;
-        }
-        if self.range_playback {
-            self.range_playback = false;
-            self.load_current();
-        }
-        if let Some(player) = &self.player {
-            if let Err(error) =
-                player.try_seek(Duration::from_secs_f32(time.clamp(0.0, self.duration)))
-            {
-                self.error = Some(format!("Cannot seek: {error}"));
-            }
-        } else {
-            if self.loading.is_none() {
-                self.load_current();
-            }
-            if self.loading.is_some() {
-                self.seek_pending = Some(time.max(0.0));
-            }
-        }
+        self.offset
+            + self
+                .player
+                .as_ref()
+                .map_or(0., |p| p.get_pos().as_secs_f32())
     }
     pub fn stop(&mut self) {
         self.player = None;
         self.loading = None;
         self.current = None;
         self.source_guard = None;
-        self.duration = 0.0;
-        self.seek_pending = None;
         self.offset = 0.0;
-        self.range_playback = false;
     }
+
     pub fn copying(&self) -> bool {
         self.copy_job.is_some()
     }
@@ -291,5 +266,74 @@ impl Music {
             cancelled,
             receiver,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio_preview::test_support::generate_fixture_wav;
+    use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn waveform_seek_prepares_the_clicked_frame_and_keeps_ranges_bounded() {
+        let (_dir, path) = generate_fixture_wav("seek", 0.5);
+        let cancel = AtomicBool::new(false);
+        let mut positioned = prepare(&path, 0.25, None, &cancel).unwrap();
+        assert_eq!(positioned.offset, 0.25);
+        let tail = positioned.audio.by_ref().count();
+        assert!(
+            tail.abs_diff(22_050) <= 2,
+            "remaining stereo samples: {tail}"
+        );
+        let range = MusicRange {
+            path: path.clone(),
+            source: crate::file_source::FileSource::capture(&path).unwrap(),
+            start: 0.375,
+            end: 0.25,
+            snapped: true,
+            revision: 0,
+        };
+        let bounded = prepare(&path, 0., Some(range), &cancel).unwrap();
+        assert_eq!(bounded.offset, 0.25);
+        let samples = bounded.audio.count();
+        assert!(samples.abs_diff(11_025) <= 3, "range samples: {samples}");
+        assert!(prepare(&path, 0., None, &AtomicBool::new(true)).is_err());
+    }
+
+    #[test]
+    fn waveform_clicks_and_stop_never_wait_for_an_audio_callback() {
+        let (finished, received) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            let (_dir, path) = generate_fixture_wav("no-device-callback", 0.5);
+            let ctx = egui::Context::default();
+            let mut music = Music::default();
+            let mut outputs = Vec::new();
+            // Hold the mixer ends open without ever requesting a sample.
+            // A synchronous Player seek would wait forever on this output.
+            for position in [0.125, 0.25] {
+                music.play_from(path.clone(), None, position);
+                assert_eq!(music.position(), position);
+                while music.busy() {
+                    music.tick_with_output(&ctx, &mut None, |source| {
+                        let (player, queue) = Player::new();
+                        player.pause();
+                        player.append(source);
+                        outputs.push(queue);
+                        Some(player)
+                    });
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                assert!(music.playing(), "{:?}", music.error);
+                assert_eq!(music.position(), position);
+            }
+            assert_eq!(outputs.len(), 2);
+            music.stop();
+            assert!(music.current().is_none());
+            assert!(!music.playing());
+            finished.send(()).unwrap();
+        });
+        assert_eq!(received.recv_timeout(Duration::from_secs(5)), Ok(()));
+        thread.join().unwrap();
     }
 }

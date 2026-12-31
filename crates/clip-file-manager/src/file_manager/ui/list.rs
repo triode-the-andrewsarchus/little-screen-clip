@@ -1105,8 +1105,7 @@ impl FileManager {
             self.previews.multisample.clear();
             self.midi.stop();
             let guard = self.search_source_guard(&path);
-            self.music.play(&path, guard);
-            self.music.seek(time);
+            self.music.play_from(path, guard, time);
         }
     }
 }
