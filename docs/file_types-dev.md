@@ -585,7 +585,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [ ] Native Blender scene import and editing
     - [x] `.bvh` — Biovision Hierarchy skeleton in Files and Canvas. Hover a strip view to loop the motion from that angle at its recorded speed. The orbit viewer plays and scrubs motion frames and shows the hierarchy, offsets, timing and selected joint’s channel curves.
     - [ ] `.abc` — Alembic 3D animation cache (HDF5 or Ogawa binary container: animated point clouds, mesh deformations, camera tracks, transformations, and bounding box hierarchy)
-    - [x] `.mtl` — Wavefront material library samples in Files and Canvas
+    - [x] `.mtl` — Wavefront material library samples in Files and Canvas. Files opens a filterable library with shaded spheres, copyable colors, optical properties and texture references. Source retains the editable text.
     - [x] `.x_t`, `.x_b`, `.x_p` — supported Parasolid parts through xtopen and STEP. Check conversion warnings. Text and binary parts tested.
     - [x] `.jt` — embedded display meshes in supported JT 9.5, 10.0 and 10.3 scenes.
       - [ ] Earlier JT versions, external assemblies and exact surfaces.

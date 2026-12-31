@@ -1,37 +1,65 @@
 use super::{Library, Material, Request};
-use crate::{file_manager::media::PreviewData, file_source::FileSource, icons::Icon};
-use little_clip_core::ImageThumbnail;
+use crate::{file_manager::media::PreviewData, icons::Icon};
+use little_clip_core::{ImageThumbnail, eda::CompanionScope};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
 
+/// Use the same bounded library and sphere jobs for the strip and the
+/// first tab of the full viewer. A failed probe leaves the editor available.
+pub(in crate::file_manager) fn inspect(
+    path: &std::path::Path,
+    scope: CompanionScope,
+    token: &AtomicBool,
+) -> Option<PreviewData> {
+    let mut data = library(path, scope, token).ok()?;
+    let count = data.materials()?.len();
+    if count == 0 {
+        return None;
+    }
+    data.detail = format!(
+        "Wavefront materials · {}",
+        path.file_name()?.to_string_lossy()
+    );
+    if matches!(scope, CompanionScope::SourceOnly) {
+        data.text = "Source only · external textures omitted".into();
+    }
+    Some(data)
+}
+
+fn library(
+    path: &std::path::Path,
+    scope: CompanionScope,
+    token: &AtomicBool,
+) -> Result<PreviewData, String> {
+    use little_clip_core::model3d::materials;
+    let (file, source) = crate::file_source::ReadCheck::default().open(path, None, token)?;
+    let local_path = matches!(scope, CompanionScope::Local).then_some(path);
+    let materials = materials::read(&file, local_path)?;
+    source.check_file(&file)?;
+    source.check()?;
+    if token.load(Ordering::Relaxed) {
+        return Err("Preview cancelled".into());
+    }
+    let library: Library = Arc::new(materials.into_iter().map(Arc::new).collect());
+    let mut data = PreviewData::new(
+        String::new(),
+        format!("{} materials", library.len()),
+        Icon::Palette,
+    );
+    data.payload = crate::file_manager::media::PreviewPayload::Materials(library);
+    Ok(data)
+}
+
 impl Request {
     pub(in crate::file_manager) fn load(self, token: &AtomicBool) -> PreviewData {
         let mut data = PreviewData::new(String::new(), String::new(), Icon::Palette);
         match self {
-            Self::Library(path) => {
-                let result = (|| {
-                    let source = FileSource::capture(&path)?;
-                    if token.load(Ordering::Relaxed) {
-                        return Err("Preview cancelled".into());
-                    }
-                    let materials = little_clip_core::model3d::materials::load(&path)?;
-                    source.check()?;
-                    if token.load(Ordering::Relaxed) {
-                        return Err("Preview cancelled".into());
-                    }
-                    Ok::<Library, String>(Arc::new(materials.into_iter().map(Arc::new).collect()))
-                })();
-                match result {
-                    Ok(materials) => {
-                        data.detail = format!("{} materials", materials.len());
-                        data.payload =
-                            crate::file_manager::media::PreviewPayload::Materials(materials);
-                    }
-                    Err(error) => data.detail = error,
-                }
-            }
+            Self::Library(path) => match library(&path, CompanionScope::Local, token) {
+                Ok(data) => return data,
+                Err(error) => data.detail = error,
+            },
             Self::Sphere { material, edge } => {
                 let (detail, missing) = details(&material);
                 data.detail = detail;
@@ -46,10 +74,10 @@ impl Request {
 }
 
 fn details(material: &Material) -> (String, usize) {
-    let [dr, dg, db] = material.diffuse.map(|value| (value * 255.0) as u8);
-    let [sr, sg, sb] = material.specular.map(|value| (value * 255.0) as u8);
+    let diffuse = super::hex(material.diffuse);
+    let specular = super::hex(material.specular);
     let mut details = format!(
-        "{}\nDiffuse #{dr:02X}{dg:02X}{db:02X} · Specular #{sr:02X}{sg:02X}{sb:02X}\nShininess {:.0} · Opacity {:.0}% · IOR {:.2}",
+        "{}\nDiffuse {diffuse} · Specular {specular}\nShininess {:.0} · Opacity {:.0}% · IOR {:.2}",
         material.name.chars().take(60).collect::<String>(),
         material.shininess,
         material.opacity * 100.0,
@@ -114,4 +142,29 @@ fn sphere(material: &Material, edge: u32, token: &AtomicBool) -> Option<ImageThu
         height: edge,
         premultiplied_rgba: pixels,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scoped_overview_keeps_colors_without_probing_restricted_siblings() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("colors.mtl");
+        std::fs::write(&path, "newmtl sky\nKd 0.1 0.5 1.0\nmap_Kd tile.png\n").unwrap();
+        let read = |scope| {
+            inspect(&path, scope, &false.into())
+                .unwrap()
+                .materials()
+                .unwrap()[0]
+                .clone()
+        };
+        let local = read(CompanionScope::Local);
+        let scoped = read(CompanionScope::SourceOnly);
+        assert_eq!(details(&local).1, 1);
+        assert_eq!(local.diffuse, scoped.diffuse);
+        assert!(details(&scoped).0.contains("#1A80FF"));
+        assert!(scoped.textures.is_empty());
+    }
 }

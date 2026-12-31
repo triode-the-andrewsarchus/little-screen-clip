@@ -5,6 +5,7 @@ mod blocks;
 mod graph;
 mod layers;
 mod levels;
+pub(super) mod materials;
 mod outline;
 mod paging;
 mod register;

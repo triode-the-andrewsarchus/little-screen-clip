@@ -649,6 +649,7 @@ pub(super) struct Viewer {
     ready: Ready,
     root: Option<Arc<DocumentResources>>,
     inspector: Inspector,
+    materials: Option<Box<inspection::materials::View>>,
     player: Player,
     offline: Offline,
     link: super::canvas::Shortcut,
@@ -684,6 +685,7 @@ impl Viewer {
         Self {
             engraving,
             inspector: Default::default(),
+            materials: data.materials().map(inspection::materials::View::new),
             ready: Ready::new(data),
             root,
             player: Player::default(),
@@ -695,6 +697,15 @@ impl Viewer {
     pub fn ui(&mut self, ui: &mut Ui, close: &mut bool, palette: &AppPalette) {
         StudioShell::new(&self.ready.data.detail, Icon::Text, palette, close)
             .render_header(ui, |_| {});
+        if let Some(view) = &mut self.materials {
+            view.show(
+                ui,
+                &mut self.inspector,
+                &self.ready.data.text,
+                WorkbenchColors::from_palette(palette),
+            );
+            return;
+        }
         if self.engraving.as_mut().is_some_and(|score| score.show(ui)) {
             return;
         }

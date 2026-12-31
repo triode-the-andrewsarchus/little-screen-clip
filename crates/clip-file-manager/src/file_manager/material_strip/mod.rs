@@ -7,11 +7,22 @@ use super::{
 use crate::{icons::Icon, ui_appearance::WorkbenchColors};
 use egui::{FontId, Rect, Ui, pos2, vec2};
 use little_clip_core::model3d::materials::Material;
+pub(super) use render::inspect;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     sync::Arc,
 };
+
+pub(super) fn tint(values: [f32; 3]) -> egui::Color32 {
+    let [r, g, b] = values.map(|v| (v * 255.).round() as u8);
+    egui::Color32::from_rgb(r, g, b)
+}
+
+pub(super) fn hex(values: [f32; 3]) -> String {
+    let [r, g, b, _] = tint(values).to_array();
+    format!("#{r:02X}{g:02X}{b:02X}")
+}
 
 pub(super) type Library = Arc<Vec<Arc<Material>>>;
 #[derive(Clone)]
@@ -135,15 +146,8 @@ impl Previews {
                     egui::Color32::WHITE,
                 );
             } else {
-                ui.painter().circle_filled(
-                    sphere.center(),
-                    size * 0.45,
-                    egui::Color32::from_rgb(
-                        (material.diffuse[0] * 255.0) as u8,
-                        (material.diffuse[1] * 255.0) as u8,
-                        (material.diffuse[2] * 255.0) as u8,
-                    ),
-                );
+                ui.painter()
+                    .circle_filled(sphere.center(), size * 0.45, tint(material.diffuse));
             }
             for (offset, rgb) in [material.diffuse, material.specular]
                 .into_iter()
@@ -153,15 +157,7 @@ impl Previews {
                     pos2(label.left() + offset as f32 * 14.0, label.bottom() - 14.0),
                     vec2(10.0, 10.0),
                 );
-                ui.painter().rect_filled(
-                    swatch,
-                    1.0,
-                    egui::Color32::from_rgb(
-                        (rgb[0] * 255.0) as u8,
-                        (rgb[1] * 255.0) as u8,
-                        (rgb[2] * 255.0) as u8,
-                    ),
-                );
+                ui.painter().rect_filled(swatch, 1.0, tint(rgb));
             }
             if ready.is_some_and(|ready| !ready.data.text.is_empty()) {
                 Icon::Alert.paint(

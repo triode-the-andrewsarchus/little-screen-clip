@@ -1739,10 +1739,16 @@ fn load_video(path: &Path, cancelled: &std::sync::atomic::AtomicBool) -> Result<
 // tunings and unrelated configurations retain ordinary editor routing.
 fn inspect_text(
     path: &Path,
+    scope: little_clip_core::eda::CompanionScope,
     config: &AppConfig,
     cancelled: &std::sync::atomic::AtomicBool,
 ) -> Result<Option<Loaded>, String> {
-    let Some(Ok(data)) = super::reference::identified(path, cancelled, true) else {
+    let overview = if little_clip_core::model3d::materials::is_material_file(path) {
+        super::material_strip::inspect(path, scope, cancelled)
+    } else {
+        super::reference::identified(path, cancelled, true).and_then(Result::ok)
+    };
+    let Some(data) = overview else {
         return Ok(None);
     };
     let view = Box::new(super::reference::Viewer::from_inspection(data));
@@ -1763,8 +1769,10 @@ fn identify_special_file(
     config: &AppConfig,
     cancelled: &std::sync::atomic::AtomicBool,
 ) -> Result<Option<Loaded>, String> {
-    if super::reference::probe::source_ext(path).is_some() {
-        return inspect_text(path, config, cancelled);
+    if super::reference::probe::source_ext(path).is_some()
+        || little_clip_core::model3d::materials::is_material_file(path)
+    {
+        return inspect_text(path, scope, config, cancelled);
     }
     if let Some(result) = super::reference::identified(path, cancelled, true) {
         return Ok(Some(Loaded::Reference(Box::new(
@@ -2036,6 +2044,7 @@ mod tests {
                 "[Desktop Entry]\nType=Application\nName=Example\nExec=example %F\n",
             ),
             ("a.service", "[Service]\nExecStart=/bin/example\n"),
+            ("library.mtl", "newmtl Jade\nKd 0.1 0.8 0.6\n"),
             ("a.rules", "SUBSYSTEM==\"usb\", GROUP=\"example\"\n"),
             ("a.scala", "Tuning\n2\n3/2\n2/1\n"),
             ("a.scl", "Tuning\n2\n500.0\n1200.0\n"),
@@ -2048,6 +2057,10 @@ mod tests {
                 "{name}"
             );
         }
+        assert!(matches!(
+            open("empty.mtl", b"# Material notes\n"),
+            Loaded::Text(..)
+        ));
         assert!(matches!(
             open("Main.scala", b"object Main extends App { println(42) }"),
             Loaded::Text(..)

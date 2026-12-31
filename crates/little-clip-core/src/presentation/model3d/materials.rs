@@ -55,14 +55,24 @@ pub fn is_material_file(path: &Path) -> bool {
 }
 
 pub fn load(path: &Path) -> Result<Vec<Material>, String> {
-    let directory = DocumentResources::new(path).map_err(|error| error.to_string())?;
-    let directory = Arc::new(directory);
     let file =
         crate::kernel_interface::open_content(path, true).map_err(|error| error.to_string())?;
-    let materials = parse(&file)?;
+    read(&file, Some(path))
+}
+
+/// Read an already guarded MTL. Pass the source path only for a local
+/// document that may reference textures. Without it, retain just the
+/// material parameters and never pin the parent directory.
+pub fn read(file: &std::fs::File, local_path: Option<&Path>) -> Result<Vec<Material>, String> {
+    let directory = local_path
+        .map(DocumentResources::new)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .map(Arc::new);
+    let materials = parse(file)?;
     Ok(materials
         .into_iter()
-        .map(|material| convert(material, Some(&directory)))
+        .map(|material| convert(material, directory.as_ref()))
         .collect())
 }
 
