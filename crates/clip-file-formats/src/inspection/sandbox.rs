@@ -65,37 +65,49 @@ pub(super) fn input(file: &File) -> Result<CommandRequest, String> {
     bind_input(request(true), file)
 }
 
-/// Try an isolated table page or array slice. Only a clean unsupported
-/// reply permits retrying with the specialist reader. A crash, timeout,
-/// cancellation or rejection must not start another decoder.
-pub(super) fn table_worker(
-    file: &File,
-    args: &[String],
-    token: &AtomicBool,
-) -> Result<Option<Vec<u8>>, String> {
-    let Some(worker) = std::env::current_exe().ok().and_then(|host| {
-        let host = host.as_path();
-        // Cargo puts test executables in a deps subdirectory of the profile.
-        #[cfg(test)]
-        let host = host
-            .parent()
-            .filter(|p| p.ends_with("deps"))
-            .unwrap_or(host);
-        little_clip_core::process::bundled_worker(host, "clip-table-worker")
-    }) else {
-        return Ok(None);
-    };
-    let output = bind_input(request(false), file)?
-        .arg("--ro-bind")
-        .arg(worker)
-        .args(["/reader", "--", "/reader"])
-        .args(args.iter().map(String::as_str))
-        .run_cancellable(token)
-        .map_err(|error| error.to_string())?;
-    if output.status.code() == Some(3) && output.stdout.is_empty() && !output.stdout_truncated {
-        return Ok(None);
+pub(super) enum Worker {
+    Table,
+    Font,
+}
+
+impl Worker {
+    /// Try a native reader on the pinned file. Only a clean unsupported
+    /// reply permits retrying with the specialist reader. A crash, timeout,
+    /// cancellation or rejection must not start another decoder.
+    pub(super) fn read(
+        self,
+        file: &File,
+        args: &[String],
+        token: &AtomicBool,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let (name, binary) = match self {
+            Self::Table => ("clip-table-worker", false),
+            Self::Font => ("clip-font-worker", true),
+        };
+        let Some(worker) = std::env::current_exe().ok().and_then(|host| {
+            let host = host.as_path();
+            // Cargo puts test executables in a deps subdirectory of the profile.
+            #[cfg(test)]
+            let host = host
+                .parent()
+                .filter(|p| p.ends_with("deps"))
+                .unwrap_or(host);
+            little_clip_core::process::bundled_worker(host, name)
+        }) else {
+            return Ok(None);
+        };
+        let output = bind_input(request(binary), file)?
+            .arg("--ro-bind")
+            .arg(worker)
+            .args(["/reader", "--", "/reader"])
+            .args(args.iter().map(String::as_str))
+            .run_cancellable(token)
+            .map_err(|error| error.to_string())?;
+        if output.status.code() == Some(3) && output.stdout.is_empty() && !output.stdout_truncated {
+            return Ok(None);
+        }
+        checked_output(output).map(Some)
     }
-    checked_output(output).map(Some)
 }
 
 pub(super) fn run(

@@ -433,6 +433,7 @@ function run_file_manager() {
     ensure_preview_worker "$file_manager_bin" clip-preview-exec clip-preview-exec
     ensure_preview_worker "$file_manager_bin" clip-archive-worker clip-archive-worker
     ensure_preview_worker "$file_manager_bin" clip-table-worker clip-table-worker
+    ensure_preview_worker "$file_manager_bin" clip-font-worker clip-font-worker
     ensure_preview_worker "$file_manager_bin" clip-notebook-worker little-clip-core
     ensure_media_worker "$file_manager_bin"
     ensure_sigrok_decoder "$(dirname "$file_manager_bin")"

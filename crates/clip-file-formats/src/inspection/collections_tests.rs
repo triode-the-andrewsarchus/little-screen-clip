@@ -2,6 +2,24 @@ use super::*;
 use little_clip_core::kernel_interface::DocumentResources;
 use std::path::Path;
 
+#[test]
+#[ignore = "requires bubblewrap and cargo build -p clip-font-worker"]
+fn type1_sandbox_reads_the_pinned_source_and_preserves_its_position() {
+    let token = AtomicBool::new(false);
+    for ext in ["pfa", "pfb"] {
+        let mut file = fixture(&format!("beacon.{ext}"));
+        file.seek(std::io::SeekFrom::Start(16)).unwrap();
+        let expected = sandbox::Worker::Font
+            .read(&file, &[ext.into()], &token)
+            .unwrap()
+            .unwrap();
+        assert!(expected.starts_with(b"OTTO"));
+        assert_eq!(outline_bytes(&mut file, ext, &token).unwrap(), expected);
+        assert_eq!(file.stream_position().unwrap(), 16);
+        assert!(outline_bytes(&mut file, ext, &true.into()).is_err());
+    }
+}
+
 fn inspect(name: &str) -> Inspection {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let dir = DocumentResources::in_directory(&root).unwrap();

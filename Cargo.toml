@@ -7,6 +7,7 @@ members = [
     "crates/clip-preview-exec",
     "crates/clip-archive-worker",
     "crates/clip-table-worker",
+    "crates/clip-font-worker",
     "crates/clip-optics",
     "crates/little-clip-core",
     "crates/little-clip-driver",

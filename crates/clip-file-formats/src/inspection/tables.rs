@@ -19,7 +19,7 @@ fn native(
         location.page.to_string(),
         location.column.to_string(),
     ];
-    sandbox::table_worker(file, &args, token)
+    sandbox::Worker::Table.read(file, &args, token)
 }
 
 pub(super) fn page(

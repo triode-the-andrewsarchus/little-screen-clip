@@ -345,7 +345,13 @@ pub fn outline_bytes(file: &mut File, ext: &str, token: &AtomicBool) -> Result<V
     if file.metadata().map_err(|e| e.to_string())?.len() > MAX {
         return Err("Font preview is limited to 32 MiB".into());
     }
-    sandbox::run(file, include_str!("outline.py"), &[ext.into()], true, token)
+    let args = [ext.into()];
+    if ext != "sfd"
+        && let Some(font) = sandbox::Worker::Font.read(file, &args, token)?
+    {
+        return Ok(font);
+    }
+    sandbox::run(file, include_str!("outline.py"), &args, true, token)
 }
 
 pub fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {

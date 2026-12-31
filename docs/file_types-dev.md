@@ -146,7 +146,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] OpenType substitutions (`GSUB`) and positioning (`GPOS`) show scripts, feature tags and lookup indices. Lists are bounded to 256 scripts, 1,024 features and 32 lookups per record.
   - [x] `.woff`, `.woff2` — the same tools after bounded decompression. The container tab shows inert XML (512 KiB expansion limit, first 32 KiB displayed) and private block length, offset and first 1,024 bytes in hex.
   - [x] `.eot` — Embedded OpenType with a plain sfnt payload. Compressed and protected payloads are unsupported.
-  - [x] `.pfa`, `.pfb` — Type 1 outlines and advances via isolated fontTools. Unicode mapping uses Adobe glyph names. No hinting or automatic companion loading.
+  - [x] `.pfa`, `.pfb` — Type 1 outlines and advances via an isolated Rust reader or fontTools fallback. Unicode mapping uses Adobe glyph names. No hinting or automatic companion loading.
   - [x] `.afm`, `.pfm` — ASCII and Windows printer metrics, searchable records, selectable horizontal advance bars and kerning pairs. PFM requires the extended metrics header. Codes stay in the font encoding.
   - [x] `.psf`, `.psfu`, `.psf.gz`, `.psfu.gz` — PSF1 and PSF2 console fonts, Unicode aliases or glyph indices, a clickable glyph grid and editable sample text. Multi-character sequences are skipped.
   - [x] `.bdf`, `.pcf`, `.pcf.gz` — monochrome bitmap font specimens with glyph metrics and editable sample text. Character codes are used directly. The shared bitmap atlas is limited to 4,194,304 pixels.

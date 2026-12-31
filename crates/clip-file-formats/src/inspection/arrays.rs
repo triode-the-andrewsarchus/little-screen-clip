@@ -282,7 +282,7 @@ fn sandboxed(
         EDGE.to_string(),
     ];
     let native = if mode == "read" && is_hdf5(file, ext) {
-        sandbox::table_worker(file, &args, token)?
+        sandbox::Worker::Table.read(file, &args, token)?
     } else {
         None
     };

@@ -61,7 +61,8 @@ fn native_packets_match_the_specialist_reader_across_slices() {
             // Require a native result here. Running the fallback on both sides
             // could hide a worker that incorrectly rejected every input.
             let native: Packet = if worker {
-                let data = sandbox::table_worker(&file, &args, &cancel)
+                let data = sandbox::Worker::Table
+                    .read(&file, &args, &cancel)
                     .unwrap()
                     .unwrap_or_else(|| panic!("missing worker or unhandled {name}, row {row}"));
                 serde_json::from_slice(&data).unwrap()

@@ -2087,6 +2087,15 @@ name = "clip-font-assets"
 version = "0.1.0"
 
 [[package]]
+name = "clip-font-worker"
+version = "0.1.0"
+dependencies = [
+ "read-fonts 0.46.0",
+ "ttf-parser 0.25.1",
+ "write-fonts 0.55.0",
+]
+
+[[package]]
 name = "clip-geography"
 version = "0.1.0"
 dependencies = [
