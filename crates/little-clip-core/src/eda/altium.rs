@@ -2,7 +2,9 @@
 //! snapshot is inspected. Paths, linked templates and component models are data.
 //! Record layout notes: https://github.com/alplabai/signex-altium-import/blob/d6d7ddbc2aa5804938783b1150a20cf34870f032/docs/FORMAT_NOTES.md
 
+mod board;
 mod footprint;
+pub(super) use board::draw as draw_routing;
 mod schematic;
 #[cfg(test)]
 mod tests;

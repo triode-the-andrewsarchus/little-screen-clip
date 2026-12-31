@@ -22,6 +22,81 @@ pub struct BoardStrip {
     pub image: Option<crate::ImageThumbnail>,
 }
 
+pub(super) const ROUTING: &str = "PCB routing";
+static CACHE: Cache<(OsString, [u32; 2]), BoardStrip> = Cache::new(8 << 20);
+
+/// A suffix hint only. The worker verifies the container and routing records.
+pub fn has_routing_preview(path: &Path) -> bool {
+    matches!(
+        foreign::extension(path),
+        Some("PcbDoc" | "CMPcbDoc" | "CSPcbDoc" | "SWPcbDoc")
+    )
+}
+
+/// Try to show saved copper before starting the converter. These pixels must
+/// never go into the finished board cache or replace the full import. A miss
+/// (including a completed cache hit) takes the usual listing path immediately.
+pub fn routing_preview(
+    path: &Path,
+    revision: u64,
+    size: [u32; 2],
+    cancel: &AtomicBool,
+) -> Option<BoardStrip> {
+    use crate::file_inventory::check_revision;
+    check_cancelled(cancel, "Board preview cancelled").ok()?;
+    if !has_routing_preview(path) {
+        return None;
+    }
+    let (mut file, source) = ReadCheck::default().open(path, None, cancel).ok()?;
+    let key = (path.file_name()?.to_owned(), size);
+    if CACHE.loaded(&source, key).is_some() {
+        return None;
+    }
+    check_revision(path, revision).ok()?;
+    let (bytes, _) = read_held_snapshot(&mut file, 8 << 20).ok()?;
+    let family = foreign::detect(path, &bytes)?;
+    let mut drawing = super::drawing::Drawing::new(ROUTING, family.into(), "mm");
+    super::altium::draw_routing(&bytes, &mut drawing, cancel).ok()?;
+    let strip = routing_strip(drawing, size, cancel)?;
+    check_cancelled(cancel, "Board preview cancelled").ok()?;
+    source.check_file(&file).ok()?;
+    check_revision(path, revision).ok()?;
+    Some(strip)
+}
+
+fn routing_strip(
+    mut drawing: super::drawing::Drawing,
+    size: [u32; 2],
+    cancel: &AtomicBool,
+) -> Option<BoardStrip> {
+    let has_copper = drawing
+        .layers
+        .keys()
+        .any(|layer| layer.ends_with(" copper") || layer.ends_with(" pads"));
+    if !has_copper {
+        return None;
+    }
+    drawing.order_board_layers();
+    let drawing = drawing.finish(&[]).ok()?;
+    let image = drawing
+        .render_fit(
+            drawing.board_bounds.unwrap_or(drawing.bounds),
+            size,
+            &Default::default(),
+            cancel,
+        )
+        .ok()?;
+    Some(BoardStrip {
+        summary: super::StripSummary {
+            format: EdaFormat::KicadPcb,
+            headline: drawing.title,
+            specs: "Routing preview · Loading board…".into(),
+            detail: "Partial view of saved copper while KiCad imports the layout.".into(),
+        },
+        image: Some(image),
+    })
+}
+
 /// Reuses only recognized, single-source board imports. Unrelated files with
 /// an overlapping suffix still take the ordinary, companion-aware path.
 ///
@@ -32,7 +107,6 @@ pub fn read_board_strip(
     size: [u32; 2],
     cancel: &AtomicBool,
 ) -> Result<Option<Arc<BoardStrip>>, String> {
-    static CACHE: Cache<(OsString, [u32; 2]), BoardStrip> = Cache::new(8 << 20);
     let standalone = matches!(
         EdaFormat::extension_hint(path),
         Some(
@@ -129,4 +203,33 @@ impl BoardStrip {
                 .as_ref()
                 .map_or(0, |img| img.premultiplied_rgba.capacity())
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "Set LSC_ROUTING_SAMPLE to a real supported board. Needs sandboxed KiCad."]
+fn routing_does_not_replace_completed_layout_or_pollute_cache() {
+    let path = std::path::PathBuf::from(std::env::var_os("LSC_ROUTING_SAMPLE").unwrap());
+    let revision = crate::file_inventory::current_revision(&path).unwrap();
+    let token = AtomicBool::new(false);
+    let size = [240, 96];
+    let initial = || routing_preview(&path, revision, size, &token);
+    let start = std::time::Instant::now();
+    let data = initial().unwrap();
+    eprintln!(
+        "Routing after {:?} · {}",
+        start.elapsed(),
+        data.summary.headline
+    );
+    assert!(data.image.is_some());
+    assert!(initial().is_some());
+    let complete = read_board_strip(&path, size, &token).unwrap().unwrap();
+    eprintln!(
+        "Imported after {:?} · {}",
+        start.elapsed(),
+        complete.summary.specs
+    );
+    assert!(complete.image.is_some());
+    assert_ne!(data.summary.specs, complete.summary.specs);
+    assert!(initial().is_none());
 }

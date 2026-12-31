@@ -671,6 +671,7 @@ impl HoverRaster {
 enum Prepared {
     Complete(Box<Data>),
     Camera(CameraDetails),
+    Board(PathBuf, u64, Duration),
     Highlight(PathBuf, text_strip::Highlight, Duration),
 }
 
@@ -725,6 +726,15 @@ impl Pending {
                 });
                 (ticket, Delivery::Initial(receiver))
             }
+            Source::Eda(path, revision)
+                if !refresh && little_clip_core::eda::has_routing_preview(&path) =>
+            {
+                let tx = progress_sender();
+                let (ticket, receiver) = executor.submit(deadline, move || {
+                    prepare_board(path, revision, &token, tx, deadline)
+                });
+                (ticket, Delivery::Initial(receiver))
+            }
             Source::Text(path) if !refresh => {
                 let tx = progress_sender();
                 let (ticket, receiver) =
@@ -763,6 +773,11 @@ impl Pending {
             Prepared::Camera(details) => self
                 .executor
                 .submit(details.remaining(), move || details.finish(&token)),
+            Prepared::Board(path, revision, remaining) => {
+                self.executor.submit(remaining, move || {
+                    super::super::eda::load_listing(&path, revision, &token)
+                })
+            }
             Prepared::Highlight(path, work, remaining) => {
                 static COLORS: std::sync::LazyLock<BackgroundJobs> =
                     std::sync::LazyLock::new(|| {
@@ -2036,6 +2051,24 @@ fn trajectory_preview(path: &Path, token: &AtomicBool) -> Option<Data> {
 fn document_preview(path: &Path, token: &AtomicBool) -> Data {
     other_document(path, token)
         .unwrap_or_else(|| text_data(path, text_strip::load(path, token), token))
+}
+
+fn prepare_board(
+    path: PathBuf,
+    revision: u64,
+    token: &AtomicBool,
+    progress: mpsc::SyncSender<Data>,
+    deadline: Duration,
+) -> Prepared {
+    let start = std::time::Instant::now();
+    if let Some(preview) = super::super::eda::routing_preview(&path, revision, token) {
+        let _ = progress.try_send(preview);
+        Prepared::Board(path, revision, deadline.saturating_sub(start.elapsed()))
+    } else {
+        Prepared::Complete(Box::new(super::super::eda::load_listing(
+            &path, revision, token,
+        )))
+    }
 }
 
 fn prepare_text(

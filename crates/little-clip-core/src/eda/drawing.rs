@@ -69,10 +69,28 @@ pub fn color(name: &str) -> [u8; 4] {
     }
 }
 
+// Large areas go behind traces, followed by component artwork, with the
+// actual drill on top of its annulus. The independent layers remain selectable.
+fn layer_order(layer: &str) -> u8 {
+    match layer {
+        l if l.contains("pour") => 0,
+        l if l.starts_with("Inner ") => 1,
+        "Bottom copper" => 2,
+        "Top copper" => 3,
+        "Bottom pads" | "Top pads" | "Through pads" => 4,
+        "Vias" => 5,
+        "Drills" => 6,
+        _ => 7,
+    }
+}
+
 impl Drawing {
     /// The list swatch and the physical drawing use the same colors.
     pub fn layer_color(&self, layer: &str) -> [u8; 4] {
-        if !matches!(self.name, "PADS binary PCB" | "EasyEDA Pro PCB") {
+        if !matches!(
+            self.name,
+            "PADS binary PCB" | "EasyEDA Pro PCB" | super::strip::ROUTING
+        ) {
             return color(layer);
         }
         match layer {
@@ -232,8 +250,8 @@ impl Drawing {
     }
 
     /// Preserve the input draw order within a layer, including composite apertures.
-    pub(super) fn order_layers(&mut self, priority: impl Fn(&str) -> u8) {
-        self.shapes.sort_by_key(|(layer, _)| priority(layer));
+    pub(super) fn order_board_layers(&mut self) {
+        self.shapes.sort_by_key(|(layer, _)| layer_order(layer));
     }
 
     pub(super) fn finish(mut self, bytes: &[u8]) -> Result<Self, String> {
@@ -241,7 +259,9 @@ impl Drawing {
         let mut board = None;
         for (layer, prim) in &self.shapes {
             prim.extend_bounds(&mut bounds);
-            if self.name == "PADS binary PCB" && layer.as_ref() == "Board outline" {
+            if matches!(self.name, "PADS binary PCB" | super::strip::ROUTING)
+                && layer.as_ref() == "Board outline"
+            {
                 prim.extend_bounds(&mut board);
             }
         }

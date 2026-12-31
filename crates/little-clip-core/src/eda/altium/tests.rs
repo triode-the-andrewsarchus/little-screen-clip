@@ -78,3 +78,98 @@ fn library_footprints_and_packed_symbol_pins_draw_in_cells() {
     );
     assert_eq!(parse("r.SchLib", &bytes).unwrap().layers["Pins"], 1);
 }
+
+fn board_snapshot(tracks: &[u8]) -> Vec<u8> {
+    let mut file = CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+    file.create_stream("FileHeaderSix")
+        .unwrap()
+        .write_all(b"\x13\0\0\0\x13PCB 6.0 Binary File")
+        .unwrap();
+    let outline =
+        record(b"|VX0=0mil|VY0=0mil|VX1=200mil|VY1=0mil|VX2=200mil|VY2=100mil|VX3=0mil|VY3=100mil");
+    let mut pad = [0; 60];
+    pad[0] = 74;
+    for (offset, value) in [
+        (13, 500_000i32),
+        (17, 500_000),
+        (21, 300_000),
+        (25, 300_000),
+        (45, 100_000),
+    ] {
+        pad[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    pad[49] = 1;
+    let pads = [
+        vec![2],
+        record(b"1"),
+        vec![0; 12],
+        record(&pad),
+        record(&[]),
+    ]
+    .concat();
+    for (name, data) in [
+        ("Board6", outline.as_slice()),
+        ("Tracks6", tracks),
+        ("Pads6", &pads),
+    ] {
+        file.create_storage(name).unwrap();
+        file.create_stream(format!("{name}/Data"))
+            .unwrap()
+            .write_all(data)
+            .unwrap();
+    }
+    file.into_inner().into_inner()
+}
+
+#[test]
+fn provisional_board_recovers_tracks_and_plated_pads_only_for_current_sources() {
+    use crate::{eda::routing_preview, file_inventory::current_revision};
+    let mut track = [0; 45];
+    track[0] = 32;
+    for (offset, value) in [
+        (13, 500_000i32),
+        (17, 500_000),
+        (21, 1_500_000),
+        (25, 500_000),
+        (29, 40_000),
+    ] {
+        track[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    let bytes = board_snapshot(&[vec![4], record(&track)].concat());
+    let cancel = AtomicBool::new(false);
+    let mut out = Drawing::new(crate::eda::strip::ROUTING, String::new(), "mm");
+    draw_routing(&bytes, &mut out, &cancel).unwrap();
+    for layer in ["Board outline", "Bottom copper", "Through pads", "Drills"] {
+        assert!(out.layers.contains_key(layer), "{layer}");
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("test.PcBDoc");
+    std::fs::write(&path, &bytes).unwrap();
+    let revision = current_revision(&path).unwrap();
+    let preview = || routing_preview(&path, revision, [240, 96], &cancel);
+    let strip = preview().unwrap();
+    let image = strip.image.unwrap();
+    assert!(
+        image
+            .premultiplied_rgba
+            .chunks_exact(4)
+            .any(|pixel| pixel[0] > 160)
+    );
+    assert!(strip.summary.specs.contains("Loading"));
+    assert!(routing_preview(&path, revision, [240, 96], &AtomicBool::new(true)).is_none());
+    let replacement = folder.path().join("replacement.PcbDoc");
+    std::fs::write(&replacement, &bytes).unwrap();
+    std::fs::rename(replacement, &path).unwrap();
+    assert!(preview().is_none());
+    assert!(routing_preview(&path, current_revision(&path).unwrap(), [240, 96], &cancel).is_some());
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn truncated_or_mismatched_tracks_do_not_publish_a_partial_import() {
+    let mut out = Drawing::new(crate::eda::strip::ROUTING, String::new(), "mm");
+    let cancel = AtomicBool::new(false);
+    for tracks in [vec![4, 25, 0], vec![1, 0, 0, 0, 0], vec![4, 1, 0, 0, 0, 1]] {
+        assert!(draw_routing(&board_snapshot(&tracks), &mut out, &cancel).is_err());
+    }
+}

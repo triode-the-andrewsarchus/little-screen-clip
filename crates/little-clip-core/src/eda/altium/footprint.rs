@@ -5,8 +5,37 @@ use std::sync::atomic::AtomicBool;
 const UNIT: f64 = 0.0254 / 10000.;
 type Point = [f64; 2];
 
-struct Primitive<'a>(&'a [u8]);
-impl Primitive<'_> {
+pub(super) struct Primitive<'a>(&'a [u8]);
+impl<'a> Primitive<'a> {
+    pub(super) fn read(data: &mut &'a [u8]) -> Result<(u8, Self), String> {
+        let kind = take(data, 1)?[0];
+        let (_, mut record) = frame(data)?;
+        if kind == 2 {
+            // Pad name, three auxiliary records, top geometry, then stack details.
+            for _ in 0..4 {
+                record = frame(data)?.1;
+            }
+            frame(data)?;
+        }
+        Ok((kind, Self(record)))
+    }
+
+    pub(super) fn board_layer(&self, kind: u8) -> Option<&'static str> {
+        let layer = *self.0.first()?;
+        match (kind, layer) {
+            (2, 1) => Some("Top pads"),
+            (2, 32) => Some("Bottom pads"),
+            (2, 74) => Some("Through pads"),
+            (3, _) => Some("Vias"),
+            (_, 1) => Some("Top copper"),
+            (_, 32) => Some("Bottom copper"),
+            (_, 2..=31) => Some("Inner copper"),
+            (_, 33) => Some("Top silk"),
+            (_, 34) => Some("Bottom silk"),
+            _ => None,
+        }
+    }
+
     fn field<const N: usize>(&self, index: usize) -> Result<[u8; N], String> {
         self.0
             .get(index..index + N)
@@ -53,8 +82,7 @@ impl Primitive<'_> {
         Ok(())
     }
 
-    fn render(&self, out: &mut Drawing, kind: u8) -> Result<(), String> {
-        let layer = self.layer();
+    pub(super) fn render(&self, out: &mut Drawing, kind: u8, layer: &str) -> Result<(), String> {
         let a = self.point(13)?;
         match kind {
             1 => arc(
@@ -127,24 +155,12 @@ pub(super) fn decode(
 }
 
 fn primitive(out: &mut Drawing, data: &mut &[u8]) -> Result<(), String> {
-    let kind = take(data, 1)?[0];
-    let (_, mut record) = frame(data)?;
-    if kind == 2 {
-        // Pad name, three auxiliary records, top geometry, then stack details.
-        for _ in 0..4 {
-            record = frame(data)?.1;
-        }
-        frame(data)?;
-    }
+    let (kind, object) = Primitive::read(data)?;
     match kind {
-        1..=4 | 6 => Primitive(record).render(out, kind)?,
+        1..=4 | 6 => object.render(out, kind, object.layer())?,
         5 => {
             let (_, mut text) = frame(data)?;
-            out.label(
-                "Text",
-                Primitive(record).point(13)?,
-                &short_text(&mut text)?,
-            );
+            out.label("Text", object.point(13)?, &short_text(&mut text)?);
         }
         11 | 12 => {}
         _ => return Err(format!("Unsupported Altium footprint primitive {kind}")),

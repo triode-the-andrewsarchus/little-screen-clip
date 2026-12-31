@@ -669,6 +669,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
         - [ ] Legacy binary board files, binary symbol art, additional sheets and package artwork.
       - [x] Legacy KiCad `.brd` and `.sch`. Schematic parts use markers.
       - [x] Altium Designer — `.PcbDoc` via KiCad, `.SchDoc` drawings, `.PrjPcb` document lists, `.SchLib` and `.PcbLib` galleries. CircuitMaker, CircuitStudio and SolidWorks PCB board aliases use the same importer where compatible.
+        - [x] List previews of compatible binary 6.0 boards up to 8 MiB can show saved tracks, arcs, pads, fills and vias while KiCad imports the layout. The first image omits polygon pours and uses chords for curved board edges. The completed import supplies the final image and counts.
         - [ ] Integrated `.IntLib` libraries and edition-specific readers.
       - [x] Allegro `.brd`. OrCAD Capture `.dsn` shows a supported first page or a directory index. `.olb` lists library entries. Distinguish Specctra and Proteus by content.
       - [x] Siemens PADS Layout ASCII `.asc`, `.pcb` and PADS Logic / PowerLogic first schematic sheet in recognized `.sch`, `.txt` or `.asc` exports.

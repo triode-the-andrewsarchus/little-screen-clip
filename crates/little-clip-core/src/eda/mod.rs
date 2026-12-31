@@ -19,7 +19,7 @@ pub use imports::{
     candidate as import_candidate, identified as is_import_path, identify_file,
     recognizes as recognizes_import,
 };
-pub use strip::{BoardStrip, read_board_strip};
+pub use strip::{BoardStrip, has_routing_preview, read_board_strip, routing_preview};
 pub mod comparison;
 pub mod gerber;
 pub mod hpgl;

@@ -276,23 +276,8 @@ fn draw_layout<'a>(
         include("Routing", routing::draw)?;
         include("Copper areas", copper::draw)?;
     }
-    out.order_layers(layer_order);
+    out.order_board_layers();
     Ok(())
-}
-
-// Large areas go behind traces, followed by component artwork, with the
-// actual drill on top of its annulus. The independent layers remain selectable.
-fn layer_order(layer: &str) -> u8 {
-    match layer {
-        l if l.contains("pour") => 0,
-        l if l.starts_with("Inner ") => 1,
-        "Bottom copper" => 2,
-        "Top copper" => 3,
-        "Bottom pads" | "Top pads" | "Through pads" => 4,
-        "Vias" => 5,
-        "Drills" => 6,
-        _ => 7,
-    }
 }
 
 fn draw_board(

@@ -83,6 +83,21 @@ pub(super) fn icon_for_format(format: EdaFormat) -> Icon {
     }
 }
 
+pub(super) fn routing_preview(
+    path: &Path,
+    revision: u64,
+    token: &AtomicBool,
+) -> Option<PreviewData> {
+    let strip = little_clip_core::eda::routing_preview(path, revision, [240, 96], token)?;
+    Some(board_preview(strip))
+}
+
+fn board_preview(strip: little_clip_core::eda::BoardStrip) -> PreviewData {
+    let mut data = summary_preview(strip.summary);
+    data.image = strip.image;
+    data
+}
+
 pub(super) fn load_listing(path: &Path, revision: u64, token: &AtomicBool) -> PreviewData {
     load_listing_scoped(path, revision, CompanionScope::Local, token)
 }
@@ -95,11 +110,7 @@ pub(super) fn load_listing_scoped(
 ) -> PreviewData {
     super::previews::with_listing_revision(path, revision, Icon::Alert, || {
         match little_clip_core::eda::read_board_strip(path, [240, 96], token) {
-            Ok(Some(strip)) => {
-                let mut data = summary_preview(strip.summary.clone());
-                data.image = strip.image.clone();
-                data
-            }
+            Ok(Some(strip)) => board_preview(Arc::unwrap_or_clone(strip)),
             Ok(None) => load_preview(path, scope, token, true),
             Err(error) => PreviewData::new(String::new(), error, Icon::Layers),
         }
