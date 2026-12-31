@@ -404,7 +404,7 @@ impl EntryPreviews {
         self.multisample.retain(visible);
         self.pdf_pages.retain(visible);
         self.image_hover.retain(visible);
-        self.scenes.retain(visible);
+        self.scenes.finish_frame(visible);
         let ids: BTreeSet<_> = self
             .identities
             .iter()

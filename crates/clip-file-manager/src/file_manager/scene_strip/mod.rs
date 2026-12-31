@@ -72,6 +72,7 @@ pub(super) struct Previews {
     context: super::search::PreviewContext,
     files: BTreeMap<PathBuf, Cached>,
     hover: hover::Hover,
+    surfaces: Vec<(PathBuf, u64)>,
 }
 impl Previews {
     #[cfg(feature = "docs")]
@@ -91,10 +92,31 @@ impl Previews {
     pub fn clear(&mut self) {
         self.files.clear();
         self.hover.clear();
+        self.surfaces.clear();
     }
-    pub fn retain(&mut self, visible: &BTreeSet<PathBuf>) {
+    pub fn finish_frame(&mut self, visible: &BTreeSet<PathBuf>) {
         self.files.retain(|path, _| visible.contains(path));
         self.hover.retain(visible);
+        // Every visible row has now had a chance to start its first picture.
+        // Give any remaining slots to STEP surfaces in display order.
+        if self.surfaces.is_empty() {
+            return;
+        }
+        let busy = self
+            .files
+            .values()
+            .filter_map(|c| c.pending.as_ref())
+            .filter(|p| p.work == Work::Ordinary)
+            .count();
+        for (path, revision) in self.surfaces.drain(..).take(ORDINARY.saturating_sub(busy)) {
+            if let Some(cached) = self.files.get_mut(&path)
+                && cached.pending.is_none()
+                && cached.tried_step
+                && cached.revision == revision
+            {
+                cached.start(path, revision, Work::Ordinary, &self.context);
+            }
+        }
     }
     pub fn poll(&mut self, ctx: &Context) {
         self.hover.poll(ctx);
@@ -128,25 +150,45 @@ impl Previews {
                 self.files.remove(&entry.path);
             } else if cached.pending.is_some() || cached.complete {
                 return;
+            } else if cached.tried_step && cached.metadata.is_some() {
+                if self.surfaces.len() < ORDINARY {
+                    self.surfaces.push((entry.path.clone(), entry.revision));
+                }
+                return;
             }
         }
         let work = self.next_job(entry);
         let cached = self
             .files
             .entry(entry.path.clone())
-            .or_insert_with(|| Cached {
-                revision: entry.scene_revision(),
-                palette: palette.clone(),
-                metadata: None,
-                textures: Default::default(),
-                pending: None,
-                error: None,
-                complete: false,
-                tried_step: false,
-            });
-        let Some(work) = work else {
-            return;
-        };
+            .or_insert_with(|| Cached::new(entry, palette));
+        if let Some(work) = work {
+            cached.start(entry.path.clone(), entry.revision, work, &self.context);
+        }
+    }
+}
+
+impl Cached {
+    fn new(entry: &Entry, palette: &little_clip_core::palette::AppPalette) -> Self {
+        Self {
+            revision: entry.scene_revision(),
+            palette: palette.clone(),
+            metadata: None,
+            textures: Default::default(),
+            pending: None,
+            error: None,
+            complete: false,
+            tried_step: false,
+        }
+    }
+
+    fn start(
+        &mut self,
+        path: PathBuf,
+        revision: u64,
+        work: Work,
+        context: &super::search::PreviewContext,
+    ) {
         let pool = match work {
             Work::Ordinary => &*STRIPS,
             Work::Extra(_) => &*IMPORTS,
@@ -154,10 +196,8 @@ impl Previews {
         };
         // At most one interim splat image, followed by the four final views.
         let (tx, progress) = mpsc::sync_channel(5);
-        let path = entry.path.clone();
-        let revision = entry.revision;
-        let palette = palette.clone();
-        let context = self.context.clone();
+        let palette = self.palette.clone();
+        let context = context.clone();
         let task = Task::start(pool, Duration::from_secs(120), move |token| {
             worker::run(
                 &path,
@@ -169,7 +209,7 @@ impl Previews {
                 work,
             )
         });
-        cached.pending = Some(Pending {
+        self.pending = Some(Pending {
             task,
             progress,
             work,
@@ -239,4 +279,66 @@ fn set_texture(
     } else {
         *texture = Some(ctx.load_texture(name, image, egui::TextureOptions::LINEAR));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn blank_scene_admission_precedes_step_surfaces_even_when_last_in_the_list() {
+    use super::{filesystem, search::PreviewContext};
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["first.step", "second.stp", "third.obj"] {
+        fs::write(dir.path().join(name), "").unwrap();
+    }
+    let mut entries = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| filesystem::read_entry(e.unwrap(), false))
+        .collect::<Vec<_>>();
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    let mut previews = Previews {
+        context: PreviewContext::empty_results(),
+        ..Default::default()
+    };
+    let palette = little_clip_core::palette::AppPalette::default();
+    let visible = entries.iter().map(|e| e.path.clone()).collect();
+    // The two STEP rows already have edges. Only their final import
+    // competes with the OBJ for the two ordinary worker slots.
+    for entry in &entries[..2] {
+        let edges = Metadata::Mesh {
+            summary: "edges".into(),
+            preview_count: "12".into(),
+            properties: String::new(),
+            dimensions: [1.; 3],
+            units: "mm",
+            color: "Single color",
+            z_up: true,
+        };
+        previews.files.insert(
+            entry.path.clone(),
+            Cached {
+                tried_step: true,
+                metadata: Some(Arc::new(edges)),
+                ..Cached::new(entry, &palette)
+            },
+        );
+    }
+    for entry in &entries {
+        previews.request(entry, &palette);
+    }
+    previews.finish_frame(&visible);
+    let active = |p: &Previews| {
+        entries
+            .iter()
+            .map(|e| p.files[&e.path].pending.is_some())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(active(&previews), [true, false, true]);
+    // Simulate the OBJ leaving the visible set before the next pass ends.
+    previews.request(&entries[1], &palette);
+    previews.finish_frame(&BTreeSet::from([
+        entries[0].path.clone(),
+        entries[1].path.clone(),
+    ]));
+    assert!(previews.files.values().all(|c| c.pending.is_some()));
+    assert!(previews.surfaces.is_empty());
 }
