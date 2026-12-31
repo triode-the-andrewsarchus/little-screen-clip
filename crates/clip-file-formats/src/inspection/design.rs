@@ -98,15 +98,11 @@ pub(super) fn read_directory(
     bundle(file, dir, cancel, false)
 }
 
-fn bundle(
+fn package_marker(
     file: &File,
     dir: &DocumentResources,
-    cancel: &AtomicBool,
-    full: bool,
-) -> Result<Inspection, String> {
+) -> Result<(&'static str, FileSource), String> {
     let marker = FileSource::capture_file(file)?;
-    let mut source = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
-    let mut snapshot = ZipWriter::new(source.as_file_mut());
     let name = ["metadata.info", "document/info"]
         .into_iter()
         .find(|name| {
@@ -114,6 +110,18 @@ fn bundle(
                 .is_ok_and(|handle| marker.check_file(&handle).is_ok())
         })
         .ok_or("Pixelmator metadata changed")?;
+    Ok((name, marker))
+}
+
+fn bundle(
+    file: &File,
+    dir: &DocumentResources,
+    cancel: &AtomicBool,
+    full: bool,
+) -> Result<Inspection, String> {
+    let (name, marker) = package_marker(file, dir)?;
+    let mut source = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
+    let mut snapshot = ZipWriter::new(source.as_file_mut());
     store(&mut snapshot, name, file, &marker, cancel)?;
     let mut members = vec![(name, marker)];
     if let Some((name, handle, identity)) = saved_picture(dir)? {

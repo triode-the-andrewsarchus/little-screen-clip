@@ -38,6 +38,7 @@ pub mod kernel_interface;
 pub mod kra_image;
 pub mod text_format;
 pub mod zip_content;
+pub mod zlib_content;
 /// Presentation-ready classifiers and decoded models shared by renderers and operations.
 pub mod presentation {
     pub mod midi;

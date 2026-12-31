@@ -1,6 +1,5 @@
 //! Classic PXM stores premultiplied BGRA in independently compressed row blocks.
 use super::{AtomicBool, DocumentResources, Entry, ImageThumbnail, Ordering};
-use flate2::read::ZlibDecoder;
 use little_clip_core::file_source::FileSource;
 use std::io::Read;
 
@@ -102,8 +101,18 @@ fn layout(data: &[u8]) -> Option<(usize, usize, usize)> {
     Some((w, h, stride))
 }
 
+// The outer length includes the uncompressed size field but excludes itself.
+fn block<'a>(data: &mut &'a [u8]) -> Option<(usize, &'a [u8])> {
+    let len = word(data, 0)?;
+    let (chunk, rest) = data.get(4..)?.split_at_checked(len)?;
+    let expected = word(chunk, 0)?;
+    *data = rest;
+    (expected > 0).then_some((expected, &chunk[4..]))
+}
+
 fn inflate(mut data: &[u8], size: usize, cancel: &AtomicBool) -> Option<Vec<u8>> {
-    let mut result = Vec::with_capacity(size);
+    let mut result = vec![0; size];
+    let mut remaining = &mut result[..];
     for _ in 0..1024 {
         if data.is_empty() {
             break;
@@ -111,24 +120,14 @@ fn inflate(mut data: &[u8], size: usize, cancel: &AtomicBool) -> Option<Vec<u8>>
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
-        let len = word(data, 0)?;
-        let expected = word(data, 4)?;
-        if expected == 0 || expected > size - result.len() {
+        let (expected, bytes) = block(&mut data)?;
+        let (dst, tail) = remaining.split_at_mut_checked(expected)?;
+        if little_clip_core::zlib_content::decode_block(bytes, dst)? != expected {
             return None;
         }
-        let (chunk, rest) = data.get(4..)?.split_at_checked(len)?;
-        let compressed = chunk.get(4..)?;
-        let mut decoder = ZlibDecoder::new(compressed);
-        let n = (&mut decoder)
-            .take(expected as u64 + 1)
-            .read_to_end(&mut result)
-            .ok()?;
-        if n != expected || decoder.total_in() != compressed.len() as u64 {
-            return None;
-        }
-        data = rest;
+        remaining = tail;
     }
-    (result.len() == size && data.is_empty()).then_some(result)
+    (remaining.is_empty() && data.is_empty()).then_some(result)
 }
 
 pub(super) fn apply_mask(
@@ -184,6 +183,12 @@ mod tests {
         mask.premultiplied_rgba[3] = 255;
         let masked = apply_mask(&image, &mask, 1., &mut Budget::default()).unwrap();
         assert_eq!(&masked.premultiplied_rgba[..4], &[0; 4]);
+        // The advertised compressed length can match a truncated Adler checksum.
+        let mut truncated = data.clone();
+        let last = 48 + word(&data, 44).unwrap();
+        truncated[last] -= 1;
+        truncated.pop();
+        assert!(read(&truncated).is_none());
         data[48] = 3;
         assert!(read(&data).is_none());
         data[48] = 4;

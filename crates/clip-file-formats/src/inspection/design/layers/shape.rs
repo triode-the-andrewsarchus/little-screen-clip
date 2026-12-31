@@ -41,33 +41,59 @@ impl Fill {
     }
 }
 
-fn number(raw: &mut &[u8]) -> Option<f32> {
-    let (value, rest) = raw.split_first_chunk()?;
+// Consume all coordinates for one command before modifying the path.
+fn coordinates<const N: usize>(raw: &mut &[u8]) -> Option<[f32; N]> {
+    let (bytes, rest) = raw.split_at_checked(N * 8)?;
+    let mut coords = [0.; N];
+    for (slot, bytes) in coords.iter_mut().zip(bytes.as_chunks::<8>().0) {
+        let value = f64::from_be_bytes(*bytes);
+        if !value.is_finite() || value.abs() > 1e7 {
+            return None;
+        }
+        *slot = value as f32;
+    }
     *raw = rest;
-    let value = f64::from_be_bytes(*value);
-    (value.abs() <= 1e7).then_some(value as f32)
+    Some(coords)
 }
 
 fn commands(pen: &mut PathBuilder, raw: &[u8], remaining: &mut usize) -> Option<()> {
-    let mut data = raw.strip_prefix(b"3\0.\0\x32\0.\0\x30\0")?;
-    if data.first() != Some(&b'M') {
+    let mut data = raw
+        .strip_prefix(b"3\0.\0\x32\0.\0\x30\0")?
+        .strip_suffix(b"E")?;
+    if !data.starts_with(b"M") {
         return None;
     }
+    *remaining = remaining.checked_sub(1)?; // End marker
     while let Some((&cmd, tail)) = data.split_first() {
         data = tail;
         *remaining = remaining.checked_sub(1)?;
-        let mut n = || number(&mut data);
-        match cmd {
-            b'M' => pen.move_to(n()?, n()?),
-            b'L' => pen.line_to(n()?, n()?),
-            b'Q' => pen.quad_to(n()?, n()?, n()?, n()?),
-            b'C' => pen.cubic_to(n()?, n()?, n()?, n()?, n()?, n()?),
-            b'Z' => pen.close(),
-            b'E' if data.is_empty() => return Some(()),
-            _ => return None,
-        }
+        segment(pen, cmd, &mut data)?;
     }
-    None
+    Some(())
+}
+
+fn segment(pen: &mut PathBuilder, cmd: u8, data: &mut &[u8]) -> Option<()> {
+    match cmd {
+        b'M' => {
+            let [x, y] = coordinates(data)?;
+            pen.move_to(x, y);
+        }
+        b'L' => {
+            let [x, y] = coordinates(data)?;
+            pen.line_to(x, y);
+        }
+        b'Q' => {
+            let [a, b, x, y] = coordinates(data)?;
+            pen.quad_to(a, b, x, y);
+        }
+        b'C' => {
+            let [a, b, c, d, x, y] = coordinates(data)?;
+            pen.cubic_to(a, b, c, d, x, y);
+        }
+        b'Z' => pen.close(),
+        _ => return None,
+    }
+    Some(())
 }
 
 pub(super) fn draw(entry: &Entry, bounds: [f32; 4], budget: &mut Budget) -> Option<ImageThumbnail> {

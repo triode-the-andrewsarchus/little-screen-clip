@@ -41,28 +41,28 @@ fn browser(doc: &mut Ole<'_>, cancel: &AtomicBool) -> Option<Vec<u8>> {
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
-        let mut meta = doc.open_stream(format!("RSeStorage/M{key}")).ok()?;
-        let mut header = [0; 83];
-        if meta.read_exact(&mut header).is_err() || !header.starts_with(META) {
+        if !is_browser(doc, &key) {
             continue;
         }
-        if u32_at(&header, 47) != Some(16) || wide(&header[51..], 16).as_deref() != Some(BROWSER) {
-            continue;
-        }
-        drop(meta);
         let data = stream(doc, &format!("RSeStorage/B{key}"), MAX_SEGMENT)?;
         // The RSe block key and two version bytes precede the zlib stream.
-        let packed = data.get(18..)?;
-        let mut decoder = flate2::read::ZlibDecoder::new(packed);
-        let mut raw = Vec::new();
-        (&mut decoder)
-            .take(MAX_SEGMENT as u64 + 1)
-            .read_to_end(&mut raw)
-            .ok()?;
-        return (raw.len() <= MAX_SEGMENT && decoder.total_in() == packed.len() as u64)
-            .then_some(raw);
+        let mut raw = vec![0; MAX_SEGMENT];
+        let size = crate::zlib_content::decode_block(data.get(18..)?, &mut raw)?;
+        raw.truncate(size);
+        return Some(raw);
     }
     None
+}
+
+fn is_browser(doc: &mut Ole<'_>, key: &str) -> bool {
+    let Ok(mut meta) = doc.open_stream(format!("RSeStorage/M{key}")) else {
+        return false;
+    };
+    let mut header = [0; 83];
+    meta.read_exact(&mut header).is_ok()
+        && header.starts_with(META)
+        && u32_at(&header, 47) == Some(16)
+        && wide(&header[51..], 16).as_deref() == Some(BROWSER)
 }
 
 #[derive(Default)]
