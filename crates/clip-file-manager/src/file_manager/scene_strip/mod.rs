@@ -28,10 +28,10 @@ use std::{
 };
 
 const ORDINARY: usize = 2;
-const EXTRA_SCRIPTS: usize = 3;
+const EXTRA_IMPORTS: usize = 3;
 static STRIPS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(ORDINARY, 4));
-static SCRIPTS: LazyLock<BackgroundJobs> =
-    LazyLock::new(|| BackgroundJobs::shared(Pool::External, EXTRA_SCRIPTS, 0));
+static IMPORTS: LazyLock<BackgroundJobs> =
+    LazyLock::new(|| BackgroundJobs::shared(Pool::External, EXTRA_IMPORTS, 0));
 // A queued surface converter must not hold up the first view of the
 // next file. Only the bounded in-process STEP reader runs on this lane.
 const STEP_READERS: usize = 4;
@@ -103,11 +103,11 @@ impl Previews {
         }
     }
     fn next_job(&self, entry: &Entry) -> Option<Work> {
-        let (mut ordinary, mut scripts, mut steps) = (0, 0, 0);
+        let (mut ordinary, mut extras, mut steps) = (0, 0, 0);
         for job in self.files.values().filter_map(|file| file.pending.as_ref()) {
             match job.work {
                 Work::Ordinary => ordinary += 1,
-                Work::Extra(_) => scripts += 1,
+                Work::Extra(_) => extras += 1,
                 Work::Step => steps += 1,
             }
         }
@@ -119,7 +119,7 @@ impl Previews {
         if ordinary < ORDINARY {
             return Some(Work::Ordinary);
         }
-        worker::can_expand(&entry.path, scripts).then_some(Work::Extra(scripts))
+        worker::can_expand(&entry.path, entry.size_bytes, extras).then_some(Work::Extra(extras))
     }
 
     fn request(&mut self, entry: &Entry, palette: &little_clip_core::palette::AppPalette) {
@@ -149,7 +149,7 @@ impl Previews {
         };
         let pool = match work {
             Work::Ordinary => &*STRIPS,
-            Work::Extra(_) => &*SCRIPTS,
+            Work::Extra(_) => &*IMPORTS,
             Work::Step => &*STEPS,
         };
         // At most one interim splat image, followed by the four final views.
@@ -199,7 +199,7 @@ fn poll_strip(ctx: &Context, path: &std::path::Path, cached: &mut Cached) {
         match result {
             Err(JobError::QueueFull) => {}
             // If capacity fell between queueing and starting an extra
-            // script, leave it eligible for the next ordinary slot.
+            // import, leave it eligible for the next ordinary slot.
             Ok(Ok(rendered)) => {
                 cached.tried_step |= work == Work::Step;
                 cached.complete = rendered;

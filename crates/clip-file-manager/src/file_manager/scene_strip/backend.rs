@@ -341,27 +341,7 @@ pub(super) fn render(
         Renderer::Gaussian(renderer) => renderer
             .render(camera, size[0], size[1])
             .map_err(|error| error.to_string())?,
-        Renderer::Mesh { model, rasterizer } => {
-            let mut pixels =
-                tiny_skia::Pixmap::new(size[0], size[1]).ok_or("Invalid mesh preview size")?;
-            pixels.fill(rasterizer.color_from_hex(&rasterizer.palette.colors.surface_recessed));
-            rasterizer.draw_model3d_viewport(
-                &mut pixels,
-                model,
-                [0.0, 0.0, size[0] as f32, size[1] as f32],
-                camera.yaw,
-            );
-            // tiny-skia stores premultiplied pixels; Frame images use straight RGBA.
-            let bytes: Vec<_> = pixels
-                .pixels()
-                .iter()
-                .flat_map(|pixel| {
-                    let color = pixel.demultiply();
-                    [color.red(), color.green(), color.blue(), color.alpha()]
-                })
-                .collect();
-            RgbaImage::from_raw(size[0], size[1], bytes).ok_or("Invalid mesh raster")?
-        }
+        Renderer::Mesh { model, rasterizer } => draw_mesh(model, rasterizer, camera, size)?,
     };
     cancelled(token)?;
     Ok(Frame {
@@ -369,6 +349,37 @@ pub(super) fn render(
         render_ms: started.elapsed().as_secs_f32() * 1000.0,
     })
 }
+pub(super) fn draw_mesh(
+    model: &Model3d,
+    rasterizer: &little_clip_render::ScreenRenderer,
+    camera: OrbitCamera,
+    size: [u32; 2],
+) -> Result<RgbaImage, String> {
+    let mut pixels = tiny_skia::Pixmap::new(size[0], size[1]).ok_or("Invalid mesh preview size")?;
+    let background = rasterizer.color_from_hex(&rasterizer.palette.colors.surface_recessed);
+    pixels.fill(background);
+    rasterizer.draw_model3d_viewport(
+        &mut pixels,
+        model,
+        [0.0, 0.0, size[0] as f32, size[1] as f32],
+        camera.yaw,
+    );
+    // tiny-skia stores premultiplied pixels; Frame images use straight RGBA.
+    let bytes = if background.is_opaque() {
+        pixels.take()
+    } else {
+        pixels
+            .pixels()
+            .iter()
+            .flat_map(|pixel| {
+                let color = pixel.demultiply();
+                [color.red(), color.green(), color.blue(), color.alpha()]
+            })
+            .collect()
+    };
+    RgbaImage::from_raw(size[0], size[1], bytes).ok_or_else(|| "Invalid mesh raster".into())
+}
+
 pub(super) fn camera(view: usize, elapsed: f32) -> OrbitCamera {
     OrbitCamera {
         yaw: OrbitCamera::default().yaw

@@ -18,6 +18,7 @@ clip-transfers = { path = "../clip-transfers" }
 clip-similarity = { path = "../clip-similarity" }
 clip-file-formats = { path = "../clip-file-formats" }
 rustix.workspace = true
+rayon.workspace = true
 clip-search = { path = "../clip-search" }
 clip-studios = { path = "../clip-studios", features = ["obsidian-bases", "license-summary"] }
 clip-ui = { path = "../clip-ui" }
