@@ -1287,6 +1287,29 @@ mod tests {
         )
     }
 
+    fn click(
+        manager: &mut FileManager,
+        ctx: &egui::Context,
+        point: egui::Pos2,
+        button: egui::PointerButton,
+    ) {
+        for pressed in [true, false] {
+            list_frame(
+                manager,
+                ctx,
+                vec![
+                    egui::Event::PointerMoved(point),
+                    egui::Event::PointerButton {
+                        pos: point,
+                        button,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+    }
+
     fn heading_position(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
         output
             .shapes
@@ -1352,21 +1375,7 @@ mod tests {
             let ctx = egui::Context::default();
             let output = list_frame(&mut manager, &ctx, vec![]);
             let point = heading_position(&output, "Open folder") + vec2(9., 4.);
-            for pressed in [true, false] {
-                let _ = list_frame(
-                    &mut manager,
-                    &ctx,
-                    vec![
-                        egui::Event::PointerMoved(point),
-                        egui::Event::PointerButton {
-                            pos: point,
-                            button: egui::PointerButton::Primary,
-                            pressed,
-                            modifiers: Modifiers::NONE,
-                        },
-                    ],
-                );
-            }
+            click(&mut manager, &ctx, point, egui::PointerButton::Primary);
             assert_eq!(
                 manager.pending.as_ref().map(|r| &r.path),
                 Some(&path),
@@ -1399,27 +1408,10 @@ mod tests {
         let ctx = egui::Context::default();
         let output = list_frame(&mut manager, &ctx, Vec::new());
         let row = heading_position(&output, "base.svg") + vec2(4.0, 6.0);
-        let click = |manager: &mut FileManager, point, button| {
-            for pressed in [true, false] {
-                list_frame(
-                    manager,
-                    &ctx,
-                    vec![
-                        egui::Event::PointerMoved(point),
-                        egui::Event::PointerButton {
-                            pos: point,
-                            button,
-                            pressed,
-                            modifiers: Modifiers::NONE,
-                        },
-                    ],
-                );
-            }
-        };
-        click(&mut manager, row, egui::PointerButton::Secondary);
+        click(&mut manager, &ctx, row, egui::PointerButton::Secondary);
         let output = list_frame(&mut manager, &ctx, Vec::new());
         let action = heading_position(&output, "Compare") + vec2(8.0, 7.0);
-        click(&mut manager, action, egui::PointerButton::Primary);
+        click(&mut manager, &ctx, action, egui::PointerButton::Primary);
 
         assert_eq!(
             manager.compare_files.take(),
@@ -1521,21 +1513,7 @@ mod tests {
         };
         heading_position(&output, "Brushes");
         let point = heading_position(&output, "Brush count") + vec2(10.0, 7.0);
-        for pressed in [true, false] {
-            let _ = list_frame(
-                &mut manager,
-                &ctx,
-                vec![
-                    egui::Event::PointerMoved(point),
-                    egui::Event::PointerButton {
-                        pos: point,
-                        button: egui::PointerButton::Primary,
-                        pressed,
-                        modifiers: Modifiers::NONE,
-                    },
-                ],
-            );
-        }
+        click(&mut manager, &ctx, point, egui::PointerButton::Primary);
         assert_eq!(
             manager.metadata.sort(Category::Brushes),
             Some((Field::BrushCount, false))
@@ -1595,21 +1573,7 @@ mod tests {
             heading_position(&output, "Audio");
             let point = heading_position(&output, "Duration") + vec2(10.0, 7.0);
             let before = manager.location().unwrap().scroll;
-            for pressed in [true, false] {
-                let _ = list_frame(
-                    &mut manager,
-                    &ctx,
-                    vec![
-                        egui::Event::PointerMoved(point),
-                        egui::Event::PointerButton {
-                            pos: point,
-                            button: egui::PointerButton::Primary,
-                            pressed,
-                            modifiers: Modifiers::NONE,
-                        },
-                    ],
-                );
-            }
+            click(&mut manager, &ctx, point, egui::PointerButton::Primary);
             assert_eq!(
                 manager.metadata.sort(Category::Audio).map(|sort| sort.0),
                 Some(Field::Duration)
@@ -1633,21 +1597,7 @@ mod tests {
         let before = manager.metadata.sort(Category::Audio);
         let offset = manager.location().unwrap().scroll;
         let point = heading_position(&output, "Duration") + vec2(10.0, 7.0);
-        for pressed in [true, false] {
-            let _ = list_frame(
-                &mut manager,
-                &ctx,
-                vec![
-                    egui::Event::PointerMoved(point),
-                    egui::Event::PointerButton {
-                        pos: point,
-                        button: egui::PointerButton::Primary,
-                        pressed,
-                        modifiers: Modifiers::NONE,
-                    },
-                ],
-            );
-        }
+        click(&mut manager, &ctx, point, egui::PointerButton::Primary);
         assert_ne!(
             manager.metadata.sort(Category::Audio),
             before,

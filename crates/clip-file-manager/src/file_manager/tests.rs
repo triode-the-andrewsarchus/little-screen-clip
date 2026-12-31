@@ -30,6 +30,30 @@ use std::time::Instant;
 
 mod native_policy;
 
+pub(super) fn wait_for_preview(mut ready: impl FnMut() -> bool) {
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    while !ready() {
+        assert!(Instant::now() < deadline, "preview worker did not complete");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+pub(super) fn single_entry(folder: &std::path::Path) -> filesystem::Entry {
+    let mut directory = read_directory(folder, &std::sync::atomic::AtomicBool::new(false)).unwrap();
+    assert_eq!(directory.entries.len(), 1, "fixture must contain one file");
+    directory.entries.pop().unwrap()
+}
+
+pub(super) fn fixture_entry(
+    name: &str,
+    contents: impl AsRef<[u8]>,
+) -> (tempfile::TempDir, filesystem::Entry) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(name), contents).unwrap();
+    let entry = single_entry(dir.path());
+    (dir, entry)
+}
+
 pub(super) fn with_drive_policy(test: impl FnOnce(&Path)) {
     if let Some(directory) = little_clip_core::drives::isolated_policy_test_dir() {
         if std::env::var_os("LITTLE_CLIP_POLICY_DAEMON_TEST").is_some() {

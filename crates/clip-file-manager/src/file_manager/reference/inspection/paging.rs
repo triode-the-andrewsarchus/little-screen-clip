@@ -341,16 +341,11 @@ fn resin_layer_scrubbing_coalesces_drag_targets_and_restores_the_overview() {
     assert!(reader.task.is_some());
     for target in [14, 0] {
         reader.layer_target = Some(target);
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        loop {
+        crate::file_manager::tests::wait_for_preview(|| {
             render(&mut reader);
             assert!(reader.error.is_none(), "{:?}", reader.error);
-            if reader.task.is_none() {
-                break;
-            }
-            assert!(std::time::Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(5));
-        }
+            reader.task.is_none()
+        });
         assert_eq!(
             reader
                 .current

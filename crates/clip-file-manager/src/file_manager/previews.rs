@@ -1726,6 +1726,7 @@ fn text_candidate(entry: &Entry) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::file_manager::tests::{fixture_entry, single_entry, wait_for_preview};
 
     #[test]
     fn grouped_mapping_header_keeps_the_preview_warning_and_read_errors() {
@@ -1769,27 +1770,6 @@ mod tests {
         assert!(previews.listing(&entry).is_none());
         assert!(!previews.has_pending());
         assert!(previews.identities.is_empty());
-    }
-
-    fn wait_for_preview(mut ready: impl FnMut() -> bool) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !ready() {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "preview worker did not complete"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-    }
-
-    fn single_entry(folder: &std::path::Path) -> Entry {
-        let mut directory = super::super::filesystem::read_directory(
-            folder,
-            &std::sync::atomic::AtomicBool::new(false),
-        )
-        .unwrap();
-        assert_eq!(directory.entries.len(), 1, "fixture must contain one file");
-        directory.entries.pop().unwrap()
     }
 
     fn await_listing<'a>(
@@ -2517,9 +2497,7 @@ mod tests {
 
     #[test]
     fn short_text_draws_without_a_minimap_job() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("steps.txt"), "First\nSecond\nThird\n").unwrap();
-        let entry = single_entry(dir.path());
+        let (_dir, entry) = fixture_entry("steps.txt", "First\nSecond\nThird\n");
         let ctx = egui::Context::default();
         let mut previews = EntryPreviews::default();
         let id = previews.identity(&entry);
@@ -2531,13 +2509,10 @@ mod tests {
     #[test]
     fn text_highlight_refresh_keeps_the_outline_texture_until_colors_arrive() {
         use std::sync::Arc;
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("staged.rs"),
+        let (_dir, entry) = fixture_entry(
+            "staged.rs",
             "fn staged_strip_example() -> u8 {\n    let answer = 37;\n    answer\n}\n",
-        )
-        .unwrap();
-        let entry = single_entry(dir.path());
+        );
         let ctx = egui::Context::default();
         let mut previews = EntryPreviews::default();
         let id = previews.identity(&entry);
@@ -2602,17 +2577,10 @@ mod tests {
 
     #[test]
     fn text_resize_reuses_analysis_and_retirement_preserves_row_classification() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("notes.unknown");
-        std::fs::write(&path, "A walk in the garden.\n".repeat(150)).unwrap();
-        let entry = single_entry(dir.path());
+        let (dir, entry) = fixture_entry("notes.unknown", "A walk in the garden.\n".repeat(150));
         let ctx = egui::Context::default();
         let mut previews = EntryPreviews::default();
-        previews.listing(&entry);
-        wait_for_preview(|| {
-            previews.poll(&ctx);
-            previews.listing(&entry).is_some()
-        });
+        await_listing(&mut previews, &ctx, &entry);
         assert!(previews.is_text(&entry));
         let id = previews.identity(&entry);
         let document = previews

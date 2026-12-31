@@ -288,15 +288,25 @@ fn source_metadata(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::file_manager::filesystem::Entry;
     use crate::file_manager::shelf::preview::{Data, Ready};
+    use crate::file_manager::{filesystem::Entry, tests::fixture_entry};
     use crate::ui_appearance::WorkbenchColors;
     use egui::{Pos2, Rect, Vec2, pos2, vec2};
 
+    fn stage_raw(entry: &Entry, cancelled: &AtomicBool) -> (CameraDetails, PreviewData) {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let details = CameraDetails::prepare(
+            entry.path.clone(),
+            entry.revision,
+            cancelled,
+            tx,
+            std::time::Duration::MAX,
+        );
+        (details, rx.try_recv().unwrap())
+    }
+
     #[test]
     fn raw_without_an_embedded_image_still_reports_camera_details() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("camera.dng");
         // Header only: two dimensions, inline model and DNGVersion. No sensor strip or thumbnail.
         let mut bytes = b"II\x2a\0\x08\0\0\0\x04\0".to_vec();
         for (tag, kind, count, value) in [
@@ -311,22 +321,10 @@ mod tests {
             bytes.extend(value.to_le_bytes());
         }
         bytes.extend([0; 4]);
-        std::fs::write(&path, bytes).unwrap();
+        let (_dir, entry) = fixture_entry("camera.dng", bytes);
         let cancelled = AtomicBool::new(false);
-        let revision = crate::file_manager::filesystem::read_directory(root.path(), &cancelled)
-            .unwrap()
-            .entries[0]
-            .revision;
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let details = CameraDetails::prepare(
-            path.clone(),
-            revision,
-            &cancelled,
-            tx,
-            std::time::Duration::MAX,
-        );
+        let (details, interim) = stage_raw(&entry, &cancelled);
         assert!(details.may_develop());
-        let interim = rx.try_recv().unwrap();
         assert!(interim.image.is_none());
         assert!(interim.detail.contains("Preparing RAW"));
         let data = details.finish(&cancelled);
@@ -338,7 +336,7 @@ mod tests {
             assert!(data.detail.contains("2400 × 1800 · ABC"));
         }
         assert!(
-            load(&path, revision.wrapping_add(1), &cancelled)
+            load(&entry.path, entry.revision.wrapping_add(1), &cancelled)
                 .photo_metadata
                 .is_none()
         );
@@ -346,28 +344,13 @@ mod tests {
 
     #[test]
     fn camera_progress_publishes_only_verified_pixels_before_analysis() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("camera.dng");
-        std::fs::write(
-            &path,
+        let (_dir, entry) = fixture_entry(
+            "camera.dng",
             include_bytes!("../../../../little-clip-core/tests/fixtures/raw/oriented-preview.dng"),
-        )
-        .unwrap();
-        let cancel = AtomicBool::new(false);
-        let revision = crate::file_manager::filesystem::read_directory(dir.path(), &cancel)
-            .unwrap()
-            .entries[0]
-            .revision;
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let details = CameraDetails::prepare(
-            path.clone(),
-            revision,
-            &cancel,
-            tx,
-            std::time::Duration::MAX,
         );
+        let cancel = AtomicBool::new(false);
+        let (details, preview) = stage_raw(&entry, &cancel);
         assert!(!details.may_develop());
-        let preview = rx.try_recv().unwrap();
         assert!(preview.photo.is_none());
         assert!(preview.photo_metadata.is_none());
         let data = details.finish(&cancel);
@@ -378,8 +361,8 @@ mod tests {
         );
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let _ = CameraDetails::prepare(
-            path,
-            revision.wrapping_add(1),
+            entry.path,
+            entry.revision.wrapping_add(1),
             &cancel,
             tx,
             std::time::Duration::MAX,

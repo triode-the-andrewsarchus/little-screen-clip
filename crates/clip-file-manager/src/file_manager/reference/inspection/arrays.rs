@@ -418,15 +418,10 @@ mod tests {
         state.active = Some(1);
         state.indices.clear();
         state.pending = Some(0.);
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        loop {
+        crate::file_manager::tests::wait_for_preview(|| {
             frame(&mut state, 1);
-            if state.task.is_none() {
-                break;
-            }
-            assert!(std::time::Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(5));
-        }
+            state.task.is_none()
+        });
         assert_eq!(state.error, None);
         assert_eq!(state.displayed, Some((1, vec![])));
         assert_eq!(state.plane.as_ref().unwrap().width, 32);
