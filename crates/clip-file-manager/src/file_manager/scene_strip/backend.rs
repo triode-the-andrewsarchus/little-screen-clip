@@ -2,7 +2,9 @@ use super::super::filesystem;
 use crate::file_source::{FileSource, ReadCheck};
 use image::RgbaImage;
 use little_clip_core::{
-    kernel_interface::DocumentResources, palette::AppPalette, presentation::model3d::Model3d,
+    kernel_interface::DocumentResources,
+    palette::AppPalette,
+    presentation::model3d::{Model3d, ModelFormat},
 };
 use little_clip_scene::{OrbitCamera, SplatRenderer, SplatScene};
 use std::{
@@ -139,7 +141,7 @@ pub(super) fn gaussian_metadata(scene: &SplatScene, cpu: bool) -> Metadata {
 pub(super) fn load(
     path: &Path,
     revision: u64,
-    camera: OrbitCamera,
+    view: usize,
     size: [u32; 2],
     palette: &AppPalette,
     token: &AtomicBool,
@@ -151,7 +153,7 @@ pub(super) fn load(
     cancelled(token)?;
     let (mut renderer, _) = asset.renderer(palette)?;
     cancelled(token)?;
-    let frame = render(&mut renderer, camera, size, token)?;
+    let frame = render(&mut renderer, view, 0., size, token)?;
     source.check()?;
     filesystem::check_revision(path, revision)?;
     Ok(Loaded { renderer, frame })
@@ -171,7 +173,7 @@ pub(in crate::file_manager) fn thumbnail(
             .map_err(|error| error.to_string())?,
         Asset::Mesh(mesh, _) => {
             let (mut renderer, _) = mesh_renderer(&mesh, &AppPalette::default());
-            render(&mut renderer, camera, [edge, edge], token)?.image
+            render(&mut renderer, 0, 0., [edge, edge], token)?.image
         }
     };
     source.check()?;
@@ -229,7 +231,7 @@ pub(in crate::file_manager) fn spatial_thumbnail(
     token: &AtomicBool,
 ) -> Result<egui::ColorImage, String> {
     let (mut renderer, _) = mesh_renderer(&Arc::new(mesh), &AppPalette::default());
-    let frame = render(&mut renderer, camera(0, 0.), [edge, edge], token)?;
+    let frame = render(&mut renderer, 0, 0., [edge, edge], token)?;
     Ok(egui::ColorImage::from_rgba_unmultiplied(
         [edge as usize; 2],
         frame.image.as_raw(),
@@ -254,6 +256,11 @@ fn preview_marks(mesh: &Model3d) -> Vec<little_clip_core::model3d::Mark> {
     result
 }
 fn preview_mesh(mesh: &Arc<Model3d>) -> Arc<Model3d> {
+    // BVH has at most 2,048 joints. Keep the parsed motion channels shared
+    // so the hover worker can pose it without reopening the file.
+    if mesh.format == ModelFormat::Bvh {
+        return mesh.clone();
+    }
     // Every pure triangle importer can share the depth raster. Sampling
     // disconnected faces punches holes in FBX meshes and CAD assemblies.
     if (1..=little_clip_render::ScreenRenderer::SURFACE_TRIANGLE_LIMIT)
@@ -262,12 +269,16 @@ fn preview_mesh(mesh: &Arc<Model3d>) -> Arc<Model3d> {
     {
         return mesh.clone();
     }
+    Arc::new(line_preview(mesh, preview_marks(mesh)))
+}
+
+fn line_preview(mesh: &Model3d, marks: Vec<little_clip_core::model3d::Mark>) -> Model3d {
     let step = mesh.triangles.len().div_ceil(MESH_TRIANGLES).max(1);
-    Arc::new(Model3d {
+    Model3d {
         name: mesh.name.clone(),
         format: mesh.format,
         details: little_clip_core::model3d::Details {
-            marks: preview_marks(mesh),
+            marks,
             ..Default::default()
         },
         triangles: Vec::new(),
@@ -277,7 +288,24 @@ fn preview_mesh(mesh: &Arc<Model3d>) -> Arc<Model3d> {
         center: mesh.center,
         size: mesh.size,
         max_dimension: mesh.max_dimension,
-    })
+    }
+}
+
+fn motion_pose(model: &Model3d, elapsed: f64) -> Option<Model3d> {
+    let rig = model.details.rig.as_ref()?;
+    if model.format != ModelFormat::Bvh || rig.frames < 2 {
+        return None;
+    }
+    // Advance by source time even when rendering has to skip frames.
+    let frame = (elapsed * f64::from(rig.fps)) as usize % rig.frames;
+    let pose = rig.pose(frame, &[], false, false, None);
+    let mut display = line_preview(model, pose.marks);
+    // Follow the root across the floor so a walk doesn't leave the viewport.
+    // Preserve vertical motion and the original scale throughout the loop.
+    let delta = *pose.positions.first()? - model.details.marks.first()?.start;
+    display.center.x += delta.x;
+    display.center.z += delta.z;
+    Some(display)
 }
 
 pub(super) fn preview_elements(mesh: &Model3d) -> usize {
@@ -350,17 +378,25 @@ fn mesh_renderer(mesh: &Arc<Model3d>, palette: &AppPalette) -> (Renderer, Metada
 
 pub(super) fn render(
     renderer: &mut Renderer,
-    camera: OrbitCamera,
+    view: usize,
+    elapsed: f64,
     size: [u32; 2],
     token: &AtomicBool,
 ) -> Result<Frame, String> {
     cancelled(token)?;
     let started = Instant::now();
+    let orbit = camera(view, elapsed as f32);
     let image = match renderer {
         Renderer::Gaussian(renderer) => renderer
-            .render(camera, size[0], size[1])
+            .render(orbit, size[0], size[1])
             .map_err(|error| error.to_string())?,
-        Renderer::Mesh { model, rasterizer } => draw_mesh(model, rasterizer, camera, size, token)?,
+        Renderer::Mesh { model, rasterizer } => {
+            if let Some(pose) = motion_pose(model, elapsed) {
+                draw_mesh(&pose, rasterizer, camera(view, 0.), size, token)?
+            } else {
+                draw_mesh(model, rasterizer, orbit, size, token)?
+            }
+        }
     };
     cancelled(token)?;
     Ok(Frame {
@@ -465,7 +501,7 @@ mod tests {
         mesh.triangles = vec![empty; 12_000];
         mesh.triangles[11_999] = face;
         mesh.thumbnail_triangles = vec![empty; 6_000];
-        use little_clip_core::model3d::{ModelFormat, SceneFormat};
+        use little_clip_core::model3d::SceneFormat;
         let mut mesh = Arc::new(mesh);
         for format in [
             ModelFormat::Obj,
@@ -480,7 +516,7 @@ mod tests {
             assert!(Arc::ptr_eq(model, &mesh));
             assert!(matches!(metadata,Metadata::Mesh{preview_count,..} if preview_count=="12000"));
             for view in 0..4 {
-                let image = render(&mut renderer, camera(view, 0.), [192, 108], &false.into())
+                let image = render(&mut renderer, view, 0., [192, 108], &false.into())
                     .unwrap()
                     .image;
                 let coverage = image
@@ -493,10 +529,27 @@ mod tests {
     }
 
     #[test]
+    fn hover_poses_bvh_at_source_speed_and_loops_without_rotating_the_camera() {
+        let mesh = fixture("walk.bvh");
+        let rig = mesh.details.rig.as_ref().unwrap();
+        let mut renderer = mesh_renderer(&mesh, &AppPalette::default()).0;
+        let mut image = |frame: f64| {
+            let elapsed = (frame + 0.25) / f64::from(rig.fps);
+            render(&mut renderer, 1, elapsed, [320, 180], &false.into())
+                .unwrap()
+                .image
+        };
+        let start = image(0.);
+        assert_ne!(start, image(6.));
+        assert_eq!(start, image(rig.frames as f64));
+        assert_eq!(image(6.), image(rig.frames as f64 * 3. + 6.));
+    }
+
+    #[test]
     fn all_four_views_show_a_single_sided_face() {
         let (mut renderer, _) = mesh_renderer(&fixture("face.ply"), &AppPalette::default());
         for view in 0..4 {
-            let image = render(&mut renderer, camera(view, 0.), [192, 108], &false.into())
+            let image = render(&mut renderer, view, 0., [192, 108], &false.into())
                 .unwrap()
                 .image;
             let bg = image.get_pixel(0, 0);

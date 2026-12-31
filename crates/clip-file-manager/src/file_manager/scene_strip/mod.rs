@@ -6,7 +6,7 @@ pub(super) fn test_first_frame(entry: &Entry) -> Result<image::RgbaImage, String
     let ready = backend::load(
         &entry.path,
         entry.revision,
-        backend::camera(0, 0.),
+        0,
         SIZE,
         &Default::default(),
         &std::sync::atomic::AtomicBool::new(false),

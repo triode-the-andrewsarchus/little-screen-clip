@@ -107,13 +107,7 @@ impl Hover {
             pixels.x.ceil().clamp(32.0, 1280.0) as u32,
             pixels.y.ceil().clamp(18.0, 720.0) as u32,
         ];
-        self.request(
-            entry,
-            backend::camera(view, (now - self.started) as f32),
-            resolution,
-            now,
-            palette,
-        );
+        self.request(entry, view, resolution, now, palette);
         let texture = self
             .texture
             .as_ref()
@@ -133,7 +127,7 @@ impl Hover {
     fn request(
         &mut self,
         entry: &Entry,
-        camera: little_clip_scene::OrbitCamera,
+        view: usize,
         size: [u32; 2],
         now: f64,
         palette: &AppPalette,
@@ -144,6 +138,7 @@ impl Hover {
         {
             return;
         }
+        let elapsed = now - self.started;
         let renderer = self.renderer.take();
         let path = entry.path.clone();
         let revision = entry.revision;
@@ -153,11 +148,11 @@ impl Hover {
             context.read(&path, token, || {
                 if let Some(mut renderer) = renderer {
                     super::super::filesystem::check_revision(&path, revision)?;
-                    let frame = backend::render(&mut renderer, camera, size, token)?;
+                    let frame = backend::render(&mut renderer, view, elapsed, size, token)?;
                     super::super::filesystem::check_revision(&path, revision)?;
                     Ok(Loaded { renderer, frame })
                 } else {
-                    backend::load(&path, revision, camera, size, &palette, token)
+                    backend::load(&path, revision, view, size, &palette, token)
                 }
             })
         });

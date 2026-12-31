@@ -583,7 +583,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - Scene conversion runs offline in bubblewrap. The input limit is 96 MiB with up to one million triangles and 16 texture tiles. See the [optional readers](../README.md#optional-file-readers).
     - [x] `.blend` — embedded Blender thumbnail in Files and Canvas
       - [ ] Native Blender scene import and editing
-    - [x] `.bvh` — Biovision Hierarchy skeleton in Files and Canvas. The orbit viewer plays and scrubs motion frames and shows the hierarchy, offsets, timing and selected joint’s channel curves.
+    - [x] `.bvh` — Biovision Hierarchy skeleton in Files and Canvas. Hover a strip view to loop the motion from that angle at its recorded speed. The orbit viewer plays and scrubs motion frames and shows the hierarchy, offsets, timing and selected joint’s channel curves.
     - [ ] `.abc` — Alembic 3D animation cache (HDF5 or Ogawa binary container: animated point clouds, mesh deformations, camera tracks, transformations, and bounding box hierarchy)
     - [x] `.mtl` — Wavefront material library samples in Files and Canvas
     - [x] `.x_t`, `.x_b`, `.x_p` — supported Parasolid parts through xtopen and STEP. Check conversion warnings. Text and binary parts tested.

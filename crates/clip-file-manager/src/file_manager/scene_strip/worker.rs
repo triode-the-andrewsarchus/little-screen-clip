@@ -261,7 +261,7 @@ impl Request<'_> {
         }
         for view in 0..4 {
             let frame = self.check.read(self.cancel, || {
-                backend::render(&mut renderer, backend::camera(view, 0.), SIZE, self.cancel)
+                backend::render(&mut renderer, view, 0., SIZE, self.cancel)
             })?;
             let progress = Progress {
                 metadata: metadata.clone(),
@@ -498,9 +498,7 @@ mod tests {
         let asset = Asset::Mesh(mesh, Default::default());
         let (mut renderer, _) = asset.renderer(&AppPalette::default()).unwrap();
         for (i, view) in views.iter().enumerate() {
-            let serial =
-                backend::render(&mut renderer, backend::camera(i, 0.), SIZE, &false.into())
-                    .unwrap();
+            let serial = backend::render(&mut renderer, i, 0., SIZE, &false.into()).unwrap();
             assert_eq!(view.view, i);
             assert_eq!(*view.image, serial.image);
         }
