@@ -13,6 +13,7 @@ harness = false
 test-support = ["clip-diagram-protocol/test-support"]
 
 [dependencies]
+clip-kernels = { path = "../clip-kernels" }
 little-clip-core = { path = "../little-clip-core" }
 clip-orbit = { path = "../clip-orbit" }
 tiny-skia.workspace = true

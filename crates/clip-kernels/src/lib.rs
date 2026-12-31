@@ -4,6 +4,7 @@ pub mod analysis;
 pub mod compute;
 pub mod denoise;
 pub mod glow;
+pub mod mesh;
 pub mod modal;
 pub mod pixels;
 pub mod spectrum;

@@ -266,7 +266,7 @@ impl ScreenRenderer {
             let (p3x, p3y, p3z) = transform_v(tri.v3);
 
             let cross_2d = (p2x - p1x) * (p3y - p1y) - (p2y - p1y) * (p3x - p1x);
-            if cross_2d.abs() < 0.2 {
+            if !cross_2d.is_finite() || cross_2d.abs() < 0.2 {
                 continue;
             }
 
@@ -277,7 +277,7 @@ impl ScreenRenderer {
             } else {
                 cosine.clamp(0.18, 1.0)
             };
-            projected.push((avg_z, diff, tri.color, (p1x, p1y), (p2x, p2y), (p3x, p3y)));
+            projected.push((avg_z, diff, tri.color, [(p1x, p1y), (p2x, p2y), (p3x, p3y)]));
         }
 
         projected.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
@@ -289,14 +289,6 @@ impl ScreenRenderer {
             width: 1.2,
             ..Default::default()
         };
-        let mut line_paint = Paint::default();
-        let wire_c = self.color_from_hex(&self.palette.harmonies.base);
-        line_paint.set_color(Color::from_rgba8(
-            (wire_c.red() * 255.0) as u8,
-            (wire_c.green() * 255.0) as u8,
-            (wire_c.blue() * 255.0) as u8,
-            220,
-        ));
 
         let mark_step = mesh.details.marks.len().div_ceil(budget).max(1);
         let mut paint = Paint::default();
@@ -319,46 +311,31 @@ impl ScreenRenderer {
             }
         }
 
-        for (_, diff, tri_color, (p1x, p1y), (p2x, p2y), (p3x, p3y)) in projected {
-            let mut pb = PathBuilder::new();
-            pb.move_to(p1x, p1y);
-            pb.line_to(p2x, p2y);
-            pb.line_to(p3x, p3y);
-            pb.close();
-
-            if let Some(t_path) = pb.finish() {
-                let tri_base_c = if let Some(c) = tri_color {
-                    Color::from_rgba(c[0], c[1], c[2], c[3]).unwrap_or(base_c)
-                } else {
-                    base_c
-                };
-                let r = ((bg_c.red() * (1.0 - diff * 0.7) + tri_base_c.red() * diff * 0.7) * 255.0)
-                    .clamp(0.0, 255.0) as u8;
-                let g = ((bg_c.green() * (1.0 - diff * 0.7) + tri_base_c.green() * diff * 0.7)
-                    * 255.0)
-                    .clamp(0.0, 255.0) as u8;
-                let b = ((bg_c.blue() * (1.0 - diff * 0.7) + tri_base_c.blue() * diff * 0.7)
-                    * 255.0)
-                    .clamp(0.0, 255.0) as u8;
-
-                let mut fill_paint = Paint::default();
-                fill_paint.set_color(Color::from_rgba8(r, g, b, 235));
-                pixmap.fill_path(
-                    &t_path,
-                    &fill_paint,
-                    tiny_skia::FillRule::Winding,
-                    Transform::identity(),
-                    None,
-                );
-
-                pixmap.stroke_path(
-                    &t_path,
-                    &line_paint,
-                    &line_stroke,
-                    Transform::identity(),
-                    None,
-                );
-            }
+        if projected.is_empty() {
+            return;
+        }
+        let width = pixmap.width() as usize;
+        let Some(mut raster) =
+            clip_kernels::mesh::Raster::new(pixmap.data_mut().as_chunks_mut::<4>().0, width)
+        else {
+            return;
+        };
+        let base = base_c.to_color_u8();
+        let wire = [base.red(), base.green(), base.blue()];
+        for (_, diff, material, points) in projected {
+            let color = material
+                .and_then(|[r, g, b, a]| Color::from_rgba(r, g, b, a))
+                .unwrap_or(base_c);
+            let light = diff * 0.7;
+            let shade = |background: f32, surface: f32| {
+                ((background * (1.0 - light) + surface * light) * 255.0) as u8
+            };
+            let fill = [
+                shade(bg_c.red(), color.red()),
+                shade(bg_c.green(), color.green()),
+                shade(bg_c.blue(), color.blue()),
+            ];
+            raster.triangle(points, fill, wire);
         }
     }
 

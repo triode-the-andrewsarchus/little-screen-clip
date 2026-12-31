@@ -17,5 +17,8 @@ realfft = "3.5.1"
 fearless_simd = "1.2"
 fearless_simd_macros = "0.1"
 
+[dev-dependencies]
+tiny-skia.workspace = true
+
 [lints]
 workspace = true

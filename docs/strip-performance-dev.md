@@ -57,6 +57,24 @@ After the sweep, the [NeoSCAD worker](../crates/clip-scad-worker/README.md) repl
 
 The flange and 48 installed examples also ran against OpenSCAD 2026.11 RC1. The worker matched bounds, surface area and volume on 41 solids within 0.005% (absolute tolerance 0.00005 near zero). The clock comparison supplied the same `MCAD/fonts.scad` to both renderers. All five flat drawings matched on outline and segment counts, bounds, length and area. The installed 2021.01 CLI handled a custom system font and a legacy `polyhedron(triangles=…)` call. Files displayed all four angles for all 48 examples with geometry. The echo-only example opened as source.
 
+### Shared mesh drawing
+
+The [mesh rasterizer](../crates/clip-kernels/src/mesh.rs) scans the shaded triangle and its antialiased outline together. At 192 × 108 it needs 776 bytes for the scratch row. The isolated flange draw took 1.31 ms per angle, down from 9.05 ms. On eight strip-sized meshes, the mean channel difference from the previous renderer was at most 1.1 out of 255 over the union of painted pixels.
+
+Two alternating pairs of warmed Files runs compared this change with `189c2067c`. The 44 inputs included 27 cases from the main sweep, six additional scripts and 11 generated STL meshes. First content met the 60 Hz budget on 23 inputs, up from 18. All four views finished within budget on 22, up from 13.
+
+| Input | First content, ms | Four angles, ms |
+| --- | ---: | ---: |
+| OpenSCAD flange | 28.7 → 20.4 | 55.6 → 23.1 |
+| Same flange as STL | 10.0 → 2.3 | 36.9 → 6.5 |
+| OpenSCAD example 024 | 291.9 → 275.8 | 362.9 → 285.4 |
+| Same example as STL | 26.7 → 5.8 | 97.8 → 15.9 |
+| 5,180-triangle STL sphere | 20.1 → 3.9 | 77.6 → 11.9 |
+| FBX teapot and glass | 22.4 → 15.9 | 45.0 → 18.6 |
+| OBJ teapot and glass | 129.4 → 111.5 | 179.3 → 117.8 |
+
+In a separate batch test, all ten copies of the flange showed content in 48 ms, down from 184 ms. Ten different diameters took 115 ms, down from 245 ms. Script evaluation and CAD conversion still dominate complex projects.
+
 ### Reading the 60 Hz table
 
 - `first_ms` and `settled_ms` give the medians across first opens. The adjacent counts and ranges show run-to-run variation. `isolated_first_ms` covers 85 selected cases with three more fresh processes each, including every diagram. All processes warm common UI resources with a small text file before timing.
