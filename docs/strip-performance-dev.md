@@ -4,57 +4,76 @@ The [case table](strip-performance-dev.csv) lists the before and after times and
 
 ## One frame at 60 Hz
 
-At `0899bcc42`, **865 of 962** measured examples showed their first usable content within 1/60 second. The [60 Hz table](strip-budget-dev.csv) lists the slowest examples first. It covers the same 950 matched examples and 12 added cases as the earlier comparison. The benchmark attempted all 945 checked suffixes. The 20 partial, routing and metadata-only cases described below stay outside the timing totals.
+At `3d42e626f`, **874 of 962** release cases showed usable content within 1/60 second. The other **88** exceeded the budget, down from 97 at `0899bcc42` and 111 at `844aacbef`. Filter the [60 Hz table](strip-budget-dev.csv) by `over_budget` = `first content` to see them in descending order. Each row measures one example. Some suffixes share a reader.
 
-Each pass started a fresh Files process with private application caches. The passes used the original manifest order, the reverse order and a seeded shuffle (Python seed 968818). Filesystem pages could stay warm and identical inputs could share work within a pass. The budget uses unrounded microseconds. A median over one frame means at least two of the three first opens missed a frame.
+The benchmark tried all 945 checked suffixes. It counts the same 950 matched examples and 12 added cases as the earlier comparison. The 20 partial, routing and metadata-only cases described below stay outside the timing totals.
+
+Each pass started a fresh Files process with private application caches. The original order, reverse order and seeded shuffle (Python seed 968818) produced 111, 86 and 87 first-content misses respectively. Filesystem pages could stay warm and identical inputs could share work within a pass. The table uses each case’s median across the three first opens, comparing unrounded microseconds to 1/60 second. Of the 88 misses, 77 exceeded the threshold in all three passes and 11 did so in two.
 
 | Single file | Median | 95th percentile | Over budget | At least 100 ms |
 | --- | ---: | ---: | ---: | ---: |
-| First content | 0.90 ms | 41.34 ms | 97 | 18 |
-| Fully settled | 1.38 ms | 129.11 ms | 154 | 61 |
-| Reopen | 0.76 ms | 2.17 ms | 0 | 0 |
-| Loaded redraw | 0.047 ms | 0.096 ms | 0 | 0 |
+| First content | 0.91 ms | 35.55 ms | 88 | 13 |
+| Fully settled | 1.42 ms | 120.37 ms | 148 | 58 |
+| Reopen | 0.79 ms | 2.36 ms | 0 | 0 |
+| Loaded redraw | 0.046 ms | 0.093 ms | 0 | 0 |
 
-Filter `over_budget` for `first content` to see the **97** misses, down from 111 at `844aacbef`. Of these, 39 showed content by the second frame and 58 took longer than 33.33 ms. The table keeps the same one-frame threshold for all formats. First previews at or above 100 ms fell from 26 to 18.
+Of the 88 first-content misses, 36 fit within two frames, 39 took longer than two frames but less than 100 ms, and 13 took at least 100 ms. Another 60 missed only at completion, including 22 camera files, 19 Office documents and the two boards. The 53 `occasional` cases finished late once. The remaining 761 finished on time in every pass. The longest single-file UI frame was 3.18 ms. The time to see a strip includes the wait for its workers.
 
-Another 57 missed only at completion, including 19 Office documents and 20 camera files. The 39 `occasional` cases finished late once. The other 769 finished on time in every pass. The longest observed single-file UI frame was 2.73 ms. The time to see a strip includes the wait for its workers.
+Ten cases crossed into budget since the previous sweep. New readers brought both boards and three USD examples under one frame. Five other cases (DMG, CR2, RW2, NOML and XPS) fell just below the threshold without changes to their readers. UXF crossed the other way, from 16.40 to 17.08 ms. Treat small differences near one frame as run-to-run variation.
 
 ### Expensive examples in milliseconds
 
-The first 18 rows cover every median of at least 100 ms. A dash indicates that the case was outside the separate 85-case isolation run.
+The first 13 rows cover every first-content median of at least 100 ms. A dash indicates that the case was outside the separate 85-case isolation run.
 
 | Example | First content, median (range) | Settled | Fresh process per case | All ten copies visible |
 | --- | ---: | ---: | ---: | ---: |
-| STEP assembly, 2.48 MB | 966 (966–977) | 970 | 985 | 1,043 |
-| Altium PcbDoc | 364 (354–368) | 364 | 368 | 368 |
-| USDZ | 270 (262–270) | 272 | 273 | 288 |
-| CADSTAR CPA | 254 (244–368) | 254 | 257 | 256 |
-| USDA | 246 (238–639) | 246 | 262 | 257 |
-| USD | 244 (244–247) | 244 | 256 | 257 |
-| USDC | 238 (235–242) | 240 | 246 | 248 |
-| Ditaa | 231 (224–235) | 231 | 238 | 233 |
-| IFCZIP | 191 (180–272) | 194 | — | 205 |
-| SolidWorks assembly | 170 (168–177) | 172 | — | 213 |
-| VRML | 146 (138–278) | 146 | 153 | 152 |
-| Parasolid binary | 137 (20.3–138) | 139 | — | 233 |
-| MicroStation DGN | 125 (123–202) | 127 | — | 126 |
-| OBJ teapot and glass | 114 (114–116) | 123 | — | 619 |
-| Rhino 3DM | 112 (108–116) | 115 | — | 133 |
-| JT | 108 (104–110) | 108 | — | 113 |
-| Bytefield | 108 (108–117) | 108 | 117 | 328 |
-| SolidWorks part | 104 (99.4–104) | 106 | — | 131 |
-| Symbolator | 97.6 (95.2–98.1) | 97.6 | 98.5 | 101 |
-| Vega-Lite, `.vl.json` | 74.3 (74.1–74.6) | 74.3 | 81.8 | 224 |
-| STEP box, 15 KB | 65.3 (63.7–177) | 65.3 | 67.8 | 78.6 |
-| PlantUML, `.puml` | 61.0 (61.0–72.1) | 61.0 | 70.1 | 194 |
-| Mermaid | 29.3 (28.9–29.9) | 29.3 | 33.1 | 89.8 |
-| OpenSCAD flange | 18.4 (17.6–38.0) | 23.0 | 21.2 | 27.9 |
-| SeqDiag | 14.7 (14.3–14.9) | 14.7 | 16.3 | 20.7 |
-| BlockDiag | 12.8 (11.1–13.0) | 12.8 | 15.5 | 18.1 |
+| STEP assembly, 2.48 MB | 996 (990–1,161) | 999 | 1,005 | 1,027 |
+| Ditaa | 223 (219–347) | 223 | 235 | 227 |
+| IFCZIP | 185 (177–304) | 187 | — | 206 |
+| SolidWorks assembly | 162 (160–212) | 165 | — | 218 |
+| VRML | 146 (143–613) | 146 | 144 | 159 |
+| Parasolid binary | 134 (24.6–171) | 136 | — | 236 |
+| MicroStation DGN | 121 (120–219) | 123 | — | 132 |
+| SolidWorks part | 119 (94.8–135) | 121 | — | 134 |
+| Rhino 3DM | 114 (105–167) | 116 | — | 121 |
+| Bytefield | 112 (106–127) | 112 | 113 | 326 |
+| OBJ teapot and glass | 112 (109–120) | 118 | — | 619 |
+| JT | 106 (97.1–134) | 106 | — | 129 |
+| Symbolator | 100 (90.8–132) | 100 | 98.3 | 104 |
+| Vega-Lite, `.vl.json` | 71.8 (69.8–93.5) | 71.8 | 78.1 | 213 |
+| PlantUML, `.puml` | 63.1 (63.1–65.3) | 63.1 | 63.7 | 186 |
+| STEP box, 15 KB | 59.2 (58.8–202) | 61.3 | 63.5 | 74.0 |
+| Mermaid | 33.4 (28.8–47.7) | 33.4 | 32.3 | 86.7 |
+| USDZ | 18.6 (18.4–22.8) | 18.9 | 24.1 | 30.1 |
+| OpenSCAD flange | 18.2 (17.3–45.8) | 22.4 | 21.0 | 28.0 |
+| SeqDiag | 15.4 (15.3–18.6) | 15.4 | 17.3 | 21.8 |
+| USD | 14.4 (13.8–14.7) | 14.7 | 16.4 | 18.1 |
+| USDC | 12.9 (12.6–15.4) | 13.3 | 17.1 | 19.2 |
+| USDA | 11.8 (11.4–20.4) | 12.2 | 16.1 | 19.3 |
+| BlockDiag | 10.5 (9.8–15.3) | 10.5 | 13.3 | 19.8 |
+| Altium PcbDoc | 5.5 (4.2–6.1) | 362 | 7.0 | 18.9 |
+| CADSTAR CPA | 1.8 (1.5–2.2) | 278 | 4.5 | 3.8 |
 
-The 18 slowest examples were 14 scenes, two diagrams and two boards. Of 54 diagram cases, 30 exceeded one frame in the mixed sweep and 37 exceeded it when run separately. Test files vary in complexity, and some suffixes are aliases for the same drawing.
+Three readers account for 69 of the 88 misses in the CSV. Filter the `reader` column for `Diagram` (30), `Image` (21) or `Scene` (18). The 13 slowest examples were ten scenes and three diagrams. Of 54 diagram cases, 30 exceeded one frame in the mixed sweep and 37 exceeded it when run separately.
 
-The simple XCF, HDF5, NetCDF-4 and PFA/PFB/SFD examples take 1.4–9.6 ms. Their readers still delegate complex composites, unsupported dataset layouts and unusual fonts. HDF4 remains a separate path at 78–82 ms. The Samsung SRW showed a provisional embedded picture in 1.1 ms and settled in 221 ms. The Phase One IIQ took 12.8 ms in the sweep and 14.6 ms in isolation. Camera metadata and the final thumbnail still come from the complete read.
+Median times for the simple XCF, HDF5, NetCDF-4 and PFA/PFB/SFD examples ranged from 1.5 to 10.0 ms. Their readers still delegate complex composites, unsupported dataset layouts and unusual fonts. HDF4 remains a separate path at 77.8 ms. The Samsung SRW showed a provisional embedded picture in 1.1 ms and settled in 222 ms. The Phase One IIQ took 12.8 ms in the sweep and 13.1 ms in isolation. Camera metadata and the final thumbnail still come from the complete read.
+
+### USD and board previews
+
+These separate comparisons use medians in milliseconds across five pairs of fresh release processes. The old and new builds took turns running first. Each process warmed the shared UI with a text row and used private application caches. First content is the first visible angle or the first image of saved copper routing. The settled measurement includes all four angles or the completed KiCad import. Ten-file measurements end once every row has a picture. The varied USD sets change geometry between files.
+
+| Input | First content, before → after | Speedup | Settled, before → after | Ten copies | Ten different models |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| USDA | 261.4 → 16.3 | 16.0× | 263.6 → 16.8 | 255.4 → 22.2 | 1,235.0 → 74.0 |
+| USD | 246.0 → 16.2 | 15.2× | 246.0 → 16.6 | 251.4 → 23.0 | 1,236.0 → 76.2 |
+| USDC | 241.0 → 15.3 | 15.7× | 241.0 → 16.1 | 257.0 → 21.4 | 1,212.0 → 78.4 |
+| USDZ | 272.0 → 22.6 | 12.0× | 272.6 → 23.0 | 282.4 → 33.0 | 1,359.4 → 114.3 |
+| Altium PcbDoc | 362.3 → 7.1 | 51.1× | 362.3 → 366.4 | 362.8 → 13.7 | — |
+| CADSTAR CPA | 260.8 → 4.7 | 56.0× | 260.8 → 264.2 | 259.2 → 7.0 | — |
+
+For 25 scenes with 3,822 triangles, the [Rust USD reader](../crates/little-clip-scene/src/bin/usd/mod.rs) matched the reference worker on geometry, groups, colors and texture coordinates. Texture values differed by at most one level per 8-bit channel. Composed stages still use OpenUSD in the sandbox.
+
+[Board strips](../crates/little-clip-core/src/eda/strip.rs) mark their initial image as a routing preview. It omits pours and other features that require the full import. KiCad still supplies the final image and statistics. The two Altium samples matched the earlier footprint, net, track and via counts. The largest final pixel difference was two levels per 8-bit channel, also seen between repeat imports with the old build. The CADSTAR sample contained two rotated footprints and a route with bends in both directions. Its final image differed by at most one level per channel.
 
 ### OpenSCAD follow-up
 
@@ -132,8 +151,8 @@ Separately, the [packed strip reply](diagrams/vector-previews-dev.md) avoids enc
 
 - `first_ms` and `settled_ms` give the medians across first opens. The adjacent counts and ranges show run-to-run variation. `isolated_first_ms` covers 85 selected cases with three more fresh processes each, including every diagram. All processes warm common UI resources with a small text file before timing.
 - `reopen_ms` measures two more opens in the original-order process. `redraw_ms` takes the median of ten loaded draws on each first open and then the median across passes. `peak_frame_ms` is the longest frame across all five observations of that file.
-- `ten_` records a separate run with ten distinct copies of each input. The first two times measure the first row and all ten rows respectively. Of 962 batches, 201 took over one frame to show all ten rows and 251 took over one frame to settle. Identical copies can reuse work. Different files in a folder can take longer.
-- All ten-copy batches kept the UI frame under 16.67 ms in this run. The longest elapsed frame was 11.51 ms and the highest UI-thread CPU time in any frame was 11.45 ms. The two columns track separate maxima.
+- `ten_` records a separate run with ten distinct copies of each input. Of 962 batches, 106 took over one frame to show the first row, 197 took over one frame to show all ten and 250 took over one frame to settle. Identical copies can reuse work. Different files in a folder can take longer.
+- All ten-copy batches kept the UI frame under 16.67 ms in this run. The longest elapsed frame was 10.01 ms and the highest UI-thread CPU time in any frame was 9.61 ms. The two columns track separate maxima.
 
 ## Earlier matched comparison
 
