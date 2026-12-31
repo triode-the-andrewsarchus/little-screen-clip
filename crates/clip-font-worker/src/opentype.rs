@@ -159,7 +159,7 @@ impl Outlines {
             .ok()?;
         builder.add_raw(
             Tag::new(b"CFF "),
-            cff::table(self.names, self.paths, self.bounds)?,
+            cff::table(self.names, self.paths, self.bounds, asc.checked_add(desc)?)?,
         );
         let output = builder.build();
         (output.len() <= MAX_BYTES).then_some(output)

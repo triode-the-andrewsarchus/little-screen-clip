@@ -2090,6 +2090,7 @@ version = "0.1.0"
 name = "clip-font-worker"
 version = "0.1.0"
 dependencies = [
+ "kurbo 0.13.1",
  "read-fonts 0.46.0",
  "ttf-parser 0.25.1",
  "write-fonts 0.55.0",

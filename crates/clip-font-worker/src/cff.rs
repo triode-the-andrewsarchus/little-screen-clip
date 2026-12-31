@@ -20,6 +20,7 @@ pub(super) fn table(
     names: Vec<Vec<u8>>,
     outlines: Vec<Vec<u8>>,
     bounds: [i16; 4],
+    units: u16,
 ) -> Option<Vec<u8>> {
     let count = u16::try_from(names.len()).ok()?;
     let names = index(names)?;
@@ -38,6 +39,9 @@ pub(super) fn table(
             number(&mut dict, value);
         }
         dict.push(5); // FontBBox
+        if units != 1000 {
+            font_matrix(&mut dict, units);
+        }
         let strings = start + charset.len() as u32;
         for (offset, operator) in [
             (start, 15),
@@ -60,6 +64,22 @@ pub(super) fn table(
     data.extend(charset);
     data.extend(chars);
     Some(data)
+}
+
+/// A uniform 1/em scale keeps the CFF outlines aligned with the OpenType
+/// metrics. DICT real operands use two decimal nibbles per byte (TN 5176 §4).
+fn font_matrix(dict: &mut Vec<u8>, units: u16) {
+    // All supported em sizes are 16..=16384. Fourteen fractional digits
+    // represent every power-of-two reciprocal in that interval exactly.
+    let scale = format!("{:.14}", 1.0 / f64::from(units));
+    for _ in 0..2 {
+        dict.extend([30, 0x0A]); // real, "0."
+        for digits in scale.as_bytes()[2..].as_chunks::<2>().0 {
+            dict.push((digits[0] - b'0') << 4 | (digits[1] - b'0'));
+        }
+        dict.extend([0xFF, 139, 139]); // end real, zero, zero
+    }
+    dict.extend([12, 7]); // FontMatrix
 }
 
 fn number(data: &mut Vec<u8>, value: i16) {

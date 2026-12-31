@@ -151,7 +151,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
   - [x] `.psf`, `.psfu`, `.psf.gz`, `.psfu.gz` — PSF1 and PSF2 console fonts, Unicode aliases or glyph indices, a clickable glyph grid and editable sample text. Multi-character sequences are skipped.
   - [x] `.bdf`, `.pcf`, `.pcf.gz` — monochrome bitmap font specimens with glyph metrics and editable sample text. Character codes are used directly. The shared bitmap atlas is limited to 4,194,304 pixels.
   - [x] `.fon`, `.fnt` — Windows 2.x and 3.x monochrome raster faces, standalone or in NE font libraries. Select individual sizes. Common Windows single-byte character sets are mapped to Unicode, with code values for other sets. Vector FNT, PE containers and BMFont descriptors are outside this reader.
-  - [x] `.sfd` — FontForge foreground outlines and bounded component references via isolated fontTools. Other layers, anchors, hints, kerning and layout rules are omitted.
+  - [x] `.sfd` — FontForge foreground outlines and bounded component references in the isolated Rust worker, with a fontTools fallback. Other layers, anchors, hints, kerning and layout rules are omitted.
   - Comparison covers the first 16 outline faces, name and layout records, declared table checksums and a sample of advances. Bitmap comparison includes pixel fingerprints and glyph metrics. AFM and PFM compare their own named records. Decoded equality does not imply identical files.
 - [ ] Video
   - [ ] Standard video

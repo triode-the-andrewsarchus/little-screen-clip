@@ -4,6 +4,7 @@
 
 mod cff;
 mod opentype;
+mod sfd;
 #[cfg(test)]
 mod tests;
 
@@ -42,6 +43,7 @@ fn convert(ext: &str, bytes: &[u8]) -> Option<Vec<u8>> {
     match ext {
         "pfa" if bytes.starts_with(b"%!") => type1(bytes),
         "pfb" if bytes.starts_with(b"\x80\x01") => type1(bytes),
+        "sfd" => sfd::read(str::from_utf8(bytes).ok()?),
         _ => None,
     }
 }
