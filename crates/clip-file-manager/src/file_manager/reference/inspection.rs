@@ -4,6 +4,7 @@ pub(in crate::file_manager) mod binary;
 mod blocks;
 mod graph;
 mod levels;
+mod outline;
 mod paging;
 mod register;
 mod storage;
@@ -96,6 +97,10 @@ impl Inspector {
             return;
         }
         self.prepare_selection(doc);
+        if let Visual::Arrays(arrays) = &doc.visual {
+            self.datasets(ui, doc, arrays, c);
+            return;
+        }
         if self.document_text(ui, doc, c) {
             return;
         }
@@ -150,7 +155,6 @@ impl Inspector {
         }
         match &doc.visual {
             Visual::Artwork(data) => self.artwork.show(ui, doc, data, height, c, self.selected),
-            Visual::Arrays(data) => self.arrays.show(ui, doc, data, height, c, self.selected),
             Visual::Blocks(data) => self.blocks.show(ui, doc, data, height, c, self.selected),
             Visual::Voxel(data) => self.voxel.show(ui, doc, data, height, c, self.selected),
             Visual::Levels(levels) => self.levels.show(
@@ -337,27 +341,32 @@ impl Inspector {
         }
     }
 
+    fn filter(&mut self, ui: &mut Ui, doc: &Report, hint: &str) -> usize {
+        if ui
+            .add(
+                egui::TextEdit::singleline(&mut self.query)
+                    .desired_width(ui.available_width().min(175.))
+                    .hint_text(hint),
+            )
+            .changed()
+        {
+            let needle = self.query.to_lowercase();
+            self.matches = matching_rows(doc, &needle);
+            if let Some(i) = self.matches.first() {
+                self.select(*i);
+            }
+        }
+
+        if self.query.is_empty() {
+            doc.rows.len()
+        } else {
+            self.matches.len()
+        }
+    }
+
     fn controls(&mut self, ui: &mut Ui, doc: &Report, c: WorkbenchColors) -> bool {
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .add(
-                    egui::TextEdit::singleline(&mut self.query)
-                        .desired_width(175.)
-                        .hint_text("Filter records"),
-                )
-                .changed()
-            {
-                let needle = self.query.to_lowercase();
-                self.matches = matching_rows(doc, &needle);
-                if let Some(i) = self.matches.first() {
-                    self.select(*i);
-                }
-            }
-            let count = if self.query.is_empty() {
-                doc.rows.len()
-            } else {
-                self.matches.len()
-            };
+            let count = self.filter(ui, doc, "Filter records");
             ui.weak(format!(
                 "{count} record{}",
                 if count == 1 { "" } else { "s" }
@@ -443,6 +452,10 @@ impl Inspector {
                 });
         }
         ui.separator();
+        self.record_list(ui, doc, None);
+    }
+
+    fn record_list(&mut self, ui: &mut Ui, doc: &Report, sidebar: Option<WorkbenchColors>) {
         let filtered = !self.query.is_empty();
         let n = if filtered {
             self.matches.len()
@@ -453,7 +466,11 @@ impl Inspector {
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt("records")
             .min_scrolled_height(0.);
-        let h = ui.spacing().interact_size.y;
+        let h = if sidebar.is_some() {
+            44.
+        } else {
+            ui.spacing().interact_size.y
+        };
         if std::mem::take(&mut self.seek) {
             let pos = if filtered {
                 self.matches
@@ -470,12 +487,18 @@ impl Inspector {
             for pos in range {
                 let i = if filtered { self.matches[pos] } else { pos };
                 let r = &doc.rows[i];
-                let button = egui::Button::selectable(
-                    i == self.selected,
-                    format!("{}   {}      {}", i + 1, r.name, r.value),
-                )
-                .truncate();
-                if ui.add_sized([ui.available_width(), h], button).clicked() {
+                let active = i == self.selected;
+                let response = if let Some(colors) = sidebar {
+                    outline::row(ui, h, i, r, active, colors)
+                } else {
+                    let button = egui::Button::selectable(
+                        active,
+                        format!("{}   {}      {}", i + 1, r.name, r.value),
+                    )
+                    .truncate();
+                    ui.add_sized([ui.available_width(), h], button)
+                };
+                if response.clicked() {
                     self.selected = i;
                 }
             }

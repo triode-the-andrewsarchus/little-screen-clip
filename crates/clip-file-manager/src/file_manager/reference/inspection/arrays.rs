@@ -1,7 +1,7 @@
 //! The strip and reader share one sampled plane. Only changing the selected
 //! dataset or a leading dimension starts another cancellable read.
 mod charts;
-use super::{Align2, Color32, FontId, Rect, Report, Ui, WorkbenchColors, pos2, vec2};
+use super::{Align2, Color32, FontId, Rect, Ui, WorkbenchColors, pos2, vec2};
 use clip_file_formats::inspection::arrays::{Arrays, Dataset, Plane, Weather};
 use little_clip_core::{BackgroundJobs, jobs::task::Task};
 use std::{collections::BTreeMap, sync::LazyLock, time::Duration};
@@ -19,7 +19,7 @@ enum Chart {
 #[derive(Default)]
 pub(super) struct State {
     generation: u64,
-    tree: Tree,
+    displayed: Option<(usize, Vec<usize>)>,
     active: Option<usize>,
     indices: Vec<usize>,
     view: View,
@@ -33,16 +33,14 @@ impl State {
     pub(super) fn show(
         &mut self,
         ui: &mut Ui,
-        doc: &Report,
         arrays: &Arrays,
-        height: f32,
         c: WorkbenchColors,
         selected: usize,
     ) -> Option<usize> {
         if self.generation != arrays.generation {
             *self = Self {
                 generation: arrays.generation,
-                tree: Tree::new(arrays),
+
                 ..Default::default()
             };
         }
@@ -51,49 +49,52 @@ impl State {
         if self.active != Some(selected) {
             self.active = Some(selected);
             self.indices = vec![0; dataset.slice_axes().len()];
-            self.view.row = 0;
-            if dataset.shape.len() == 1 || dataset.shape.iter().rev().take(2).any(|d| *d == 1) {
-                self.view.chart = Chart::Profile;
-            }
             self.schedule(arrays, selected, now);
+        }
+        if !dataset.numeric {
+            ui.weak("No numeric preview for this dataset. See Details for its metadata.");
+            return None;
         }
         let mut next = selected;
         ui.horizontal_wrapped(|ui| {
+            ui.set_min_height(ui.spacing().interact_size.y);
             if let Some(current) = &dataset.weather {
                 weather_choices(ui, arrays, current, &mut next);
-            } else {
-                egui::ComboBox::from_id_salt("datasets")
-                    .selected_text(&dataset.name)
-                    .width(ui.available_width().clamp(80., 240.))
-                    .truncate()
-                    .show_ui(ui, |ui| self.tree.show(ui, doc, &mut next));
-                if dataset.numeric && self.slices(ui, dataset) {
-                    self.schedule(arrays, selected, now + 0.12);
-                }
+            } else if self.slices(ui, dataset) {
+                self.schedule(arrays, selected, now + 0.12);
             }
+            self.poll(ui, arrays, selected, now, c);
         });
-        let changed = (next != selected).then_some(next);
-        if !dataset.numeric {
-            return changed;
+        if self.error.is_none() {
+            self.plot(ui, arrays, selected, c);
         }
-        self.poll(ui, arrays, selected, now, c);
-        let initial = selected == 0 && self.indices.iter().all(|&v| v == 0);
-        let Some(plane) = (if initial {
-            arrays.first.as_ref()
-        } else {
-            self.plane.as_ref()
-        }) else {
-            return changed;
+        (next != selected).then_some(next)
+    }
+
+    fn plot(&mut self, ui: &mut Ui, arrays: &Arrays, selected: usize, c: WorkbenchColors) {
+        let Some((visible, indices)) = &self.displayed else {
+            return;
         };
-        self.view.show(
-            ui,
-            dataset,
-            plane,
-            (arrays.generation, selected, &self.indices),
-            height,
-            c,
-        );
-        changed
+        let Some(plane) = self.plane.as_ref().or(arrays.first.as_ref()) else {
+            return;
+        };
+        let dataset = &arrays.datasets[*visible];
+        let current = *visible == selected && *indices == self.indices;
+        // Keep the last frame, including its own texture key and units. A
+        // pending request must never present its predecessor as new data.
+        ui.scope(|ui| {
+            if !current {
+                ui.visuals_mut().disabled_alpha = 1.;
+                ui.disable();
+            }
+            self.view.show(
+                ui,
+                dataset,
+                plane,
+                (arrays.generation, *visible, indices),
+                c,
+            );
+        });
     }
 
     fn slices(&mut self, ui: &mut Ui, dataset: &Dataset) -> bool {
@@ -109,11 +110,16 @@ impl State {
 
     fn schedule(&mut self, arrays: &Arrays, selected: usize, after: f64) {
         self.task = None;
-        self.plane = None;
         self.pending = None;
         self.error = None;
         if selected == 0 && self.indices.iter().all(|&v| v == 0) {
             self.error = arrays.error.clone();
+            self.plane = None;
+            self.displayed = arrays
+                .first
+                .as_ref()
+                .map(|_| (selected, self.indices.clone()));
+            self.view.row = 0;
         } else if arrays.datasets[selected].numeric {
             self.pending = Some(after);
         }
@@ -141,21 +147,40 @@ impl State {
         if let Some(result) = self.task.as_ref().and_then(Task::poll) {
             self.task = None;
             match result.map_err(|e| e.to_string()).and_then(|r| r) {
-                Ok(plane) => self.plane = Some(plane),
+                Ok(plane) => {
+                    self.plane = Some(plane);
+                    self.displayed = Some((selected, self.indices.clone()));
+                    self.view.row = 0;
+                }
                 Err(e) => self.error = Some(e),
             }
         }
         if self.pending.is_some() || self.task.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(32));
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Reading slice");
-                if ui.button("Cancel").clicked() {
-                    self.task = None;
-                    self.pending = None;
-                    self.error = Some("Cancelled".into());
-                }
-            });
+            if ui.small_button("Cancel").clicked() {
+                self.task = None;
+                self.pending = None;
+                self.error = Some("Cancelled".into());
+            }
+            let label = if let Some((previous, indices)) = &self.displayed {
+                let name = &arrays.datasets[*previous].name;
+                let slice = if indices.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {indices:?}")
+                };
+                format!("Reading…  ·  Showing previous slice  {name}{slice}")
+            } else {
+                "Reading slice…".into()
+            };
+            ui.add(egui::Label::new(label).truncate());
+        } else if self.error.is_none() {
+            let hint = match self.view.chart {
+                Chart::Heatmap => "Hover for values or click a cell to inspect its row.",
+                Chart::Profile => "Hover to read individual samples.",
+                Chart::Histogram => "Hover a bar for its range and count.",
+            };
+            ui.add(egui::Label::new(egui::RichText::new(hint).weak()).truncate());
         }
         if let Some(error) = &self.error {
             ui.colored_label(c.warning, error);
@@ -183,7 +208,6 @@ impl View {
         dataset: &Dataset,
         plane: &Plane,
         key: charts::Key<'_>,
-        height: f32,
         c: WorkbenchColors,
     ) {
         ui.horizontal_wrapped(|ui| {
@@ -226,7 +250,7 @@ impl View {
             ));
         });
         let (rect, response) = ui.allocate_exact_size(
-            vec2(ui.available_width().max(1.), height.max(32.)),
+            vec2(ui.available_width().max(1.), ui.available_height().max(1.)),
             egui::Sense::click(),
         );
         let mut plot = charts::Plot::new(ui, rect, plane, c);
@@ -253,46 +277,6 @@ impl View {
                     response.on_hover_text(text);
                 }
             }
-        }
-    }
-}
-
-#[derive(Default)]
-struct Tree {
-    groups: BTreeMap<String, Tree>,
-    leaves: Vec<usize>,
-}
-
-impl Tree {
-    fn new(arrays: &Arrays) -> Self {
-        let mut tree = Self::default();
-        for (index, dataset) in arrays.datasets.iter().enumerate() {
-            let mut node = &mut tree;
-            if let Some((prefix, _)) = dataset.name.rsplit_once('/') {
-                for part in prefix.split('/').filter(|s| !s.is_empty()).take(32) {
-                    node = node.groups.entry(part.to_owned()).or_default();
-                }
-            }
-            node.leaves.push(index);
-        }
-        tree
-    }
-
-    fn show(&self, ui: &mut Ui, doc: &Report, selected: &mut usize) {
-        for (name, branch) in &self.groups {
-            egui::CollapsingHeader::new(name)
-                .default_open(true)
-                .show(ui, |ui| branch.show(ui, doc, selected));
-        }
-        for &index in &self.leaves {
-            let row = &doc.rows[index];
-            let name = row
-                .name
-                .rsplit_once('/')
-                .map_or(row.name.as_str(), |(_, n)| n);
-            let label = if name.is_empty() { "/" } else { name };
-            ui.selectable_value(selected, index, label)
-                .on_hover_text(&row.value);
         }
     }
 }
@@ -395,6 +379,114 @@ mod tests {
     use super::*;
 
     #[test]
+    fn zarr_switches_retain_the_chart_and_last_complete_plane() {
+        let report = fixture("tide.zarr");
+        let Visual::Arrays(arrays) = &report.visual else {
+            panic!()
+        };
+        assert_eq!(arrays.datasets[1].shape, [32]);
+        let ctx = egui::Context::default();
+        let c = WorkbenchColors::from_palette(&Default::default());
+        let mut state = State::default();
+        let frame = |state: &mut State, index| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(840., 500.))),
+                    ..Default::default()
+                },
+                |ui| {
+                    state.show(ui, arrays, c, index);
+                },
+            )
+            .drop_without_applying_deltas();
+        };
+        frame(&mut state, 0);
+        for chart in [Chart::Heatmap, Chart::Histogram, Chart::Profile] {
+            state.view.chart = chart;
+            frame(&mut state, 1);
+            assert!(state.view.chart == chart);
+            // Publication can race with a fast native read. Switching back
+            // synchronously restores the first plane in either case.
+            frame(&mut state, 0);
+            assert!(state.view.chart == chart);
+            assert_eq!(state.displayed, Some((0, vec![0])));
+            assert!(state.task.is_none() && state.plane.is_none());
+        }
+        state.schedule(arrays, 1, f64::MAX);
+        assert_eq!(state.displayed, Some((0, vec![0])));
+        assert!(state.pending.is_some());
+        state.active = Some(1);
+        state.indices.clear();
+        state.pending = Some(0.);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            frame(&mut state, 1);
+            if state.task.is_none() {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(state.error, None);
+        assert_eq!(state.displayed, Some((1, vec![])));
+        assert_eq!(state.plane.as_ref().unwrap().width, 32);
+    }
+
+    #[test]
+    fn dataset_names_are_left_aligned_and_clicks_select_the_corresponding_plane() {
+        let report = fixture("tide.zarr");
+        let Visual::Arrays(arrays) = &report.visual else {
+            panic!()
+        };
+        let ctx = egui::Context::default();
+        let mut inspector = super::super::Inspector::default();
+        let c = WorkbenchColors::from_palette(&Default::default());
+        let mut frame = |events| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900., 520.))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| inspector.datasets(ui, &report, arrays, c),
+            )
+        };
+        let output = frame(vec![]);
+        let point = |name: &str| {
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.pos.x < 160. && text.galley.text() == name => {
+                        Some(text.pos)
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let first = point(&arrays.datasets[0].name);
+        let next = point(&arrays.datasets[1].name);
+        assert_eq!(first.x, next.x);
+        assert!(next.y > first.y);
+        output.drop_without_applying_deltas();
+        for pressed in [true, false] {
+            let pos = next + vec2(6., 6.);
+            frame(vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    pressed,
+                    button: egui::PointerButton::Primary,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ])
+            .drop_without_applying_deltas();
+        }
+        assert_eq!(inspector.selected, 1);
+        assert_eq!(inspector.arrays.active, Some(1));
+    }
+
+    #[test]
     #[ignore = "requires bubblewrap, h5py and ecCodes"]
     fn strips_and_charts_render_with_live_selections() {
         let ctx = egui::Context::default();
@@ -417,7 +509,7 @@ mod tests {
                         let (rect, _) =
                             ui.allocate_exact_size(vec2(650., 80.), egui::Sense::hover());
                         strip(ui, rect, arrays, colors);
-                        state.show(ui, &report, arrays, 240., colors, 0);
+                        state.show(ui, arrays, colors, 0);
                     },
                 );
                 assert!(state.view.chart == chart && state.task.is_none());
