@@ -1,9 +1,11 @@
 //! Geometry in the reference engine's integer canvas coordinates. Only
 //! normalized colors and escaped plain text can come from the document.
-use little_clip_core::font_assets::GRAPHVIZ_FONT_BYTES;
 use quick_xml::escape::escape;
 use std::fmt::Write;
-use ttf_parser::Face;
+
+// Printable ASCII, sizes 4 through 28. Each entry holds the advance in
+// 1/64 pixels and the ink extents above and below the baseline.
+static METRICS: [[(u16, u8, u8); 95]; 25] = include!(concat!(env!("OUT_DIR"), "/arimo_metrics.rs"));
 
 #[derive(Clone, Copy)]
 pub(super) struct Box2 {
@@ -24,7 +26,6 @@ impl Box2 {
 
 pub(super) struct Paper {
     pub svg: String,
-    face: Face<'static>,
     gradients: Vec<String>,
     label_extent: (i32, i32),
     pub size: i32,
@@ -32,9 +33,8 @@ pub(super) struct Paper {
 
 impl Paper {
     pub fn new(size: i32) -> Option<Self> {
-        Some(Self {
+        (4..=28).contains(&size).then(|| Self {
             svg: String::new(),
-            face: Face::parse(GRAPHVIZ_FONT_BYTES[1], 0).ok()?,
             gradients: Vec::new(),
             label_extent: (i32::MAX, 0),
             size,
@@ -151,19 +151,15 @@ impl Paper {
     /// Match the integer text boxes used to place bundled Arimo labels.
     /// Leave folding and fallback glyphs to the full renderer.
     pub fn measure(&self, text: &str) -> Option<(i32, i32)> {
-        let mut advance = 0;
-        let (mut min, mut max) = (0, 0);
-        for c in text.chars() {
-            let glyph = self.face.glyph_index(c)?;
-            advance += i32::from(self.face.glyph_hor_advance(glyph)?);
-            if let Some(b) = self.face.glyph_bounding_box(glyph) {
-                min = min.min(b.y_min);
-                max = max.max(b.y_max);
-            }
+        let glyphs = METRICS.get(usize::try_from(self.size).ok()?.checked_sub(4)?)?;
+        let (mut advance, mut above, mut below) = (0, 0, 0);
+        for b in text.bytes() {
+            let &(dx, a, d) = glyphs.get(usize::from(b.checked_sub(b' ')?))?;
+            advance += i32::from(dx);
+            above = above.max(a);
+            below = below.max(d);
         }
-        let px =
-            |v: i32| (v as f32 * self.size as f32 / self.face.units_per_em() as f32).round() as i32;
-        Some((px(advance), px(max.into()) - px(min.into())))
+        Some(((advance + 32) / 64, i32::from(above) + i32::from(below)))
     }
 
     /// Long unbroken labels such as IPv6 addresses wrap between glyphs.
@@ -261,5 +257,23 @@ impl Paper {
             },
             details,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn hinted_extents_keep_descenders_and_reject_unmeasured_labels() {
+        let paper = Paper::new(14).unwrap();
+        assert_eq!(paper.measure("Find source"), Some((73, 11)));
+        assert_eq!(paper.measure("Cached diagram").unwrap().1, 14);
+        assert_eq!(Paper::new(11).unwrap().measure("text").unwrap().1, 8);
+        assert_eq!(paper.measure(""), Some((0, 0)));
+        for label in ["\t", "\u{7f}", "€"] {
+            assert!(paper.measure(label).is_none());
+        }
+        assert!(Paper::new(29).is_none());
+        assert!(Paper::new(3).is_none());
     }
 }

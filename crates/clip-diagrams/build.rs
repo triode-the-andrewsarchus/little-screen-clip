@@ -4,6 +4,9 @@
     reason = "The build script runs the pinned toolchains before core is available"
 )]
 //! Build pinned local engines and publish immutable companion artifacts.
+#[path = "build/label_metrics.rs"]
+mod label_metrics;
+
 use std::{
     collections::hash_map::DefaultHasher,
     env, fs,
@@ -46,6 +49,7 @@ fn build() -> Result<(), String> {
     println!("cargo:rerun-if-env-changed=LITTLE_CLIP_GO");
     println!("cargo:rerun-if-env-changed=LITTLE_CLIP_JAVAC");
     let out = PathBuf::from(env::var_os("OUT_DIR").ok_or("Cargo did not set OUT_DIR")?);
+    label_metrics::generate(&root, &out).map_err(|e| format!("Arimo preview metrics: {e}"))?;
     compile_engines(&root, &out)?;
     build_goat(&root, &out)?;
     for (family, directory) in [("DITAA", "ditaa"), ("UMLET", "umlet")] {

@@ -66,6 +66,7 @@ structurizr-render = { path = "../../vendor/structurizr-rs/crates/structurizr-re
 tikra = { path = "../../vendor/tikra", default-features = false }
 
 [build-dependencies]
+skrifa = "=0.49.0"
 rquickjs = { version = "=0.14.0", default-features = false, features = ["std"] }
 
 [dev-dependencies]

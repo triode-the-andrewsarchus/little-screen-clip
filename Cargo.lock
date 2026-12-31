@@ -1913,6 +1913,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "simplecss",
+ "skrifa 0.49.0",
  "structurizr-core",
  "structurizr-dsl",
  "structurizr-render",
