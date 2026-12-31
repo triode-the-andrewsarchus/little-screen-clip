@@ -149,13 +149,13 @@ impl EntryPreviews {
         }
     }
 
+    // The list polls once before requesting any rows. Polling here could
+    // start a waiting resolution upgrade ahead of the next blank row.
     pub fn music(
         &mut self,
-        ctx: &egui::Context,
         entry: &Entry,
         pixel_width: u32,
     ) -> Option<&super::shelf::preview::Ready> {
-        self.cache.poll(ctx);
         if !self.audio_dadaspec {
             if !self.audio_spectrum
                 && !self.context.active()
@@ -212,7 +212,7 @@ impl EntryPreviews {
                 && !row.data.waveform.is_empty()
             {
                 let source = Source::Music(path.clone(), false).checked(path, &self.context);
-                if !self.cache.refresh(*id, source) {
+                if !self.cache.refresh_now(*id, source) {
                     break;
                 }
             }
@@ -373,7 +373,7 @@ impl EntryPreviews {
                 && (previous.0 != event
                     || elapsed
                         >= std::time::Duration::from_secs((5_u64 << previous.2.min(3)).min(30)))
-                && self.cache.refresh(id, Source::System(path))
+                && self.cache.refresh_now(id, Source::System(path))
             {
                 *previous = (
                     event,
@@ -2079,16 +2079,20 @@ mod tests {
         let ctx = egui::Context::default();
         let mut previews = EntryPreviews::default();
         previews.set_audio_dadaspec(true);
-        wait_for_preview(|| previews.music(&ctx, &entry, 512).is_some());
-        let ready = previews.music(&ctx, &entry, 512).unwrap();
+        wait_for_preview(|| {
+            previews.poll(&ctx);
+            previews.music(&entry, 512).is_some()
+        });
+        let ready = previews.music(&entry, 512).unwrap();
         let texture = ready.spectrum_texture.as_ref().unwrap().id();
         assert_eq!(ready.data.spectrum.as_ref().unwrap().width, 512);
         // Growing starts a refresh without discarding the displayed texture.
-        let ready = previews.music(&ctx, &entry, 1400).unwrap();
+        let ready = previews.music(&entry, 1400).unwrap();
         assert_eq!(ready.spectrum_texture.as_ref().unwrap().id(), texture);
         wait_for_preview(|| {
+            previews.poll(&ctx);
             previews
-                .music(&ctx, &entry, 1400)
+                .music(&entry, 1400)
                 .unwrap()
                 .data
                 .spectrum
@@ -2099,7 +2103,7 @@ mod tests {
         });
         assert_eq!(
             previews
-                .music(&ctx, &entry, 300)
+                .music(&entry, 300)
                 .unwrap()
                 .data
                 .spectrum
@@ -2109,8 +2113,11 @@ mod tests {
             1536
         );
         previews.set_context(&super::super::search::PreviewContext::empty_results());
-        wait_for_preview(|| previews.music(&ctx, &entry, 1024).is_some());
-        let denied = previews.music(&ctx, &entry, 1024).unwrap();
+        wait_for_preview(|| {
+            previews.poll(&ctx);
+            previews.music(&entry, 1024).is_some()
+        });
+        let denied = previews.music(&entry, 1024).unwrap();
         assert!(denied.data.spectrum.is_none());
         assert!(denied.data.detail.contains("outside the published search"));
     }

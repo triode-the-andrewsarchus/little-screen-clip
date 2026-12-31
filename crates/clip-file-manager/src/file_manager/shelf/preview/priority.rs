@@ -80,6 +80,7 @@ type Load = Box<dyn FnOnce(&AtomicBool) -> Data + Send>;
 
 pub(super) struct NextPass {
     executor: &'static BackgroundJobs,
+    slots: usize,
     budget: Duration,
     load: Load,
 }
@@ -87,11 +88,13 @@ pub(super) struct NextPass {
 impl NextPass {
     pub(super) fn new(
         executor: &'static BackgroundJobs,
+        slots: usize,
         budget: Duration,
         load: impl FnOnce(&AtomicBool) -> Data + Send + 'static,
     ) -> Self {
         Self {
             executor,
+            slots,
             budget,
             load: Box::new(load),
         }
@@ -100,6 +103,9 @@ impl NextPass {
 
 impl Pending {
     fn resume(&mut self) {
+        if self.expired() {
+            return;
+        }
         let Delivery::Waiting(next) = &mut self.receiver else {
             return;
         };
@@ -107,6 +113,7 @@ impl Pending {
             executor,
             budget,
             load,
+            ..
         }) = next.take()
         else {
             return;
@@ -114,7 +121,7 @@ impl Pending {
         let token = self.cancelled.clone();
         let (ticket, receiver) = executor.submit(budget, move || load(&token));
         self.executor = executor;
-        self.ticket = ticket;
+        self.ticket = Some(ticket);
         self.receiver = Delivery::Final(receiver);
     }
 }
@@ -132,7 +139,7 @@ impl Previews {
             .count()
     }
 
-    pub(super) fn admit_first(&self, executor: &BackgroundJobs, limit: usize) -> bool {
+    pub(super) fn admit(&self, executor: &BackgroundJobs, limit: usize, upgrade: bool) -> bool {
         // Park no more than one extra burst of handoffs per pool. The
         // existing limit still covers every submitted or running job.
         let mut submitted = 0;
@@ -141,7 +148,8 @@ impl Previews {
             total += 1;
             submitted += usize::from(!matches!(p.receiver, Delivery::Waiting(_)));
         }
-        submitted < limit && total < limit + VISIBLE_BURST
+        let extra = if upgrade { 0 } else { VISIBLE_BURST };
+        submitted < limit && total < limit + extra
     }
 
     pub(super) fn resume_visible(&mut self) {
@@ -151,27 +159,21 @@ impl Previews {
                 // A camera without an embedded picture is still blank.
                 waiting.push((
                     self.ready.contains_key(&id),
-                    pending.ticket.revision(),
+                    pending
+                        .ticket
+                        .as_ref()
+                        .map_or(u64::MAX, super::JobTicket::revision),
                     id,
                     next.executor,
-                    ptr::eq(next.executor, pending.executor),
+                    next.slots,
                 ));
             }
         }
         waiting.sort_unstable_by_key(|&(shown, order, ..)| (shown, order));
-        for (shown, _, id, executor, shared) in waiting {
-            // Grammar workers are independent. For the shared text and
-            // photo workers leave the queue free for first views.
-            let slots = if shown
-                && self.first_pages > 0
-                && ptr::eq(executor, super::gallery_preview_jobs())
-            {
-                PREVIEW_WORKERS.saturating_sub(self.first_pages)
-            } else if shared {
-                PREVIEW_WORKERS
-            } else {
-                VISIBLE_BURST
-            };
+        for (shown, _, id, executor, mut slots) in waiting {
+            if shown && self.first_pages > 0 && ptr::eq(executor, super::gallery_preview_jobs()) {
+                slots = slots.saturating_sub(self.first_pages);
+            }
             if self.pending_on(executor) < slots
                 && let Some(pending) = self.pending.get_mut(&id)
             {
@@ -193,7 +195,12 @@ mod tests {
 
     fn park(cache: &mut Previews, id: Uuid, shown: bool, next: &'static BackgroundJobs) {
         let (ticket, _) = READERS.submit(Duration::from_secs(5), || ());
-        let work = NextPass::new(next, Duration::from_secs(5), |_| {
+        let slots = if ptr::eq(next, &*READERS) {
+            PREVIEW_WORKERS
+        } else {
+            VISIBLE_BURST
+        };
+        let work = NextPass::new(next, slots, Duration::from_secs(5), |_| {
             Data::new("finished".into(), String::new(), Icon::Text)
         });
         let (_, progress) = mpsc::channel();
@@ -201,7 +208,7 @@ mod tests {
             id,
             Pending {
                 response_deadline: None,
-                ticket,
+                ticket: Some(ticket),
                 receiver: Delivery::Waiting(Some(work)),
                 progress: Some(progress),
                 cancelled: Arc::default(),
@@ -282,7 +289,7 @@ mod tests {
         assert!(cancel.load(Ordering::Acquire));
         assert!(cache.get(ids[0]).is_none());
         assert_eq!(cache.pending_on(&READERS), PREVIEW_WORKERS);
-        assert!(cache.admit_first(&READERS, VISIBLE_BURST));
+        assert!(cache.admit(&READERS, VISIBLE_BURST, false));
         for (i, id) in ids.iter().enumerate().skip(1) {
             let admitted = matches!(cache.pending[id].receiver, Delivery::Final(_));
             assert_eq!(admitted, i < PREVIEW_WORKERS || i == ids.len() - 1);
@@ -296,17 +303,62 @@ mod tests {
     }
 
     #[test]
+    fn gallery_upgrades_wait_for_first_requests_and_retire_before_submission() {
+        let mut cache = Previews::default();
+        let ids = (1..=2 * PREVIEW_WORKERS)
+            .map(|i| Uuid::from_u128(i as u128))
+            .collect::<Vec<_>>();
+        let source = || super::super::Source::Gallery {
+            path: "unavailable.jpg".into(),
+            revision: 0,
+            edge: 128,
+            orientation: None,
+            animate: false,
+        };
+        let (old, new) = ids.split_at(PREVIEW_WORKERS);
+        for &id in old {
+            cache.ready.insert(
+                id,
+                Ready::new(Data::new("old".into(), String::new(), Icon::Text)),
+            );
+            assert!(cache.refresh(id, source()));
+            assert!(cache.pending[&id].ticket.is_none());
+        }
+        for &id in new {
+            assert!(cache.refresh(id, source()));
+            assert!(cache.pending[&id].ticket.is_some());
+        }
+        let mut visible = ids.iter().copied().collect();
+        cache.retain(&visible);
+        assert!(old.iter().all(|id| cache.pending[id].ticket.is_none()));
+
+        let cancelled = cache.pending[&old[0]].cancelled.clone();
+        visible.remove(&old[0]);
+        visible.remove(&new[0]);
+        cache.retain(&visible);
+        assert!(cancelled.load(Ordering::Acquire));
+        assert_eq!(
+            old[1..]
+                .iter()
+                .filter(|id| cache.pending[id].ticket.is_some())
+                .count(),
+            1
+        );
+        assert!(cache.get(old[1]).is_some());
+    }
+
+    #[test]
     fn parking_is_bounded_and_highlighting_releases_its_read_slot() {
         let mut cache = Previews::default();
         for i in 0..(2 * VISIBLE_BURST) {
-            assert!(cache.admit_first(&READERS, VISIBLE_BURST));
+            assert!(cache.admit(&READERS, VISIBLE_BURST, false));
             park(&mut cache, Uuid::from_u128(i as u128), true, colors());
         }
-        assert!(!cache.admit_first(&READERS, VISIBLE_BURST));
+        assert!(!cache.admit(&READERS, VISIBLE_BURST, false));
         cache.resume_visible();
         assert_eq!(cache.pending_on(&READERS), 0);
         assert_eq!(cache.pending_on(colors()), VISIBLE_BURST);
-        assert!(cache.admit_first(&READERS, VISIBLE_BURST));
+        assert!(cache.admit(&READERS, VISIBLE_BURST, false));
         cache.clear();
         assert!(!cache.has_pending());
     }

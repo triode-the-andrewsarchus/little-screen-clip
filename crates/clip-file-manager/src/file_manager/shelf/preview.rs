@@ -685,10 +685,17 @@ enum Delivery {
     Final(JobReceiver<Data>),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RequestMode {
+    First,
+    Upgrade,
+    Immediate,
+}
+
 struct Pending {
     response_deadline: Option<std::time::Instant>,
     executor: &'static BackgroundJobs,
-    ticket: JobTicket,
+    ticket: Option<JobTicket>,
     receiver: Delivery,
     progress: Option<mpsc::Receiver<Data>>,
     cancelled: Arc<AtomicBool>,
@@ -696,15 +703,34 @@ struct Pending {
 impl Pending {
     fn submit(
         source: Source,
-        refresh: bool,
-        executor: &'static BackgroundJobs,
-        deadline: u64,
+        mode: RequestMode,
+        (executor, limit, deadline): (&'static BackgroundJobs, usize, u64),
     ) -> Self {
         let cancelled = Arc::new(AtomicBool::new(false));
-        let token = cancelled.clone();
         let response_deadline = source
             .response_timeout(deadline)
             .map(|timeout| std::time::Instant::now() + timeout);
+        let deadline = Duration::from_secs(deadline);
+        if mode == RequestMode::Upgrade {
+            // Defer even the read guard. The old texture stays usable while
+            // later rows in this paint ask for their first preview.
+            let next = NextPass::new(
+                executor,
+                limit.min(PREVIEW_WORKERS),
+                deadline,
+                move |token| source.load(token),
+            );
+            return Self {
+                response_deadline,
+                executor,
+                ticket: None,
+                receiver: Delivery::Waiting(Some(next)),
+                progress: None,
+                cancelled,
+            };
+        }
+        let token = cancelled.clone();
+        let refresh = mode == RequestMode::Immediate;
         // A search context must validate the complete read before exposing
         // any content. Refreshes keep their previous complete result.
         let mut progress = None;
@@ -713,7 +739,6 @@ impl Pending {
             progress = Some(rx);
             tx
         };
-        let deadline = Duration::from_secs(deadline);
         let (ticket, receiver) = match source {
             Source::Music(path, false) if !refresh => {
                 let tx = progress_sender();
@@ -754,17 +779,22 @@ impl Pending {
         Self {
             response_deadline,
             executor,
-            ticket,
+            ticket: Some(ticket),
             receiver,
             progress,
             cancelled,
         }
     }
 
+    fn expired(&self) -> bool {
+        self.response_deadline
+            .is_some_and(|deadline| std::time::Instant::now() >= deadline)
+    }
+
     fn poll(&mut self) -> Option<Result<Data, JobError>> {
         use super::super::preview_job::poll;
         let initial = match &self.receiver {
-            Delivery::Waiting(_) => return None,
+            Delivery::Waiting(_) => return self.expired().then_some(Err(JobError::TimedOut)),
             Delivery::Final(receiver) => return poll(receiver, self.response_deadline),
             Delivery::Initial(receiver) => match poll(receiver, self.response_deadline)? {
                 Ok(prepared) => prepared,
@@ -773,18 +803,19 @@ impl Pending {
         };
         let next = match initial {
             Prepared::Complete(data) => return Some(Ok(*data)),
-            Prepared::Camera(details) => {
-                NextPass::new(self.executor, details.remaining(), move |token| {
-                    details.finish(token)
-                })
-            }
+            Prepared::Camera(details) => NextPass::new(
+                self.executor,
+                PREVIEW_WORKERS,
+                details.remaining(),
+                move |token| details.finish(token),
+            ),
             Prepared::Board(path, revision, remaining) => {
-                NextPass::new(self.executor, remaining, move |token| {
+                NextPass::new(self.executor, PREVIEW_WORKERS, remaining, move |token| {
                     super::super::eda::load_listing(&path, revision, token)
                 })
             }
             Prepared::Highlight(path, work, remaining) => {
-                NextPass::new(priority::colors(), remaining, move |token| {
+                NextPass::new(priority::colors(), VISIBLE_BURST, remaining, move |token| {
                     text_data(&path, work.finish(token), token)
                 })
             }
@@ -796,7 +827,9 @@ impl Pending {
 impl Drop for Pending {
     fn drop(&mut self) {
         self.cancelled.store(true, Ordering::Relaxed);
-        self.ticket.cancel();
+        if let Some(ticket) = &self.ticket {
+            ticket.cancel();
+        }
     }
 }
 
@@ -924,7 +957,7 @@ impl Previews {
     }
 
     pub fn request(&mut self, id: uuid::Uuid, source: Source) -> bool {
-        self.start(id, source, false)
+        self.start(id, source, RequestMode::First)
     }
 
     // Leave the last quarter of a busy music pool available for quick
@@ -935,7 +968,12 @@ impl Previews {
     }
 
     pub fn refresh(&mut self, id: uuid::Uuid, source: Source) -> bool {
-        self.start(id, source, true)
+        self.start(id, source, RequestMode::Upgrade)
+    }
+
+    /// Periodic observations and passes already nominated after painting.
+    pub fn refresh_now(&mut self, id: uuid::Uuid, source: Source) -> bool {
+        self.start(id, source, RequestMode::Immediate)
     }
 
     pub fn request_spice_artwork(
@@ -958,12 +996,15 @@ impl Previews {
             self.refresh(id, source.checked(&entry.path, context));
         }
     }
-    fn start(&mut self, id: uuid::Uuid, source: Source, refresh: bool) -> bool {
-        let (executor, limit, deadline) = source.execution();
-        if self.pending.contains_key(&id)
-            || (!refresh && self.ready.contains_key(&id))
-            || !self.admit_first(executor, limit)
-        {
+    fn start(&mut self, id: uuid::Uuid, source: Source, mode: RequestMode) -> bool {
+        let ready = self.ready.contains_key(&id);
+        if self.pending.contains_key(&id) || (ready && mode == RequestMode::First) {
+            return false;
+        }
+        // Gallery requests can nominate an upgrade for a new or evicted row.
+        let mode = if ready { mode } else { RequestMode::First };
+        let execution @ (executor, limit, _) = source.execution();
+        if !self.admit(executor, limit, mode == RequestMode::Upgrade) {
             return false;
         }
         if source.is_gallery() {
@@ -972,7 +1013,7 @@ impl Previews {
             self.drop_cpu_images.remove(&id);
         }
         self.pending
-            .insert(id, Pending::submit(source, refresh, executor, deadline));
+            .insert(id, Pending::submit(source, mode, execution));
         true
     }
 
@@ -1918,6 +1959,8 @@ mod gallery_completion_tests {
                 <= Duration::from_secs(10)
         );
         *deadline = std::time::Instant::now();
+        previews.resume_visible();
+        assert!(previews.pending[&id].ticket.is_none());
         previews.poll(&ctx);
         let ready = previews.get(id).unwrap();
         assert!(ready.data.detail.contains("2 nodes"));
@@ -1948,7 +1991,7 @@ mod gallery_completion_tests {
                 id,
                 Pending {
                     response_deadline: None,
-                    ticket,
+                    ticket: Some(ticket),
                     receiver: Delivery::Final(receiver),
                     progress: Some(rx),
                     cancelled: Arc::new(AtomicBool::new(false)),
@@ -1998,7 +2041,7 @@ mod gallery_completion_tests {
                 id,
                 Pending {
                     response_deadline: None,
-                    ticket,
+                    ticket: Some(ticket),
                     receiver: Delivery::Final(receiver),
                     progress: None,
                     cancelled: Arc::new(AtomicBool::new(false)),
@@ -2165,8 +2208,8 @@ mod guarded_gallery_tests {
         .entries[0]
             .revision;
         let source = Source::Eda(path.clone(), revision);
-        let (executor, _, deadline) = source.execution();
-        let pending = Pending::submit(source, false, executor, deadline);
+        let execution @ (_, _, deadline) = source.execution();
+        let pending = Pending::submit(source, RequestMode::First, execution);
         let Delivery::Initial(receiver) = &pending.receiver else {
             panic!("expected a routing pass");
         };
