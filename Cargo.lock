@@ -7938,6 +7938,7 @@ dependencies = [
  "libheif-rs",
  "lopdf 0.47.0",
  "lz4_flex",
+ "memchr",
  "merman-core",
  "merman-model",
  "midly",

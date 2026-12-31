@@ -22,10 +22,11 @@ pub(super) struct Entity<'a> {
 
 impl<'a> Entity<'a> {
     pub fn new(record: &'a str) -> Option<Self> {
-        let (kind, rest) = record.split_once('(')?;
+        let i = memchr::memchr(b'(', record.as_bytes())?;
+        let (kind, rest) = (&record[..i], &record[i + 1..]);
         Some(Self {
-            kind: kind.trim_end(),
-            args: rest.strip_suffix(')')?.trim(),
+            kind: kind.trim_ascii_end(),
+            args: rest.strip_suffix(')')?.trim_ascii(),
         })
     }
     pub fn expect(self, kind: &str) -> Option<&'a str> {
@@ -37,10 +38,10 @@ impl<'a> Entity<'a> {
         while !s.is_empty() {
             let (tag, body) = s.split_once('(')?;
             let i = closing(body)?;
-            if tag.trim() == name {
-                return Some(body[..i].trim());
+            if tag.trim_ascii() == name {
+                return Some(body[..i].trim_ascii());
             }
-            s = body[i + 1..].trim_start();
+            s = body[i + 1..].trim_ascii_start();
         }
         None
     }
@@ -48,7 +49,7 @@ impl<'a> Entity<'a> {
         refs(self.args).next()
     }
     pub fn forward(self) -> Option<bool> {
-        match self.args.rsplit_once(',')?.1.trim() {
+        match self.args.rsplit_once(',')?.1.trim_ascii() {
             ".T." => Some(true),
             ".F." => Some(false),
             _ => None,
@@ -58,6 +59,8 @@ impl<'a> Entity<'a> {
 
 // Ignore label contents, including escaped apostrophes and embedded '#'.
 pub(super) fn refs(mut s: &str) -> impl Iterator<Item = Id> + '_ {
+    // Most topology records start with an empty label.
+    s = s.strip_prefix("'',").unwrap_or(s);
     std::iter::from_fn(move || {
         loop {
             let i = s
@@ -100,23 +103,27 @@ fn closing(s: &str) -> Option<usize> {
 }
 
 fn statement<'a>(rest: &mut &'a str) -> Option<&'a str> {
-    let mut s = rest.trim_start();
+    let mut s = rest.trim_ascii_start();
     while let Some(comment) = s.strip_prefix("/*") {
-        s = comment.split_once("*/")?.1.trim_start();
+        s = comment.split_once("*/")?.1.trim_ascii_start();
     }
-    let mut quote = false;
-    for (i, b) in s.bytes().enumerate() {
-        match b {
-            b'\'' => quote = !quote,
-            b';' if !quote => {
+    // Each delimiter is ASCII and therefore a UTF-8 boundary. Skip quoted
+    // text in pairs, including the two adjacent quotes of an escaped quote.
+    let mut start = 0;
+    loop {
+        let i = start + memchr::memchr3(b';', b'\'', b'/', &s.as_bytes()[start..])?;
+        match s.as_bytes()[i] {
+            b';' => {
                 *rest = &s[i + 1..];
-                return Some(s[..i].trim_end());
+                return Some(s[..i].trim_ascii_end());
             }
-            b'/' if !quote => return None,
-            _ => {}
+            b'\'' => {
+                start = i + 1;
+                start += memchr::memchr(b'\'', &s.as_bytes()[start..])? + 1;
+            }
+            _ => return None,
         }
     }
-    None
 }
 
 impl<'a> Index<'a> {
@@ -135,13 +142,15 @@ impl<'a> Index<'a> {
             if text == "ENDSEC" {
                 break;
             }
-            let (key, record) = text.strip_prefix('#')?.split_once('=')?;
-            let id = key.trim().parse::<Id>().ok()?;
-            db.add(id, record.trim_start(), max_id)?;
+            let text = text.strip_prefix('#')?;
+            let i = memchr::memchr(b'=', text.as_bytes())?;
+            let (key, record) = (&text[..i], &text[i + 1..]);
+            let id = key.trim_ascii().parse::<Id>().ok()?;
+            db.add(id, record.trim_ascii_start(), max_id)?;
         }
         (statement(&mut rest)? == "END-ISO-10303-21"
             && !db.shapes.is_empty()
-            && rest.trim().is_empty())
+            && rest.trim_ascii().is_empty())
         .then_some(db)
     }
 
@@ -201,4 +210,15 @@ fn data_section(bytes: &[u8]) -> Option<&str> {
         return None;
     }
     Some(rest)
+}
+
+#[test]
+fn scan_ignores_string_punctuation_but_never_crosses_unclosed_quotes() {
+    let mut input = "/*;*/#1=LABEL('α''β;#2027/γ',#3);#2=FOO('');";
+    let label = statement(&mut input).unwrap();
+    assert_eq!(refs(label).collect::<Vec<_>>(), [1, 3]);
+    assert_eq!(statement(&mut input), Some("#2=FOO('')"));
+    assert!(input.is_empty());
+    assert!(statement(&mut "#3=LABEL('never closes);").is_none());
+    assert!(statement(&mut "#3=LABEL(/* hidden */'x');").is_none());
 }
