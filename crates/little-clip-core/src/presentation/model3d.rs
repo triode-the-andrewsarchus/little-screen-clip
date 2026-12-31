@@ -1232,26 +1232,30 @@ fn geometry_to_triangles(geom: &scenix_mesh::Geometry, color: Option<[f32; 4]>) 
     use rayon::prelude::*;
     if !geom.indices.is_empty() {
         let faces = geom.indices.as_chunks::<3>().0;
+        let valid = |chunk: &[u32; 3]| chunk.iter().all(|&i| (i as usize) < geom.positions.len());
         let project = |chunk: &[u32; 3]| {
             let get = |values: &[scenix_math::Vec3]| {
-                let point = |i: u32| values.get(i as usize).map(|v| Vec3::new(v.x, v.y, v.z));
-                Some([point(chunk[0])?, point(chunk[1])?, point(chunk[2])?])
+                chunk.map(|i| {
+                    let v = values[i as usize];
+                    Vec3::new(v.x, v.y, v.z)
+                })
             };
-            Some(Triangle::oriented(
-                get(&geom.positions)?,
-                get(&geom.normals),
-                color,
-            ))
+            let normals = chunk
+                .iter()
+                .all(|&i| (i as usize) < geom.normals.len())
+                .then(|| get(&geom.normals));
+            Triangle::oriented(get(&geom.positions), normals, color)
         };
-        return if faces.len() >= 32_768 {
-            faces
-                .par_iter()
-                .with_min_len(4_096)
-                .filter_map(project)
-                .collect()
-        } else {
-            faces.iter().filter_map(project).collect()
-        };
+        // Keep the parallel iterator indexed so Rayon can fill the output
+        // directly. Preserve the per-face fallback for partial geometry.
+        if faces.len() >= 32_768 && faces.iter().all(valid) {
+            return faces.par_iter().with_min_len(4_096).map(project).collect();
+        }
+        return faces
+            .iter()
+            .filter(|face| valid(face))
+            .map(project)
+            .collect();
     }
     let mut triangles = Vec::with_capacity(geom.positions.len() / 3);
     for chunk in geom.positions.as_chunks::<3>().0 {

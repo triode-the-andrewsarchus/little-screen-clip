@@ -373,6 +373,33 @@ mod direct_tests {
     }
 
     #[test]
+    fn direct_reader_checks_all_corner_domains_before_expansion() {
+        let token = AtomicBool::new(false);
+        let prefix = format!("{HEAD}vt 1 1\n{}", "f 1/1/1 2/1/1 3/1/2\n".repeat(9000));
+        let gap = "# no declarations\n".repeat(8000);
+        for tail in [
+            "f 1 2 3",
+            "f 1//1 2//1 3//1",
+            "f 1/1 2/1 3/1",
+            "f 1/1/1 2/1/1 3/1/2 4/2/2",
+            "f 1/1/1 2/1/1 3/1/4294967295",
+            "f 1/1/1 2/1/1 3/1/",
+            "f 1/1/1 2/1/1 3/1/2/",
+        ] {
+            let input = format!("{prefix}{gap}{tail}");
+            assert!(
+                direct::Source::read(input.as_bytes(), &token).is_none(),
+                "{tail}"
+            );
+        }
+        let input = format!("{prefix}{gap}usemtl red\nusemtl green\nf 1/1/1 2/1/1 3/1/2 4/1/1");
+        let resources = Libraries::default();
+        let data = direct::Source::read(input.as_bytes(), &token).unwrap();
+        let mesh = data.triangles(&resources, &token).unwrap();
+        assert!(mesh == decode(input.as_bytes(), &resources).unwrap());
+    }
+
+    #[test]
     fn generated_normals_follow_objects_materials_and_uv_seams() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("part.obj");

@@ -8,9 +8,9 @@ use super::super::{
 };
 use super::Libraries;
 use rayon::prelude::*;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-const BLOCK: usize = 256 << 10;
+const BLOCK: usize = 64 << 10;
 
 #[derive(Default)]
 struct Block<'a> {
@@ -20,7 +20,8 @@ struct Block<'a> {
     libraries: Vec<&'a str>,
     materials: Vec<(usize, &'a str)>,
     objects: Vec<usize>,
-    faces: Vec<&'a str>,
+    faces: Vec<Face>,
+    domains: Domains,
 }
 
 fn vector(mut words: std::str::SplitAsciiWhitespace<'_>) -> Option<Vec3> {
@@ -34,8 +35,13 @@ fn block<'a>(bytes: &'a [u8], token: &AtomicBool) -> Option<Block<'a>> {
     }
     let text = std::str::from_utf8(bytes).ok()?;
     let mut out = Block::default();
-    for line in text.lines() {
-        out.push(line)?;
+    let mut start = 0;
+    for end in memchr::memchr_iter(b'\n', bytes) {
+        out.push(&text[start..end])?;
+        start = end + 1;
+    }
+    if start < bytes.len() {
+        out.push(&text[start..])?;
     }
     Some(out)
 }
@@ -58,8 +64,7 @@ impl<'a> Block<'a> {
                 words.next()?.parse::<f32>().ok()?;
                 self.textures += 1;
             }
-            // Retain slices into the input until all three index domains are known.
-            "f" if line.len() >= 7 => self.faces.push(&line.trim_start()[1..]),
+            "f" if line.len() >= 7 => self.add_face(words)?,
             "mtllib" if self.materials.is_empty() => {
                 self.libraries.push(line.trim_start()[6..].trim())
             }
@@ -81,13 +86,24 @@ impl<'a> Block<'a> {
         }
         Some(())
     }
+
+    fn add_face(&mut self, mut words: std::str::SplitAsciiWhitespace<'_>) -> Option<()> {
+        let a = self.domains.corner(words.next()?)?;
+        let b = self.domains.corner(words.next()?)?;
+        let c = self.domains.corner(words.next()?)?;
+        self.faces.push([a, b, c]);
+        if let Some(word) = words.next() {
+            self.faces.push([a, c, self.domains.corner(word)?]);
+        }
+        words.next().is_none().then_some(())
+    }
 }
 
 pub(super) struct Source<'a> {
     parts: Vec<Block<'a>>,
     positions: Vec<Vec3>,
     normals: Vec<Vec3>,
-    textures: usize,
+    faces: usize,
 }
 
 // Both neighbours use the same newline. Bound the search for pathological
@@ -106,14 +122,23 @@ fn end(bytes: &[u8], pos: usize) -> Option<usize> {
 impl<'a> Source<'a> {
     pub(super) fn read(bytes: &'a [u8], token: &AtomicBool) -> Option<Self> {
         let n = bytes.len().div_ceil(BLOCK);
-        let mut parts: Vec<Block<'_>> = (0..n)
+        // Charge triangulated quads as two faces while collecting so a
+        // dense run of short lines cannot allocate a full oversized mesh.
+        let used = AtomicUsize::new(0);
+        let parts: Vec<Block<'_>> = (0..n)
             .into_par_iter()
             .map(|i| {
                 let start = if i == 0 { 0 } else { end(bytes, i * BLOCK)? };
                 let stop = end(bytes, (i + 1) * BLOCK)?;
-                block(&bytes[start..stop], token)
+                let part = block(&bytes[start..stop], token)?;
+                let len = part.faces.len();
+                (used.fetch_add(len, Ordering::Relaxed) + len <= MAX_FACETS).then_some(part)
             })
             .collect::<Option<_>>()?;
+        Self::assemble(parts)
+    }
+
+    fn assemble(mut parts: Vec<Block<'a>>) -> Option<Self> {
         let count = parts.iter().map(|p| p.positions.len()).sum();
         if count > MAX_VERTICES {
             return None;
@@ -136,19 +161,24 @@ impl<'a> Source<'a> {
                 p.materials.insert(0, (0, name));
             }
             last = p.materials.last().map(|&(_, name)| name);
-            positions.append(&mut p.positions);
-            normals.append(&mut p.normals);
+            // Release the block storage before expanding the triangles.
+            positions.extend(std::mem::take(&mut p.positions));
+            normals.extend(std::mem::take(&mut p.normals));
             textures += p.textures;
             faces += p.faces.len();
         }
-        if faces == 0 || faces > MAX_FACETS {
+        if faces == 0
+            || !parts
+                .iter()
+                .all(|p| p.domains.matches(count, textures, normal_count))
+        {
             return None;
         }
         Some(Self {
             parts,
             positions,
             normals,
-            textures,
+            faces,
         })
     }
 
@@ -165,90 +195,128 @@ impl<'a> Source<'a> {
         resources: &Libraries,
         token: &AtomicBool,
     ) -> Option<Vec<Triangle>> {
+        if token.load(Ordering::Relaxed) {
+            return None;
+        }
         if self.normals.is_empty() {
             return self.generated(resources, token);
         }
-        let mut lists: Vec<_> = self
-            .parts
-            .par_iter()
-            .map(|part| {
-                if token.load(Ordering::Relaxed) {
-                    return None;
-                }
-                let mut out = Vec::with_capacity(part.faces.len() * 2);
-                let mut changes = part.materials.iter().peekable();
-                let mut color = None;
-                for (i, line) in part.faces.iter().enumerate() {
-                    while let Some((_, name)) = changes.next_if(|(first, _)| *first == i) {
-                        color = resources.colors.get(*name).copied();
+
+        // A validated, nonempty input has a contiguous span for every
+        // output face. Indexed collect places triangles in their final
+        // order without a second mesh-sized allocation and serial copy.
+        let ranges = self.ranges(resources);
+        let mesh = (0..self.faces)
+            .into_par_iter()
+            .with_min_len(2048)
+            .map_init(
+                || &ranges[0],
+                |batch, i| {
+                    if i < batch.start || i >= batch.start + batch.faces.len() {
+                        *batch = &ranges[ranges.partition_point(|r| r.start <= i) - 1];
                     }
-                    self.face(line, color, &mut out)?;
+                    let face = batch.faces[i - batch.start];
+                    let points = face.map(|v| self.positions[v.position as usize]);
+                    let normals = face.map(|v| self.normals[v.attribute as usize]);
+                    Triangle::oriented(points, Some(normals), batch.tint)
+                },
+            )
+            .collect();
+        (!token.load(Ordering::Relaxed)).then_some(mesh)
+    }
+
+    fn ranges(&self, resources: &Libraries) -> Vec<FaceRange<'_>> {
+        let mut out = Vec::new();
+        let mut base = 0;
+        for block in &self.parts {
+            let mut first = 0;
+            let mut tint = None;
+            for (i, name) in &block.materials {
+                if *i > first {
+                    out.push(FaceRange {
+                        start: base + first,
+                        faces: &block.faces[first..*i],
+                        tint,
+                    });
                 }
-                Some(out)
-            })
-            .collect::<Option<_>>()?;
-        let count = lists.iter().map(Vec::len).sum();
-        if count > MAX_FACETS {
-            return None;
-        }
-        let mut all = Vec::with_capacity(count);
-        for list in &mut lists {
-            all.append(list);
-        }
-        Some(all)
-    }
-
-    fn corner(&self, word: &str) -> Option<(Vec3, Vec3)> {
-        let (position, rest) = word.split_once('/')?;
-        let (texture, normal) = rest.split_once('/')?;
-        if self.textures == 0 {
-            if !texture.is_empty() {
-                return None;
+                first = *i;
+                tint = resources.colors.get(*name).copied();
             }
-        } else if index(texture)? >= self.textures {
+            if first < block.faces.len() {
+                out.push(FaceRange {
+                    start: base + first,
+                    faces: &block.faces[first..],
+                    tint,
+                });
+            }
+            base += block.faces.len();
+        }
+        out
+    }
+}
+
+struct FaceRange<'a> {
+    start: usize,
+    faces: &'a [Face],
+    tint: Option<[f32; 4]>,
+}
+
+// Exactly one extra index matters per vertex. Explicit normals take
+// precedence, otherwise the texture index distinguishes smoothing seams.
+#[derive(Clone, Copy, Hash, Eq, PartialEq)]
+struct Vertex {
+    position: u32,
+    attribute: u32,
+}
+type Face = [Vertex; 3];
+
+#[derive(Default)]
+struct Domains {
+    max: [u32; 3],
+    layout: Option<[bool; 2]>,
+}
+
+impl Domains {
+    fn corner(&mut self, token: &str) -> Option<Vertex> {
+        let position;
+        let mut uv = 0;
+        let mut normal = 0;
+        if let Some((p, tail)) = token.split_once('/') {
+            position = index(p)?;
+            if let Some((t, n)) = tail.split_once('/') {
+                if !t.is_empty() {
+                    uv = index(t)?;
+                }
+                normal = index(n)?;
+            } else {
+                uv = index(tail)?;
+            }
+        } else {
+            position = index(token)?;
+        }
+        let layout = [uv != 0, normal != 0];
+        if *self.layout.get_or_insert(layout) != layout {
             return None;
         }
-        Some((
-            *self.positions.get(index(position)?)?,
-            *self.normals.get(index(normal)?)?,
-        ))
+        self.max[0] = self.max[0].max(position);
+        self.max[1] = self.max[1].max(uv);
+        self.max[2] = self.max[2].max(normal);
+        Some(Vertex {
+            position: position - 1,
+            attribute: if normal != 0 { normal - 1 } else { uv },
+        })
     }
 
-    fn face(
-        &self,
-        line: &str,
-        color: Option<[f32; 4]>,
-        triangles: &mut Vec<Triangle>,
-    ) -> Option<()> {
-        let ([a, b, c], fourth) = polygon(line, |word| self.corner(word))?;
-        triangles.push(Triangle::oriented(
-            [a.0, b.0, c.0],
-            Some([a.1, b.1, c.1]),
-            color,
-        ));
-        if let Some(d) = fourth {
-            triangles.push(Triangle::oriented(
-                [a.0, c.0, d.0],
-                Some([a.1, c.1, d.1]),
-                color,
-            ));
-        }
-        Some(())
+    // Check the largest positive index in each domain once, after
+    // all declarations (including forward references) have been read.
+    fn matches(&self, p: usize, t: usize, n: usize) -> bool {
+        self.layout.is_none_or(|layout| layout == [t != 0, n != 0])
+            && self.max[0] as usize <= p
+            && self.max[1] as usize <= t
+            && self.max[2] as usize <= n
     }
 }
 
-fn index(s: &str) -> Option<usize> {
-    s.parse::<u32>().ok()?.checked_sub(1).map(|i| i as usize)
-}
-
-fn polygon<T>(line: &str, corner: impl Fn(&str) -> Option<T>) -> Option<([T; 3], Option<T>)> {
-    let mut words = line.split_ascii_whitespace();
-    let a = corner(words.next()?)?;
-    let b = corner(words.next()?)?;
-    let c = corner(words.next()?)?;
-    let d = match words.next() {
-        Some(word) => Some(corner(word)?),
-        None => None,
-    };
-    words.next().is_none().then_some(([a, b, c], d))
+fn index(word: &str) -> Option<u32> {
+    word.parse().ok().filter(|&v| v != 0)
 }

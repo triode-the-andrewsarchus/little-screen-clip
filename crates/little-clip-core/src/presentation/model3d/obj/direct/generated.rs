@@ -1,19 +1,11 @@
 //! Generate the same area-weighted normals as the general reader. An OBJ
 //! position splits at group boundaries, material changes and UV seams.
-use super::{Block, Libraries, MAX_FACETS, MAX_VERTICES, Source, Triangle, Vec3, index, polygon};
-use rayon::prelude::*;
+use super::{Block, Libraries, MAX_VERTICES, Source, Triangle, Vec3, Vertex};
 use scenix_math::Vec3 as Point;
 use scenix_mesh::Geometry;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct Vertex {
-    position: u32,
-    uv: u32,
-}
-
-type Face = ([Vertex; 3], Option<Vertex>);
 type Tint = Option<[f32; 4]>;
 
 impl Source<'_> {
@@ -22,46 +14,15 @@ impl Source<'_> {
         resources: &Libraries,
         token: &AtomicBool,
     ) -> Option<Vec<Triangle>> {
-        let parts: Vec<Vec<Face>> = self
-            .parts
-            .par_iter()
-            .map(|part| {
-                if token.load(Ordering::Relaxed) {
-                    return None;
-                }
-                part.faces
-                    .iter()
-                    .map(|s| polygon(s, |w| self.vertex(w)))
-                    .collect::<Option<_>>()
-            })
-            .collect::<Option<_>>()?;
-
         let mut mesh = Indexed::new(&self.positions);
-        for (part, faces) in self.parts.iter().zip(parts) {
+        mesh.geometry.indices.reserve(self.faces * 3);
+        for part in &self.parts {
             if token.load(Ordering::Relaxed) {
                 return None;
             }
-            mesh.extend(part, faces, resources)?;
+            mesh.extend(part, resources)?;
         }
         mesh.finish(token)
-    }
-
-    fn vertex(&self, word: &str) -> Option<Vertex> {
-        let (position, uv) = if self.textures == 0 {
-            (word, 0)
-        } else {
-            let (p, t) = word.split_once('/')?;
-            let uv = index(t)?;
-            if uv >= self.textures {
-                return None;
-            }
-            (p, uv as u32)
-        };
-        let position = index(position)?;
-        (position < self.positions.len()).then_some(Vertex {
-            position: position as u32,
-            uv,
-        })
     }
 }
 
@@ -98,11 +59,10 @@ impl<'a> Indexed<'a> {
         }
     }
 
-    fn extend(&mut self, part: &Block<'a>, faces: Vec<Face>, resources: &Libraries) -> Option<()> {
+    fn extend(&mut self, part: &Block<'a>, resources: &Libraries) -> Option<()> {
         let mut objects = part.objects.iter().copied().peekable();
         let mut changes = part.materials.iter().peekable();
-        self.geometry.indices.reserve(faces.len() * 3);
-        for (i, (corners, fourth)) in faces.into_iter().enumerate() {
+        for (i, corners) in part.faces.iter().enumerate() {
             if objects.next_if_eq(&i).is_some() {
                 self.group += 1;
             }
@@ -111,10 +71,6 @@ impl<'a> Indexed<'a> {
             }
             let [a, b, c] = corners.map(|v| self.slot(v));
             self.geometry.indices.extend_from_slice(&[a, b, c]);
-            if let Some(v) = fourth {
-                let d = self.slot(v);
-                self.geometry.indices.extend_from_slice(&[a, c, d]);
-            }
         }
         if objects.next().is_some() {
             self.group += 1;
@@ -122,9 +78,7 @@ impl<'a> Indexed<'a> {
         for &(_, name) in changes {
             self.use_material(name, resources);
         }
-        (self.geometry.triangle_count() <= MAX_FACETS
-            && self.geometry.vertex_count() <= MAX_VERTICES)
-            .then_some(())
+        (self.geometry.vertex_count() <= MAX_VERTICES).then_some(())
     }
 
     fn use_material(&mut self, name: &'a str, resources: &Libraries) {
@@ -146,10 +100,10 @@ impl<'a> Indexed<'a> {
             let slot = &mut self.slots[index as usize];
             if slot.group == 0 {
                 slot.group = self.group;
-                slot.uv = vertex.uv;
+                slot.uv = vertex.attribute;
                 return index;
             }
-            if slot.group == self.group && slot.uv == vertex.uv {
+            if slot.group == self.group && slot.uv == vertex.attribute {
                 return index;
             }
             if hop == 3 {
@@ -160,7 +114,7 @@ impl<'a> Indexed<'a> {
                 slot.next = next;
                 self.slots.push(Slot {
                     group: self.group,
-                    uv: vertex.uv,
+                    uv: vertex.attribute,
                     next: 0,
                 });
                 points.push(points[vertex.position as usize]);
