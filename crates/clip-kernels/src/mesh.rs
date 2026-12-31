@@ -169,10 +169,31 @@ impl<'a> Raster<'a> {
         let mut outline = Outline::default();
         outline.contour(&points, FACE, 1, height);
         outline.stroke(points, area2.abs(), height);
-        self.paint(outline, fill, line);
+        self.paint(outline, fill, line, 220);
     }
 
-    fn paint(&mut self, mut outline: Outline, fill: [u8; 3], line: [u8; 3]) {
+    /// Stroke an independent 1.2 px model edge with flat ends, using the
+    /// triangle scan converter's sample grid and reusable row storage.
+    pub fn segment(&mut self, (x, y): Point, (u, v): Point, color: [u8; 3]) {
+        let (dx, dy) = (u - x, v - y);
+        let length = (dx * dx + dy * dy).sqrt();
+        if !length.is_finite() || length <= f32::EPSILON {
+            return;
+        }
+        let scale = RADIUS / length;
+        let (nx, ny) = (dy * scale, -dx * scale);
+        let points = [
+            (x + nx, y + ny),
+            (u + nx, v + ny),
+            (u - nx, v - ny),
+            (x - nx, y - ny),
+        ];
+        let mut outline = Outline::default();
+        outline.contour(&points, WIRE, 1, self.pixels.len() / self.width);
+        self.paint(outline, color, color, 255);
+    }
+
+    fn paint(&mut self, mut outline: Outline, fill: [u8; 3], line: [u8; 3], opacity: u32) {
         let edges = &mut outline.edges[..outline.len];
         let Some(first) = edges.iter().map(|e| e.next).min() else {
             return;
@@ -194,7 +215,7 @@ impl<'a> Raster<'a> {
                 area[FACE] += change[FACE];
                 area[WIRE] += change[WIRE];
                 if area != [0, 0] {
-                    composite(pixel, fill, line, area);
+                    composite(pixel, fill, line, area, opacity);
                 }
             }
             changes.fill([0; 2]);
@@ -202,11 +223,10 @@ impl<'a> Raster<'a> {
     }
 }
 
-fn composite(pixel: &mut [u8; 4], fill: [u8; 3], line: [u8; 3], area: Coverage) {
-    // Both colors are opaque before coverage and the original paint
-    // opacities (235 and 220) are applied. Fold source-over twice into
+fn composite(pixel: &mut [u8; 4], fill: [u8; 3], line: [u8; 3], area: Coverage, opacity: u32) {
+    // Apply the original paint opacities after coverage. Fold source-over twice into
     // three nonnegative weights summing to 255, including destination alpha.
-    let wire = (area[WIRE].clamp(0, 16) as u32 * 220 + 8) / 16;
+    let wire = (area[WIRE].clamp(0, 16) as u32 * opacity + 8) / 16;
     let face = (area[FACE].clamp(0, 16) as u32 * 235 * (255 - wire) + 2040) / (16 * 255);
     let dst = 255 - wire - face;
     for i in 0..3 {

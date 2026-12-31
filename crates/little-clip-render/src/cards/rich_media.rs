@@ -285,14 +285,78 @@ impl ScreenRenderer {
         let base_c = self.color_from_hex(&self.palette.harmonies.base);
         let bg_c = self.color_from_hex(&self.palette.colors.surface_recessed);
 
+        if !mesh.details.marks.is_empty() {
+            let step = mesh.details.marks.len().div_ceil(budget).max(1);
+            Self::draw_model_marks(
+                pixmap,
+                mesh.details.marks.iter().step_by(step),
+                transform_v,
+                base_c,
+            );
+        }
+        if projected.is_empty() {
+            return;
+        }
+        let Some((mut raster, wire)) = Self::model_raster(pixmap, base_c) else {
+            return;
+        };
+        for (_, diff, material, points) in projected {
+            let color = material
+                .and_then(|[r, g, b, a]| Color::from_rgba(r, g, b, a))
+                .unwrap_or(base_c);
+            let light = diff * 0.7;
+            let shade = |background: f32, surface: f32| {
+                ((background * (1.0 - light) + surface * light) * 255.0) as u8
+            };
+            let fill = [
+                shade(bg_c.red(), color.red()),
+                shade(bg_c.green(), color.green()),
+                shade(bg_c.blue(), color.blue()),
+            ];
+            raster.triangle(points, fill, wire);
+        }
+    }
+
+    fn model_raster(
+        pixmap: &mut Pixmap,
+        color: Color,
+    ) -> Option<(clip_kernels::mesh::Raster<'_>, [u8; 3])> {
+        let width = pixmap.width() as usize;
+        let raster =
+            clip_kernels::mesh::Raster::new(pixmap.data_mut().as_chunks_mut::<4>().0, width)?;
+        let base = color.to_color_u8();
+        Some((raster, [base.red(), base.green(), base.blue()]))
+    }
+
+    fn draw_model_marks<'a>(
+        pixmap: &mut Pixmap,
+        marks: impl Iterator<Item = &'a model3d::Mark> + Clone,
+        transform_v: impl Fn(model3d::Vec3) -> (f32, f32, f32),
+        base_c: Color,
+    ) {
+        if marks.clone().all(|m| m.end.is_some()) {
+            let Some((mut raster, wire)) = Self::model_raster(pixmap, base_c) else {
+                return;
+            };
+            for mark in marks {
+                if let Some(end) = mark.end {
+                    let (x, y, _) = transform_v(mark.start);
+                    let (u, v, _) = transform_v(end);
+                    raster.segment((x, y), (u, v), mark.color.unwrap_or(wire));
+                }
+            }
+
+            return;
+        }
+
+        // Keep point clouds and their interleaved camera glyphs in source order.
         let line_stroke = Stroke {
             width: 1.2,
             ..Default::default()
         };
 
-        let mark_step = mesh.details.marks.len().div_ceil(budget).max(1);
         let mut paint = Paint::default();
-        for mark in mesh.details.marks.iter().step_by(mark_step) {
+        for mark in marks {
             let (x, y, _) = transform_v(mark.start);
             paint.set_color(
                 mark.color
@@ -309,33 +373,6 @@ impl ScreenRenderer {
             } else if let Some(rect) = tiny_skia::Rect::from_xywh(x - 1., y - 1., 2., 2.) {
                 pixmap.fill_rect(rect, &paint, Transform::identity(), None);
             }
-        }
-
-        if projected.is_empty() {
-            return;
-        }
-        let width = pixmap.width() as usize;
-        let Some(mut raster) =
-            clip_kernels::mesh::Raster::new(pixmap.data_mut().as_chunks_mut::<4>().0, width)
-        else {
-            return;
-        };
-        let base = base_c.to_color_u8();
-        let wire = [base.red(), base.green(), base.blue()];
-        for (_, diff, material, points) in projected {
-            let color = material
-                .and_then(|[r, g, b, a]| Color::from_rgba(r, g, b, a))
-                .unwrap_or(base_c);
-            let light = diff * 0.7;
-            let shade = |background: f32, surface: f32| {
-                ((background * (1.0 - light) + surface * light) * 255.0) as u8
-            };
-            let fill = [
-                shade(bg_c.red(), color.red()),
-                shade(bg_c.green(), color.green()),
-                shade(bg_c.blue(), color.blue()),
-            ];
-            raster.triangle(points, fill, wire);
         }
     }
 

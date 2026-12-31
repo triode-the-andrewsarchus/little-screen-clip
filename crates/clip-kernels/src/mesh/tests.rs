@@ -51,27 +51,67 @@ fn small_faces_and_joins_track_the_vector_renderer_on_painted_pixels() {
             .unwrap()
             .triangle(triangle, FILL, LINE);
 
-        // Count only the union of painted pixels. A large blank background
-        // must never hide a missing edge or an empty preview.
-        let mut error = 0;
-        let mut painted = 0;
-        let mut peak = 0;
-        for (pixel, target) in actual.iter().zip(expected.data().as_chunks::<4>().0) {
-            if pixel[3] == 0 && target[3] == 0 {
-                continue;
-            }
-            painted += 1;
-            for i in 0..4 {
-                let delta = pixel[i].abs_diff(target[i]);
-                error += usize::from(delta);
-                peak = peak.max(delta);
-            }
+        check_pixels(&actual, &expected);
+    }
+}
+
+fn check_pixels(actual: &[[u8; 4]], expected: &Pixmap) {
+    // Count only the union of painted pixels. A large blank background
+    // must never hide a missing edge or an empty preview.
+    let mut error = 0;
+    let mut painted = 0;
+    let mut peak = 0;
+    for (pixel, target) in actual.iter().zip(expected.data().as_chunks::<4>().0) {
+        if pixel[3] == 0 && target[3] == 0 {
+            continue;
         }
-        assert!(
-            painted > 0 && error <= painted * 4 * 3 && peak <= 60,
-            "{triangle:?}: {error} total error on {painted} pixels, max {peak}"
+        painted += 1;
+        for i in 0..4 {
+            let delta = pixel[i].abs_diff(target[i]);
+            error += usize::from(delta);
+            peak = peak.max(delta);
+        }
+    }
+    assert!(
+        painted > 0 && error <= painted * 4 * 3 && peak <= 60,
+        "{error} total error on {painted} pixels, max {peak}"
+    );
+}
+
+#[test]
+fn independent_edges_match_path_strokes_including_clipping_and_short_segments() {
+    let mut expected = Pixmap::new(WIDTH as u32, WIDTH as u32).unwrap();
+    let mut actual = vec![[0; 4]; WIDTH * WIDTH];
+    let mut raster = Raster::new(&mut actual, WIDTH).unwrap();
+    let mut paint = Paint::default();
+    paint.set_color_rgba8(LINE[0], LINE[1], LINE[2], 255);
+    let stroke = Stroke {
+        width: 1.2,
+        ..Default::default()
+    };
+    for (a, b) in [
+        ((-9., 8.), (25., 27.)),
+        ((62., 40.), (3., 62.)),
+        ((33.2, 24.8), (33.2, 14.)),
+        ((18., 15.25), (41., 15.25)),
+        ((8., 53.), (8.2, 53.6)),
+        ((67., -3.), (3., 67.)),
+    ] {
+        raster.segment(a, b, LINE);
+        let mut pen = PathBuilder::new();
+        pen.move_to(a.0, a.1);
+        pen.line_to(b.0, b.1);
+        expected.stroke_path(
+            &pen.finish().unwrap(),
+            &paint,
+            &stroke,
+            Transform::identity(),
+            None,
         );
     }
+    raster.segment((20., 20.), (20., 20.), LINE);
+    raster.segment((f32::NAN, 1.), (1., f32::INFINITY), LINE);
+    check_pixels(&actual, &expected);
 }
 
 #[test]
