@@ -94,6 +94,39 @@ fn cancellation_precedes_import() {
 
 #[test]
 #[ignore = "requires KiCad 10 and unprivileged bubblewrap"]
+fn duplicated_imports_keep_independent_revisions_and_raster_sizes() {
+    use crate::eda::read_board_strip;
+    use std::sync::Arc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("first.PCB");
+    let b = dir.path().join("second.pcb");
+    std::fs::write(&a, GEDA).unwrap();
+    std::fs::write(&b, GEDA).unwrap();
+    let load = |path: &Path, size| {
+        read_board_strip(path, size, &false.into())
+            .unwrap()
+            .unwrap()
+    };
+    let size = [240, 96];
+    let first = load(&a, size);
+    assert!(first.image.is_some());
+    let copy = load(&b, size);
+    assert!(!Arc::ptr_eq(&first, &copy));
+    assert!(first.image == copy.image);
+    assert!(read_board_strip(&b, size, &true.into()).is_err());
+    let larger = load(&b, [320, 180]);
+    assert!(larger.image.is_some() && copy.image != larger.image);
+    let changed = std::str::from_utf8(GEDA).unwrap().replace("30000", "26000");
+    std::fs::write(&b, changed).unwrap();
+    let second = load(&b, size);
+    assert!(!Arc::ptr_eq(&copy, &second));
+    assert_ne!(first.summary.specs, second.summary.specs);
+    assert!(Arc::ptr_eq(&first, &load(&a, size)));
+}
+
+#[test]
+#[ignore = "requires KiCad 10 and unprivileged bubblewrap"]
 fn geda_import_draws_the_copper_track_and_warns_in_comparison() {
     let path = Path::new("a.pcb");
     let cancel = AtomicBool::new(false);

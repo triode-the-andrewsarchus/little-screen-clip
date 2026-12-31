@@ -14,7 +14,7 @@ use std::{path::Path, sync::atomic::AtomicBool};
 const PREFIX: usize = 8192;
 const COMPOUND: &[u8] = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1";
 
-fn extension(path: &Path) -> Option<&'static str> {
+pub(super) fn extension(path: &Path) -> Option<&'static str> {
     let ext = path.extension()?.to_str()?;
     [
         "brd", "pcb", "asc", "cpa", "fab", "txt", "json", "epro", "zip", "PcbDoc", "CMPcbDoc",
