@@ -76,11 +76,14 @@ install `nasm dav1d libopenmpt opus libvorbis` on Arch or
 `./launch.sh build`. The optional decoder is packaged automatically with matching
 FFmpeg headers. Set `LITTLE_CLIP_MEDIA_PREVIEW=0` to use only system FFmpeg.
 
-Tracker playback needs FFmpeg with libopenmpt. STEP and IGES need Open CASCADE DRAW
-(`DRAWEXE` or `occt-draw`, including its resources) and bubblewrap.
+Tracker playback needs FFmpeg with libopenmpt.
 
-BREP, compressed STEP and Parasolid also use Open CASCADE DRAW. Foreign
-PCB import needs KiCad 10 or later with `/usr/bin/kicad-cli pcb import`.
+Files reads STEP edges and simple planar solids directly. Build
+`clip-scene-worker` alongside Files and install bubblewrap for small STEP
+solids. For other STEP surfaces, IGES, BREP and Parasolid, install Open CASCADE
+DRAW (`DRAWEXE` or `occt-draw`, including its resources) and bubblewrap.
+
+Foreign PCB import needs KiCad 10 or later with `/usr/bin/kicad-cli pcb import`.
 Install bubblewrap for these conversions. For chip layouts, install pip for
 the system Python and run `scripts/prepare_klayout.sh`.
 

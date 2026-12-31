@@ -162,6 +162,8 @@ The header tells you what the row counts. A document can have more pages, cells 
 Each row fits its subject into the available space. Use the dimensions and units to compare sizes across files. Two objects that fill the same area on screen can be very different sizes.
 
 - **Orbit views** The pictures show the same scene from different angles. Hover over one to start a rotating view. A Blender file can supply a single saved picture instead.
+- **STEP edges** While Files builds curved surfaces, you may see the part’s edges first. Open the [3D viewer](../Studios/spatial-user.md#3d-meshes) to orbit or zoom right away. The shaded model keeps your view.
+- **OBJ colors** Keep the referenced `.mtl` files with the model. If a library is missing, the geometry still appears, but its materials can lose their colors.
 - **Scene details** For a mesh, compare the original triangle count with the number drawn in the preview. The axis label tells you which way is up. A Gaussian scene lists its point count, color space, center and radius in scene units.
 - **Material samples** Each named sample shows how one material looks under lighting. Hover to inspect the material and its texture references. Compare Jade, Amber and Marine in the example below.
 - **Toolpaths** G-code shows the path from above in the XY plane. Thin muted lines mark rapid travel. Heavier lines distinguish cutting or feed moves from extrusion. The ring marks the final position shown.
@@ -188,7 +190,7 @@ Each row fits its subject into the available space. Use the dimensions and units
 | [X3D](strip:x3d) | .x3d | Orbit the static XML scene and isolate a part. |
 | [Laser scans](strip:e57) | .e57 | Compare sampled scans by position, elevation, intensity or saved color. |
 | [Camera reconstruction](strip:colmap) | cameras, images and points3D (.txt or .bin) | Orbit the sparse cloud and inspect the viewing directions of the cameras. Keep companion files together. |
-| [STEP](strip:step) | .step .stp | Check dimensions and open the details for the schema, author and source system. Requires the isolated CAD helper. |
+| [STEP](strip:step) | .step .stp .p21 .stpz | Check dimensions and open the details for the schema, author, source system and how the surfaces were built. |
 | [3D meshes](strip:mesh) | .stl .obj .gltf .glb .fbx .ply .vrm .iges .igs | Orbit views of the scene. GLB and PLY content determine the renderer. IGES requires the isolated CAD helper. |
 | [Gaussian scenes](strip:gaussian) | .ply .splat .sog .spz .glb | Orbit previews for supported splat data. |
 | [ChituBox](strip:resin) | .ctb | Review print settings and step through readable exposure masks. Protected layers retain the job overview. |

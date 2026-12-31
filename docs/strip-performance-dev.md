@@ -58,6 +58,42 @@ Three readers account for 69 of the 88 misses in the CSV. Filter the `reader` co
 
 Median times for the simple XCF, HDF5, NetCDF-4 and PFA/PFB/SFD examples ranged from 1.5 to 10.0 ms. Their readers still delegate complex composites, unsupported dataset layouts and unusual fonts. HDF4 remains a separate path at 77.8 ms. The Samsung SRW showed a provisional embedded picture in 1.1 ms and settled in 222 ms. The Phase One IIQ took 12.8 ms in the sweep and 13.1 ms in isolation. Camera metadata and the final thumbnail still come from the complete read.
 
+### OBJ and STEP previews
+
+Seven pairs of fresh release processes compared `60021f241` with `78cd8d83e` on identical inputs. The two builds alternated running first. Each had a private application cache and warmed the UI on a text row. Filesystem pages could be warm. Times are medians in milliseconds. For ten files the first measurement ends when **every** row has a picture. Settled includes all four views and any surface conversion.
+
+| Input | First content, before → after | Speedup | Settled, before → after |
+| --- | ---: | ---: | ---: |
+| OBJ, 18,032 triangles | 120.22 → 7.44 | 16.2× | 124.56 → 7.91 |
+| OBJ, 264,514 triangles | 2,141.01 → 22.47 | 95.3× | 2,143.13 → 23.16 |
+| STEP box | 63.41 → 4.07 | 15.6× | 63.41 → 4.46 |
+| Compressed STEP box | 64.32 → 4.17 | 15.4× | 64.32 → 4.58 |
+| Cylinder | 63.23 → 4.50 | 14.1× | 65.40 → 13.27 |
+| Plate with a hole | 67.37 → 4.71 | 14.3× | 67.73 → 13.58 |
+| Filleted box | 74.01 → 4.74 | 15.6× | 76.19 → 18.33 |
+| Gripper mount | 105.32 → 6.59 | 16.0× | 107.50 → 31.73 |
+| Camera body | 449.78 → 11.64 | 38.6× | 452.00 → 171.73 |
+| Screw | 76.51 → 4.98 | 15.4× | 78.80 → 86.69 |
+| Connecting rods | 291.14 → 7.47 | 39.0× | 293.38 → 295.73 |
+| STEP assembly, 2.48 MB | 991.33 → 15.40 | 64.4× | 993.95 → 1,011.20 |
+| Ten box sizes | 318.12 → 8.78 | 36.2× | 318.12 → 9.56 |
+| Ten OBJ scales | 606.66 → 19.37 | 31.3× | 613.50 → 20.61 |
+| Ten different STEP parts | 703.82 → 17.40 | 40.4× | 708.46 → 202.18 |
+| Ten different OBJ files | 2,178.99 → 40.09 | 54.4× | 2,187.99 → 42.57 |
+| Ten mixed OBJ and STEP files | 3,118.17 → 34.44 | 90.5× | 3,120.19 → 1,034.58 |
+
+OBJ reads positions, normals and polygon corners in parallel. Relative indices count back from the declarations before each face. The studio reuses the row’s mesh after validating the file and its material libraries. With the same build, the cloth took 12.87 ms with relative indices and 12.08 ms with six-sided faces.
+
+STEP can show placed boundary curves while a worker builds the solid. Orbit, zoom, pan and axis changes carry over. Closed shells with simple planar faces can finish directly. For small solids the isolated worker tries [stepmesh](https://crates.io/crates/stepmesh/0.2.0) for up to 200 ms. Other surfaces go to Open CASCADE DRAW. The screw and connecting rods still need DRAW. The 2.48 MB assembly goes directly to DRAW for the surfaces. Its first view improved by 64× while full conversion still took about a second.
+
+The geometry check compared 29 inputs, including parts from [stepmesh](https://github.com/serdarvaran/stepmesh/tree/1f30d798ae4635de2ccad87d886e7d965add2037), [step_link](https://github.com/jorgeandrecastro/step_link/tree/15a2564d4b0fca1f46de9b69047a2be70cab9e91) and [step.parts](https://github.com/earthtojake/step.parts/tree/b38799b4a378d24f6ade064073d39565fbc51638). Both builds rejected one unresolved external reference. Of the remaining 28, four used planar faces, 20 used stepmesh and four used DRAW. Relative to the previous DRAW meshes, the largest differences were 0.047 mm in axis bounds, 0.74% in triangle surface area and 1.24% in signed volume. These are comparisons of display meshes.
+
+With both general scene workers occupied, a blank OBJ row could wait behind surface conversions. Giving visible rows their first pass before shading reduced the time to see all ten rows in the mixed folder from 118 to 34 ms in nine paired runs. Worker limits stayed the same.
+
+The interactive viewer was timed separately on an RTX 3090 using a headless OpenGL context, including GPU completion and excluding display synchronization. Over 31 loaded frames at 1080p, rotating the large OBJ dropped from 27.0 to 0.33 ms per frame and wireframe rotation from 165.3 to 0.40 ms. The old software renderer sampled the mesh. The GPU drew all 264,514 triangles. At 3840 × 2160 the corresponding GPU medians were 0.44 and 0.53 ms. In a separate cold viewer run, the 9,610 assembly edges took 13.84 ms to reach the framebuffer. While the surfaces loaded, 622 moving frames took a median of 1.77 ms and a 95th percentile of 2.20 ms.
+
+The desktop viewer uses OpenGL 3.3 and a depth buffer when available. In `[model3d]`, set `gpu_triangle_limit = 0` for software rendering. The shipped setting allows one million triangles. Existing sections without that key inherit `workbench_triangle_limit`.
+
 ### USD and board previews
 
 These separate comparisons use medians in milliseconds across five pairs of fresh release processes. The old and new builds took turns running first. Each process warmed the shared UI with a text row and used private application caches. First content is the first visible angle or the first image of saved copper routing. The settled measurement includes all four angles or the completed KiCad import. Ten-file measurements end once every row has a picture. The varied USD sets change geometry between files.

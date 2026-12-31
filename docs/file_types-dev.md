@@ -560,7 +560,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [ ] Khronos extension declarations (`extensionsUsed`, `extensionsRequired`)
     - [x] `.vrm` — VRM 0.x and 1.x embedded meshes in their saved bind pose, license, author, bone and expression summaries.
       - [ ] Expression controls, skin animation and spring simulation.
-    - [x] `.obj`
+    - [x] `.obj` — Wavefront meshes with material colors from local `.mtl` libraries, relative indices, polygon fans and generated normals where needed.
     - [x] `.stl`
       - [ ] Solid header title / 80-byte binary header text
     - [x] `.ply` — ordinary ASCII and binary polygon meshes, RGB points and point clouds. Gaussian PLY uses the separate splat viewer.
@@ -569,7 +569,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [ ] Animation and interactive scene behavior.
     - [x] `.fbx` — static FBX scenes using ufbx, with model strips and orbit views.
     - [x] `.iges`, `.igs` — tessellated faces through Open CASCADE DRAW and bubblewrap.
-    - [x] `.step`, `.stp` — STEP model faces through the same isolated CAD converter.
+    - [x] `.step`, `.stp`, `.p21` — STEP Part 21. Read closed convex planar faces directly and show placed edges while curved surfaces load. Small solids use stepmesh in the isolated scene worker. Open CASCADE DRAW handles other surfaces.
       - [x] Header section metadata (`FILE_DESCRIPTION`, `FILE_NAME`, `FILE_SCHEMA`, author, organization, timestamp)
     - [x] `.dxf` — ASCII and binary DXF. Points, lines, faces, circles, arcs, ellipses, polyline bulges, transformed block arrays and saved dimension blocks. Curves use chords of at most 5°.
       - [ ] Dimension text and arbitrary extrusion axes.
@@ -593,8 +593,8 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [ ] `.ogex` — Open Game Engine Exchange
     - [ ] `.u3d` — Universal 3D (3D PDF embedding)
     - [ ] `.prc` — Product Representation Compact (3D PDF / CAD) (May need disambiguation with Palm OS applications and Mobipocket eBooks)
-    - [x] `.stpz` — one STEP member in a compressed archive.
-    - [ ] `.p21`, `.210`, `.stpnc`, `.stpx` — standalone STEP variants.
+    - [x] `.stpz` — one compressed STEP member (`.step`, `.stp` or `.p21`) uses the same preview and viewer.
+    - [ ] `.210`, `.stpnc`, `.stpx` — other STEP variants.
     - [ ] `.x3db`, `.x3dv` — X3D binary and VRML encodings
     - [ ] Parametric mechanical CAD and Open BIM
       - [x] `.FCStd` — saved FreeCAD preview, grouped component tree and properties.
