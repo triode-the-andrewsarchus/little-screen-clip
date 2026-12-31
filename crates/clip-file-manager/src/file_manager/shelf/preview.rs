@@ -1,5 +1,6 @@
 //! Small, bounded previews for visible Shelf cards; file reads stay on workers.
 
+mod priority;
 use super::super::content::Payload;
 use super::super::display_path;
 use super::super::image_strip::CameraDetails;
@@ -11,6 +12,7 @@ use little_clip_core::jobs::JobReceiver;
 use little_clip_core::{
     BackgroundJobs, ClipItem, ClipPayload, ImageThumbnail, JobError, JobTicket, SlotId,
 };
+use priority::NextPass;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -158,6 +160,7 @@ pub(in crate::file_manager) fn load_engineering(
 // One visible burst can keep the four decoder threads busy between UI frames.
 // This bounds in-flight results, not worker concurrency. Offscreen jobs still retire.
 const VISIBLE_BURST: usize = 10;
+const PREVIEW_WORKERS: usize = 4;
 
 impl Source {
     fn is_gallery(&self) -> bool {
@@ -677,6 +680,7 @@ enum Prepared {
 
 enum Delivery {
     Initial(JobReceiver<Prepared>),
+    Waiting(Option<NextPass>),
     Final(JobReceiver<Data>),
 }
 
@@ -759,38 +763,32 @@ impl Pending {
     fn poll(&mut self) -> Option<Result<Data, JobError>> {
         use super::super::preview_job::poll;
         let initial = match &self.receiver {
+            Delivery::Waiting(_) => return None,
             Delivery::Final(receiver) => return poll(receiver, self.response_deadline),
             Delivery::Initial(receiver) => match poll(receiver, self.response_deadline)? {
                 Ok(prepared) => prepared,
                 Err(error) => return Some(Err(error)),
             },
         };
-        // Keep the original visible admission, cancellation token and budget.
-        // Expensive grammar work must not starve the text raster queue.
-        let token = self.cancelled.clone();
-        let (ticket, receiver) = match initial {
+        let next = match initial {
             Prepared::Complete(data) => return Some(Ok(*data)),
-            Prepared::Camera(details) => self
-                .executor
-                .submit(details.remaining(), move || details.finish(&token)),
+            Prepared::Camera(details) => {
+                NextPass::new(self.executor, details.remaining(), move |token| {
+                    details.finish(token)
+                })
+            }
             Prepared::Board(path, revision, remaining) => {
-                self.executor.submit(remaining, move || {
-                    super::super::eda::load_listing(&path, revision, &token)
+                NextPass::new(self.executor, remaining, move |token| {
+                    super::super::eda::load_listing(&path, revision, token)
                 })
             }
             Prepared::Highlight(path, work, remaining) => {
-                static COLORS: std::sync::LazyLock<BackgroundJobs> =
-                    std::sync::LazyLock::new(|| {
-                        let cores = std::thread::available_parallelism().map_or(4, usize::from);
-                        BackgroundJobs::new((cores / 2).clamp(1, VISIBLE_BURST / 2), VISIBLE_BURST)
-                    });
-                COLORS.submit(remaining, move || {
-                    text_data(&path, work.finish(&token), &token)
+                NextPass::new(priority::colors(), remaining, move |token| {
+                    text_data(&path, work.finish(token), token)
                 })
             }
         };
-        self.ticket = ticket;
-        self.receiver = Delivery::Final(receiver);
+        self.receiver = Delivery::Waiting(Some(next));
         None
     }
 }
@@ -914,6 +912,7 @@ impl Previews {
         self.pending.retain(|id, _| visible.contains(id));
         self.drop_cpu_images
             .retain(|id| self.pending.contains_key(id));
+        self.resume_visible();
     }
 
     pub fn get(&self, id: uuid::Uuid) -> Option<&Ready> {
@@ -931,12 +930,6 @@ impl Previews {
         workers > 1 && self.pending_on(music_preview_jobs()) >= workers * 3 / 4
     }
 
-    fn pending_on(&self, executor: &BackgroundJobs) -> usize {
-        self.pending
-            .values()
-            .filter(|pending| std::ptr::eq(pending.executor, executor))
-            .count()
-    }
     pub fn refresh(&mut self, id: uuid::Uuid, source: Source) -> bool {
         self.start(id, source, true)
     }
@@ -965,7 +958,7 @@ impl Previews {
         let (executor, limit, deadline) = source.execution();
         if self.pending.contains_key(&id)
             || (!refresh && self.ready.contains_key(&id))
-            || self.pending_on(executor) >= limit
+            || !self.admit_first(executor, limit)
         {
             return false;
         }
@@ -984,6 +977,8 @@ impl Previews {
     }
 
     pub fn poll_evicting(&mut self, ctx: &egui::Context) -> (bool, Vec<uuid::Uuid>) {
+        // Hosts without a visible-set pass still advance on the next poll.
+        self.resume_visible();
         let mut completed = Vec::new();
         self.pending.retain(|id, pending| {
             let result = match pending.poll() {
@@ -1190,13 +1185,13 @@ pub(in crate::file_manager) fn upload_texture(
 
 fn text_preview_jobs() -> &'static BackgroundJobs {
     static JOBS: std::sync::LazyLock<BackgroundJobs> =
-        std::sync::LazyLock::new(|| BackgroundJobs::new(4, VISIBLE_BURST));
+        std::sync::LazyLock::new(|| BackgroundJobs::new(PREVIEW_WORKERS, VISIBLE_BURST));
     &JOBS
 }
 
 pub(in crate::file_manager) fn gallery_preview_jobs() -> &'static BackgroundJobs {
     static JOBS: std::sync::LazyLock<BackgroundJobs> =
-        std::sync::LazyLock::new(|| BackgroundJobs::new(4, VISIBLE_BURST));
+        std::sync::LazyLock::new(|| BackgroundJobs::new(PREVIEW_WORKERS, VISIBLE_BURST));
     &JOBS
 }
 
