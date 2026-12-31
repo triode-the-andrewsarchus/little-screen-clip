@@ -64,6 +64,7 @@ macro_rules! preview_payloads {
 }
 
 preview_payloads! {
+    analysis_session => AnalysisSession(Arc<super::signal_view::session::Timeline>),
     scope => Scope(Arc<super::scope_view::strip::Preview>),
     touchstone => Touchstone(Arc<super::touchstone_view::strip::Preview>),
     logic => Logic(Arc<super::logic_view::strip::Preview>),

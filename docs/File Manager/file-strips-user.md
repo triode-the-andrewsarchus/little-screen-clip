@@ -229,7 +229,7 @@ Check the units in the header and on each plot first. Moving right can mean a la
 - **Traffic counts** Packet and CAN bars group traffic into time intervals. Taller bars mean more packets or frames in that interval. On a CAN strip, a warning color marks an interval with errors. Hover for counts and a sample frame when available.
 - **Radio and tag data** An I/Q waterfall puts time across the row and frequency up the side. A radio channel list uses RX and TX for receive and transmit frequencies. For a tag, compare the bytes present with the reported capacity.
 
-An analysis session can show just the recording and equation counts. Open it in Files or double-click its Canvas tile for the traces. For circuit files, see [EDA file inspection and previews](../eda_previews-user.md).
+In an analysis session, each bar spans one recording. The shaded area marks the saved time window. The preview reads the session file alone, so you can see the timing even when recordings are offline. Open the session in Files or double-click its Canvas tile to load the traces. For circuit files, see [EDA file inspection and previews](../eda_previews-user.md).
 
 | Format | File names | Preview |
 | --- | --- | --- |
@@ -240,7 +240,7 @@ An analysis session can show just the recording and equation counts. Open it in 
 | [EasyEDA Pro](strip:easyeda-pro) | .epro .zip | Compare the routing and outlines of two layouts in one project. |
 | [SPICE and LTspice](strip:spice) | .cir .sp .spice .asc .raw .plt | Netlist, schematic, waveform or plot settings. Files checks shared suffixes before choosing this preview. |
 | [Oscilloscope](strip:scope) | .wfm .csv .bin .trc | Signal traces. Shared names require matching measurement headers. |
-| [Analysis session](strip:analysis) | .clip-analysis | The header shows recording and equation counts. Focus the session to see the signal traces. |
+| [Analysis session](strip:analysis) | .clip-analysis | Compare recording intervals against the saved window. The header shows recording and equation counts. |
 | [Power recording](strip:power) | .jls | Recorded measurement channels. |
 | [Touchstone](strip:touchstone) | .s1p … .s128p .ts | Network parameter sweeps for 1–128 ports. A .ts file must contain Touchstone data. |
 | [Logic analyzer](strip:logic) | .sr .sal .vcd .dsl .bin | Digital channel transitions, including identified DSView and binary captures. |

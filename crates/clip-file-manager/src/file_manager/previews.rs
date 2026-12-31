@@ -770,7 +770,11 @@ impl EntryPreviews {
         let show: Strip = match format {
             Format::AnalysisSession => {
                 let detail = ready.map_or("Analysis session", |ready| ready.data.detail.as_str());
-                super::ui::information_strip(ui, row, entry, detail, Some(columns), colors);
+                let body =
+                    super::ui::information_strip(ui, row, entry, detail, Some(columns), colors);
+                if let Some(session) = ready.and_then(|ready| ready.data.analysis_session()) {
+                    session.paint(ui, body, colors);
+                }
                 return (None, false);
             }
             Format::Oscilloscope | Format::PowerRecording => {

@@ -3,11 +3,11 @@ use super::{
     Capture, Reference, Source, SourceAction, Viewer, derived, extent, inputs, logic_view,
     scope_view,
 };
-use crate::file_source::FileSource;
-use egui::{Context, Ui};
+use crate::{file_source::FileSource, ui_appearance::WorkbenchColors};
+use egui::{Context, FontId, Rect, Ui, pos2};
 use little_clip_core::{
     BackgroundJobs, JobError,
-    engineering::analysis::Clock,
+    engineering::{analysis::Clock, waveforms::display_value},
     file_source::{create_file_in, read_file_snapshot_with_source},
     kernel_interface::{DocumentResources, pin_content_directory},
     path_address::{decode_file_name, decode_path, display_path},
@@ -48,26 +48,73 @@ pub(in crate::file_manager) fn preview(
         crate::icons::Icon::Waves,
     );
     if !cancel.load(Ordering::Relaxed) {
-        data.detail = match Recipe::read(path) {
-            Ok((recipe, _)) => format!(
-                "Recordings {} · Equations {}",
-                recipe.sources.len(),
-                recipe.derived.equation_count(),
-            ),
-            Err(error) => error,
-        };
+        match Timeline::read(path) {
+            Ok(timeline) => {
+                data.detail = format!(
+                    "Recordings {} · Equations {} · Window {} … {}",
+                    timeline.recordings.len(),
+                    timeline.equations,
+                    display_value(timeline.span.start, "s"),
+                    display_value(timeline.span.end, "s"),
+                );
+                data.payload =
+                    crate::file_manager::media::PreviewPayload::AnalysisSession(timeline.into());
+            }
+            Err(error) => data.detail = error,
+        }
     }
     data
 }
 
-/// Saved intervals only. A passive tile never opens any recording.
+/// Saved intervals only. List rows and Canvas tiles never open a recording.
 pub(in crate::file_manager) struct Timeline {
-    pub span: Range<f64>,
-    pub equations: usize,
-    pub recordings: Vec<(String, Range<f64>)>,
+    span: Range<f64>,
+    equations: usize,
+    recordings: Vec<(String, Range<f64>)>,
 }
+
 impl Timeline {
-    pub fn read(path: &Path) -> Result<Self, String> {
+    pub(in crate::file_manager) fn paint(&self, ui: &Ui, rect: Rect, c: WorkbenchColors) {
+        let domain = self.recordings.iter().fold(self.span.clone(), |d, (_, r)| {
+            d.start.min(r.start)..d.end.max(r.end)
+        });
+        let width = domain.end - domain.start;
+        if !rect.is_positive() || !width.is_finite() || width <= 0. {
+            return;
+        }
+        let painter = ui.painter_at(rect);
+        let x = |t: f64| rect.left() + ((t - domain.start) / width) as f32 * rect.width();
+        let row = (rect.height() / self.recordings.len().max(1) as f32).min(32.);
+        let height = row * self.recordings.len() as f32;
+        let top = rect.center().y - height * 0.5;
+        let area = Rect::from_min_max(
+            pos2(x(self.span.start), top),
+            pos2(x(self.span.end), top + height),
+        );
+        painter.rect_filled(area, 1., c.accent.gamma_multiply(0.18));
+        for (i, (label, range)) in self.recordings.iter().enumerate() {
+            let y = top + row * (i + 1) as f32;
+            painter.rect_filled(
+                Rect::from_min_max(
+                    pos2(x(range.start), y - (row * 0.4).min(6.)),
+                    pos2(x(range.end), y),
+                ),
+                1.,
+                c.accent,
+            );
+            if row >= 22. {
+                painter.text(
+                    pos2(rect.left(), y - row),
+                    egui::Align2::LEFT_TOP,
+                    label,
+                    FontId::proportional(11.),
+                    c.text_secondary,
+                );
+            }
+        }
+    }
+
+    fn read(path: &Path) -> Result<Self, String> {
         let (recipe, _) = Recipe::read(path)?;
         let recordings = recipe
             .sources
@@ -1042,7 +1089,9 @@ mod tests {
         Recipe::take(&viewer)
             .write(Target::New(path.clone()))
             .unwrap();
-        let timeline = Timeline::read(&path).unwrap();
+        let data = preview(&path, &cancel);
+        let timeline = data.analysis_session().unwrap();
+        assert!(data.detail.contains("Window"));
         assert_eq!(timeline.recordings.len(), 1);
         assert!(timeline.recordings[0].0.contains("trace.vcd"));
         let load = || Viewer::restore(&path, Some((&root, Path::new(""))), &cancel).unwrap();
@@ -1053,6 +1102,13 @@ mod tests {
         recipe.sources[0].path = display_path(&source);
         std::fs::write(&path, serde_json::to_vec(&recipe).unwrap()).unwrap();
         assert!(matches!(load().sources[0].capture, Capture::Unavailable(_)));
+        fs::remove_file(source).unwrap();
+        // A strip uses the saved clock even when the recording is offline.
+        let offline = preview(&path, &cancel);
+        assert_eq!(
+            offline.analysis_session().unwrap().recordings,
+            timeline.recordings
+        );
     }
 
     #[test]

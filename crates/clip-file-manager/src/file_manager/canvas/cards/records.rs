@@ -15,14 +15,6 @@ pub(in crate::file_manager::canvas) struct Record {
 }
 
 pub(super) fn load(path: &Path, format: Format, edge: u32, token: &AtomicBool) -> Option<Output> {
-    if format == Format::AnalysisSession {
-        return Some(Output::Card(
-            match files::signal_view::session::Timeline::read(path) {
-                Ok(timeline) => Card::Analysis(timeline),
-                Err(error) => Card::Label(error),
-            },
-        ));
-    }
     let entry = snapshot(path)?;
     let mut data = if format == Format::Notebook {
         files::notebook::canvas_excerpt(path, token)?
@@ -30,7 +22,8 @@ pub(super) fn load(path: &Path, format: Format, edge: u32, token: &AtomicBool) -
         let source = Source::for_document(format, path.into(), entry.revision);
         let data = source.load_scoped(CompanionScope::SourceOnly, token);
         if matches!(data.payload, PreviewPayload::Empty) {
-            return None;
+            return (format == Format::AnalysisSession)
+                .then_some(Output::Card(Card::Label(data.detail)));
         }
         data
     };
