@@ -204,6 +204,14 @@ pub(super) fn describe(face: &ttf_parser::Face<'_>, faces: u32, selected: u32) -
     (detail, description)
 }
 
+/// A capped sample may use less than the full width on large displays.
+/// Keep both axes at the same scale so circles stay round.
+pub(super) fn sample_rect(area: Rect, width: u32, height: u32) -> Rect {
+    let size = vec2(width as f32, height as f32);
+    let scale = (area.size() / size).min_elem().max(0.);
+    egui::Align2::LEFT_CENTER.align_size_within_rect(size * scale, area)
+}
+
 pub(super) fn show(
     ui: &mut Ui,
     row: Rect,
@@ -266,6 +274,21 @@ pub(super) fn show(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capped_font_samples_are_never_stretched_into_the_strip() {
+        for (area, w, h) in [
+            (vec2(3714., 66.), 2048, 66),
+            (vec2(1100., 95.), 2200, 128),
+            (vec2(560.5, 60.5), 561, 61),
+        ] {
+            let outer = Rect::from_min_size(pos2(3., 4.), area);
+            let sample = sample_rect(outer, w, h);
+            assert_eq!(sample.left(), outer.left());
+            assert!(sample.width() <= area.x + 0.01 && sample.height() <= area.y + 0.01);
+            assert!((sample.width() / w as f32 - sample.height() / h as f32).abs() < 0.00001);
+        }
+    }
 
     #[test]
     fn web_font_rows_reuse_normalized_outlines_until_source_replacement() {

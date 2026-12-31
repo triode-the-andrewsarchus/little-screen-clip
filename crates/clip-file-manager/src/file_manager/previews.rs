@@ -877,6 +877,7 @@ impl EntryPreviews {
                 super::font_strip::show(ui, row, entry, columns, self.cache.get(id), colors);
             if let Some(document) = document {
                 let (width, height) = raster_dimensions(ui, strip);
+                let strip = super::font_strip::sample_rect(strip, width, height);
                 let color = [
                     colors.text_primary.r(),
                     colors.text_primary.g(),
