@@ -102,7 +102,7 @@ fn closing(s: &str) -> Option<usize> {
     None
 }
 
-fn statement<'a>(rest: &mut &'a str) -> Option<&'a str> {
+fn statement<'a>(rest: &mut &'a str, header: bool) -> Option<&'a str> {
     let mut s = rest.trim_ascii_start();
     while let Some(comment) = s.strip_prefix("/*") {
         s = comment.split_once("*/")?.1.trim_ascii_start();
@@ -121,6 +121,13 @@ fn statement<'a>(rest: &mut &'a str) -> Option<&'a str> {
                 start = i + 1;
                 start += memchr::memchr(b'\'', &s.as_bytes()[start..])? + 1;
             }
+            // STEP Tools inserts field descriptions between arguments.
+            // Only skip these in the header, whose fields are not consumed
+            // here. Topology references must never see comment contents.
+            b'/' if header => {
+                let body = s[i..].strip_prefix("/*")?;
+                start = i + 2 + body.find("*/")? + 2;
+            }
             _ => return None,
         }
     }
@@ -138,7 +145,7 @@ impl<'a> Index<'a> {
             cancel,
         };
         loop {
-            let text = statement(&mut rest)?;
+            let text = statement(&mut rest, false)?;
             if text == "ENDSEC" {
                 break;
             }
@@ -148,7 +155,7 @@ impl<'a> Index<'a> {
             let id = key.trim_ascii().parse::<Id>().ok()?;
             db.add(id, record.trim_ascii_start(), max_id)?;
         }
-        (statement(&mut rest)? == "END-ISO-10303-21"
+        (statement(&mut rest, false)? == "END-ISO-10303-21"
             && !db.shapes.is_empty()
             && rest.trim_ascii().is_empty())
         .then_some(db)
@@ -202,11 +209,11 @@ fn data_section(bytes: &[u8]) -> Option<&str> {
     let mut rest = std::str::from_utf8(bytes)
         .ok()?
         .trim_start_matches('\u{feff}');
-    if statement(&mut rest)? != "ISO-10303-21" || statement(&mut rest)? != "HEADER" {
+    if statement(&mut rest, false)? != "ISO-10303-21" || statement(&mut rest, false)? != "HEADER" {
         return None;
     }
-    while statement(&mut rest)? != "ENDSEC" {}
-    if statement(&mut rest)? != "DATA" {
+    while statement(&mut rest, true)? != "ENDSEC" {}
+    if statement(&mut rest, false)? != "DATA" {
         return None;
     }
     Some(rest)
@@ -215,10 +222,24 @@ fn data_section(bytes: &[u8]) -> Option<&str> {
 #[test]
 fn scan_ignores_string_punctuation_but_never_crosses_unclosed_quotes() {
     let mut input = "/*;*/#1=LABEL('α''β;#2027/γ',#3);#2=FOO('');";
-    let label = statement(&mut input).unwrap();
+    let label = statement(&mut input, false).unwrap();
     assert_eq!(refs(label).collect::<Vec<_>>(), [1, 3]);
-    assert_eq!(statement(&mut input), Some("#2=FOO('')"));
+    assert_eq!(statement(&mut input, false), Some("#2=FOO('')"));
     assert!(input.is_empty());
-    assert!(statement(&mut "#3=LABEL('never closes);").is_none());
-    assert!(statement(&mut "#3=LABEL(/* hidden */'x');").is_none());
+    assert!(statement(&mut "#3=LABEL('never closes);", false).is_none());
+    assert!(statement(&mut "#3=LABEL(/* hidden */'x');", false).is_none());
+}
+
+#[test]
+fn commented_header_skips_fake_delimiters_without_admitting_commented_data() {
+    let input = b"ISO-10303-21; HEADER;
+        FILE_DESCRIPTION(/* ENDSEC; DATA; #41 = ' */('A/*;*/B'), /* level */'2;1');
+        ENDSEC; DATA; #7=SHAPE_REPRESENTATION('',(),#20); ENDSEC; END-ISO-10303-21;";
+    let cancel = AtomicBool::new(false);
+    let db = Index::read(input, &cancel).unwrap();
+    assert_eq!(db.shapes, [7]);
+    assert!(data_section(b"ISO-10303-21; HEADER; FILE_NAME(/* unclosed); ENDSEC; DATA;").is_none());
+    let commented = b"ISO-10303-21; HEADER; ENDSEC; DATA;
+        #7=SHAPE_REPRESENTATION('',(/* #8 */),#20); ENDSEC; END-ISO-10303-21;";
+    assert!(Index::read(commented, &cancel).is_none());
 }
