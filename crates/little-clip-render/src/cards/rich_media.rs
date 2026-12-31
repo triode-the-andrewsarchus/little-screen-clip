@@ -204,7 +204,7 @@ impl ScreenRenderer {
         angle_y: f32,
     ) {
         let [vp_x, vp_y, vp_w, vp_h] = bounds;
-        let tilt_x = 0.35f32;
+        let tilt_x = crate::model_surface::TILT;
 
         let sin_y = angle_y.sin();
         let cos_y = angle_y.cos();
@@ -214,7 +214,11 @@ impl ScreenRenderer {
         let is_z_up = mesh.format.z_up();
         let center = mesh.center;
         let max_dim = mesh.max_dimension.max(0.001);
-        let scale = (vp_w.min(vp_h) * 0.42) / (max_dim * 0.5);
+        let scale = if mesh.is_step_outline() {
+            crate::model_surface::orbit_scale(mesh, vp_w, vp_h)
+        } else {
+            (vp_w.min(vp_h) * 0.42) / (max_dim * 0.5)
+        };
 
         let cx = vp_x + vp_w * 0.5;
         let cy = vp_y + vp_h * 0.5;

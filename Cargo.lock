@@ -8058,6 +8058,7 @@ dependencies = [
  "little-clip-core",
  "little-clip-scene",
  "pulldown-cmark 0.13.6",
+ "rayon",
  "resvg 0.50.0",
  "scraper",
  "serde_json",

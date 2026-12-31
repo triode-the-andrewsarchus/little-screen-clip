@@ -7,6 +7,9 @@
 //! two writes per sample row regardless of the width of the triangle.
 #![forbid(unsafe_code)]
 
+mod depth;
+pub use depth::Visibility;
+
 #[cfg(test)]
 mod tests;
 

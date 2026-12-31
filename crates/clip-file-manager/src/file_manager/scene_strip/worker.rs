@@ -255,7 +255,7 @@ impl Request<'_> {
         let mut frames = Vec::with_capacity(4);
         let metadata = Arc::new(metadata);
         if let backend::Renderer::Mesh { model, rasterizer } = &renderer
-            && model.thumbnail_triangles.len() + model.details.marks.len() >= 2_000
+            && backend::preview_elements(model) >= 2_000
         {
             return self.mesh_views(model, rasterizer, metadata);
         }
@@ -286,7 +286,13 @@ impl Request<'_> {
         use rayon::prelude::*;
         let draw = |view| {
             backend::cancelled(self.cancel)?;
-            let image = backend::draw_mesh(model, rasterizer, backend::camera(view, 0.), SIZE)?;
+            let image = backend::draw_mesh(
+                model,
+                rasterizer,
+                backend::camera(view, 0.),
+                SIZE,
+                self.cancel,
+            )?;
             Ok(Progress {
                 metadata: metadata.clone(),
                 view,

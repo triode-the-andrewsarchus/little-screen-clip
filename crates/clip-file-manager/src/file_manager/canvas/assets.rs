@@ -298,7 +298,7 @@ impl Sources {
                 self.admit(name, Kind::Card)
             })
             .ok()?;
-            crate::file_manager::scene_strip::spatial_thumbnail(&model, self.edge, cancel).ok()?
+            crate::file_manager::scene_strip::spatial_thumbnail(model, self.edge, cancel).ok()?
         } else {
             cards::specimens(&mut file, path, self.edge, cancel, |name| {
                 Kind::of(name)?;

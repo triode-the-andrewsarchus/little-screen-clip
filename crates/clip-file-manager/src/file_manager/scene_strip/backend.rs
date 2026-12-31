@@ -2,7 +2,9 @@ use super::super::filesystem;
 use crate::file_source::{FileSource, ReadCheck};
 use image::RgbaImage;
 use little_clip_core::{
-    kernel_interface::DocumentResources, palette::AppPalette, presentation::model3d::Model3d,
+    kernel_interface::DocumentResources,
+    palette::AppPalette,
+    presentation::model3d::{Model3d, ModelFormat},
 };
 use little_clip_scene::{OrbitCamera, SplatRenderer, SplatScene};
 use std::{
@@ -37,7 +39,7 @@ pub(super) enum Metadata {
 pub(super) enum Renderer {
     Gaussian(Box<SplatRenderer>),
     Mesh {
-        model: Box<Model3d>,
+        model: Arc<Model3d>,
         rasterizer: Box<little_clip_render::ScreenRenderer>,
     },
 }
@@ -224,11 +226,11 @@ fn load_mesh(
 }
 
 pub(in crate::file_manager) fn spatial_thumbnail(
-    mesh: &Model3d,
+    mesh: Model3d,
     edge: u32,
     token: &AtomicBool,
 ) -> Result<egui::ColorImage, String> {
-    let (mut renderer, _) = mesh_renderer(mesh, &AppPalette::default());
+    let (mut renderer, _) = mesh_renderer(&Arc::new(mesh), &AppPalette::default());
     let frame = render(&mut renderer, camera(0, 0.), [edge, edge], token)?;
     Ok(egui::ColorImage::from_rgba_unmultiplied(
         [edge as usize; 2],
@@ -253,9 +255,16 @@ fn preview_marks(mesh: &Model3d) -> Vec<little_clip_core::model3d::Mark> {
     result.extend(src[..points].iter().step_by(step).copied());
     result
 }
-fn mesh_renderer(mesh: &Model3d, palette: &AppPalette) -> (Renderer, Metadata) {
+fn preview_mesh(mesh: &Arc<Model3d>) -> Arc<Model3d> {
+    if (mesh.format == ModelFormat::Obj || mesh.format.is_step())
+        && (1..=little_clip_render::ScreenRenderer::SURFACE_TRIANGLE_LIMIT)
+            .contains(&mesh.triangles.len())
+        && mesh.details.marks.is_empty()
+    {
+        return mesh.clone();
+    }
     let step = mesh.triangles.len().div_ceil(MESH_TRIANGLES).max(1);
-    let preview = Model3d {
+    Arc::new(Model3d {
         name: mesh.name.clone(),
         format: mesh.format,
         details: little_clip_core::model3d::Details {
@@ -269,7 +278,15 @@ fn mesh_renderer(mesh: &Model3d, palette: &AppPalette) -> (Renderer, Metadata) {
         center: mesh.center,
         size: mesh.size,
         max_dimension: mesh.max_dimension,
-    };
+    })
+}
+
+pub(super) fn preview_elements(mesh: &Model3d) -> usize {
+    mesh.triangles.len().max(mesh.thumbnail_triangles.len()) + mesh.details.marks.len()
+}
+
+fn mesh_renderer(mesh: &Arc<Model3d>, palette: &AppPalette) -> (Renderer, Metadata) {
+    let preview = preview_mesh(mesh);
     let marks = &preview.details.marks;
     let (preview_count, color) = if let Some(cloud) = &mesh.details.cloud {
         let points = marks.iter().filter(|m| m.end.is_none()).count();
@@ -296,10 +313,7 @@ fn mesh_renderer(mesh: &Model3d, palette: &AppPalette) -> (Renderer, Metadata) {
         } else {
             "Material colors"
         };
-        (
-            (preview.thumbnail_triangles.len() + marks.len()).to_string(),
-            label,
-        )
+        (preview_elements(&preview).to_string(), label)
     };
     let metadata = Metadata::Mesh {
         summary: mesh.summary(),
@@ -318,11 +332,17 @@ fn mesh_renderer(mesh: &Model3d, palette: &AppPalette) -> (Renderer, Metadata) {
         z_up: mesh.format.z_up(),
     };
     let mut rasterizer = little_clip_render::ScreenRenderer::fallback(Default::default());
-    rasterizer.config.model3d.preview_triangle_limit = MESH_TRIANGLES;
+    // After a full surface exceeded its overdraw limit, bound the fallback
+    // too. Repeated viewport-sized triangles make the painter costly.
+    rasterizer.config.model3d.preview_triangle_limit = if preview.triangles.is_empty() {
+        MESH_TRIANGLES
+    } else {
+        128
+    };
     rasterizer.palette = palette.clone();
     (
         Renderer::Mesh {
-            model: Box::new(preview),
+            model: preview,
             rasterizer: Box::new(rasterizer),
         },
         metadata,
@@ -341,7 +361,7 @@ pub(super) fn render(
         Renderer::Gaussian(renderer) => renderer
             .render(camera, size[0], size[1])
             .map_err(|error| error.to_string())?,
-        Renderer::Mesh { model, rasterizer } => draw_mesh(model, rasterizer, camera, size)?,
+        Renderer::Mesh { model, rasterizer } => draw_mesh(model, rasterizer, camera, size, token)?,
     };
     cancelled(token)?;
     Ok(Frame {
@@ -354,16 +374,22 @@ pub(super) fn draw_mesh(
     rasterizer: &little_clip_render::ScreenRenderer,
     camera: OrbitCamera,
     size: [u32; 2],
+    token: &AtomicBool,
 ) -> Result<RgbaImage, String> {
     let mut pixels = tiny_skia::Pixmap::new(size[0], size[1]).ok_or("Invalid mesh preview size")?;
     let background = rasterizer.color_from_hex(&rasterizer.palette.colors.surface_recessed);
     pixels.fill(background);
-    rasterizer.draw_model3d_viewport(
-        &mut pixels,
-        model,
-        [0.0, 0.0, size[0] as f32, size[1] as f32],
-        camera.yaw,
-    );
+    if !background.is_opaque()
+        || !rasterizer.draw_model_surface(&mut pixels, model, camera.yaw, token)
+    {
+        cancelled(token)?;
+        rasterizer.draw_model3d_viewport(
+            &mut pixels,
+            model,
+            [0.0, 0.0, size[0] as f32, size[1] as f32],
+            camera.yaw,
+        );
+    }
     // tiny-skia stores premultiplied pixels; Frame images use straight RGBA.
     let bytes = if background.is_opaque() {
         pixels.take()
@@ -400,8 +426,8 @@ pub(super) fn cancelled(token: &AtomicBool) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    fn fixture(name: &str) -> Model3d {
-        Model3d::load_file(
+    fn fixture(name: &str) -> Arc<Model3d> {
+        Model3d::load_cached(
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../little-clip-core/tests/fixtures/models")
                 .join(name),
@@ -422,6 +448,41 @@ mod tests {
         };
         assert_eq!(preview_count, "1680 points · 72 camera edges");
         assert_eq!(color, "Point RGB");
+    }
+
+    #[test]
+    fn full_orbit_includes_material_faces_between_thumbnail_samples() {
+        let mut mesh = Model3d::load_bytes(
+            b"v -1 -1 0\nv 1 -1 0\nv 0 1 0\nf 1 2 3\n",
+            "obj",
+            "triangle".into(),
+        )
+        .unwrap();
+        let face = mesh.triangles[0].with_color([1., 0., 0., 1.]);
+        let mut empty = face;
+        empty.v2 = empty.v1;
+        empty.v3 = empty.v1;
+        // The previous stride-2 renderer only saw the even faces.
+        mesh.triangles = vec![empty; 12_000];
+        mesh.triangles[11_999] = face;
+        mesh.thumbnail_triangles = vec![empty; 6_000];
+        let mesh = Arc::new(mesh);
+        let (mut renderer, metadata) = mesh_renderer(&mesh, &AppPalette::default());
+        let Renderer::Mesh { model, .. } = &renderer else {
+            panic!()
+        };
+        assert!(Arc::ptr_eq(model, &mesh));
+        assert!(matches!(metadata,Metadata::Mesh{preview_count,..} if preview_count=="12000"));
+        for view in 0..4 {
+            let image = render(&mut renderer, camera(view, 0.), [192, 108], &false.into())
+                .unwrap()
+                .image;
+            let coverage = image
+                .pixels()
+                .filter(|pixel| pixel[0] > 40 && pixel[1] == 0 && pixel[2] == 0)
+                .count();
+            assert!(coverage > 400, "view {view} only covered {coverage} pixels");
+        }
     }
 
     #[test]

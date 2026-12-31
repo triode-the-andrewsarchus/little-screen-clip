@@ -63,6 +63,7 @@ pub enum RenderError {
 
 pub mod diagram;
 pub mod markdown;
+mod model_surface;
 mod scene_preview;
 pub mod syntax;
 
