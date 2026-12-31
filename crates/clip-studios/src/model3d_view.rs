@@ -32,6 +32,8 @@ fn triangle_sample_step(total_triangles: usize, budget: usize) -> usize {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModelLoadingStatus {
     Loading,
+    /// The STEP boundary is interactive while the converter builds surfaces.
+    Refining,
     Ready,
     Error(String),
 }
@@ -52,6 +54,7 @@ pub struct Model3dViewerState {
     pub status: ModelLoadingStatus,
     pub mesh: Option<Arc<Model3d>>,
     pub rx: Option<little_clip_core::jobs::JobReceiver<Result<Arc<Model3d>, String>>>,
+    outline: Option<std::sync::mpsc::Receiver<Arc<Model3d>>>,
     load_ticket: Option<JobTicket>,
     cancelled: Arc<std::sync::atomic::AtomicBool>,
     plates: Vec<egui::TextureHandle>,
@@ -200,6 +203,28 @@ impl InlineModel3dPreview {
     }
 }
 
+fn load_cached_model(
+    path: &std::path::Path,
+    check: &crate::file_source::ReadCheck,
+    token: &std::sync::atomic::AtomicBool,
+    outline: Option<std::sync::mpsc::SyncSender<Arc<Model3d>>>,
+) -> Result<Arc<Model3d>, String> {
+    let (mut input, source) = check.open(path, None, token)?;
+    if let Some(tx) = outline
+        && let Some(mesh) = Model3d::step_preview_input(path, &mut input, token)?
+    {
+        source.check_file(&input)?;
+        check.validate(token)?;
+        if !mesh.is_step_outline() {
+            return Ok(mesh);
+        }
+        tx.try_send(mesh).map_err(|_| "Model viewer closed")?;
+    }
+    let mesh = Model3d::load_cached_input_cancellable(path, input, usize::MAX, token)?;
+    source.check()?;
+    Ok(mesh)
+}
+
 impl Model3dViewerState {
     /// Begins loading a 3D model asynchronously from disk on a background thread.
     pub fn from_file(path: PathBuf) -> Self {
@@ -208,24 +233,21 @@ impl Model3dViewerState {
     pub fn from_file_checked(path: PathBuf, check: crate::file_source::ReadCheck) -> Self {
         let mut viewer = Self::new(Some(path.clone()), None);
         let token = viewer.cancelled.clone();
+        let format = ModelFormat::from_path(&path);
+        let outline = format.is_some_and(ModelFormat::is_step).then(|| {
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            viewer.outline = Some(rx);
+            tx
+        });
         let (ticket, rx) =
             little_clip_core::BackgroundJobs::global().submit(Duration::from_secs(30), move || {
                 check.read(&token, || {
-                    if matches!(
-                        ModelFormat::from_path(&path),
-                        Some(
-                            ModelFormat::Scad
-                                | ModelFormat::Obj
-                                | ModelFormat::Step
-                                | ModelFormat::StepZip
-                        )
-                    ) {
-                        let input = little_clip_core::kernel_interface::open_content(&path, true)
-                            .map_err(|e| e.to_string())?;
-                        Model3d::load_cached_input_cancellable(&path, input, usize::MAX, &token)
-                    } else {
-                        Model3d::load_file_cancellable(&path, &token).map(Arc::new)
+                    if outline.is_none()
+                        && !matches!(format, Some(ModelFormat::Scad | ModelFormat::Obj))
+                    {
+                        return Model3d::load_file_cancellable(&path, &token).map(Arc::new);
                     }
+                    load_cached_model(&path, &check, &token, outline)
                 })
             });
 
@@ -278,6 +300,7 @@ impl Model3dViewerState {
             },
             mesh,
             rx: None,
+            outline: None,
             load_ticket: None,
             cancelled: Default::default(),
             pitch: 0.4,
@@ -296,33 +319,40 @@ impl Model3dViewerState {
     }
 
     fn poll_loader(&mut self) {
-        if let Some(ref rx) = self.rx
-            && let Ok(res) = rx.try_recv()
-        {
-            match res {
-                Ok(Ok(m)) => {
-                    self.up_axis = if m.format.z_up() {
-                        UpAxis::ZUp
-                    } else {
-                        UpAxis::YUp
-                    };
-                    self.mesh = Some(m);
+        if let Some(result) = self.rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.rx = None;
+            self.outline = None;
+            self.load_ticket = None;
+            // The initial camera comes from the path. Keep any orbit, zoom,
+            // up-axis or pan adjustments the user made on the boundary.
+            match result.map_err(|e| e.to_string()).and_then(|model| model) {
+                Ok(mesh) => {
+                    self.mesh = Some(mesh);
                     self.status = ModelLoadingStatus::Ready;
                 }
-                Ok(Err(e)) => {
-                    self.status = ModelLoadingStatus::Error(e);
+                Err(error) => {
+                    self.mesh = None;
+                    self.status = ModelLoadingStatus::Error(error);
                 }
-                Err(error) => self.status = ModelLoadingStatus::Error(error.to_string()),
             }
-            self.rx = None;
-            self.load_ticket = None;
+        } else if let Some(rx) = self.outline.take() {
+            use std::sync::mpsc::TryRecvError;
+            match rx.try_recv() {
+                Ok(edges) => {
+                    self.mesh = Some(edges);
+                    self.status = ModelLoadingStatus::Refining;
+                }
+                Err(TryRecvError::Empty) => self.outline = Some(rx),
+                Err(TryRecvError::Disconnected) => {}
+            }
         }
     }
 
     pub fn tick(&mut self, ctx: &egui::Context) {
         self.poll_loader();
         if self.rx.is_some() {
-            ctx.request_repaint_after(Duration::from_millis(50));
+            let wait = if self.outline.is_some() { 8 } else { 50 };
+            ctx.request_repaint_after(Duration::from_millis(wait));
         }
     }
 
@@ -351,7 +381,7 @@ impl Model3dViewerState {
                 let err_msg = err.clone();
                 self.render_error(ui, &err_msg, palette, close, now, bg);
             }
-            ModelLoadingStatus::Ready => {
+            ModelLoadingStatus::Refining | ModelLoadingStatus::Ready => {
                 if self
                     .mesh
                     .as_ref()
@@ -1417,6 +1447,56 @@ endsolid test_cache
 
         let obj_viewer = Model3dViewerState::from_model(obj_model, None);
         assert_eq!(obj_viewer.up_axis, UpAxis::YUp);
+    }
+
+    #[test]
+    fn interactive_step_refinement_keeps_the_camera_and_retires_stale_edges() {
+        let mut viewer = Model3dViewerState::new(Some("plate.stp".into()), None);
+        let connect = |viewer: &mut Model3dViewerState| {
+            let (ed, outlines) = std::sync::mpsc::channel();
+            let (tx, surfaces) = std::sync::mpsc::channel();
+            viewer.rx = Some(surfaces);
+            viewer.outline = Some(outlines);
+            (ed, tx)
+        };
+        let (ed, tx) = connect(&mut viewer);
+        let mut outline = test_mesh();
+        outline.format = ModelFormat::Step;
+        outline.details.marks.push(little_clip_core::model3d::Mark {
+            start: Vec3::ZERO,
+            end: Some(Vec3::new(1., 0., 0.)),
+            color: None,
+        });
+        let outline = Arc::new(outline);
+        ed.send(Arc::clone(&outline)).unwrap();
+        viewer.poll_loader();
+        assert_eq!(viewer.status, ModelLoadingStatus::Refining);
+        assert!(viewer.mesh.as_ref().unwrap().is_step_outline());
+        assert!(viewer.rx.is_some());
+        viewer.yaw = 0.9;
+        viewer.zoom = 2.5;
+        viewer.pan_offset = Vec2::new(7., 21.);
+        viewer.up_axis = UpAxis::YUp;
+        let surface = Arc::new(Model3d {
+            format: ModelFormat::Step,
+            ..test_mesh()
+        });
+        tx.send(Ok(Ok(surface.clone()))).unwrap();
+        viewer.poll_loader();
+        assert_eq!(viewer.status, ModelLoadingStatus::Ready);
+        assert!(Arc::ptr_eq(viewer.mesh.as_ref().unwrap(), &surface));
+        assert_eq!((viewer.yaw, viewer.zoom), (0.9, 2.5));
+        assert_eq!(viewer.pan_offset, Vec2::new(7., 21.));
+        assert_eq!(viewer.up_axis, UpAxis::YUp);
+        assert!(viewer.outline.is_none() && viewer.rx.is_none());
+
+        let (ed, tx) = connect(&mut viewer);
+        ed.send(outline).unwrap();
+        tx.send(Ok(Err("stale source".into()))).unwrap();
+        viewer.poll_loader();
+        viewer.poll_loader();
+        assert!(matches!(viewer.status, ModelLoadingStatus::Error(_)));
+        assert!(viewer.mesh.is_none());
     }
 
     #[test]

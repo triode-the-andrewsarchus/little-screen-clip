@@ -1,7 +1,7 @@
 //! Cache only finished orbit images. Renderer resources belong to the current
 //! job. Surveys record the exact companion revisions used to render the views.
 use super::{
-    Progress, SIZE,
+    Progress, SIZE, Work,
     backend::{self, Asset},
 };
 use crate::{
@@ -75,7 +75,7 @@ pub(super) fn run(
     check: ReadCheck,
     cancel: &AtomicBool,
     tx: SyncSender<Progress>,
-    extra: Option<usize>,
+    work: Work,
 ) -> Result<bool, String> {
     // Keep the single-import limit for large assets or when host/cgroup
     // headroom is low or unknown, even if a prior sample allowed more.
@@ -86,11 +86,11 @@ pub(super) fn run(
         let cpus = std::thread::available_parallelism().map_or(1, usize::from);
         let slots = spare_slots(headroom, cpus);
         EXTRA.store(slots, Ordering::Relaxed);
-        if extra.is_some_and(|earlier| earlier >= slots) {
+        if matches!(work, Work::Extra(earlier) if earlier >= slots) {
             return Ok(false);
         }
     }
-    let (file, source) = check.open(path, None, cancel)?;
+    let (mut file, source) = check.open(path, None, cancel)?;
     let heavy = source.observed_size() > 32 << 20 || headroom < 6 << 30;
     let _serial = heavy.then(|| HEAVY.lock().unwrap_or_else(|e| e.into_inner()));
     let request = Request {
@@ -101,9 +101,14 @@ pub(super) fn run(
         tx,
     };
     request.validate()?;
-    request.preview(palette)?;
+    let complete = if work == Work::Step {
+        request.step(path, &mut file, palette)?
+    } else {
+        request.preview(palette, None)?;
+        true
+    };
     request.source.check_file(&file)?;
-    Ok(true)
+    Ok(complete)
 }
 
 impl Request<'_> {
@@ -121,20 +126,46 @@ impl Request<'_> {
             .map_err(|_| "Scene preview retired".to_owned())
     }
 
-    fn preview(&self, palette: AppPalette) -> Result<(), String> {
-        let path = self.source.path();
+    fn step(
+        &self,
+        path: &Path,
+        file: &mut std::fs::File,
+        palette: AppPalette,
+    ) -> Result<bool, String> {
+        let model = self.check.read(self.cancel, || {
+            Model3d::step_preview_input(path, file, self.cancel)
+        })?;
+        let Some(mesh) = model else { return Ok(false) };
+        let interim = mesh.is_step_outline();
+        let asset = Asset::Mesh(mesh, Default::default());
+        if interim {
+            self.render(&asset, &palette)?;
+        } else {
+            self.preview(palette, Some(asset))?;
+        }
+        Ok(!interim)
+    }
+
+    fn can_defer_import(path: &Path) -> bool {
         // Survey inputs can be checked without sampling any points. A GLB
         // can also contain a mesh, so keep the guarded importer in charge.
-        let deferred = little_clip_core::model3d::is_survey(path)
+        little_clip_core::model3d::is_survey(path)
             || little_clip_scene::is_splat_file(path)
                 && !path
                     .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("glb"));
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("glb"))
+    }
+
+    fn preview(&self, palette: AppPalette, prepared: Option<Asset>) -> Result<(), String> {
+        let path = self.source.path();
         let open = || {
             self.check
                 .read(self.cancel, || Asset::open(path, &self.source, self.cancel))
         };
-        let prepared = (!deferred).then(open).transpose()?;
+        let prepared = match prepared {
+            None if !Self::can_defer_import(path) => Some(open()?),
+            other => other,
+        };
         let key = match &prepared {
             Some(asset @ Asset::Mesh(mesh, _)) if Arc::strong_count(mesh) == 1 => {
                 // An uncached mesh with unknown dependencies can never get a hit.
@@ -252,6 +283,74 @@ mod tests {
     use std::{fs, sync::mpsc};
 
     #[test]
+    fn step_boundary_views_are_temporary_and_planar_views_are_reusable() {
+        use little_clip_core::zip_content;
+        let fixture = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../little-clip-core/tests/fixtures/models/box-cad.zip"
+        ));
+        let mut zip = zip_content::archive(fixture).unwrap();
+        let part = zip_content::entry(&mut zip, "box.step", 32 << 10).unwrap();
+        let text = std::str::from_utf8(&part).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("model.stp");
+        let prepare = || {
+            let entry = fs::read_dir(dir.path()).unwrap().next().unwrap().unwrap();
+            filesystem::read_entry(entry, false).revision
+        };
+        let views = |revision| {
+            let (tx, rx) = mpsc::sync_channel(5);
+            let complete = run(
+                &path,
+                revision,
+                AppPalette::default(),
+                ReadCheck::default(),
+                &false.into(),
+                tx,
+                Work::Step,
+            )?;
+            Ok::<_, String>((complete, rx.try_iter().collect::<Vec<_>>()))
+        };
+        // The surface model still has the box's edges, but lacks an
+        // unambiguous closed solid for the planar tessellator.
+        fs::write(
+            &path,
+            text.replace(
+                "MANIFOLD_SOLID_BREP('',#16)",
+                "SHELL_BASED_SURFACE_MODEL('',(#16))",
+            ),
+        )
+        .unwrap();
+        let old = prepare();
+        let (done, edges) = views(old).unwrap();
+        assert!(!done);
+        assert_eq!(edges.len(), 4);
+        for frame in edges {
+            let backend::Metadata::Mesh { summary, .. } = frame.metadata.as_ref() else {
+                panic!()
+            };
+            assert!(summary.contains("edges"));
+            assert!(
+                frame
+                    .image
+                    .pixels()
+                    .any(|p| p != frame.image.get_pixel(0, 0))
+            );
+        }
+        fs::write(&path, &part).unwrap();
+        assert!(views(old).is_err());
+        let revision = prepare();
+        let (done, solid) = views(revision).unwrap();
+        assert!(done);
+        assert_eq!(solid.len(), 4);
+        let (_, cached) = views(revision).unwrap();
+        assert!(Arc::ptr_eq(&solid[0].image, &cached[0].image));
+        fs::write(&path, "not a STEP file").unwrap();
+        let (done, frames) = views(prepare()).unwrap();
+        assert!(!done && frames.is_empty());
+    }
+
+    #[test]
     fn extra_script_jobs_require_both_memory_and_cpu_headroom() {
         assert_eq!(spare_slots(0, 32), 0);
         assert_eq!(spare_slots(8 << 30, 32), 0);
@@ -271,7 +370,7 @@ mod tests {
             ReadCheck::new(|_| Err("must not open".into())),
             &false.into(),
             tx,
-            Some(super::super::EXTRA_SCRIPTS),
+            Work::Extra(super::super::EXTRA_SCRIPTS),
         )
         .unwrap();
         assert!(!rendered);
@@ -301,7 +400,7 @@ mod tests {
             ReadCheck::default(),
             &false.into(),
             tx,
-            None,
+            Work::Ordinary,
         );
         assert!(
             result
@@ -326,7 +425,7 @@ mod tests {
             ReadCheck::default(),
             &false.into(),
             tx,
-            None,
+            Work::Ordinary,
         )
         .unwrap();
         let views = rx.try_iter().collect::<Vec<_>>();
@@ -393,7 +492,7 @@ mod tests {
                 check,
                 &AtomicBool::new(cancelled),
                 tx,
-                None,
+                Work::Ordinary,
             )?;
             let views = rx.try_iter().collect::<Vec<_>>();
             assert_eq!(

@@ -19,7 +19,7 @@ mod worker;
 use super::{filesystem::Entry, preview_job::Task};
 use backend::Metadata;
 use egui::{Context, TextureHandle};
-use little_clip_core::{BackgroundJobs, JobError, jobs::Pool};
+use little_clip_core::{BackgroundJobs, JobError, jobs::Pool, model3d::ModelFormat};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
@@ -32,6 +32,11 @@ const EXTRA_SCRIPTS: usize = 3;
 static STRIPS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(ORDINARY, 4));
 static SCRIPTS: LazyLock<BackgroundJobs> =
     LazyLock::new(|| BackgroundJobs::shared(Pool::External, EXTRA_SCRIPTS, 0));
+// A queued surface converter must not hold up the first view of the
+// next file. Only the bounded in-process STEP reader runs on this lane.
+const STEP_READERS: usize = 4;
+static STEPS: LazyLock<BackgroundJobs> =
+    LazyLock::new(|| BackgroundJobs::shared(Pool::Render, STEP_READERS, 0));
 static LIVE: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(1, 2));
 const SIZE: [u32; 2] = [192, 108];
 #[derive(Clone)]
@@ -40,10 +45,17 @@ struct Progress {
     view: usize,
     image: Arc<image::RgbaImage>,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Work {
+    Ordinary,
+    Extra(usize),
+    Step,
+}
+
 struct Pending {
     task: Task<Result<bool, String>>,
     progress: mpsc::Receiver<Progress>,
-    extra: bool,
+    work: Work,
 }
 struct Cached {
     revision: u64,
@@ -53,6 +65,7 @@ struct Cached {
     pending: Option<Pending>,
     error: Option<String>,
     complete: bool,
+    tried_step: bool,
 }
 #[derive(Default)]
 pub(super) struct Previews {
@@ -89,6 +102,26 @@ impl Previews {
             poll_strip(ctx, path, cached);
         }
     }
+    fn next_job(&self, entry: &Entry) -> Option<Work> {
+        let (mut ordinary, mut scripts, mut steps) = (0, 0, 0);
+        for job in self.files.values().filter_map(|file| file.pending.as_ref()) {
+            match job.work {
+                Work::Ordinary => ordinary += 1,
+                Work::Extra(_) => scripts += 1,
+                Work::Step => steps += 1,
+            }
+        }
+        if !self.files.get(&entry.path).is_some_and(|c| c.tried_step)
+            && ModelFormat::from_path(&entry.path).is_some_and(ModelFormat::is_step)
+        {
+            return (steps < STEP_READERS).then_some(Work::Step);
+        }
+        if ordinary < ORDINARY {
+            return Some(Work::Ordinary);
+        }
+        worker::can_expand(&entry.path, scripts).then_some(Work::Extra(scripts))
+    }
+
     fn request(&mut self, entry: &Entry, palette: &little_clip_core::palette::AppPalette) {
         if let Some(cached) = self.files.get(&entry.path) {
             if cached.revision != entry.scene_revision() || cached.palette != *palette {
@@ -97,15 +130,7 @@ impl Previews {
                 return;
             }
         }
-        let mut ordinary = 0;
-        let mut scripts = 0;
-        for job in self.files.values().filter_map(|file| file.pending.as_ref()) {
-            if job.extra {
-                scripts += 1;
-            } else {
-                ordinary += 1;
-            }
-        }
+        let work = self.next_job(entry);
         let cached = self
             .files
             .entry(entry.path.clone())
@@ -117,12 +142,16 @@ impl Previews {
                 pending: None,
                 error: None,
                 complete: false,
+                tried_step: false,
             });
-        let extra = ordinary >= ORDINARY;
-        if extra && !worker::can_expand(&entry.path, scripts) {
+        let Some(work) = work else {
             return;
-        }
-        let pool = if extra { &*SCRIPTS } else { &*STRIPS };
+        };
+        let pool = match work {
+            Work::Ordinary => &*STRIPS,
+            Work::Extra(_) => &*SCRIPTS,
+            Work::Step => &*STEPS,
+        };
         // At most one interim splat image, followed by the four final views.
         let (tx, progress) = mpsc::sync_channel(5);
         let path = entry.path.clone();
@@ -137,13 +166,13 @@ impl Previews {
                 context.read_check(&path)?,
                 token,
                 tx,
-                extra.then_some(scripts),
+                work,
             )
         });
         cached.pending = Some(Pending {
             task,
             progress,
-            extra,
+            work,
         });
     }
 }
@@ -165,12 +194,16 @@ fn poll_strip(ctx: &Context, path: &std::path::Path, cached: &mut Cached) {
         ctx.request_repaint();
     }
     if let Some(result) = result {
+        let work = pending.work;
         cached.pending = None;
         match result {
             Err(JobError::QueueFull) => {}
             // If capacity fell between queueing and starting an extra
             // script, leave it eligible for the next ordinary slot.
-            Ok(Ok(rendered)) => cached.complete = rendered,
+            Ok(Ok(rendered)) => {
+                cached.tried_step |= work == Work::Step;
+                cached.complete = rendered;
+            }
             Ok(Err(error)) => {
                 cached.error = Some(error);
                 cached.complete = true;
@@ -179,6 +212,12 @@ fn poll_strip(ctx: &Context, path: &std::path::Path, cached: &mut Cached) {
                 cached.error = Some(error.to_string());
                 cached.complete = true;
             }
+        }
+        if cached.error.is_some() {
+            // A failed or stale conversion cannot turn an interim image into
+            // a completed preview or hide the source error in the detail area.
+            cached.metadata = None;
+            cached.textures = Default::default();
         }
         ctx.request_repaint();
     } else {
