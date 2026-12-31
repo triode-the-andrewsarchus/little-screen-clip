@@ -4,8 +4,9 @@ use quick_xml::escape::escape;
 use std::fmt::Write;
 
 // Printable ASCII, sizes 4 through 28. Each entry holds the advance in
-// 1/64 pixels and the ink extents above and below the baseline.
-static METRICS: [[(u16, u8, u8); 95]; 25] = include!(concat!(env!("OUT_DIR"), "/arimo_metrics.rs"));
+// 1/64 pixels and the four ink extents relative to the glyph origin.
+type Glyph = (u16, u8, u8, i8, u8);
+static METRICS: [[Glyph; 95]; 25] = include!(concat!(env!("OUT_DIR"), "/arimo_metrics.rs"));
 
 #[derive(Clone, Copy)]
 pub(super) struct Box2 {
@@ -153,13 +154,20 @@ impl Paper {
     pub fn measure(&self, text: &str) -> Option<(i32, i32)> {
         let glyphs = METRICS.get(usize::try_from(self.size).ok()?.checked_sub(4)?)?;
         let (mut advance, mut above, mut below) = (0, 0, 0);
+        let (mut left, mut right) = (0, 0);
         for b in text.bytes() {
-            let &(dx, a, d) = glyphs.get(usize::from(b.checked_sub(b' ')?))?;
+            let &(dx, a, d, l, r) = glyphs.get(usize::from(b.checked_sub(b' ')?))?;
+            let origin = (advance + 32) / 64;
+            left = left.min(origin + i32::from(l));
+            right = right.max(origin + i32::from(r));
             advance += i32::from(dx);
             above = above.max(a);
             below = below.max(d);
         }
-        Some(((advance + 32) / 64, i32::from(above) + i32::from(below)))
+        Some((
+            right.max((advance + 32) / 64) - left,
+            i32::from(above) + i32::from(below),
+        ))
     }
 
     /// Long unbroken labels such as IPv6 addresses wrap between glyphs.

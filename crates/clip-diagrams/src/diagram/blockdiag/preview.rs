@@ -5,6 +5,7 @@ mod network;
 mod packet;
 mod paper;
 mod rack;
+mod sequence;
 
 #[cfg(test)]
 mod tests;
@@ -48,6 +49,7 @@ fn drawing(format: Format, source: &str) -> Option<String> {
         Format::Nwdiag => network::draw,
         Format::Packetdiag => packet::draw,
         Format::Rackdiag => rack::draw,
+        Format::Seqdiag => sequence::draw,
         _ => return None,
     };
     if source.len() > 32 * 1024 {
@@ -191,6 +193,31 @@ fn address_span(s: &str, tokens: &[std::ops::Range<usize>]) -> Option<usize> {
 }
 
 fn options<'a>(s: &'a str, entry: &Entry) -> Option<Vec<(&'a str, Option<&'a str>)>> {
+    read_options(s, entry, false)
+}
+
+fn label_lines(s: &str) -> impl Iterator<Item = &str> {
+    s.split("\\n").flat_map(|v| v.split('\n'))
+}
+
+fn option_text<'a>(k: &str, v: &'a str, multiline: bool) -> Option<&'a str> {
+    if multiline
+        && matches!(k, "label" | "return" | "note" | "leftnote" | "rightnote")
+        && !v.is_empty()
+    {
+        let valid = v.len() <= 256
+            && label_lines(v).all(|line| !line.is_empty() && literal(line).is_some());
+        valid.then_some(v)
+    } else {
+        literal(v)
+    }
+}
+
+fn read_options<'a>(
+    s: &'a str,
+    entry: &Entry,
+    multiline: bool,
+) -> Option<Vec<(&'a str, Option<&'a str>)>> {
     let mut parts = entry.options.as_slice();
     if parts.len() > 64 || (parts.is_empty() && entry.append.is_some()) {
         return None;
@@ -209,7 +236,7 @@ fn options<'a>(s: &'a str, entry: &Entry) -> Option<Vec<(&'a str, Option<&'a str
                 Some(&s[token.start..rest[n].end])
             } else {
                 parts = tail;
-                Some(literal(value(s, token.clone()))?)
+                Some(option_text(key, value(s, token.clone()), multiline)?)
             }
         } else {
             None

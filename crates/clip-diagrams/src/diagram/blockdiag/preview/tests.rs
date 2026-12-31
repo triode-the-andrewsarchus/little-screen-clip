@@ -138,6 +138,101 @@ fn incomplete_links_and_unsupported_network_features_use_the_reference_renderer(
 }
 
 #[test]
+fn sequence_demos_keep_their_lifelines_and_fragment_extents() {
+    example(
+        Format::Seqdiag,
+        include_str!("../../../../../../docs/examples/diagrams/request.seqdiag"),
+        (1280, 826),
+    );
+    example(
+        Format::Seqdiag,
+        include_str!("../../../../../../docs/examples/diagrams/orders.seqdiag"),
+        (1074, 1024),
+    );
+}
+
+#[test]
+fn nested_calls_return_in_reverse_order_and_close_the_correct_activation() {
+    let first_return = drawing(Format::Seqdiag, "{ a <- b; a -> b; }").unwrap();
+    assert!(first_return.contains(r#"<rect x="316" y="170" width="8" height="46""#));
+    let svg = drawing(
+        Format::Seqdiag,
+        r#"
+        seqdiag { a => b [label="load",return="end"] {
+                     b => c [label="go"];
+                 }
+        }
+    "#,
+    )
+    .unwrap();
+    assert!(svg.contains("0 0 640 380"));
+    for (x, y, h) in [(124, 132, 220), (316, 132, 174), (508, 194, 50)] {
+        assert!(svg.contains(&format!(r#"<rect x="{x}" y="{y}" width="8" height="{h}""#)));
+    }
+    assert!(svg.contains("M504 244L328 244"));
+    assert!(svg.contains("M312 306L136 306"));
+    assert_eq!(svg.matches(r#"stroke-dasharray="4""#).count(), 2);
+    assert!(svg.contains(">end</text>"));
+}
+
+#[test]
+fn reentrant_messages_delays_and_notes_survive_in_source_order() {
+    let svg = drawing(
+        Format::Seqdiag,
+        r#"{ client ->> api; api --> client;
+        ... Queue ...
+        loop { api -> api [note="Check <id>"]; }
+    }"#,
+    )
+    .unwrap();
+    assert!(svg.contains(r#"stroke-dasharray="2 8""#));
+    assert!(svg.contains("M320 170L140 170"));
+    assert!(svg.contains("H416v16H336"));
+    assert!(svg.contains(">Queue</text>"));
+    assert!(svg.contains(">loop</text>"));
+    assert!(svg.contains("Check &lt;id&gt;"));
+}
+
+#[test]
+fn invalid_sequences_are_not_silently_replaced_with_partial_charts() {
+    for source in [
+        "{ a -> b [color='url(file)']; }",
+        "{ a -> b [class=undefined]; }",
+        "{ a -> b [unknown]; }",
+        "{ a -> b; loop {} }",
+        "{ a -> b; plugin autoclass; }",
+        "{ class unused [icon=bad]; a -> b; }",
+        "{ a -> b; group { c; a; } }",
+        "{ a -> b; b -> c [label='bad\\t']; }",
+        "{ a -> b; group { c [icon=external]; } }",
+    ] {
+        assert!(drawing(Format::Seqdiag, source).is_none(), "{source}");
+    }
+}
+
+#[test]
+fn explicit_line_breaks_match_quoted_paragraphs_and_never_split_words() {
+    let escaped = drawing(Format::Seqdiag, r#"{ A => B [label="hello\nworld"]; }"#).unwrap();
+    let multiline = drawing(
+        Format::Seqdiag,
+        r#"{ A => B [label="""hello
+world"""]; }"#,
+    )
+    .unwrap();
+    assert_eq!(escaped, multiline);
+    assert!(escaped.contains("M136 142L312 142"));
+    assert!(escaped.contains("y=\"128\">hello</text>"));
+    let note = drawing(
+        Format::Seqdiag,
+        r#"{ A -> B [label="a phrase that wraps between words",note="one\ntwo"]; }"#,
+    )
+    .unwrap();
+    for line in ["one", "two", "words"] {
+        assert!(note.contains(&format!("{line}</text>")));
+    }
+}
+
+#[test]
 fn markup_is_text_and_unknown_features_never_produce_partial_previews() {
     let svg = drawing(
         Format::Packetdiag,

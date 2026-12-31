@@ -29,12 +29,14 @@ pub(super) fn generate(root: &Path, out: &Path) -> Result<(), Box<dyn std::error
             let id = chars.map(c).ok_or("Missing ASCII glyph")?;
             let advance = metrics.advance_width(id).ok_or("Missing glyph width")?;
             let glyph = outlines.get(id).ok_or("Missing glyph outline")?;
-            let mut bounds = VerticalBounds::default();
+            let mut bounds = InkBounds::default();
             glyph.draw(DrawSettings::hinted(&hint, false), &mut bounds)?;
             glyphs.push((
                 (advance * 64.).round() as u16,
                 bounds.above.ceil() as u8,
                 bounds.below.ceil() as u8,
+                bounds.left.floor() as i8,
+                bounds.right.ceil() as u8,
             ));
         }
         scale.push(glyphs);
@@ -43,16 +45,20 @@ pub(super) fn generate(root: &Path, out: &Path) -> Result<(), Box<dyn std::error
     Ok(())
 }
 
-// Collect the vertical control box relative to the baseline. No raster
+// Collect the control box relative to the glyph origin. No raster
 // allocation or host font configuration is needed.
 #[derive(Default)]
-struct VerticalBounds {
+struct InkBounds {
+    left: f32,
+    right: f32,
     above: f32,
     below: f32,
 }
 
-impl OutlinePen for VerticalBounds {
-    fn move_to(&mut self, _: f32, y: f32) {
+impl OutlinePen for InkBounds {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.left = self.left.min(x);
+        self.right = self.right.max(x);
         self.above = self.above.max(y);
         self.below = self.below.max(-y);
     }
