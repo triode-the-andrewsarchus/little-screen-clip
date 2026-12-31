@@ -163,7 +163,7 @@ impl Entry {
         self.regular_file && crate::model3d::materials::is_material_file(&self.path)
     }
     pub fn is_brush(&self) -> bool {
-        self.regular_file && crate::brushes::is_brush_file(&self.path)
+        self.regular_file && crate::brushes::is_brush_file(&self.path) && !self.is_eda()
     }
     pub fn is_video(&self) -> bool {
         self.regular_file && !self.typescript && crate::animation::is_video_path(&self.path)
@@ -202,7 +202,9 @@ impl Entry {
         self.regular_file
             && !matches!(
                 self.recognized_format,
-                Some(FormatHint::Document(file_format::Format::Reference))
+                Some(FormatHint::Document(
+                    file_format::Format::Reference | file_format::Format::Eda
+                ))
             )
             && (crate::item::is_image_path(&self.path)
                 || crate::raw_image::is_raw_image_path(&self.path))
@@ -390,6 +392,8 @@ fn format_hint(path: &Path, cancelled: &AtomicBool) -> Option<FormatHint> {
     }
     let format = file_format::recognize_engineering(path, cancelled).or_else(|| {
         (crate::eda::ltspice::is_schematic_path(path)
+            || crate::eda::is_gerber_gbr_path(path)
+            || crate::eda::is_spice_raw_path(path)
             || crate::eda::is_import_path(path, cancelled))
         .then_some(Format::Eda)
     })?;
@@ -597,6 +601,31 @@ pub(crate) fn current_revision(path: &Path) -> Result<u64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn board_and_waveform_signatures_take_precedence_over_brush_and_photo_suffixes() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path();
+        let waveform =
+            "Title: * filter\r\nPlotname: Transient Analysis\r\nNo. Variables: 3\r\nBinary:\r\n";
+        let utf16: Vec<u8> = waveform.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        std::fs::write(folder.join("filter.RAW"), utf16).unwrap();
+        std::fs::write(folder.join("board.GBR"), b"%FSLAX24Y24*%\n%MOMM*%\nM02*").unwrap();
+        std::fs::write(folder.join("camera.raw"), b"II*\0").unwrap();
+        std::fs::write(folder.join("brush.gbr"), b"unrecognized").unwrap();
+        let directory = read_directory(folder, &AtomicBool::new(false)).unwrap();
+        assert_eq!(directory.entries.len(), 4);
+        for entry in directory.entries {
+            assert_eq!(
+                entry.is_eda(),
+                matches!(entry.name.as_str(), "filter.RAW" | "board.GBR"),
+                "{}",
+                entry.name
+            );
+            assert_eq!(entry.is_photo(), entry.name == "camera.raw");
+            assert_eq!(entry.is_brush(), entry.name == "brush.gbr");
+        }
+    }
 
     #[test]
     fn phase_one_cap_is_a_photo_only_with_a_camera_header() {
