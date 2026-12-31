@@ -38,10 +38,17 @@ fn orient(a: Vertex, b: Vertex, x: i32, y: i32) -> i32 {
 }
 
 impl Visibility {
+    /// A high-DPI 16:9 hover can be wider than a square canvas tile.
+    /// Cap each dimension for the fixed-point edge math and the area for
+    /// the four depth/face pairs per pixel.
+    pub fn supports_size(width: usize, height: usize) -> bool {
+        (1..=1280).contains(&width) && (1..=1024).contains(&height) && width * height <= 1024 * 1024
+    }
+
     /// Allocate up to 32 MiB. Charge the full sample rectangle of each
     /// triangle against the work limit, including uncovered samples.
     pub fn new(width: usize, height: usize, work: usize) -> Option<Self> {
-        if !(1..=1024).contains(&width) || !(1..=1024).contains(&height) {
+        if !Self::supports_size(width, height) {
             return None;
         }
         Some(Self {
@@ -212,6 +219,9 @@ mod tests {
     fn limits_bound_memory_and_overdraw_before_pixel_work() {
         assert!(Visibility::new(0, 1, 0).is_none());
         assert!(Visibility::new(1, 1025, 0).is_none());
+        assert!(Visibility::supports_size(1280, 720));
+        assert!(!Visibility::supports_size(1280, 820));
+        assert!(!Visibility::supports_size(1281, 1));
         let mut layer = Visibility::new(1024, 1, 4095).unwrap();
         assert!(layer.triangle([[0., 0., 0.]; 3], 0));
         assert!(!layer.triangle([[0., 0., 0.], [f32::MAX, 1., 1.], [0., 1., 0.]], 1));

@@ -2,9 +2,7 @@ use super::super::filesystem;
 use crate::file_source::{FileSource, ReadCheck};
 use image::RgbaImage;
 use little_clip_core::{
-    kernel_interface::DocumentResources,
-    palette::AppPalette,
-    presentation::model3d::{Model3d, ModelFormat},
+    kernel_interface::DocumentResources, palette::AppPalette, presentation::model3d::Model3d,
 };
 use little_clip_scene::{OrbitCamera, SplatRenderer, SplatScene};
 use std::{
@@ -256,9 +254,10 @@ fn preview_marks(mesh: &Model3d) -> Vec<little_clip_core::model3d::Mark> {
     result
 }
 fn preview_mesh(mesh: &Arc<Model3d>) -> Arc<Model3d> {
-    if (mesh.format == ModelFormat::Obj || mesh.format.is_step())
-        && (1..=little_clip_render::ScreenRenderer::SURFACE_TRIANGLE_LIMIT)
-            .contains(&mesh.triangles.len())
+    // Every pure triangle importer can share the depth raster. Sampling
+    // disconnected faces punches holes in FBX meshes and CAD assemblies.
+    if (1..=little_clip_render::ScreenRenderer::SURFACE_TRIANGLE_LIMIT)
+        .contains(&mesh.triangles.len())
         && mesh.details.marks.is_empty()
     {
         return mesh.clone();
@@ -466,22 +465,30 @@ mod tests {
         mesh.triangles = vec![empty; 12_000];
         mesh.triangles[11_999] = face;
         mesh.thumbnail_triangles = vec![empty; 6_000];
-        let mesh = Arc::new(mesh);
-        let (mut renderer, metadata) = mesh_renderer(&mesh, &AppPalette::default());
-        let Renderer::Mesh { model, .. } = &renderer else {
-            panic!()
-        };
-        assert!(Arc::ptr_eq(model, &mesh));
-        assert!(matches!(metadata,Metadata::Mesh{preview_count,..} if preview_count=="12000"));
-        for view in 0..4 {
-            let image = render(&mut renderer, camera(view, 0.), [192, 108], &false.into())
-                .unwrap()
-                .image;
-            let coverage = image
-                .pixels()
-                .filter(|pixel| pixel[0] > 40 && pixel[1] == 0 && pixel[2] == 0)
-                .count();
-            assert!(coverage > 400, "view {view} only covered {coverage} pixels");
+        use little_clip_core::model3d::{ModelFormat, SceneFormat};
+        let mut mesh = Arc::new(mesh);
+        for format in [
+            ModelFormat::Obj,
+            ModelFormat::Fbx,
+            ModelFormat::Scene(SceneFormat::SolidAssembly),
+        ] {
+            Arc::get_mut(&mut mesh).unwrap().format = format;
+            let (mut renderer, metadata) = mesh_renderer(&mesh, &AppPalette::default());
+            let Renderer::Mesh { model, .. } = &renderer else {
+                panic!()
+            };
+            assert!(Arc::ptr_eq(model, &mesh));
+            assert!(matches!(metadata,Metadata::Mesh{preview_count,..} if preview_count=="12000"));
+            for view in 0..4 {
+                let image = render(&mut renderer, camera(view, 0.), [192, 108], &false.into())
+                    .unwrap()
+                    .image;
+                let coverage = image
+                    .pixels()
+                    .filter(|pixel| pixel[0] > 40 && pixel[1] == 0 && pixel[2] == 0)
+                    .count();
+                assert!(coverage > 400, "view {view} only covered {coverage} pixels");
+            }
         }
     }
 

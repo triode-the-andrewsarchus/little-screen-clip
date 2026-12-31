@@ -119,8 +119,7 @@ impl ScreenRenderer {
         let (width, height) = (pixels.width() as usize, pixels.height() as usize);
         if mesh.triangles.is_empty()
             || mesh.triangles.len() > Self::SURFACE_TRIANGLE_LIMIT
-            || width > 1024
-            || height > 1024
+            || !Visibility::supports_size(width, height)
             || token.load(Ordering::Relaxed)
         {
             return false;
@@ -157,7 +156,7 @@ mod tests {
         .unwrap();
         let renderer = ScreenRenderer::fallback(Default::default());
         let mut small = Pixmap::new(64, 64).unwrap();
-        let mut large = Pixmap::new(1025, 512).unwrap();
+        let mut large = Pixmap::new(1025, 1024).unwrap();
         assert!(!renderer.draw_model_surface(&mut small, &model, 0., &true.into()));
         assert!(!renderer.draw_model_surface(&mut large, &model, 0., &false.into()));
         model.triangles.resize(1_200, model.triangles[0]);
