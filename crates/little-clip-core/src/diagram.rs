@@ -133,9 +133,7 @@ impl Format {
             "bob" => Some(Self::Svgbob),
             "mmd" => Some(Self::Mermaid),
             "dot" => Some(Self::Graphviz),
-            "c4plantuml" => Some(Self::Plantuml),
             "diagramsnet" => Some(Self::Drawio),
-            "vega-lite" => Some(Self::VegaLite),
             name => Self::shared_name(name),
         }
     }
@@ -219,11 +217,11 @@ impl Format {
             "goat" => Some(Self::Goat),
             "bytefield" => Some(Self::Bytefield),
             "erd" | "er" => Some(Self::Erd),
-            "plantuml" | "puml" => Some(Self::Plantuml),
+            "plantuml" | "puml" | "c4plantuml" => Some(Self::Plantuml),
             "drawio" => Some(Self::Drawio),
             "structurizr" => Some(Self::Structurizr),
             "vega" => Some(Self::Vega),
-            "vegalite" => Some(Self::VegaLite),
+            "vegalite" | "vega-lite" => Some(Self::VegaLite),
             "blockdiag" => Some(Self::Blockdiag),
             "seqdiag" => Some(Self::Seqdiag),
             "actdiag" => Some(Self::Actdiag),
@@ -1162,16 +1160,16 @@ mod tests {
 
     #[test]
     fn extension_and_fence_aliases_remain_distinct() {
-        for fence in [
-            "dot",
-            "mmd",
-            "bob",
-            "diagramsnet",
-            "c4plantuml",
-            "vega-lite",
-        ] {
+        for fence in ["dot", "mmd", "bob", "diagramsnet"] {
             assert!(Format::from_language(fence).is_some());
             assert!(Format::from_extension(fence).is_none());
+        }
+        for (extension, expected) in [
+            ("c4plantuml", Format::Plantuml),
+            ("vega-lite", Format::VegaLite),
+        ] {
+            assert_eq!(Format::from_language(extension), Some(expected));
+            assert_eq!(Format::from_extension(extension), Some(expected));
         }
         for extension in ["gv", "pu", "iuml", "dio"] {
             assert!(Format::from_extension(extension).is_some());
