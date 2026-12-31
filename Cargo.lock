@@ -7965,6 +7965,7 @@ dependencies = [
  "rustfft",
  "rustix 1.1.6",
  "scenix-loader",
+ "scenix-math",
  "scenix-mesh",
  "serde",
  "serde-saphyr",

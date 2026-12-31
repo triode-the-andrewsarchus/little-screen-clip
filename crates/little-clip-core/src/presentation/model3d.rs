@@ -26,6 +26,7 @@ pub mod materials;
 pub use lidar::{Cloud, CloudColor, Station, colmap_input, is_colmap, is_survey, recognize_colmap};
 mod rig;
 pub use rig::{DisplayPose, Joint, Rig};
+mod obj;
 mod ply;
 mod printing;
 mod vrm;
@@ -59,10 +60,13 @@ struct FileRevision {
     len: u64,
 }
 
+// A missing optional material is a dependency too. Recheck its absence on reuse.
+type Dependencies = Vec<(PathBuf, Option<FileRevision>)>;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ModelCacheIdentity {
     source: FileRevision,
-    dependencies: Vec<(PathBuf, FileRevision)>,
+    dependencies: Dependencies,
 }
 
 /// Keep the parsed card-preview cache below 128 MiB of model-owned memory.
@@ -86,6 +90,17 @@ struct ModelCache {
 }
 
 impl ModelCache {
+    fn lookup(path: &Path, identity: Option<&ModelCacheIdentity>) -> Option<Arc<Model3d>> {
+        let mut guard = MODEL_CACHE.lock().unwrap_or_else(|p| p.into_inner());
+        let cache = guard.as_mut()?;
+        match identity {
+            Some(identity) => cache.get(path, identity),
+            None => {
+                cache.remove(path);
+                None
+            }
+        }
+    }
     fn remove(&mut self, path: &Path) {
         if let Some(entry) = self.entries.remove(path) {
             self.retained_bytes = self.retained_bytes.saturating_sub(entry.retained_bytes);
@@ -216,17 +231,9 @@ fn model_cache_identity(
             scene::check_standalone(&extension, input, source.len)?;
             Vec::new()
         }
-        "obj" => {
-            let directory = crate::kernel_interface::DocumentResources::new(path).ok()?;
-            materials::obj_libraries(input, limit)
-                .ok()?
-                .into_iter()
-                .map(|path| {
-                    let revision = pinned_revision(&directory.pin(&path).ok()?)?;
-                    Some((path, revision))
-                })
-                .collect::<Option<Vec<_>>>()?
-        }
+        // A matching source revision fixes the set of mtllib declarations.
+        // Discover them on import. A hit only needs to check the saved paths.
+        "obj" => return obj::current_identity(path, source),
         "gltf" => gltf_dependencies(path, input, limit)?,
         _ => Vec::new(),
     };
@@ -236,11 +243,7 @@ fn model_cache_identity(
     })
 }
 
-fn gltf_dependencies(
-    path: &Path,
-    input: &mut File,
-    limit: usize,
-) -> Option<Vec<(PathBuf, FileRevision)>> {
+fn gltf_dependencies(path: &Path, input: &mut File, limit: usize) -> Option<Dependencies> {
     let mut dependencies = Vec::new();
     let source_bytes = inputs::bounded(input, limit.min(inputs::MAX_SOURCE)).ok()?;
     let document: serde_json::Value = serde_json::from_slice(&source_bytes).ok()?;
@@ -278,7 +281,7 @@ fn gltf_dependencies(
             }
             let dependency_path = inputs::resource_path(uri).ok()?;
             let revision = pinned_revision(&directory.pin(&dependency_path).ok()?)?;
-            dependencies.push((dependency_path, revision));
+            dependencies.push((dependency_path, Some(revision)));
         }
     }
     Some(dependencies)
@@ -817,7 +820,10 @@ impl Model3d {
                 let bytes = inputs::bounded(input, limit.min(format.buffer_limit()))?;
                 Self::load_bytes(&bytes, ext, name)
             }
-            ModelFormat::Obj => Self::load_obj_file(path, input, limit, name),
+            ModelFormat::Obj => {
+                let bytes = inputs::bounded(input, limit.min(inputs::MAX_SOURCE))?;
+                obj::parse(&bytes, Some(path), name, token).map(|(model, _)| model)
+            }
             ModelFormat::Gltf => Self::load_gltf_file(path, input, limit, name),
             ModelFormat::Fbx => {
                 input.rewind().map_err(|error| error.to_string())?;
@@ -867,39 +873,43 @@ impl Model3d {
         if source.len > limit as u64 {
             return Err("Mesh exceeds the source import limit.".into());
         }
-        let path_buf = path.to_path_buf();
-        let identity = model_cache_identity(path, &mut input, &source, limit);
-        let cached = {
-            let mut guard = MODEL_CACHE.lock().unwrap_or_else(|p| p.into_inner());
-            let cache = guard.get_or_insert_with(ModelCache::default);
-            if let Some(identity) = identity.as_ref() {
-                cache.get(&path_buf, identity)
-            } else {
-                cache.remove(&path_buf);
-                None
-            }
-        };
+        if token.load(Ordering::Relaxed) {
+            return Err("Model loading cancelled".into());
+        }
+        let mut identity = model_cache_identity(path, &mut input, &source, limit);
+        let cached = ModelCache::lookup(path, identity.as_ref());
         let newly_loaded = cached.is_none();
         let model = match cached {
             Some(model) => model,
+            None if ModelFormat::from_path(path) == Some(ModelFormat::Obj) => {
+                let bytes = inputs::bounded(&mut input, limit.min(inputs::MAX_SOURCE))?;
+                let name = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("3D Model");
+                let (mesh, dependencies) = obj::parse(&bytes, Some(path), name.into(), token)?;
+                identity = Some(ModelCacheIdentity {
+                    source: source.clone(),
+                    dependencies,
+                });
+                Arc::new(mesh)
+            }
             None => Arc::new(Self::load_input(path, &mut input, limit, token)?),
         };
         if pinned_revision(&input).as_ref() != Some(&source) {
             return Err("Mesh changed during import.".into());
         }
+        if token.load(Ordering::Relaxed) {
+            return Err("Model loading cancelled".into());
+        }
         if newly_loaded
-            // The immutable viewer can reuse its captured companions. A fresh
-            // open must collect their current revisions again.
-            && model.details.scad_error.is_none()
-            && model.details.scad.as_ref().is_none_or(|s| {
-                s.missing.is_empty() && s.references().next().is_none()
-            })
+            && model.cacheable()
             && let Some(identity) = identity
         {
             let mut guard = MODEL_CACHE.lock().unwrap_or_else(|p| p.into_inner());
             let cache = guard.get_or_insert_with(ModelCache::default);
             cache.insert(
-                path_buf,
+                path.to_path_buf(),
                 identity,
                 Arc::clone(&model),
                 MODEL_CACHE_MAX_BYTES,
@@ -907,6 +917,17 @@ impl Model3d {
             );
         }
         Ok(model)
+    }
+
+    // An immutable viewer can reuse captured companions, but a fresh open
+    // must resolve OpenSCAD references that have no tracked file revisions.
+    fn cacheable(&self) -> bool {
+        self.details.scad_error.is_none()
+            && self
+                .details
+                .scad
+                .as_ref()
+                .is_none_or(|s| s.missing.is_empty() && s.references().next().is_none())
     }
 
     /// Loads raw bytes for the given format extension.
@@ -965,9 +986,9 @@ impl Model3d {
                 let triangles = geometry_to_triangles(&geom, None);
                 Self::build_mesh(default_name, ModelFormat::Stl, triangles)
             }
-            ModelFormat::Obj | ModelFormat::Gltf | ModelFormat::Fbx => {
-                Self::import_temporary(buffer, ext)
-            }
+            ModelFormat::Obj => obj::parse(buffer, None, default_name, &AtomicBool::new(false))
+                .map(|(model, _)| model),
+            ModelFormat::Gltf | ModelFormat::Fbx => Self::import_temporary(buffer, ext),
         }
     }
 
@@ -979,28 +1000,6 @@ impl Model3d {
         temp.write_all(buffer)
             .map_err(|e| format!("Failed to write temporary 3D data: {}", e))?;
         Self::load_file(temp.path())
-    }
-
-    fn load_obj_file(
-        path: &Path,
-        file: &mut File,
-        limit: usize,
-        name: String,
-    ) -> Result<Self, String> {
-        let input = inputs::Prepared::obj(path, file, limit)?;
-        let obj_asset = scenix_loader::obj::load_with_materials(input.path())
-            .map_err(|e| format!("Failed to parse OBJ file: {:?}", e))?;
-        let mut all_triangles = Vec::new();
-        let materials = input.materials();
-        for (index, geom) in obj_asset.geometries.iter().enumerate() {
-            let color = obj_asset.geometry_materials[index]
-                .and_then(|index| obj_asset.materials.get(index))
-                .and_then(|material| materials.get(&material.name))
-                .map(materials::Material::rgba);
-            let tris = geometry_to_triangles(geom, color);
-            all_triangles.extend(tris);
-        }
-        Self::build_mesh(name, ModelFormat::Obj, all_triangles)
     }
 
     fn load_gltf_file(
@@ -1286,7 +1285,10 @@ mod tests {
     use super::*;
 
     fn obj_libraries_for_path(path: &Path) -> Result<Vec<PathBuf>, String> {
-        materials::obj_libraries(&mut inputs::open(path)?, inputs::MAX_SOURCE)
+        obj::libraries(&inputs::bounded(
+            &mut inputs::open(path)?,
+            inputs::MAX_SOURCE,
+        )?)
     }
 
     fn cache_identity_for_path(path: &Path) -> Option<ModelCacheIdentity> {
@@ -1334,11 +1336,7 @@ mod tests {
             "..\\outside.dat",
         ] {
             std::fs::write(&obj, format!("mtllib {name}\nv 0 0 0\n")).unwrap();
-            assert!(
-                inputs::Prepared::obj(&obj, &mut inputs::open(&obj).unwrap(), inputs::MAX_SOURCE)
-                    .is_err(),
-                "{name}"
-            );
+            assert!(Model3d::load_cached(&obj).is_err(), "{name}");
             assert!(cache_identity_for_path(&obj).is_none(), "{name}");
         }
         for name in [

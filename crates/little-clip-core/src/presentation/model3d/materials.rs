@@ -1,8 +1,7 @@
 //! Bounded Wavefront material libraries shared by mesh and file previews.
-use super::inputs::{MAX_RESOURCES, MAX_SOURCE};
 use crate::kernel_interface::DocumentResources;
 use std::{
-    io::{BufRead, BufReader, Read},
+    io::Read,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -57,16 +56,18 @@ pub fn is_material_file(path: &Path) -> bool {
 
 pub fn load(path: &Path) -> Result<Vec<Material>, String> {
     let directory = DocumentResources::new(path).map_err(|error| error.to_string())?;
-    load_with_resources(path, Some(&Arc::new(directory)))
-}
-
-pub(super) fn load_with_resources(
-    path: &Path,
-    directory: Option<&Arc<DocumentResources>>,
-) -> Result<Vec<Material>, String> {
-    const MAX_BYTES: u64 = 2 * 1024 * 1024;
+    let directory = Arc::new(directory);
     let file =
         crate::kernel_interface::open_content(path, true).map_err(|error| error.to_string())?;
+    let materials = parse(&file)?;
+    Ok(materials
+        .into_iter()
+        .map(|material| convert(material, Some(&directory)))
+        .collect())
+}
+
+pub(super) fn parse(file: &std::fs::File) -> Result<Vec<tobj::Material>, String> {
+    const MAX_BYTES: u64 = 2 * 1024 * 1024;
     let mut bytes = Vec::new();
     file.take(MAX_BYTES + 1)
         .read_to_end(&mut bytes)
@@ -79,10 +80,7 @@ pub(super) fn load_with_resources(
     if materials.len() > 2048 {
         return Err("Material library exceeds the 2,048-material preview limit".into());
     }
-    Ok(materials
-        .into_iter()
-        .map(|source| convert(source, directory))
-        .collect())
+    Ok(materials)
 }
 
 fn finite(value: Option<f32>, fallback: f32, maximum: f32) -> f32 {
@@ -96,7 +94,10 @@ fn color(value: Option<[f32; 3]>, fallback: [f32; 3]) -> [f32; 3] {
         .unwrap_or(fallback)
         .map(|value| finite(Some(value), 0.5, 1.0))
 }
-fn convert(source: tobj::Material, directory: Option<&Arc<DocumentResources>>) -> Material {
+pub(super) fn convert(
+    source: tobj::Material,
+    directory: Option<&Arc<DocumentResources>>,
+) -> Material {
     let textures = [
         ("Diffuse", source.diffuse_texture),
         ("Ambient", source.ambient_texture),
@@ -127,56 +128,5 @@ fn convert(source: tobj::Material, directory: Option<&Arc<DocumentResources>>) -
         opacity: finite(source.dissolve, 1.0, 1.0),
         optical_density: finite(source.optical_density, 1.0, 10.0),
         textures,
-    }
-}
-
-/// Finds library declarations using the same filename-with-spaces rule as tobj.
-pub(super) fn obj_library(line: &str) -> Result<Option<&Path>, String> {
-    let line = line.trim();
-    if line.split_whitespace().next() != Some("mtllib") {
-        return Ok(None);
-    }
-    DocumentResources::relative(line[6..].trim())
-        .map(Some)
-        .map_err(|error| error.to_string())
-}
-
-pub(super) fn obj_libraries(
-    file: &mut std::fs::File,
-    limit: usize,
-) -> Result<Vec<PathBuf>, String> {
-    use std::io::Seek;
-
-    const MAX_LINE: u64 = 1024 * 1024;
-    let limit = limit.min(MAX_SOURCE);
-    file.rewind().map_err(|error| error.to_string())?;
-    if file.metadata().map_err(|error| error.to_string())?.len() > limit as u64 {
-        return Err("OBJ exceeds the material discovery read limit".into());
-    }
-    let mut input = BufReader::new(file.take(limit as u64 + 1));
-    let mut paths = Vec::new();
-    let mut line = String::new();
-    let mut consumed = 0;
-    loop {
-        line.clear();
-        let size = input
-            .by_ref()
-            .take(MAX_LINE + 1)
-            .read_line(&mut line)
-            .map_err(|error| error.to_string())?;
-        if size == 0 {
-            return Ok(paths);
-        }
-        consumed += size;
-        if consumed > limit || size as u64 > MAX_LINE {
-            return Err("OBJ exceeds the material discovery read limit".into());
-        }
-        let Some(relative) = obj_library(&line)? else {
-            continue;
-        };
-        if paths.len() >= MAX_RESOURCES {
-            return Err("OBJ exceeds the 4096-material-reference limit".into());
-        }
-        paths.push(relative.into());
     }
 }

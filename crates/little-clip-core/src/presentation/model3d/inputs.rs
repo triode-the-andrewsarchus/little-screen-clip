@@ -1,11 +1,10 @@
 //! Descriptor-backed views for path-based asset parsers and their resources.
-use super::materials;
 use crate::kernel_interface::DocumentResources;
 use std::{
     borrow::Cow,
     collections::HashMap,
     fs::File,
-    io::{BufRead, BufReader, Seek, SeekFrom, Write},
+    io::{Seek, SeekFrom, Write},
     os::fd::AsRawFd,
     path::{Path, PathBuf},
 };
@@ -17,7 +16,6 @@ pub(super) struct Prepared {
     source: File,
     directory: DocumentResources,
     resources: HashMap<PathBuf, File>,
-    material_order: Vec<PathBuf>,
 }
 fn descriptor(file: &File) -> PathBuf {
     format!("/proc/self/fd/{}", file.as_raw_fd()).into()
@@ -29,6 +27,9 @@ pub(super) fn open(path: &Path) -> Result<File, String> {
     crate::kernel_interface::open_content(path, true).map_err(error)
 }
 pub(super) fn bounded(input: &mut File, limit: usize) -> Result<Vec<u8>, String> {
+    if input.metadata().map_err(error)?.len() > limit as u64 {
+        return Err("Content source exceeds its read limit".into());
+    }
     input.rewind().map_err(error)?;
     crate::kernel_interface::read_bounded(input, limit).map_err(error)
 }
@@ -38,59 +39,23 @@ impl Prepared {
             source: tempfile::tempfile().map_err(error)?,
             directory: DocumentResources::new(path).map_err(error)?,
             resources: HashMap::new(),
-            material_order: Vec::new(),
         })
     }
     pub fn path(&self) -> PathBuf {
         descriptor(&self.source)
     }
-    fn resource(&mut self, path: &Path, missing_material: bool) -> Result<PathBuf, String> {
+    fn resource(&mut self, path: &Path) -> Result<PathBuf, String> {
         if !self.resources.contains_key(path) {
             if self.resources.len() >= MAX_RESOURCES {
                 return Err("Model exceeds the 4096-resource import limit".into());
             }
-            let file = match self.directory.open(path) {
-                Ok(file) => file,
-                Err(error) if missing_material && error.kind() == std::io::ErrorKind::NotFound => {
-                    tempfile::tempfile().map_err(self::error)?
-                }
-                Err(error) => return Err(error.to_string()),
-            };
+            let file = self.directory.open(path).map_err(error)?;
             if file.metadata().map_err(error)?.len() > MAX_SOURCE as u64 {
                 return Err("Model resource exceeds the 512 MiB import limit".into());
             }
             self.resources.insert(path.into(), file);
         }
         Ok(descriptor(&self.resources[path]))
-    }
-    pub fn obj(path: &Path, input: &mut File, limit: usize) -> Result<Self, String> {
-        let mut prepared = Self::new(path)?;
-        let bytes = bounded(input, limit.min(MAX_SOURCE))?;
-        for line in BufReader::new(bytes.as_slice()).lines() {
-            let line = line.map_err(error)?;
-            if let Some(library) = materials::obj_library(&line)? {
-                let pinned = prepared.resource(library, true)?;
-                if prepared.material_order.len() >= MAX_RESOURCES {
-                    return Err("OBJ exceeds the 4096-material-reference limit".into());
-                }
-                prepared.material_order.push(library.into());
-                writeln!(prepared.source, "mtllib {}", pinned.display()).map_err(error)?;
-            } else {
-                writeln!(prepared.source, "{line}").map_err(error)?;
-            }
-        }
-        prepared.source.seek(SeekFrom::Start(0)).map_err(error)?;
-        Ok(prepared)
-    }
-    pub fn materials(&self) -> HashMap<String, materials::Material> {
-        self.material_order
-            .iter()
-            .flat_map(|path| {
-                materials::load_with_resources(&descriptor(&self.resources[path]), None)
-                    .unwrap_or_default()
-            })
-            .map(|material| (material.name.clone(), material))
-            .collect()
     }
     pub fn gltf(path: &Path, input: &mut File, limit: usize) -> Result<Self, String> {
         let mut prepared = Self::new(path)?;
@@ -126,7 +91,7 @@ impl Prepared {
                         continue;
                     }
                     let resource = resource_path(&uri)?;
-                    let pinned = self.resource(&resource, false)?;
+                    let pinned = self.resource(&resource)?;
                     if group == "images"
                         && entry.get("mimeType").is_none_or(serde_json::Value::is_null)
                     {
@@ -163,34 +128,6 @@ pub(super) fn resource_path(uri: &str) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn obj_resources_stay_pinned_and_missing_materials_remain_optional() {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("mesh.obj");
-        let library = temp.path().join("colors with spaces.mtl");
-        std::fs::write(
-            &path,
-            "mtllib colors with spaces.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Red\nf 1 2 3\n",
-        )
-        .unwrap();
-        std::fs::write(&library, "newmtl Red\nKd 1 0 0\n").unwrap();
-        let input = Prepared::obj(&path, &mut open(&path).unwrap(), MAX_SOURCE).unwrap();
-        std::fs::rename(&library, temp.path().join("original.mtl")).unwrap();
-        std::os::unix::fs::symlink("/dev/null", &library).unwrap();
-        let asset = scenix_loader::obj::load_with_materials(input.path()).unwrap();
-        assert_eq!(asset.geometries.len(), 1);
-        assert_eq!(input.materials()["Red"].diffuse, [1.0, 0.0, 0.0]);
-        assert!(Prepared::obj(&path, &mut open(&path).unwrap(), MAX_SOURCE).is_err());
-        std::fs::remove_file(&library).unwrap();
-        assert!(
-            scenix_loader::obj::load_with_materials(
-                Prepared::obj(&path, &mut open(&path).unwrap(), MAX_SOURCE)
-                    .unwrap()
-                    .path()
-            )
-            .is_ok()
-        );
-    }
     #[test]
     fn gltf_resource_references_use_guarded_inodes_and_preserve_uri_resolution() {
         let temp = tempfile::tempdir().unwrap();
@@ -255,24 +192,5 @@ mod tests {
         }
         assert!(Prepared::gltf(&path, &mut open(&path).unwrap(), MAX_SOURCE).is_err());
         assert!(Prepared::gltf(&glb, &mut open(&glb).unwrap(), MAX_SOURCE).is_err());
-    }
-    #[test]
-    fn obj_material_name_overrides_follow_original_library_order() {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("mesh.obj");
-        std::fs::write(temp.path().join("first.mtl"), "newmtl Shared\nKd 1 0 0\n").unwrap();
-        std::fs::write(temp.path().join("second.mtl"), "newmtl Shared\nKd 0 1 0\n").unwrap();
-        std::fs::write(
-            &path,
-            "mtllib first.mtl\nmtllib second.mtl\nmtllib first.mtl\n",
-        )
-        .unwrap();
-        assert_eq!(
-            Prepared::obj(&path, &mut open(&path).unwrap(), MAX_SOURCE)
-                .unwrap()
-                .materials()["Shared"]
-                .diffuse,
-            [1.0, 0.0, 0.0]
-        );
     }
 }

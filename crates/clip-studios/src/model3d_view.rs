@@ -211,7 +211,15 @@ impl Model3dViewerState {
         let (ticket, rx) =
             little_clip_core::BackgroundJobs::global().submit(Duration::from_secs(30), move || {
                 check.read(&token, || {
-                    if ModelFormat::from_path(&path) == Some(ModelFormat::Scad) {
+                    if matches!(
+                        ModelFormat::from_path(&path),
+                        Some(
+                            ModelFormat::Scad
+                                | ModelFormat::Obj
+                                | ModelFormat::Step
+                                | ModelFormat::StepZip
+                        )
+                    ) {
                         let input = little_clip_core::kernel_interface::open_content(&path, true)
                             .map_err(|e| e.to_string())?;
                         Model3d::load_cached_input_cancellable(&path, input, usize::MAX, &token)
