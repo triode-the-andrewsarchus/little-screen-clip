@@ -95,10 +95,16 @@ use std::{
 };
 
 fn sprite(bytes: Vec<u8>, token: &AtomicBool) -> Result<reference::Preview, String> {
-    use little_clip_core::process::CommandRequest;
+    use little_clip_core::process::{CommandRequest, bundled_worker};
     use rustix::process::Resource;
-    let output = CommandRequest::new("/proc/self/exe")
-        .arg("--internal-sprite")
+    let request = match std::env::current_exe()
+        .ok()
+        .and_then(|host| bundled_worker(&host, "clip-sprite-worker"))
+    {
+        Some(worker) => CommandRequest::helper(worker).preview_worker(),
+        None => CommandRequest::new("/proc/self/exe").arg("--internal-sprite"),
+    };
+    let output = request
         .stdin_bytes(bytes)
         .resource_limit(Resource::As, 1024 * 1024 * 1024)
         .resource_limit(Resource::Cpu, 6)
