@@ -47,9 +47,11 @@ def read_manifest(manifest, batch):
     return groups
 
 
-def capture(child, paths, args):
+def capture(child, paths, args, *, directory=False):
     request = dict(paths=list(map(str, paths)), interval_us=args.interval_us, redraws=args.redraws)
-    if args.scroll_frames and len(paths) > 1:
+    if directory:
+        request['directory'] = True
+    if args.scroll_frames and (directory or len(paths) > 1):
         request['scroll_frames'] = args.scroll_frames
     print(json.dumps(request), file=child.stdin, flush=True)
     line = child.stdout.readline()
@@ -100,30 +102,58 @@ def suffix_for(path, suffixes):
     return max((s for s in suffixes if name.endswith('.' + s)), key=len, default=None)
 
 
-def measure(paths, args, root):
+def measure(child, paths, args, root):
+    if args.scroll_directory:
+        return trials(child, 'directory', [args.scroll_directory.absolute()], None, args)
     suffixes = checked_suffixes()
     missing = suffixes.copy()
+    for key, files in cases(paths, args, root):
+        labels = [suffix_for(p, suffixes) for p in files]
+        missing.difference_update(labels)
+        suffix = labels if args.mixed or len(set(labels)) > 1 else labels[0]
+        trials(child, key, files, suffix, args)
+    print(f'Tried {len(suffixes) - len(missing)}/{len(suffixes)} checked suffixes',
+          file=sys.stderr)
+    if args.show_missing and missing:
+        print('Missing', *sorted(missing), file=sys.stderr)
+
+
+def trials(child, key, files, suffix, args):
+    for trial in range(args.repeat):
+        result = capture(child, files, args, directory=bool(args.scroll_directory))
+        print(json.dumps(dict(key=key, suffix=suffix, trial=trial, batch=result.get('entries', len(files)),
+                              interval_us=args.interval_us, **result)), flush=True)
+
+
+def benchmark(args, root):
+    if args.manifest:
+        paths = read_manifest(args.manifest, args.batch)
+    elif args.scroll_directory:
+        paths = {}
+    else:
+        paths = prepare(root / 'samples', args.binary)
     with subprocess.Popen([args.binary, '--internal-strip-benchmark'], text=True,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
         # Load fonts and initialize the common workers before the first timed row.
         warm = root / 'warm.txt'
         warm.write_text('strip warmup\n')
         capture(child, [warm], args)
-        for key, files in cases(paths, args, root):
-            labels = [suffix_for(p, suffixes) for p in files]
-            missing.difference_update(labels)
-            suffix = labels if args.mixed or len(set(labels)) > 1 else labels[0]
-            for trial in range(args.repeat):
-                result = capture(child, files, args)
-                print(json.dumps(dict(key=key, suffix=suffix, trial=trial, batch=len(files),
-                                      interval_us=args.interval_us, **result)), flush=True)
+        measure(child, paths, args, root)
         child.stdin.close()
         if child.wait() != 0:
             raise RuntimeError('Files exited unsuccessfully')
-    print(f'Tried {len(suffixes) - len(missing)}/{len(suffixes)} checked suffixes',
-          file=sys.stderr)
-    if args.show_missing and missing:
-        print('Missing', *sorted(missing), file=sys.stderr)
+
+
+def validate_scroll(parser, args):
+    if args.scroll_frames and not 3 <= args.scroll_frames <= 7200:
+        parser.error('Use 3–7200 frames for scrolling')
+    if args.scroll_directory:
+        if args.select != '.' or args.mixed or args.batch != 1 or args.show_missing:
+            parser.error('--scroll-directory takes the entire folder without fixture selectors')
+        if not args.scroll_frames or not args.scroll_directory.is_dir() or args.scroll_directory.is_symlink():
+            parser.error('Use --scroll-directory with an ordinary folder and --scroll-frames')
+    elif args.scroll_frames and args.batch == 1 and not args.mixed:
+        parser.error('Scrolling needs --mixed, --scroll-directory or a batch of at least two')
 
 
 def main():
@@ -136,8 +166,11 @@ def main():
     parser.add_argument('--redraws', type=int, default=10)
     parser.add_argument('--mixed', action='store_true', help='Display selected keys together')
     parser.add_argument('--scroll-frames', type=int, default=0,
-                        help='Scroll a mixed list or batch down and back in 3–600 frames at 60 Hz')
-    parser.add_argument('--manifest', type=Path,
+                        help='Scroll down and back in 3–7200 frames at 60 Hz')
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument('--scroll-directory', type=Path,
+                        help='Scroll one entire folder, including hidden samples, with --scroll-frames')
+    source.add_argument('--manifest', type=Path,
                         help='JSON mapping keys to paths, or lists of N distinct paths with --batch N')
     parser.add_argument('--show-missing', action='store_true', help='List untested suffixes on stderr')
     args = parser.parse_args()
@@ -145,21 +178,15 @@ def main():
         parser.error('Require positive repeats, 0–100000 µs intervals, and 2–500 redraws')
     if args.batch != 1 and args.mixed:
         parser.error('Use --batch or --mixed separately')
-    if args.scroll_frames and (not 3 <= args.scroll_frames <= 600
-                               or (args.batch == 1 and not args.mixed)):
-        parser.error('Use --scroll-frames 3–600 with --mixed or a batch of at least two')
+    validate_scroll(parser, args)
     with tempfile.TemporaryDirectory(prefix='strip-benchmark-', dir=ROOT / 'target') as tmp:
         root = Path(tmp)
         for var in ('CACHE', 'DATA', 'CONFIG'):
             os.environ['XDG_' + var + '_HOME'] = str(root / var.lower())
-        if args.manifest:
-            try:
-                paths = read_manifest(args.manifest, args.batch)
-            except (OSError, ValueError) as error:
-                parser.error(str(error))
-        else:
-            paths = prepare(root / 'samples', args.binary)
-        measure(paths, args, root)
+        try:
+            benchmark(args, root)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
 
 
 if __name__ == '__main__':

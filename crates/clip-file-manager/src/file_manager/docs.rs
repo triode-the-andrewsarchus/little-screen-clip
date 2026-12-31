@@ -24,15 +24,18 @@ pub fn run(
     }
 }
 
-fn list_fixture(path: PathBuf) -> Result<FileManager, String> {
-    let root = path.parent().ok_or("Missing sample folder")?;
+fn fixture_directory(root: &std::path::Path) -> Result<super::filesystem::Directory, String> {
     let mut directory = read_directory(root, &AtomicBool::new(false))?;
     directory.entries.retain(|entry| {
-        entry.path == path
-            && !entry.symlink
-            && (entry.regular_file || entry.directory)
-            && entry.system.is_none()
+        !entry.symlink && (entry.regular_file || entry.directory) && entry.system.is_none()
     });
+    Ok(directory)
+}
+
+fn list_fixture(path: PathBuf) -> Result<FileManager, String> {
+    let root = path.parent().ok_or("Missing sample folder")?;
+    let mut directory = fixture_directory(root)?;
+    directory.entries.retain(|entry| entry.path == path);
     if directory.entries.len() != 1 {
         return Err(format!("Not an ordinary fixture: {}", path.display()));
     }

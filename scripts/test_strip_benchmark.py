@@ -1,11 +1,13 @@
 """Check fixture selection without building the Files binary."""
+from contextlib import redirect_stdout
+import io
 import json
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
 
-from strip_benchmark import cases, read_manifest
+from strip_benchmark import capture, cases, measure, read_manifest
 
 
 class StripFixtures(unittest.TestCase):
@@ -43,6 +45,32 @@ class StripFixtures(unittest.TestCase):
         for value in (path, [], [path, ''], [path, path], [path, str(alias)], None):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 self.groups({'entry': value}, 2)
+
+    def test_directory_scroll_is_explicit_and_never_applies_to_warmup(self):
+        args = SimpleNamespace(interval_us=0, redraws=2, scroll_frames=1200)
+        child = SimpleNamespace(stdin=io.StringIO(), stdout=io.StringIO('{}\n{}\n'))
+        capture(child, [self.first], args)
+        capture(child, [self.root], args, directory=True)
+        warmup, scroll = map(json.loads, child.stdin.getvalue().splitlines())
+        self.assertNotIn('directory', warmup)
+        self.assertNotIn('scroll_frames', warmup)
+        self.assertEqual(scroll['paths'], [str(self.root)])
+        self.assertTrue(scroll['directory'])
+        self.assertEqual(scroll['scroll_frames'], 1200)
+
+    def test_directory_measurement_uses_real_row_count_and_no_file_suffix(self):
+        folder = self.root / 'folder.txt'
+        folder.mkdir()
+        args = SimpleNamespace(interval_us=0, redraws=2, repeat=2,
+                               scroll_frames=24, scroll_directory=folder)
+        child = SimpleNamespace(stdin=io.StringIO(), stdout=io.StringIO('{"entries":19}\n' * 2))
+        with redirect_stdout(io.StringIO()) as output:
+            measure(child, {}, args, self.root)
+        rows = list(map(json.loads, output.getvalue().splitlines()))
+        self.assertEqual([row['trial'] for row in rows], [0, 1])
+        for row in rows:
+            self.assertEqual(row['batch'], 19)
+            self.assertIsNone(row['suffix'])
 
     def test_generated_batch_keeps_relative_resources(self):
         folder = self.root / 'generated'

@@ -16,6 +16,8 @@ struct Case {
     redraws: usize,
     #[serde(default)]
     scroll_frames: usize,
+    #[serde(default)]
+    directory: bool,
 }
 
 pub(super) fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -34,28 +36,45 @@ pub(super) fn run() -> Result<(), Box<dyn std::error::Error>> {
 
 impl Case {
     fn browser(&self) -> Result<FileManager, String> {
-        if !(1..=16).contains(&self.paths.len()) {
-            return Err("Expected one to sixteen fixtures".into());
-        }
-        let mut browser = list_fixture(self.paths[0].clone())?;
-        let directory = browser.directory.as_mut().unwrap();
-        for path in &self.paths[1..] {
-            let mut other = list_fixture(path.clone())?;
-            directory
-                .entries
-                .append(&mut other.directory.as_mut().unwrap().entries);
-        }
-        browser.visible = (0..directory.entries.len()).collect();
-        browser.append_location(self.paths[0].parent().unwrap().to_owned());
+        let (mut browser, root) = if self.directory {
+            let [root] = self.paths.as_slice() else {
+                return Err("Expected one scroll directory".into());
+            };
+            if self.scroll_frames == 0 || root.is_symlink() {
+                return Err("Expected a scroll run on an ordinary directory".into());
+            }
+            let mut browser = FileManager::new(root.clone());
+            browser.directory = Some(super::fixture_directory(root)?);
+            (browser, root.as_path())
+        } else {
+            if !(1..=16).contains(&self.paths.len()) {
+                return Err("Expected one to sixteen fixtures".into());
+            }
+            let mut browser = list_fixture(self.paths[0].clone())?;
+            let directory = browser.directory.as_mut().unwrap();
+            for path in &self.paths[1..] {
+                let mut other = list_fixture(path.clone())?;
+                directory
+                    .entries
+                    .append(&mut other.directory.as_mut().unwrap().entries);
+            }
+            (browser, self.paths[0].parent().unwrap())
+        };
+        browser.visible = (0..browser.directory.as_ref().unwrap().entries.len()).collect();
+        browser.append_location(root.to_owned());
         browser.restore_scroll = true;
         browser.rebuild_list_offsets();
         Ok(browser)
     }
 
     fn measure(&self, ctx: &egui::Context, palette: &AppPalette) -> Result<Value, String> {
+        let start = Instant::now();
         let mut browser = self.browser()?;
         if self.scroll_frames != 0 {
-            return self.scroll(&mut browser, ctx, palette);
+            let setup = start.elapsed();
+            let mut report = self.scroll(&mut browser, ctx, palette)?;
+            report["setup_us"] = json!(setup.as_micros());
+            return Ok(report);
         }
         let interval = Duration::from_micros(self.interval_us.min(100_000));
         let start = Instant::now();
@@ -132,9 +151,12 @@ impl Case {
         ctx: &egui::Context,
         palette: &AppPalette,
     ) -> Result<Value, String> {
-        if !(3..=600).contains(&self.scroll_frames) || self.paths.len() < 2 {
-            return Err("A scroll run requires 3–600 frames and multiple files".into());
+        let count = browser.visible.len();
+        if !(3..=7200).contains(&self.scroll_frames) || count < 2 {
+            return Err("A scroll run requires 3–7200 frames and multiple files".into());
         }
+        let mut exposures = vec![0_usize; count];
+        let mut painted = vec![false; count];
         let mut offsets = Vec::new();
         let mut frame_us = Vec::new();
         let mut thread_us = Vec::new();
@@ -154,8 +176,11 @@ impl Case {
                 .onscreen
                 .iter()
                 .filter(|&&i| {
-                    has_summary(browser, &entries[i])
-                        && browser.previews.benchmark_raster_ready(&entries[i])
+                    exposures[i] += 1;
+                    let ready = has_summary(browser, &entries[i])
+                        && browser.previews.benchmark_raster_ready(&entries[i]);
+                    painted[i] |= ready;
+                    ready
                 })
                 .count();
             coverage.push([loaded, frame.onscreen.len()]);
@@ -164,9 +189,18 @@ impl Case {
         if !offsets.iter().any(|y| *y > 0.) {
             return Err("The selected fixtures fit in the scroll viewport".into());
         }
-        Ok(
-            json!({"scroll_us":frame_us, "scroll_thread_us":thread_us, "offsets":offsets, "coverage":coverage}),
-        )
+        // Report ordinals and frame counts without publishing local filenames.
+        let missed = exposures
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &frames)| (frames > 0 && !painted[i]).then_some([i, frames]))
+            .collect::<Vec<_>>();
+        let painted = painted.iter().filter(|&&shown| shown).count();
+        Ok(json!({
+            "scroll_us": frame_us, "scroll_thread_us": thread_us,
+            "offsets": offsets, "coverage": coverage, "entries": count,
+            "visited": painted + missed.len(), "painted": painted, "missed": missed,
+        }))
     }
 }
 
@@ -395,4 +429,44 @@ fn ready_outcome(ready: &super::super::shelf::preview::Ready, pages: Option<[usi
         _ => None,
     };
     json!({"kind":kind,"pages":pages,"summary":summary,"detail":data.detail.chars().take(200).collect::<String>(),"failed":data.transient_error})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn directory_scroll_includes_dotfiles_and_packages_but_skips_links_and_descendants() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path();
+        for i in 0..17 {
+            std::fs::write(folder.join(format!("entry-{i}.txt")), b"test").unwrap();
+        }
+        std::fs::write(folder.join(".env"), b"PORT=8000").unwrap();
+        let package = folder.join("data.zarr");
+        std::fs::create_dir(&package).unwrap();
+        std::fs::write(package.join(".zgroup"), br#"{"zarr_format":2}"#).unwrap();
+        std::os::unix::fs::symlink(folder.join("entry-0.txt"), folder.join("alias")).unwrap();
+        let mut case = Case {
+            paths: vec![folder.to_owned()],
+            interval_us: 0,
+            redraws: 2,
+            scroll_frames: 10,
+            directory: true,
+        };
+        let browser = case.browser().unwrap();
+        assert_eq!(browser.visible.len(), 19);
+        let entries = &browser.directory.as_ref().unwrap().entries;
+        assert!(
+            entries
+                .iter()
+                .all(|entry| !entry.symlink && entry.path.parent() == Some(folder))
+        );
+        assert!(entries.iter().any(|entry| entry.path == package));
+        case.scroll_frames = 0;
+        assert!(case.browser().is_err());
+        case.directory = false;
+        case.paths = entries.iter().map(|entry| entry.path.clone()).collect();
+        assert!(case.browser().is_err());
+    }
 }

@@ -293,6 +293,14 @@ python3 scripts/strip_benchmark.py --mixed --scroll-frames 90 --select '^(video|
 
 Scrolling uses a 1200 × 520 point viewport. It requests offsets down through the virtualized rows and back at 60 Hz, recording the actual clamped offsets, per-frame CPU-side wall time in microseconds and `coverage` pairs of loaded and visible rows. It exercises normal worker admission and cancellation without waiting for offscreen results. It does not simulate wheel acceleration, count GPU presentation time or measure input latency.
 
+To exercise a whole local folder in one browser, pass its path explicitly. The harness reads the directory once, includes hidden files and directory packages, and skips symlinks, special files and system-interface entries. Only visible previews and the browser’s normal lookahead run. No samples are copied.
+
+```bash
+python3 scripts/strip_benchmark.py --scroll-directory "$HOME/Documents/type_testing/all" --scroll-frames 2400 --repeat 1
+```
+
+`setup_us` includes directory reading and browser setup. `entries` counts the eligible rows, `visited` counts distinct rows that reached the viewport and `painted` counts those that showed useful content while visible. For each visited row that never showed content, `missed` pairs its zero-based list index with the number of frames it was visible. A fast pass can skip rows or retire work early. Increase `--scroll-frames` up to 7200 to move more slowly. The usual sixteen-file cap still applies to simultaneous mixed views and batches.
+
 ## Reading the case table
 
 The CSV includes 982 cases and all 945 checked suffix entries. Aliases, related containers and multiple samples of one suffix are separate cases. A missing suffix denotes a named file, directory or example outside the suffix list. This tracks observed routes and errors. It cannot certify pixel or semantic fidelity.
