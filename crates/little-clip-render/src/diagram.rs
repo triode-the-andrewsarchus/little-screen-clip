@@ -1,7 +1,7 @@
 //! Display thumbnail cache and the daemon's early worker dispatch.
 pub use clip_diagram_protocol::{
     ChartFrame, DrawingLayout, MathLayout, Rendered, render, render_chart_frame, render_math,
-    render_strip,
+    render_strip, strip::render as render_strip_pixels,
 };
 use clip_diagram_protocol::{HEIGHT, WIDTH, WORKER_FLAG, render_request, validate_source};
 use little_clip_core::diagram::Format;

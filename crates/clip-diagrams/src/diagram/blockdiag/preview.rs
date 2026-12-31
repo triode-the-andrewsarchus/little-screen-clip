@@ -11,7 +11,7 @@ mod sequence;
 #[cfg(test)]
 mod tests;
 
-use crate::diagram::{Format, ImagePolicy, Rendered, rasterize_svg_with_family};
+use crate::diagram::{Format, ImagePolicy, Painting, paint_svg};
 use little_clip_core::diagram::blocks::{Document, Entry, value};
 use paper::{Box2, Paper};
 
@@ -40,9 +40,9 @@ fn statements(doc: &Document, owner: usize) -> Vec<Statement<'_>> {
     ordered.into_iter().map(|s| s.1).collect()
 }
 
-pub(in crate::diagram) fn render(format: Format, source: &str) -> Option<Rendered> {
+pub(in crate::diagram) fn render(format: Format, source: &str) -> Option<Painting> {
     let svg = drawing(format, source)?;
-    rasterize_svg_with_family(svg, true, ImagePolicy::Block, "Arimo").ok()
+    paint_svg(svg, true, ImagePolicy::Block, "Arimo").ok()
 }
 
 fn drawing(format: Format, source: &str) -> Option<String> {

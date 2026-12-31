@@ -3,14 +3,15 @@
 //! The studio and exports always use UMLet, including its Swing font metrics.
 mod paint;
 
-use crate::diagram::{ImagePolicy, Rendered, bounded_document, rasterize_svg_with_family};
+use crate::diagram::{ImagePolicy, Painting, bounded_document, paint_svg};
 use roxmltree::Node;
 use std::fmt::Write;
 
-pub(in crate::diagram) fn render(source: &str) -> Option<Rendered> {
+pub(in crate::diagram) fn render(source: &str) -> Option<Painting> {
     let svg = drawing(source)?;
-    let mut output = rasterize_svg_with_family(svg, true, ImagePolicy::Block, "Tinos").ok()?;
+    let mut output = paint_svg(svg, true, ImagePolicy::Block, "Tinos").ok()?;
     output
+        .meta
         .warnings
         .push("Positioned UMLet preview. Open for original label layout.".into());
     Some(output)
@@ -155,7 +156,7 @@ mod tests {
         assert!(svg.contains("10,20 150,20"));
         assert!(svg.contains("rotate(0)"));
         assert_eq!(svg.matches("<clipPath").count(), 6);
-        let image = render(SOURCE).unwrap();
+        let image = render(SOURCE).unwrap().encoded().unwrap();
         assert_eq!((image.width, image.height), (1320, 640));
         assert!(!image.svg.contains("<text"));
         assert!(image.svg.contains("<path"));

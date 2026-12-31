@@ -9,10 +9,12 @@ license.workspace = true
 test-support = []
 
 [dependencies]
+image.workspace = true
 little-clip-core = { path = "../little-clip-core" }
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+zstd.workspace = true
 
 [dev-dependencies]
 tempfile = "3.27"

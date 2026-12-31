@@ -2,7 +2,7 @@
 mod cache;
 mod canvas;
 mod datasets;
-use super::{Format, Rendered};
+use super::{Format, Painting};
 use clip_diagram_protocol::ChartFrame;
 use rquickjs::{Array, Ctx, Function, TypedArray, Value};
 use serde::Deserialize;
@@ -18,14 +18,12 @@ pub(super) fn render(
     source: &str,
     format: Format,
     frame: Option<ChartFrame>,
-) -> Result<Rendered, String> {
+) -> Result<Painting, String> {
     let chart = chart(source, format == Format::VegaLite, frame)?;
-    let mut image = super::rasterize_svg(chart.svg, true, super::final_image_policy(format))?;
-    image.chart_frame = chart.frame;
-    image.warnings.extend(chart.warnings);
-    image.warnings = super::bounded_warnings(image.warnings);
-    image.validate(format)?;
-    Ok(image)
+    let mut result = super::paint_output(format, chart.svg, chart.warnings)?;
+    result.meta.chart_frame = chart.frame;
+    result.meta.validate(format)?;
+    Ok(result)
 }
 
 fn chart(source: &str, lite: bool, frame: Option<ChartFrame>) -> Result<Chart, String> {

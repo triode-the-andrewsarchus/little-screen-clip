@@ -181,31 +181,60 @@ pub fn run_worker_cli() -> bool {
             .read_to_end(&mut bytes)
             .map_err(|error| error.to_string())?;
         let request: Request = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-        if let Some(frame) = request.chart_frame {
-            return render_chart_frame(request.format, &request.source, frame);
-        }
-        if request.strip {
-            validate_source(request.format, &request.source)?;
-            let preview = match request.format {
-                Format::Umlet => umlet::preview::render(&request.source),
-                format => blockdiag::preview::render(format, &request.source),
-            };
-            if let Some(rendered) = preview {
-                return Ok(rendered);
-            }
-        }
-        render_inline(request.format, &request.source, request.foreground)
+        reply(request)
     })();
     // JSON emits individual PNG bytes. Batch them before the line-buffered
     // stdout writer, which would otherwise scan each tiny fragment separately.
     let mut output = std::io::BufWriter::with_capacity(64 << 10, std::io::stdout().lock());
-    if let Err(error) = serde_json::to_writer(&mut output, &response)
-        .and_then(|_| output.flush().map_err(serde_json::Error::io))
-    {
+    if let Err(error) = write_reply(&mut output, response).and_then(|_| output.flush()) {
         eprintln!("Diagram response failed: {error}");
         std::process::exit(2);
     }
     true
+}
+
+enum Reply {
+    Json(Rendered),
+    Pixels(Vec<u8>),
+}
+
+fn write_reply(out: &mut impl Write, response: Result<Reply, String>) -> std::io::Result<()> {
+    let json = match response {
+        Ok(Reply::Pixels(data)) => return out.write_all(&data),
+        Ok(Reply::Json(image)) => Ok(image),
+        Err(e) => Err(e),
+    };
+    serde_json::to_writer(out, &json).map_err(std::io::Error::other)
+}
+
+fn reply(request: Request) -> Result<Reply, String> {
+    let Request {
+        format,
+        source,
+        foreground,
+        chart_frame,
+        strip,
+        strip_pixels,
+    } = request;
+    if let Some(frame) = chart_frame {
+        return render_chart_frame(format, &source, frame).map(Reply::Json);
+    }
+    if !strip {
+        return render_inline(format, &source, foreground).map(Reply::Json);
+    }
+    validate_source(format, &source)?;
+    let preview = match format {
+        Format::Umlet => umlet::preview::render(&source),
+        _ => blockdiag::preview::render(format, &source),
+    };
+    let image = match preview {
+        Some(image) => image,
+        None => paint_document(format, &source, foreground)?,
+    };
+    if strip_pixels && let Some(surface) = &image.surface {
+        return strip::encode(format, &image.meta, surface.data()).map(Reply::Pixels);
+    }
+    image.encoded().map(Reply::Json)
 }
 
 // All adapters share the transport/display budget, including overflow reporting.
@@ -228,9 +257,46 @@ fn render_inline(
     foreground: Option<[u8; 3]>,
 ) -> Result<Rendered, String> {
     validate_source(format, source)?;
+    paint_document(format, source, foreground)?.encoded()
+}
+
+// These engines all produce a normalized SVG plus warnings. Engines with
+// their own raster, layout metadata or input policy are handled below.
+type SvgEngine = fn(&str) -> Result<(String, Vec<String>), String>;
+const SVG_ENGINES: &[(Format, SvgEngine)] = &[
+    (Format::Bpmn, bpmn::svg),
+    (Format::Bytefield, bytefield::svg),
+    (Format::Dbml, dbml::svg),
+    (Format::Ditaa, ditaa::svg),
+    (Format::Drawio, drawio::svg),
+    (Format::Erd, erd::svg),
+    (Format::Goat, goat::svg),
+    (Format::Graphviz, graphviz::svg),
+    (Format::Lini, lini::svg),
+    (Format::Mermaid, mermaid::svg),
+    (Format::Nomnoml, nomnoml::svg),
+    (Format::Plantuml, plantuml::svg),
+    (Format::Structurizr, structurizr::svg),
+    (Format::Symbolator, symbolator::svg),
+    (Format::Tikz, tikz::svg),
+    (Format::Umlet, umlet::svg),
+    (Format::Wavedrom, wavedrom::svg),
+    (Format::Wireviz, wireviz::svg),
+];
+
+fn paint_document(
+    format: Format,
+    source: &str,
+    foreground: Option<[u8; 3]>,
+) -> Result<Painting, String> {
     let mut math_layout = None;
     let (svg, warnings) = match format {
-        Format::D2 => return d2::render(source),
+        Format::D2 => {
+            return d2::render(source).map(|meta| Painting {
+                meta,
+                surface: None,
+            });
+        }
         Format::Excalidraw => return excalidraw::render(source),
         Format::Math | Format::MathInline => {
             let (svg, layout) = math::svg(
@@ -241,31 +307,18 @@ fn render_inline(
             math_layout = Some(layout);
             (svg, Vec::new())
         }
-        Format::Wavedrom => wavedrom::svg(source)?,
-        Format::Nomnoml => nomnoml::svg(source)?,
-        Format::Dbml => dbml::svg(source)?,
-        Format::Goat => goat::svg(source)?,
-        Format::Bytefield => bytefield::svg(source)?,
-        Format::Erd => erd::svg(source)?,
-        Format::Plantuml => plantuml::svg(source)?,
-        Format::Drawio => drawio::svg(source)?,
-        Format::Structurizr => structurizr::svg(source)?,
         Format::Vega | Format::VegaLite => return vega::render(source, format, None),
-        Format::Blockdiag => blockdiag::svg("blockdiag", source)?,
-        Format::Seqdiag => blockdiag::svg("seqdiag", source)?,
-        Format::Actdiag => blockdiag::svg("actdiag", source)?,
-        Format::Nwdiag => blockdiag::svg("nwdiag", source)?,
-        Format::Packetdiag => blockdiag::svg("packetdiag", source)?,
-        Format::Rackdiag => blockdiag::svg("rackdiag", source)?,
-        Format::Ditaa => ditaa::svg(source)?,
-        Format::Tikz => tikz::svg(source)?,
-        Format::Umlet => umlet::svg(source)?,
-        Format::Symbolator => symbolator::svg(source)?,
-        Format::Wireviz => wireviz::svg(source)?,
-        Format::Bpmn => bpmn::svg(source)?,
-        Format::Graphviz => graphviz::svg(source)?,
-        Format::Lini => lini::svg(source)?,
-        Format::Mermaid => mermaid::svg(source)?,
+        Format::Blockdiag
+        | Format::Seqdiag
+        | Format::Actdiag
+        | Format::Nwdiag
+        | Format::Packetdiag
+        | Format::Rackdiag => blockdiag::svg(
+            format
+                .source_extension()
+                .ok_or("Missing BlockDiag dialect")?,
+            source,
+        )?,
         Format::Pikchr => (pikchr::svg(source)?, Vec::new()),
         Format::Svgbob => {
             let width = source
@@ -282,17 +335,17 @@ fn render_inline(
             }
             (svgbob::to_svg(source), Vec::new())
         }
+        _ => {
+            let (_, engine) = SVG_ENGINES
+                .iter()
+                .find(|(kind, _)| format == *kind)
+                .ok_or("Diagram renderer unavailable")?;
+            engine(source)?
+        }
     };
-    let images = final_image_policy(format);
-    let mut rendered = if format == Format::Pikchr {
-        rasterize_svg_with_family(svg, true, images, "Arimo")?
-    } else {
-        rasterize_svg(svg, math_layout.is_none(), images)?
-    };
-    rendered.math = math_layout;
-    rendered.warnings.extend(warnings);
-    rendered.warnings = bounded_warnings(rendered.warnings);
-    Ok(rendered)
+    let mut painting = paint_output(format, svg, warnings)?;
+    painting.meta.math = math_layout;
+    Ok(painting)
 }
 
 // A composite has already discarded unauthorized source images, but may
@@ -581,15 +634,50 @@ fn compose_svg(
 }
 
 fn rasterize_svg(svg: String, white_paper: bool, images: ImagePolicy) -> Result<Rendered, String> {
-    rasterize_svg_with_family(svg, white_paper, images, "Noto Sans CJK JP")
+    paint_svg(svg, white_paper, images, DEFAULT_FAMILY)?.encoded()
 }
 
-fn rasterize_svg_with_family(
+// Keep the raster until the caller selects its transport. D2 supplies
+// its own composed PNG and has no intermediate surface here.
+struct Painting {
+    meta: Rendered,
+    surface: Option<tiny_skia::Pixmap>,
+}
+
+impl Painting {
+    fn encoded(mut self) -> Result<Rendered, String> {
+        if let Some(surface) = self.surface {
+            self.meta.png = preview_png(&surface)?;
+        }
+        if self.meta.png.len() > MAX_OUTPUT / 2 {
+            return Err("Diagram worker exceeded output limits".into());
+        }
+        Ok(self.meta)
+    }
+}
+
+const DEFAULT_FAMILY: &str = "Noto Sans CJK JP";
+
+fn paint_output(format: Format, svg: String, warnings: Vec<String>) -> Result<Painting, String> {
+    let family = if format == Format::Pikchr {
+        "Arimo"
+    } else {
+        DEFAULT_FAMILY
+    };
+    let paper = !matches!(format, Format::Math | Format::MathInline);
+    let mut painting = paint_svg(svg, paper, final_image_policy(format), family)?;
+    let mut all = std::mem::take(&mut painting.meta.warnings);
+    all.extend(warnings);
+    painting.meta.warnings = bounded_warnings(all);
+    Ok(painting)
+}
+
+fn paint_svg(
     svg: String,
     white_paper: bool,
     images: ImagePolicy,
     family: &str,
-) -> Result<Rendered, String> {
+) -> Result<Painting, String> {
     let (tree, mut warnings) = parse_svg(&svg, default_fonts(), family, images)?;
     // Some small engines return text-bearing SVG rather than going through the
     // compositor. Reuse the exact bundled-font outlines already used for PNG
@@ -625,16 +713,19 @@ fn rasterize_svg_with_family(
         tiny_skia::Transform::from_scale(scale, scale),
         &mut pixmap.as_mut(),
     );
-    let png = preview_png(&pixmap)?;
-    Ok(Rendered {
+    let meta = Rendered {
         svg,
-        png,
+        png: Vec::new(),
         width,
         height,
         warnings,
         math: None,
         drawing: None,
         chart_frame: None,
+    };
+    Ok(Painting {
+        meta,
+        surface: Some(pixmap),
     })
 }
 
@@ -669,7 +760,7 @@ fn render_chart_frame(format: Format, source: &str, frame: ChartFrame) -> Result
     if !frame.valid(format) {
         return Err("Invalid chart playback request".into());
     }
-    vega::render(source, format, Some(frame))
+    vega::render(source, format, Some(frame))?.encoded()
 }
 
 #[cfg(feature = "test-support")]
@@ -721,6 +812,34 @@ mod tests {
             let tree = resvg::usvg::Tree::from_str(&output, &Default::default()).unwrap();
             assert_eq!(tree.size().width(), expected_width);
         }
+    }
+
+    #[test]
+    fn only_an_opted_in_strip_uses_a_binary_reply() {
+        for (strip, strip_pixels) in [(false, false), (false, true), (true, false), (true, true)] {
+            let request = Request {
+                format: Format::Pikchr,
+                source: "box \"frame\"".into(),
+                foreground: None,
+                chart_frame: None,
+                strip,
+                strip_pixels,
+            };
+            let output = reply(request).unwrap();
+            assert_eq!(matches!(output, Reply::Pixels(_)), strip && strip_pixels);
+            let mut bytes = vec![];
+            write_reply(&mut bytes, Ok(output)).unwrap();
+            if !(strip && strip_pixels) {
+                let image = serde_json::from_slice::<Result<Rendered, String>>(&bytes)
+                    .unwrap()
+                    .unwrap();
+                image.validate(Format::Pikchr).unwrap();
+                assert!(image.png.starts_with(b"\x89PNG"));
+            }
+        }
+        let mut errors = vec![];
+        write_reply(&mut errors, Err("unsupported".into())).unwrap();
+        assert_eq!(errors, br#"{"Err":"unsupported"}"#);
     }
 
     #[test]

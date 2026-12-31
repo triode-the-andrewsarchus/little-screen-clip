@@ -1,4 +1,5 @@
 //! Shared source limits, typed replies and bounded transport for diagram workers.
+pub mod strip;
 use little_clip_core::{
     CommandRequest,
     diagram::{Format, MAX_DRAWING_SOURCE_BYTES as MAX_DRAWING_SOURCE},
@@ -29,6 +30,9 @@ pub struct Request {
     /// Only passive rows opt in to layout shortcuts. Omitted by older hosts.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub strip: bool,
+    /// Request a packed premultiplied surface. Legacy workers ignore it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub strip_pixels: bool,
 }
 
 /// One reproducible point on the chart's private timer. Older workers
@@ -217,6 +221,25 @@ fn request_frame(
     strip: bool,
     cancelled: &AtomicBool,
 ) -> Result<Rendered, String> {
+    let mode = if strip { Mode::Strip } else { Mode::Full };
+    let bytes = invoke(format, source, foreground, chart_frame, mode, cancelled)?;
+    read_response(&bytes, format, chart_frame)
+}
+
+enum Mode {
+    Full,
+    Strip,
+    Pixels,
+}
+
+fn invoke(
+    format: Format,
+    source: &str,
+    foreground: Option<[u8; 3]>,
+    chart_frame: Option<ChartFrame>,
+    mode: Mode,
+    cancelled: &AtomicBool,
+) -> Result<Vec<u8>, String> {
     validate_source(format, source)?;
     if cancelled.load(Ordering::Relaxed) {
         return Err("Diagram preview cancelled".into());
@@ -226,7 +249,8 @@ fn request_frame(
         source: source.to_owned(),
         foreground,
         chart_frame,
-        strip,
+        strip: !matches!(mode, Mode::Full),
+        strip_pixels: matches!(mode, Mode::Pixels),
     })
     .map_err(|error| error.to_string())?;
     let worker = std::env::current_exe()
@@ -252,7 +276,15 @@ fn request_frame(
             output.stderr_lossy().chars().take(512).collect::<String>()
         ));
     }
-    let result: Result<Rendered, String> = serde_json::from_slice(&output.stdout)
+    Ok(output.stdout)
+}
+
+fn read_response(
+    bytes: &[u8],
+    format: Format,
+    chart_frame: Option<ChartFrame>,
+) -> Result<Rendered, String> {
+    let result: Result<Rendered, String> = serde_json::from_slice(bytes)
         .map_err(|error| format!("Invalid diagram worker response: {error}"))?;
     let rendered = result.map_err(|error| error.chars().take(4096).collect::<String>())?;
     rendered.validate(format)?;
@@ -334,6 +366,7 @@ mod tests {
             foreground: None,
             chart_frame: None,
             strip: false,
+            strip_pixels: false,
         };
         let text = serde_json::to_string(&old).unwrap();
         assert!(!text.contains("strip"));

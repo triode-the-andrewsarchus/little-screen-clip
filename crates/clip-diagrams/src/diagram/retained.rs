@@ -263,7 +263,7 @@ mod tests {
             "../../../../docs/examples/diagrams/drawing.excalidraw"
         ))
         .unwrap();
-        let prepared = prepare(&rendered.svg).unwrap();
+        let prepared = prepare(&rendered.meta.svg).unwrap();
         assert_eq!(prepared.tree.size().width(), 500.0);
         assert_eq!(prepared.tree.size().height(), 295.0);
         fn objects(group: &usvg::Group) -> usize {
@@ -321,7 +321,7 @@ mod tests {
                 .unwrap()
                 .unwrap();
             let exported = super::super::excalidraw::render(&committed).unwrap();
-            let retained = prepare(&exported.svg).unwrap();
+            let retained = prepare(&exported.meta.svg).unwrap();
             fn paths(group: &usvg::Group) -> Vec<&usvg::Path> {
                 group
                     .children()

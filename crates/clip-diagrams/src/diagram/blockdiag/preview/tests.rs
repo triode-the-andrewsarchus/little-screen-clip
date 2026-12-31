@@ -1,7 +1,7 @@
 use super::*;
 
 fn example(format: Format, source: &str, size: (u32, u32)) {
-    let image = render(format, source).unwrap();
+    let image = render(format, source).unwrap().encoded().unwrap();
     assert_eq!((image.width, image.height), size);
     assert!(image.warnings.is_empty(), "{:?}", image.warnings);
     assert!(image.svg.contains("<path"));

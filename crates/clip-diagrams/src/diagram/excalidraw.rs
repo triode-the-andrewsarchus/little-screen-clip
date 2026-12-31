@@ -1,5 +1,5 @@
 //! Native drawing layout, verified handwriting faces and bounded raster assets.
-use super::{DrawingLayout, ImagePolicy, Rendered, pinned_images};
+use super::{DrawingLayout, Format, ImagePolicy, Painting, pinned_images};
 use excalidraw_render::{
     CompatibilityReport, DiagnosticCode, DiagnosticDetails, OutputFormat, RenderOutcome,
     RenderRequest, RenderRequestBuilder, Renderer, ResourceLimits, SceneDocument, Sizing,
@@ -8,7 +8,7 @@ use excalidraw_render::{
 
 pub use excalidraw_render::{measure_text, measure_text_runs};
 
-pub(super) fn render(source: &str) -> Result<Rendered, String> {
+pub(super) fn render(source: &str) -> Result<Painting, String> {
     let source = source.trim_start_matches('\u{feff}');
     let scene = SceneDocument::parse(source.as_bytes()).map_err(|error| error.to_string())?;
     let limits = ResourceLimits::builder()
@@ -69,12 +69,10 @@ pub(super) fn render(source: &str) -> Result<Rendered, String> {
     if repaired {
         warnings.insert(0, "This preview uses registered copies of missing or damaged images. The original attachments are unchanged.".into());
     }
-    let mut rendered = super::rasterize_svg(svg, true, ImagePolicy::EmbeddedRaster)?;
-    rendered.drawing = Some(layout);
-    rendered.warnings.extend(warnings);
-    rendered.warnings = super::bounded_warnings(rendered.warnings);
-    rendered.validate(little_clip_core::diagram::Format::Excalidraw)?;
-    Ok(rendered)
+    let mut result = super::paint_output(Format::Excalidraw, svg, warnings)?;
+    result.meta.drawing = Some(layout);
+    result.meta.validate(Format::Excalidraw)?;
+    Ok(result)
 }
 
 // Prefer the authored bytes. Only retry IDs the renderer specifically marked
@@ -139,6 +137,10 @@ fn attribution(svg: &str) -> Result<Option<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diagram::Rendered;
+    fn render(source: &str) -> Result<Rendered, String> {
+        super::render(source)?.encoded()
+    }
     #[test]
     fn native_text_measurement_uses_shaping_advances_and_canonical_line_metrics() {
         for family in [1, 2, 3, 5, 6, 7, 8, 9] {

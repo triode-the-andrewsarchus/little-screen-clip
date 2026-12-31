@@ -115,25 +115,13 @@ impl Document {
 
     fn drawing(&self, cancel: &AtomicBool) -> Result<Arc<Drawing>, String> {
         self.cached_drawing(cancel, || {
-            let rendered = little_clip_render::diagram::render_strip(
+            let rendered = little_clip_render::diagram::render_strip_pixels(
                 self.format,
                 &self.preview_source()?,
                 cancel,
             )?;
-            let mut limits = image::Limits::default();
-            limits.max_image_width = Some(1536);
-            limits.max_image_height = Some(1024);
-            limits.max_alloc = Some(8 * 1024 * 1024);
-            let image = ImageThumbnail::generate_with_limits(
-                &rendered.png,
-                Some("image/png"),
-                1536,
-                1024,
-                limits,
-            )
-            .ok_or("Diagram preview pixels unavailable")?;
             let drawing = Drawing {
-                image,
+                image: rendered.image,
                 svg: rendered.svg,
                 warnings: rendered.warnings.join("\n"),
             };
