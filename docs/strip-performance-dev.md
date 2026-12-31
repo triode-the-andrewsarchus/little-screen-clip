@@ -1,62 +1,129 @@
 # Files strip timings
 
-The [case table](strip-performance-dev.csv) lists the before and after times and speedups for each List preview, slowest first by time to first content. The [format inventory](file_types-dev.md) describes reader coverage. These are local Linux release builds on a Ryzen 9 5900XT (16 cores, 32 threads) with NVMe storage.
+The [60 Hz table](strip-budget-dev.csv) tracks the latest List preview times. The [earlier comparison](strip-performance-dev.csv) records the original before and after times and speedups. The [format inventory](file_types-dev.md) describes reader coverage. These are local Linux release builds on a Ryzen 9 5900XT (16 cores, 32 threads) with NVMe storage.
 
 ## One frame at 60 Hz
 
-At `3d42e626f`, **874 of 962** release cases showed usable content within 1/60 second. The other **88** exceeded the budget, down from 97 at `0899bcc42` and 111 at `844aacbef`. Filter the [60 Hz table](strip-budget-dev.csv) by `over_budget` = `first content` to see them in descending order. Each row measures one example. Some suffixes share a reader.
+At `40f2bbe14`, **879 of 962** release cases showed usable content within one frame. **83** exceeded 1/60 second, down from 88 at `3d42e626f`, 97 at `0899bcc42` and 111 at `844aacbef`. Filter the 60 Hz table by `over_budget` = `first content` to see them, slowest first. Each row measures one example. Some suffixes share a reader.
 
-The benchmark tried all 945 checked suffixes. It counts the same 950 matched examples and 12 added cases as the earlier comparison. The 20 partial, routing and metadata-only cases described below stay outside the timing totals.
+The comparison keeps the same 950 matched examples and 12 additional cases. The 20 partial, routing and metadata-only examples described below remain outside the totals. These 982 inputs cover 945 checked suffixes. The separate folder test also included the new `.p21` STEP alias, bringing its coverage to 946 of 946.
 
-Each pass started a fresh Files process with private application caches. The original order, reverse order and seeded shuffle (Python seed 968818) produced 111, 86 and 87 first-content misses respectively. Filesystem pages could stay warm and identical inputs could share work within a pass. The table uses each case’s median across the three first opens, comparing unrounded microseconds to 1/60 second. Of the 88 misses, 77 exceeded the threshold in all three passes and 11 did so in two.
+Three passes used fresh Files processes and private application caches. The original order, reverse order and seeded shuffle (Python seed 968818) produced 89, 82 and 84 first-content misses. Filesystem pages could stay warm and identical inputs could share work within a pass. The table compares each case’s median across the three first opens to the frame budget in unrounded microseconds. Of the 83 misses, 73 were late all three times and 10 were late twice.
 
 | Single file | Median | 95th percentile | Over budget | At least 100 ms |
 | --- | ---: | ---: | ---: | ---: |
-| First content | 0.91 ms | 35.55 ms | 88 | 13 |
-| Fully settled | 1.42 ms | 120.37 ms | 148 | 58 |
-| Reopen | 0.79 ms | 2.36 ms | 0 | 0 |
-| Loaded redraw | 0.046 ms | 0.093 ms | 0 | 0 |
+| First content | 0.90 ms | 33.33 ms | 83 | 9 |
+| Fully settled | 1.38 ms | 113.82 ms | 145 | 56 |
+| Reopen | 0.78 ms | 2.19 ms | 0 | 0 |
+| Loaded redraw | 0.048 ms | 0.092 ms | 0 | 0 |
 
-Of the 88 first-content misses, 36 fit within two frames, 39 took longer than two frames but less than 100 ms, and 13 took at least 100 ms. Another 60 missed only at completion, including 22 camera files, 19 Office documents and the two boards. The 53 `occasional` cases finished late once. The remaining 761 finished on time in every pass. The longest single-file UI frame was 3.18 ms. The time to see a strip includes the wait for its workers.
+Of the 83 first-content misses, 35 fit within two frames, 39 took longer than two frames but less than 100 ms, and nine took at least 100 ms. Another 62 missed only at completion, including 23 photos, 19 Office documents and two boards. The 31 `occasional` cases finished late once. The remaining 786 finished on time in every pass. The longest single-file UI frame was 2.55 ms. Time to see a strip includes waiting for its workers.
 
-Ten cases crossed into budget since the previous sweep. New readers brought both boards and three USD examples under one frame. Five other cases (DMG, CR2, RW2, NOML and XPS) fell just below the threshold without changes to their readers. UXF crossed the other way, from 16.40 to 17.08 ms. Treat small differences near one frame as run-to-run variation.
+Six cases crossed into budget following reader changes. They were OBJ, three STEP inputs, JXR and WDP. The other changes clustered near the threshold. RWL and FFF came in just under one frame, while RW2 and two Nomnoml variants went just over.
 
 ### Expensive examples in milliseconds
 
-The first 13 rows cover every first-content median of at least 100 ms. A dash indicates that the case was outside the separate 85-case isolation run.
+The first nine rows cover every first-content median of at least 100 ms. A dash indicates a case outside the separate 87-case isolation run.
 
 | Example | First content, median (range) | Settled | Fresh process per case | All ten copies visible |
 | --- | ---: | ---: | ---: | ---: |
-| STEP assembly, 2.48 MB | 996 (990–1,161) | 999 | 1,005 | 1,027 |
-| Ditaa | 223 (219–347) | 223 | 235 | 227 |
-| IFCZIP | 185 (177–304) | 187 | — | 206 |
-| SolidWorks assembly | 162 (160–212) | 165 | — | 218 |
-| VRML | 146 (143–613) | 146 | 144 | 159 |
-| Parasolid binary | 134 (24.6–171) | 136 | — | 236 |
-| MicroStation DGN | 121 (120–219) | 123 | — | 132 |
-| SolidWorks part | 119 (94.8–135) | 121 | — | 134 |
-| Rhino 3DM | 114 (105–167) | 116 | — | 121 |
-| Bytefield | 112 (106–127) | 112 | 113 | 326 |
-| OBJ teapot and glass | 112 (109–120) | 118 | — | 619 |
-| JT | 106 (97.1–134) | 106 | — | 129 |
-| Symbolator | 100 (90.8–132) | 100 | 98.3 | 104 |
-| Vega-Lite, `.vl.json` | 71.8 (69.8–93.5) | 71.8 | 78.1 | 213 |
-| PlantUML, `.puml` | 63.1 (63.1–65.3) | 63.1 | 63.7 | 186 |
-| STEP box, 15 KB | 59.2 (58.8–202) | 61.3 | 63.5 | 74.0 |
-| Mermaid | 33.4 (28.8–47.7) | 33.4 | 32.3 | 86.7 |
-| USDZ | 18.6 (18.4–22.8) | 18.9 | 24.1 | 30.1 |
-| OpenSCAD flange | 18.2 (17.3–45.8) | 22.4 | 21.0 | 28.0 |
-| SeqDiag | 15.4 (15.3–18.6) | 15.4 | 17.3 | 21.8 |
-| USD | 14.4 (13.8–14.7) | 14.7 | 16.4 | 18.1 |
-| USDC | 12.9 (12.6–15.4) | 13.3 | 17.1 | 19.2 |
-| USDA | 11.8 (11.4–20.4) | 12.2 | 16.1 | 19.3 |
-| BlockDiag | 10.5 (9.8–15.3) | 10.5 | 13.3 | 19.8 |
-| Altium PcbDoc | 5.5 (4.2–6.1) | 362 | 7.0 | 18.9 |
-| CADSTAR CPA | 1.8 (1.5–2.2) | 278 | 4.5 | 3.8 |
+| Ditaa | 221 (219–226) | 221 | 226 | 226 |
+| IFCZIP | 173 (171–176) | 176 | — | 203 |
+| SolidWorks assembly | 163 (161–173) | 165 | — | 197 |
+| VRML | 137 (136–139) | 139 | 151 | 149 |
+| Parasolid binary | 129 (20.0–133) | 131 | — | 226 |
+| Bytefield | 110 (106–112) | 110 | 117 | 321 |
+| MicroStation DGN | 110 (110–114) | 110 | — | 130 |
+| JT | 103 (102–104) | 103 | — | 112 |
+| Rhino 3DM | 101 (99.3–106) | 103 | — | 122 |
+| SolidWorks part | 98.9 (97.2–101) | 101 | — | 127 |
+| Symbolator | 95.2 (94.1–97.8) | 95.2 | 96.2 | 101 |
+| Vega-Lite, `.vl.json` | 73.8 (71.9–76.5) | 73.8 | 75.2 | 221 |
+| PlantUML, `.puml` | 61.0 (60.9–63.1) | 61.0 | 65.8 | 187 |
+| Mermaid | 29.1 (28.2–29.8) | 29.1 | 31.4 | 87.1 |
+| PDF | 27.3 (26.9–27.7) | 27.3 | — | 65.1 |
+| OpenSCAD flange | 18.5 (17.9–21.1) | 23.1 | 21.1 | 26.7 |
+| USDZ | 18.1 (18.0–20.6) | 18.7 | 22.2 | 29.8 |
+| SeqDiag | 13.7 (13.6–15.0) | 13.7 | 17.1 | 23.0 |
+| USD | 13.4 (13.3–14.0) | 13.8 | 15.2 | 20.1 |
+| USDC | 13.0 (12.9–13.4) | 13.7 | 15.9 | 18.2 |
+| USDA | 12.9 (12.2–13.6) | 13.3 | 15.7 | 20.2 |
+| BlockDiag | 11.1 (9.8–11.2) | 11.1 | 13.7 | 19.6 |
+| STEP assembly, 2.48 MB | 10.6 (9.9–10.7) | 983 | 14.8 | 25.1 |
+| HD Photo | 9.6 (8.7–10.8) | 9.6 | — | 27.6 |
+| JPEG XR | 8.7 (7.8–9.7) | 8.7 | — | 32.6 |
+| Altium PcbDoc | 4.4 (4.3–5.6) | 358 | 7.0 | 23.8 |
+| OBJ teapot and glass | 3.3 (2.9–9.1) | 4.6 | 7.1 | 21.0 |
+| STEP box, 15 KB | 1.6 (0.8–4.9) | 2.0 | 4.4 | 8.3 |
+| CADSTAR CPA | 1.6 (1.5–1.7) | 255 | 4.8 | 4.0 |
+| Compressed STEP box | 1.4 (1.3–2.1) | 2.0 | 4.2 | 5.2 |
+| DOCX | 0.8 (0.8–1.1) | 1,393 | — | 2.7 |
+| DOC | 0.6 (0.6–0.8) | 1,258 | — | 1.4 |
 
-Three readers account for 69 of the 88 misses in the CSV. Filter the `reader` column for `Diagram` (30), `Image` (21) or `Scene` (18). The 13 slowest examples were ten scenes and three diagrams. Of 54 diagram cases, 30 exceeded one frame in the mixed sweep and 37 exceeded it when run separately.
+Three reader groups account for 65 of the 83 misses in the CSV. Filter the `reader` column for `Diagram` (32), `Image` (19) or `Scene` (14). The nine slowest examples were seven scenes and two diagrams. Of 54 diagram cases, 32 exceeded one frame in the mixed sweep and 38 exceeded it when run separately.
 
-Median times for the simple XCF, HDF5, NetCDF-4 and PFA/PFB/SFD examples ranged from 1.5 to 10.0 ms. Their readers still delegate complex composites, unsupported dataset layouts and unusual fonts. HDF4 remains a separate path at 77.8 ms. The Samsung SRW showed a provisional embedded picture in 1.1 ms and settled in 222 ms. The Phase One IIQ took 12.8 ms in the sweep and 13.1 ms in isolation. Camera metadata and the final thumbnail still come from the complete read.
+First-content medians for the simple XCF, HDF5, NetCDF-4 and PFA/PFB/SFD examples ranged from 1.38 to 8.83 ms in the sweep and 2.00 to 9.94 ms in isolation. Their readers still delegate complex composites, unsupported dataset layouts and unusual fonts. HDF4 remains a separate path at 75.6 ms. The Samsung SRW showed a provisional embedded picture in 1.15 ms and settled in 218 ms. The Phase One IIQ took 12.5 ms in the sweep and 13.8 ms in isolation. Camera metadata and the final thumbnail still come from the complete read.
+
+### Prioritizing the first visible result
+
+The browser schedules work for blank rows before adding detail to visible previews. A camera strip can keep its embedded picture while analysis waits. A board can keep a routing preview while the final import waits. Text coloring, gallery and spectrogram resizing, SPICE layout, additional PDF pages, extra brush or material swatches and replacement timelines all yield to first views on their respective queues. Priority applies when submitting work. An active decoder keeps its slot until it finishes or retires.
+
+The two Office converters already ran separately from the workers that load saved artwork and text summaries. Either kind of summary counts as first content. On the page rendering queue, a blank strip now gets its first group of pages before another strip gets extra pages. Completion includes converted pages. Reopening the same revision at the same path can reuse the converted PDF. Copies at different paths still require separate conversions.
+
+Each cell shows **before → after** in milliseconds, comparing `78cd8d83e` with `40f2bbe14`. In each order, three pairs of fresh processes alternated which build went first. The first two columns of times measure the median wait until **every** row had useful content. The final column pools both orders for the median time to finish all requested detail. The browser displayed the entire batch at once. Between draws, it waited 200 µs for the first 50 ms and 2 ms thereafter. Each row used a distinct file. Some groups repeated the same data, including the Altium and CADSTAR boards.
+
+| Files in view | All visible, listed order | All visible, reverse order | Settled, both orders |
+| --- | ---: | ---: | ---: |
+| 16 Altium and CADSTAR boards | 372.2 → 14.9 | 377.8 → 15.4 | 377.4 → 375.6 |
+| 10 boards and six other files | 387.1 → 14.3 | 361.2 → 17.7 | 384.8 → 370.3 |
+| Four boards and six other files | 262.4 → 12.5 | 13.0 → 13.1 | 361.8 → 367.9 |
+| 10 boards, four Word files, text and PDF | 408.9 → 43.5 | 34.4 → 33.3 | 3,024.4 → 2,939.1 |
+| 16 camera files | 381.7 → 27.3 | 347.2 → 24.8 | 718.3 → 742.3 |
+| 10 camera files, four images and two videos | 348.6 → 13.6 | 145.3 → 14.2 | 471.8 → 488.6 |
+| 10 camera files, five PDFs and a notebook | 439.3 → 53.0 | 363.2 → 48.0 | 525.1 → 545.2 |
+| 16 PDFs, 40 pages each | 208.1 → 92.4 | 171.7 → 90.5 | 356.4 → 351.6 |
+| 14 PDFs, a video and a JPEG | 223.1 → 87.4 | 155.6 → 89.9 | 234.2 → 246.9 |
+| Four Word files and six other files | 35.5 → 39.9 | 30.5 → 33.5 | 3,280.6 → 3,169.3 |
+| 10 Office files | 9.2 → 9.0 | 9.2 → 9.9 | 6,903.1 → 6,964.0 |
+| 16 source files | 48.7 → 9.4 | 35.5 → 8.5 | 98.0 → 92.1 |
+| 10 brush files, two images, video and PDF | 75.3 → 73.6 | 70.2 → 68.2 | 74.4 → 73.9 |
+| 10 material libraries and six other files | 12.8 → 13.0 | 11.2 → 10.5 | 29.4 → 31.8 |
+| 10 SPICE files and six other files | 16.4 → 16.4 | 13.4 → 13.3 | 32.7 → 34.6 |
+| 10 videos and six other files | 52.9 → 52.7 | 43.8 → 43.0 | 516.6 → 519.5 |
+| 16 audio tracks | 21.1 → 14.0 | 22.1 → 12.5 | 23.7 → 23.4 |
+| 16 mixed documents, boards and media | 40.6 → 49.3 | 39.6 → 41.7 | 1,592.3 → 1,560.3 |
+| 10 small files across formats | 11.9 → 10.2 | 12.1 → 12.8 | 30.8 → 33.6 |
+
+The order mattered most when early rows could fill the workers with long imports. With four boards at the top, the last blank row filled in 262 ms before the change and 12.5 ms after it. With the same boards at the bottom, both builds took about 13 ms. A faster first view can cost some time at completion. For 16 camera files the last empty row filled roughly 14 times faster, while completing the set took 24 ms longer.
+
+In the Word mix, the four document summaries appeared in about 9 ms on both builds. A PDF or a notebook finished its first view last in all six runs on the new build. Both builds showed all ten Office previews in about 9–10 ms. Converting the documents and rendering their pages took about seven seconds. Across 228 processes the final reader types, requested page counts, rendered page counts and view counts matched for every group and order. The longest UI frame on the new build was 8.98 ms.
+
+At a 16,667 µs polling interval, a row can be ready well before the next frame picks it up. Three more pairs in listed order measured 387 → 34 ms for the 16 boards, 471 → 85 ms for the camera files with documents, 203 → 152 ms for the 16 long PDFs and 102 → 52 ms for the source files. Two groups took slightly longer on the new build with fast polling. We ran five more pairs at 60 Hz for the Word mix and the 16 mixed documents, boards and media. Both groups took about 51 ms on both builds.
+
+### Earlier previews for presentations and boards
+
+These files previously waited for an external converter to show useful content. The medians compare fresh release processes before and after each reader change, with three pairs for PPS and five for each board. The board rows show saved traces, vias and placed pads when available. They leave pours and other derived features to the full KiCad import.
+
+| File | First content before | First content after | Settled after |
+| --- | ---: | ---: | ---: |
+| PowerPoint show with a saved bitmap | 1,768 ms | 5.82 ms | 1,844 ms |
+| EAGLE XML board | 361 ms | 3.38 ms | 374 ms |
+| EasyEDA Standard board | 390 ms | 2.77 ms | 379 ms |
+| EasyEDA single-layout backup | 388 ms | 6.63 ms | 399 ms |
+
+### Scrolling the sample folder
+
+The [directory benchmark](#measuring-partial-results-and-scrolling) exercised the real List view in a headless Files process. The local folder had 1,066 immediate entries, including dotfiles and six directory packages. Each run went to the bottom and back at 60 Hz, visited every row and started with fresh application caches. Times exclude GPU presentation and the optional offline map background.
+
+| Run | Rows with visible content | Median frame | 95th percentile | Slowest frame |
+| --- | ---: | ---: | ---: | ---: |
+| 2,400 frames, sampled UI waits | 1,039 | 0.47 ms | 1.24 ms | 6.79 ms |
+| 2,400 frames | 1,041 | 0.49 ms | 1.29 ms | 7.71 ms |
+| 7,200 frames | 1,059 | 0.34 ms | 0.74 ms | 9.10 ms |
+
+The seven rows still missing visual content after 7,200 frames behaved the same way when opened individually. Six RAW samples lacked usable embedded images and the analysis session showed a recording summary. A fast pass can retire a job before it finishes.
+
+Before the JPEG XR fix, we sampled the UI thread during a fast pass. The first frame containing that example took 14.28 ms, of which the UI thread spent 1.63 ms on CPU. The decoder needed a seekable output file. Giving it a writable file from the host forced a fork that could stall allocation in the UI. JXR and WDP now keep the TIFF on the sandbox’s private filesystem and return bounded output through the [preview launcher](../crates/clip-preview-exec/src/main.rs). The corresponding frame took 0.61 ms. These are frame costs, separate from the time to decode the image.
 
 ### OBJ and STEP previews
 
@@ -185,10 +252,10 @@ Separately, the [packed strip reply](diagrams/vector-previews-dev.md) avoids enc
 
 ### Reading the 60 Hz table
 
-- `first_ms` and `settled_ms` give the medians across first opens. The adjacent counts and ranges show run-to-run variation. `isolated_first_ms` covers 85 selected cases with three more fresh processes each, including every diagram. All processes warm common UI resources with a small text file before timing.
-- `reopen_ms` measures two more opens in the original-order process. `redraw_ms` takes the median of ten loaded draws on each first open and then the median across passes. `peak_frame_ms` is the longest frame across all five observations of that file.
-- `ten_` records a separate run with ten distinct copies of each input. Of 962 batches, 106 took over one frame to show the first row, 197 took over one frame to show all ten and 250 took over one frame to settle. Identical copies can reuse work. Different files in a folder can take longer.
-- All ten-copy batches kept the UI frame under 16.67 ms in this run. The longest elapsed frame was 10.01 ms and the highest UI-thread CPU time in any frame was 9.61 ms. The two columns track separate maxima.
+- `first_ms` and `settled_ms` give the medians across first opens. The adjacent counts and ranges show run-to-run variation. `isolated_first_ms` covers 87 selected cases with three more fresh processes each, including every diagram. All processes warm common UI resources with a small text file before timing.
+- `reopen_ms` averages two more opens in the original-order process. `redraw_ms` takes the median of ten loaded draws on each first open and then the median across passes. `peak_frame_ms` is the longest frame across all five observations of that file.
+- `ten_` records a separate run with ten distinct copies of each input. Of 962 batches, 102 took over one frame to show the first row, 198 took over one frame to show all ten and 252 took over one frame to settle. Identical copies can reuse work. Different files in a folder can take longer.
+- All ten-copy batches kept the UI frame under 16.67 ms in this run. The longest elapsed frame was 9.42 ms and the highest UI-thread CPU time in any frame was 9.16 ms. The two columns track separate maxima.
 
 ## Earlier matched comparison
 
@@ -305,7 +372,7 @@ python3 scripts/strip_benchmark.py --scroll-directory "$HOME/Documents/type_test
 
 ## Reading the case table
 
-The CSV includes 982 cases and all 945 checked suffix entries. Aliases, related containers and multiple samples of one suffix are separate cases. A missing suffix denotes a named file, directory or example outside the suffix list. This tracks observed routes and errors. It cannot certify pixel or semantic fidelity.
+The [earlier comparison](strip-performance-dev.csv) includes 982 cases and all 945 suffix entries checked at that time. Aliases, related containers and multiple samples of one suffix are separate cases. A missing suffix denotes a named file, directory or example outside the suffix list. This tracks observed routes and errors. It cannot certify pixel or semantic fidelity.
 
 - `measured` marks the 950 matched single cases. In batches, three of these reached the 60-second limit in the earlier build. The `ten_baseline` column marks those timeouts. The newer build settled those groups in 113 ms (editors), 167 ms (SeqDiag) and 109 ms (Excalidraw JSON). Their ratios are blank.
 - `added` records 12 further usable observations without a comparable earlier route. These include DDS, six optical formats, multi-board EasyEDA Pro, MPEG elementary video, Xournal with all page textures and two more guide examples. Across all 962 currently timed cases, 827 showed content in under 16 ms, 776 settled in under 16 ms and all 962 reopened in under 16 ms.
