@@ -108,21 +108,12 @@ fn label(d: &mut Drawing, f: &[&str], item: &str, p: Point) -> Option<()> {
     Some(())
 }
 
-use eda_view::kicad::sexp::{SExp, parse};
-fn xy(pt: &SExp) -> Option<Point> {
-    Some([pt.float_at(0)? / 100_000., pt.float_at(1)? / 100_000.])
-}
-pub(super) fn cadstar(title: String, text: &str, cancel: &AtomicBool) -> Result<Drawing, String> {
-    let root = parse(text).map_err(|e| e.to_string())?;
-    let design = root.get("SCHEMATIC").ok_or("No CADSTAR drawing")?;
-    let header = root.get("HEADER").ok_or("Missing CADSTAR header")?;
-    let resolution = header.get("RESOLUTION").and_then(|r| r.get("METRIC"));
-    if resolution.and_then(|r| r.string_at(0)) != Some("HUNDREDTH")
-        || resolution.and_then(|r| r.string_at(1)) != Some("MICRON")
-    {
-        return Err("Unsupported CADSTAR resolution".into());
-    }
+use super::super::cadstar::{metric, xy};
+use eda_view::kicad::sexp::SExp;
 
+pub(super) fn cadstar(title: String, text: &str, cancel: &AtomicBool) -> Result<Drawing, String> {
+    let root = metric(text)?;
+    let design = root.get("SCHEMATIC").ok_or("No CADSTAR drawing")?;
     let mut d = Drawing::new("CADSTAR schematic", title, "mm");
     let first = design.get("SYMBOL").and_then(|s| s.string_at(2));
     for node in &design.children {

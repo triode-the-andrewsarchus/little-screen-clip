@@ -71,8 +71,7 @@ impl<'a> Primitive<'a> {
     fn fill(&self, out: &mut Drawing, layer: &str, a: Point) -> Result<(), String> {
         let b = self.point(21)?;
         let center = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-        land(
-            out,
+        out.land(
             layer,
             center,
             [b[0] - a[0], b[1] - a[1]],
@@ -97,7 +96,7 @@ impl<'a> Primitive<'a> {
             2 => {
                 let size = self.point(21)?;
                 let round = self.0.get(49) == Some(&1);
-                land(out, layer, a, size, self.angle(52)?, round);
+                out.land(layer, a, size, self.angle(52)?, round);
                 out.circle("Drills", a, self.mm(45)? * 0.5, false);
             }
             3 => {
@@ -109,23 +108,6 @@ impl<'a> Primitive<'a> {
             _ => {}
         }
         Ok(())
-    }
-}
-
-fn land(out: &mut Drawing, layer: &str, [x, y]: Point, [w, h]: Point, angle: f64, round: bool) {
-    let (s, c) = angle.to_radians().sin_cos();
-    let rotate = |[dx, dy]: Point| [x + c * dx - s * dy, y + s * dx + c * dy];
-    let (w, h) = (w * 0.5, h * 0.5);
-    if round {
-        let points: Vec<_> = (0..24)
-            .map(|i| {
-                let (s, c) = (f64::from(i) * std::f64::consts::TAU / 24.).sin_cos();
-                rotate([w * c, h * s])
-            })
-            .collect();
-        out.polygon(layer, &points);
-    } else {
-        out.polygon(layer, &[[-w, -h], [w, -h], [w, h], [-w, h]].map(rotate));
     }
 }
 

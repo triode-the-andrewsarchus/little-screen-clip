@@ -84,6 +84,28 @@ fn layer_order(layer: &str) -> u8 {
     }
 }
 
+/// Join the exact endpoints using the turn nearest the signed sweep in radians.
+pub(super) fn arc_path([cx, cy]: Point, a: Point, b: Point, expected: f64) -> Option<Vec<Point>> {
+    let radius = (a[0] - cx).hypot(a[1] - cy);
+    if radius <= 0. || (radius - (b[0] - cx).hypot(b[1] - cy)).abs() > 0.01 {
+        return None;
+    }
+    let theta = |[x, y]: Point| (y - cy).atan2(x - cx);
+    let angle = theta(a);
+    let diff = theta(b) - angle;
+    let turn = std::f64::consts::TAU;
+    let sweep = diff + ((expected - diff) / turn).round() * turn;
+    let steps = (sweep.abs() * 24.).ceil().max(1.) as usize;
+    let mut points = Vec::with_capacity(steps + 1);
+    points.push(a);
+    for i in 1..steps {
+        let phi = angle + sweep * i as f64 / steps as f64;
+        points.push([cx + radius * phi.cos(), cy + radius * phi.sin()]);
+    }
+    points.push(b);
+    Some(points)
+}
+
 impl Drawing {
     /// The list swatch and the physical drawing use the same colors.
     pub fn layer_color(&self, layer: &str) -> [u8; 4] {
@@ -180,6 +202,31 @@ impl Drawing {
                     width,
                 },
             ));
+        }
+    }
+
+    /// Elliptical or rectangular land rotated in degrees about its centre.
+    pub(super) fn land(
+        &mut self,
+        layer: &str,
+        [x, y]: Point,
+        [w, h]: Point,
+        angle: f64,
+        round: bool,
+    ) {
+        let (s, c) = angle.to_radians().sin_cos();
+        let rotate = |[dx, dy]: Point| [x + c * dx - s * dy, y + s * dx + c * dy];
+        let (w, h) = (w * 0.5, h * 0.5);
+        if round {
+            let points: Vec<_> = (0..24)
+                .map(|i| {
+                    let (s, c) = (f64::from(i) * std::f64::consts::TAU / 24.).sin_cos();
+                    rotate([w * c, h * s])
+                })
+                .collect();
+            self.polygon(layer, &points);
+        } else {
+            self.polygon(layer, &[[-w, -h], [w, -h], [w, h], [-w, h]].map(rotate));
         }
     }
 

@@ -413,34 +413,17 @@ fn arc_points(arc: &[u8; 20], local: Point, a: Point, b: Point) -> Result<Vec<Po
     {
         return Err("Inconsistent PADS arc radius".into());
     }
+    // The final two bytes store the signed sweep in tenths of a degree.
     arc_path([cx, cy], a, b, i16::from_le_bytes([arc[18], arc[19]]))
 }
 
-fn arc_path([cx, cy]: Point, a: Point, b: Point, tenths: i16) -> Result<Vec<Point>, String> {
-    let radius = (a[0] - cx).hypot(a[1] - cy);
-    if radius <= 0. || (radius - (b[0] - cx).hypot(b[1] - cy)).abs() > 0.01 {
-        return Err("Invalid PADS arc endpoints".into());
-    }
-    let theta = |[x, y]: Point| (y - cy).atan2(x - cx);
-    let angle = theta(a);
-    let diff = theta(b) - angle;
-    // The last two bytes store signed tenths of a degree. Choose the turn
-    // nearest the stored sweep while still joining the exact endpoints.
+fn arc_path(center: Point, a: Point, b: Point, tenths: i16) -> Result<Vec<Point>, String> {
     if tenths.unsigned_abs() > 3600 {
         return Err("Invalid PADS arc sweep".into());
     }
-    let turn = std::f64::consts::TAU;
     let expected = f64::from(tenths).to_radians() / 10.;
-    let sweep = diff + ((expected - diff) / turn).round() * turn;
-    let steps = (sweep.abs() * 24.).ceil().max(1.) as usize;
-    let mut points = Vec::with_capacity(steps + 1);
-    points.push(a);
-    for i in 1..steps {
-        let phi = angle + sweep * i as f64 / steps as f64;
-        points.push([cx + radius * phi.cos(), cy + radius * phi.sin()]);
-    }
-    points.push(b);
-    Ok(points)
+    super::super::drawing::arc_path(center, a, b, expected)
+        .ok_or_else(|| "Invalid PADS arc endpoints".into())
 }
 
 #[cfg(test)]

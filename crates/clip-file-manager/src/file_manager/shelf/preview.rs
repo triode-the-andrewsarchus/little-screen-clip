@@ -2145,6 +2145,51 @@ mod guarded_gallery_tests {
     use super::*;
 
     #[test]
+    fn routed_board_publishes_pixels_and_hands_the_same_revision_to_the_importer() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("trace.cpa");
+        std::fs::write(
+            &path,
+            b"(CADSTARPCB
+            (HEADER (FORMAT LAYOUT 2 21) (RESOLUTION (METRIC HUNDREDTH MICRON)))
+            (ASSIGNMENTS (LAYERDEFS (LAYER TOP front (ELEC 1))))
+            (LAYOUT (BOARD B0 (OUTLINE (PT 0 0)(PT 200000 0)(PT 200000 200000)(PT 0 0)))
+              (NET N0 (CONN A B (ROUTE TOP (PT 100000 50000)
+               (ROUTEWIDTH 10000)(PT 150000 50000))))))",
+        )
+        .unwrap();
+        let revision = little_clip_core::file_inventory::read_directory(
+            folder.path(),
+            &AtomicBool::new(false),
+        )
+        .unwrap()
+        .entries[0]
+            .revision;
+        let source = Source::Eda(path.clone(), revision);
+        let (executor, _, deadline) = source.execution();
+        let pending = Pending::submit(source, false, executor, deadline);
+        let Delivery::Initial(receiver) = &pending.receiver else {
+            panic!("expected a routing pass");
+        };
+        let handoff = receiver
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        let Prepared::Board(board, version, remaining) = handoff else {
+            panic!("missing deferred import");
+        };
+        assert_eq!((board, version), (path, revision));
+        assert!(remaining <= Duration::from_secs(deadline));
+        let early = pending.progress.as_ref().unwrap().try_recv().unwrap();
+        assert!(early.image.is_some());
+        assert!(early.eda().unwrap().specs.contains("Loading"));
+        // Leaving the folder before polling must not start the converter.
+        let token = pending.cancelled.clone();
+        drop(pending);
+        assert!(token.load(Ordering::Relaxed));
+    }
+
+    #[test]
     fn source_only_ltspice_listing_omits_local_symbol_geometry() {
         let folder = tempfile::tempdir().unwrap();
         let path = super::super::super::eda::ltspice_companion_fixture(folder.path());

@@ -29,7 +29,7 @@ static CACHE: Cache<(OsString, [u32; 2]), BoardStrip> = Cache::new(8 << 20);
 pub fn has_routing_preview(path: &Path) -> bool {
     matches!(
         foreign::extension(path),
-        Some("PcbDoc" | "CMPcbDoc" | "CSPcbDoc" | "SWPcbDoc")
+        Some("cpa" | "PcbDoc" | "CMPcbDoc" | "CSPcbDoc" | "SWPcbDoc")
     )
 }
 
@@ -53,11 +53,7 @@ pub fn routing_preview(
         return None;
     }
     check_revision(path, revision).ok()?;
-    let (bytes, _) = read_held_snapshot(&mut file, 8 << 20).ok()?;
-    let family = foreign::detect(path, &bytes)?;
-    let mut drawing = super::drawing::Drawing::new(ROUTING, family.into(), "mm");
-    super::altium::draw_routing(&bytes, &mut drawing, cancel).ok()?;
-    let strip = routing_strip(drawing, size, cancel)?;
+    let strip = routing_strip(path, &mut file, size, cancel)?;
     check_cancelled(cancel, "Board preview cancelled").ok()?;
     source.check_file(&file).ok()?;
     check_revision(path, revision).ok()?;
@@ -65,10 +61,23 @@ pub fn routing_preview(
 }
 
 fn routing_strip(
-    mut drawing: super::drawing::Drawing,
+    path: &Path,
+    file: &mut std::fs::File,
     size: [u32; 2],
     cancel: &AtomicBool,
 ) -> Option<BoardStrip> {
+    // The text reader builds a syntax tree. The compound reader opens
+    // only the geometry streams and applies a separate stream budget.
+    let cadstar = foreign::extension(path) == Some("cpa");
+    let limit = if cadstar { 512 << 10 } else { 8 << 20 };
+    let (bytes, _) = read_held_snapshot(file, limit).ok()?;
+    let family = foreign::detect(path, &bytes)?;
+    let mut drawing = super::drawing::Drawing::new(ROUTING, family.into(), "mm");
+    if cadstar {
+        super::cadstar::draw(&bytes, &mut drawing, cancel)?;
+    } else {
+        super::altium::draw_routing(&bytes, &mut drawing, cancel).ok()?;
+    }
     let has_copper = drawing
         .layers
         .keys()

@@ -1,6 +1,7 @@
 //! Bounded read-only EDA, PCB fabrication, centroid, and plotter parsers and rasterizers.
 
 mod altium;
+mod cadstar;
 mod chip;
 pub mod drawing;
 mod fabrication;

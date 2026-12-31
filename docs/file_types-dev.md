@@ -677,6 +677,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
         - [ ] Per-trace net assignment, full layer-specific pad stacks, paste and mask artwork, geometry for other PADS revisions and binary Logic designs.
       - [ ] Siemens Xpedition and PADS Professional native databases.
       - [x] CADSTAR `.cpa` board and `.csa` schematic archives. Schematic preview uses first-sheet paths and component origins.
+        - [x] In List, supported metric layout archives up to 512 KiB can show saved trace widths, bends and simple pads before import. The early image omits pours, vias and mirrored footprints. KiCad supplies the complete preview and viewer.
       - [ ] Zuken CR-8000 native designs.
       - [x] EasyEDA Standard JSON board or first sheet, Standard board backups and [EasyEDA Pro projects](https://dev-docs.kicad.org/en/import-formats/easyeda/) (`.epro`, recognized `.zip`). Files and Canvas read [PCB records](https://prodocs.easyeda.com/en/format/pcb/index/) for 1.x layout overviews. The drawings show routes, vias, placement centers and supported outlines. The viewer imports one chosen layout with its footprints through sandboxed KiCad. Multi-board tiles have independent scales. Compare requires single layouts.
         - [ ] Multi-board Standard backups, Pro schematic sheets and selection of individual layouts for Compare.
