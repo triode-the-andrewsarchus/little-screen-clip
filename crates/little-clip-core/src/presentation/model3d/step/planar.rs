@@ -6,25 +6,44 @@ use std::collections::HashMap;
 
 pub(super) fn mesh(db: &Index<'_>, instances: &[Instance]) -> Option<Vec<Triangle>> {
     let mut out = Vec::new();
+    let mut uses = HashMap::new();
     for instance in instances {
-        let body = db.get(instance.solid)?;
-        let mut shells = refs(body.expect("MANIFOLD_SOLID_BREP")?);
-        let shell = db.get(shells.next()?)?;
-        if shells.next().is_some() {
-            return None;
+        uses.clear();
+        let faces = closed_faces(db, instance.solid)?;
+        let mut count = 0;
+        for id in refs(faces) {
+            emit_face(db, instance, id, &mut uses, &mut out)?;
+            count += 1;
         }
-        let mut uses = HashMap::new();
-        let start = out.len();
-        for id in refs(shell.expect("CLOSED_SHELL")?) {
-            let (boundary, normal, origin) = plane(db, db.get(id)?)?;
-            let vertices = polygon(db, boundary, &mut uses)?;
-            emit(&mut out, instance, &vertices, normal, origin)?;
-        }
-        if out.len() - start < 4 || uses.values().any(|used| *used != 3) {
+        // A pair of coincident quads can produce four triangles, but it
+        // cannot enclose a volume. Count actual faces before triangulation.
+        if count < 4 || uses.values().any(|used| *used != 3) {
             return None;
         }
     }
     (!out.is_empty()).then_some(out)
+}
+
+fn emit_face(
+    db: &Index<'_>,
+    instance: &Instance,
+    id: Id,
+    uses: &mut HashMap<Id, u8>,
+    out: &mut Vec<Triangle>,
+) -> Option<()> {
+    let (boundary, normal, origin) = plane(db, db.get(id)?)?;
+    let vertices = polygon(db, boundary, uses)?;
+    emit(out, instance, &vertices, normal, origin)
+}
+
+fn closed_faces<'a>(db: &Index<'a>, id: Id) -> Option<&'a str> {
+    let body = db.get(id)?;
+    let mut shells = refs(body.expect("MANIFOLD_SOLID_BREP")?);
+    let shell = db.get(shells.next()?)?;
+    if shells.next().is_some() {
+        return None;
+    }
+    shell.expect("CLOSED_SHELL")
 }
 
 fn plane<'a>(db: &Index<'a>, face: Entity<'a>) -> Option<(Entity<'a>, Vec3, Vec3)> {
@@ -40,11 +59,8 @@ fn plane<'a>(db: &Index<'a>, face: Entity<'a>) -> Option<(Entity<'a>, Vec3, Vec3
 }
 
 fn polygon(db: &Index<'_>, bound: Entity<'_>, uses: &mut HashMap<Id, u8>) -> Option<Vec<Vec3>> {
-    if !matches!(bound.kind, "FACE_BOUND" | "FACE_OUTER_BOUND") {
-        return None;
-    }
     let outer = bound.forward()?;
-    let edges = db.get(bound.first()?)?;
+    let edges = bound.boundary(db)?;
     let mut points = Vec::new();
     let mut end = None;
     for reference in refs(edges.expect("EDGE_LOOP")?) {

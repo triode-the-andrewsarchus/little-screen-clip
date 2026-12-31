@@ -145,6 +145,23 @@ fn valid(p: Vec3) -> bool {
         .all(|n| super::import::coordinate(n).is_ok())
 }
 
+impl<'a> Entity<'a> {
+    fn shell_faces(self, db: &Index<'a>) -> Option<&'a str> {
+        match self.kind {
+            "ORIENTED_CLOSED_SHELL" => db.get(self.first()?)?.expect("CLOSED_SHELL"),
+            "CLOSED_SHELL" | "OPEN_SHELL" => Some(self.args),
+            _ => None,
+        }
+    }
+
+    fn boundary(self, db: &Index<'a>) -> Option<Entity<'a>> {
+        if !matches!(self.kind, "FACE_BOUND" | "FACE_OUTER_BOUND") {
+            return None;
+        }
+        db.get(self.first()?)
+    }
+}
+
 struct Outline<'db, 's> {
     db: &'db Index<'s>,
     instance: Instance,
@@ -164,14 +181,8 @@ impl Outline<'_, '_> {
             _ => return None,
         }
         for id in refs(body.args) {
-            let mut shell = self.db.get(id)?;
-            if shell.kind == "ORIENTED_CLOSED_SHELL" {
-                shell = self.db.get(shell.first()?)?
-            }
-            if !matches!(shell.kind, "CLOSED_SHELL" | "OPEN_SHELL") {
-                return None;
-            }
-            for id in refs(shell.args) {
+            let shell = self.db.get(id)?.shell_faces(self.db)?;
+            for id in refs(shell) {
                 self.face(self.db.get(id)?)?;
             }
         }
@@ -192,28 +203,26 @@ impl Outline<'_, '_> {
     }
 
     fn bound(&mut self, id: Id) -> Option<()> {
-        let bound = self.db.get(id)?;
-        if !matches!(bound.kind, "FACE_BOUND" | "FACE_OUTER_BOUND") {
-            return None;
-        }
-        let boundary = self.db.get(bound.first()?)?;
+        let boundary = self.db.get(id)?.boundary(self.db)?;
         match boundary.kind {
             "EDGE_LOOP" => self.edges(boundary)?,
-            "POLY_LOOP" => {
-                let mut points = refs(boundary.args);
-                let first = vector(self.db, points.next()?, "CARTESIAN_POINT")?;
-                let mut previous = first;
-                for id in points {
-                    let next = vector(self.db, id, "CARTESIAN_POINT")?;
-                    self.segment(previous, next)?;
-                    previous = next;
-                }
-                self.segment(previous, first)?;
-            }
+            "POLY_LOOP" => self.polygon(boundary)?,
             "VERTEX_LOOP" => {}
             _ => return None,
         }
         Some(())
+    }
+
+    fn polygon(&mut self, boundary: Entity<'_>) -> Option<()> {
+        let mut points = refs(boundary.args);
+        let first = vector(self.db, points.next()?, "CARTESIAN_POINT")?;
+        let mut previous = first;
+        for id in points {
+            let next = vector(self.db, id, "CARTESIAN_POINT")?;
+            self.segment(previous, next)?;
+            previous = next;
+        }
+        self.segment(previous, first)
     }
 
     fn edges(&mut self, boundary: Entity<'_>) -> Option<()> {

@@ -111,20 +111,23 @@ fn control_points(db: &Index<'_>, args: &str, curve: Entity<'_>) -> Option<Vec<[
         let v = vector(db, id, "CARTESIAN_POINT")?;
         poles.push([v.x, v.y, v.z, 1.]);
     }
-    let n = poles.len();
-    if n > MAX_POLES {
+    if poles.len() > MAX_POLES {
         return None;
     }
     if let Some(weights) = curve.field("RATIONAL_B_SPLINE_CURVE") {
-        let mut values = weights.strip_prefix('(')?.strip_suffix(')')?.split(',');
-        for p in &mut poles {
-            let weight = values.next()?.trim().parse::<f32>().ok()?;
-            if !weight.is_finite() || weight <= 0. {
-                return None;
-            }
-            *p = p.map(|v| v * weight);
-        }
+        weight_poles(&mut poles, weights)?;
     }
-
     Some(poles)
+}
+
+fn weight_poles(poles: &mut [[f32; 4]], weights: &str) -> Option<()> {
+    let mut values = weights.strip_prefix('(')?.strip_suffix(')')?.split(',');
+    for p in poles {
+        let weight = values.next()?.trim().parse::<f32>().ok()?;
+        if !weight.is_finite() || weight <= 0. {
+            return None;
+        }
+        *p = p.map(|v| v * weight);
+    }
+    values.next().is_none().then_some(())
 }

@@ -112,6 +112,10 @@ fn rational_spline_preserves_homogeneous_weights_and_rejects_bad_knots() {
     assert_eq!(points[0], Vec3::ZERO);
     assert!((points[1].x - 101. / 3.).abs() < 1e-5);
     assert_eq!(points[2], Vec3::new(1., 0., 0.));
+    for weights in ["(1.,1.)", "(1.,1.,1.,1.)", "(1.,0.,1.)"] {
+        let wrong = curve.replace("(1.,0.5,1.)", weights);
+        assert!(spline::sample(&db, Entity::new(&wrong).unwrap(), &mut points).is_none());
+    }
     for change in ["(3,99999999)", "(0,6)", "(3,1)"] {
         let bad = curve.replace("(3,3)", change);
         assert!(spline::sample(&db, Entity::new(&bad).unwrap(), &mut points).is_none());
@@ -128,6 +132,10 @@ fn incomplete_or_misoriented_faces_cannot_finish_a_planar_import() {
     .unwrap();
     let text = std::str::from_utf8(&part).unwrap();
     for (field, bad) in [
+        (
+            "#17,#137,#237,#284,#331,#338));",
+            "#17,#1177)); #1177=ADVANCED_FACE('',(#1178),#32,.T.); #1178=FACE_BOUND('',#19,.T.);",
+        ),
         ("#331,#338", "#331"),
         ("#331,#338", "#331,#33invalid"),
         ("#331,#338", "#331,#331"),
