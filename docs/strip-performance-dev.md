@@ -2,7 +2,56 @@
 
 The [case table](strip-performance-dev.csv) lists the before and after times and speedups for each List preview, slowest first by time to first content. The [format inventory](file_types-dev.md) describes reader coverage. These are local Linux release builds on a Ryzen 9 5900XT (16 cores, 32 threads) with NVMe storage.
 
-## What changed
+## One frame at 60 Hz
+
+At `844aacbef`, **851 of 962** measured examples showed their first usable content within 1/60 second. The [60 Hz table](strip-budget-dev.csv) lists the slowest examples first. It covers the same 950 matched examples and 12 added cases as the earlier comparison. The benchmark attempted all 945 checked suffixes. The 20 partial, routing and metadata-only cases described below stay outside the timing totals.
+
+Each pass started a fresh Files process with private application caches. The passes used the original manifest order, the reverse order and a seeded shuffle (Python seed 968818). Filesystem pages could stay warm and identical inputs could share work within a pass. The budget uses unrounded microseconds. A median over one frame means at least two of the three first opens missed a frame.
+
+| Single file | Median | 95th percentile | Over budget | At least 100 ms |
+| --- | ---: | ---: | ---: | ---: |
+| First content | 0.91 ms | 61.27 ms | 111 | 26 |
+| Fully settled | 1.44 ms | 143.82 ms | 166 | 70 |
+| Reopen | 0.77 ms | 2.22 ms | 0 | 0 |
+| Loaded redraw | 0.046 ms | 0.09 ms | 0 | 0 |
+
+Filter `over_budget` for `first content` to find the 111 examples. Another 55 missed only at completion, including 19 Office documents and 20 camera files. The 33 `occasional` cases finished late once. The other 763 finished on time in every pass. The longest observed single-file UI frame was 14.16 ms. The time to see a strip includes the wait for its workers.
+
+### Expensive examples in milliseconds
+
+| Example | First content, median (range) | Settled | Fresh process per case | All ten copies visible |
+| --- | ---: | ---: | ---: | ---: |
+| STEP assembly, 2.48 MB | 928 (928–937) | 949 | 956 | 1,074 |
+| STEP box, 15 KB | 61 (59–167) | 61 | 63 | 79 |
+| OpenSCAD flange | 520 (517–527) | 545 | 526 | 651 |
+| Altium PcbDoc | 342 (341–354) | 342 | 355 | 362 |
+| CADSTAR CPA | 243 (241–369) | 243 | 250 | 245 |
+| USDA | 227 (222–565) | 229 | 235 | 244 |
+| USD | 230 (227–238) | 230 | 232 | 257 |
+| USDC | 228 (228–231) | 230 | 233 | 242 |
+| USDZ | 252 (248–268) | 254 | 262 | 276 |
+| VRML | 135 (131–261) | 140 | 139 | 169 |
+| Ditaa | 232 (221–311) | 232 | 224 | 338 |
+| SeqDiag | 158 (157–158) | 158 | 160 | 167 |
+| BlockDiag | 147 (145–149) | 147 | 146 | 150 |
+| Bytefield | 106 (106–110) | 106 | 117 | 326 |
+| Symbolator | 96 (96–98) | 96 | 96 | 110 |
+| Vega-Lite, `.vl.json` | 74 (74–76) | 74 | 78 | 228 |
+| PlantUML, `.puml` | 61 (61–65) | 61 | 66 | 189 |
+| Mermaid | 29 (28–29) | 29 | 31 | 84 |
+
+The 26 examples that took at least 100 ms to appear were 15 scenes, eight diagrams, two boards and one Illustrator document. Of 54 diagram cases, 39 exceeded one frame in the mixed sweep and 43 exceeded it when run separately. Test files vary in complexity, and some suffixes are aliases for the same drawing.
+
+The simple XCF, HDF5, NetCDF-4 and PFA/PFB/SFD examples now take 1.1–9.7 ms. Their readers still delegate complex composites, unsupported dataset layouts and unusual fonts. HDF4 remains a separate path at 74–76 ms. The Samsung SRW showed a provisional embedded picture in 1.1 ms and settled in 211 ms. The Phase One IIQ took 31 ms in the sweep and 14 ms in isolation. Camera metadata and the final thumbnail still come from the complete read.
+
+### Reading the 60 Hz table
+
+- `first_ms` and `settled_ms` give the medians across first opens. The adjacent counts and ranges show run-to-run variation. `isolated_first_ms` covers 85 selected cases with three more fresh processes each, including every diagram. All processes warm common UI resources with a small text file before timing.
+- `reopen_ms` measures two more opens in the original-order process. `redraw_ms` takes the median of ten loaded draws on each first open and then the median across passes. `peak_frame_ms` is the longest frame across all five observations of that file.
+- `ten_` records a separate run with ten distinct copies of each input. The first two times measure the first row and all ten rows respectively. Of 962 batches, 220 took over one frame to show all ten rows and 255 took over one frame to settle. Identical copies can reuse work. Different files in a folder can take longer.
+- Nineteen batches recorded a UI frame longer than one frame interval. The longest took 49.6 ms elapsed, with 2.0 ms of UI-thread CPU time in that frame. The table separates the longest elapsed frame from the highest CPU time in any frame of each batch.
+
+## Earlier matched comparison
 
 The matched sweep compares the browser at `9a106383e` with refreshed helpers to `0ccb5bab0` with its release helpers. Each row in the table below compares the same cases. Times are milliseconds. Speedup is the earlier time divided by the later time, calculated before rounding. A value below 1× means the later measurement was slower. The 95th percentile describes the long waits across examples, with each case weighted once.
 
