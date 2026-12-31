@@ -1,5 +1,7 @@
 //! Small, passive reader for the interval before the paginated preview arrives.
-//! Never follow links, draw shapes, invoke converters, or enumerate attachments.
+//! Only bounded package data. Never access external resources, invoke
+//! converters, or enumerate attachments.
+mod slides;
 use crate::{
     ImageThumbnail, compound,
     file_source::{ReadCheck, read_held_snapshot},
@@ -14,7 +16,7 @@ use std::{
 
 /// Content saved in the source document, independent of rendered page numbers.
 pub struct OfficeSummary {
-    /// A saved raster thumbnail or clearly labelled presentation theme colors.
+    /// A saved thumbnail or a bounded rendering of slide layouts.
     pub thumbnail: Option<ImageThumbnail>,
     /// Bounded text from the body or saved properties.
     pub excerpt: String,
@@ -83,13 +85,13 @@ fn package(
     if cancel.load(Ordering::Relaxed) {
         return None;
     }
+    if thumbnail.is_none() && body.starts_with("ppt/") {
+        return slides::summary(&mut archive, cancel);
+    }
     let excerpt = zip_content::entry(&mut archive, body, 512 << 10)
         .ok()
         .and_then(|bytes| xml_excerpt(&bytes))
         .unwrap_or_default();
-    if thumbnail.is_none() && excerpt.is_empty() && body.starts_with("ppt/") {
-        return presentation_theme(&mut archive);
-    }
     Some(OfficeSummary {
         label: if excerpt.is_empty() {
             "Saved thumbnail"
@@ -99,46 +101,6 @@ fn package(
         thumbnail,
         excerpt,
     })
-}
-
-// Template slides often contain only placeholder boxes. Show the actual saved
-// palette in that case, without treating it as a rendering of the slide.
-fn presentation_theme(archive: &mut zip::ZipArchive<File>) -> Option<OfficeSummary> {
-    let theme = zip_content::entry(archive, "ppt/theme/theme1.xml", 256 << 10).ok()?;
-    let thumbnail = theme_accents(&theme)?;
-    let excerpt = zip_content::entry(archive, "docProps/core.xml", 64 << 10)
-        .ok()
-        .and_then(|bytes| {
-            let doc = xml(&bytes)?;
-            let title = doc.descendants().find(|node| node.has_tag_name("title"))?;
-            Some(compact(title.text()?))
-        })
-        .unwrap_or_default();
-    Some(OfficeSummary {
-        thumbnail: Some(thumbnail),
-        excerpt,
-        label: "Theme accents",
-    })
-}
-
-fn theme_accents(bytes: &[u8]) -> Option<ImageThumbnail> {
-    let doc = xml(bytes)?;
-    let scheme = doc.descendants().find(|n| n.has_tag_name("clrScheme"))?;
-    let mut colors = Vec::with_capacity(6);
-    for tag in [
-        "accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
-    ] {
-        let node = scheme.children().find(|n| n.has_tag_name(tag))?;
-        let rgb = node.children().find(|n| n.has_tag_name("srgbClr"))?;
-        let hex = rgb.attribute("val").filter(|s| s.len() == 6)?;
-        let (r, g, b, _) = crate::color::parse_hex_color_rgba_strict(hex)?;
-        colors.push(image::Rgba([r, g, b, 255]));
-    }
-    Some(ImageThumbnail::from_rgba(image::RgbaImage::from_fn(
-        144,
-        32,
-        |x, _| colors[x as usize / 24],
-    )))
 }
 
 fn saved_thumbnail(bytes: &[u8]) -> Option<ImageThumbnail> {
@@ -283,22 +245,6 @@ mod tests {
             xml_excerpt(br#"<!DOCTYPE x [<!ENTITY e SYSTEM "file:///tmp/private">]><p>&e;</p>"#)
                 .is_none()
         );
-    }
-
-    #[test]
-    fn template_colors_require_six_direct_rgb_accents_in_theme_order() {
-        let mut scheme = String::from("<clrScheme>");
-        for i in (1..=6).rev() {
-            scheme.push_str(&format!(
-                r#"<accent{i}><srgbClr val="A0F00{i}"/></accent{i}>"#
-            ));
-        }
-        scheme.push_str("</clrScheme>");
-        let image = theme_accents(scheme.as_bytes()).unwrap();
-        assert_eq!(&image.premultiplied_rgba[..4], &[160, 240, 1, 255]);
-        assert_eq!(&image.premultiplied_rgba[480..484], &[160, 240, 6, 255]);
-        assert!(theme_accents(scheme.replace("A0F003", "auto").as_bytes()).is_none());
-        assert!(theme_accents(b"<clrScheme/>").is_none());
     }
 
     #[test]
