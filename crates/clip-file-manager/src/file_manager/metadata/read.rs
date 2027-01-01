@@ -1599,6 +1599,30 @@ fn should_work() {
     }
 
     #[test]
+    fn array_properties_follow_declared_axes_coverage_and_storage() {
+        let xml = r#"{"zarr_format":3,"node_type":"array","shape":[7,2,3],"data_type":"float32","dimension_names":["time","lat","lon"],"codecs":[{"name":"bytes"},{"name":"zstd"}],"attributes":{"units":"K","geospatial_lat_min":-50,"geospatial_lon_max":"10","time_coverage_start":"2024-06-01T00:00:00Z","time_coverage_end":"2024-06-07T00:00:00Z"}}"#;
+        let z = record("zarr.json", xml);
+        assert_eq!(z.count(Field::Rank), Some(3));
+        assert_eq!(z.count(Field::TimeSteps), Some(7));
+        assert_eq!(z.cell(Field::Compression), "zstd");
+        assert_eq!(z.cell(Field::Units), "K");
+        assert_eq!(z.cell(Field::South), "-50.00000°");
+        assert_eq!(z.cell(Field::East), "10.00000°");
+        assert!(
+            z.value(Field::TrackStart).is_some()
+                && z.value(Field::TrackEnd) > z.value(Field::TrackStart)
+        );
+        let nc = fixture_summary("tide.nc");
+        assert!(nc.cell(Field::DatasetNames).contains("surge"));
+        assert!(nc.count(Field::TimeSteps).is_some());
+        assert!(!nc.cell(Field::Units).is_empty());
+        assert_eq!(nc.cell(Field::Compression), "None");
+        let npz = fixture_summary("surface.npz");
+        assert!(!npz.cell(Field::Compression).is_empty());
+        assert_eq!(npz.value(Field::TimeSteps), None);
+    }
+
+    #[test]
     fn zarr_directory_uses_only_the_enumerated_manifest() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sensor.zarr");
@@ -1611,6 +1635,8 @@ fn should_work() {
         assert!(super::super::eligible(&store));
         let summary = load(&store, &false.into()).unwrap();
         assert_eq!(summary.cell(Field::Elements), "64");
+        assert_eq!(summary.count(Field::Rank), Some(2));
+        assert_eq!(summary.cell(Field::Compression), "None");
         std::fs::write(&index, header.replace("32", "16")).unwrap();
         assert!(load(&store, &false.into()).is_err());
         let changed = entry(&path);

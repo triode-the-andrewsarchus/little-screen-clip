@@ -65,7 +65,11 @@ impl Entry {
         let name = member_path(name)?.ok_or("Missing NumPy dataset name")?;
         let source = Source::member(&member, index)?;
         let header = header::read(&mut member).map_err(|e| e.to_string())?;
-        Entry::new(name, header, source, size).map(Some)
+        let mut entry = Entry::new(name, header, source, size)?;
+        if member.compression() != CompressionMethod::Stored {
+            entry.dataset.compression = format!("{:?}", member.compression());
+        }
+        Ok(Some(entry))
     }
 
     fn new(name: String, h: Header, source: Source, size: u64) -> Result<Self, String> {
@@ -97,6 +101,7 @@ impl Entry {
             dtype: h.dtype,
             shape: h.shape,
             detail,
+            compression: "None".into(),
             numeric: h.element.is_some() && length != 0 && !oversized,
             ..Default::default()
         };

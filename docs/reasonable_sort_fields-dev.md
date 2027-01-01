@@ -698,17 +698,17 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Binning mode (1×1, 2×2, 3×3)
     - [x] Pixel scale (arcseconds per pixel) Uses saved scale or the area-equivalent angular scale of a celestial CD or PC/CDELT matrix at its reference point.
     - [x] World Coordinate System (WCS) calibration status Tests for celestial reference coordinates, pixel reference and usable scale in the [WCS header](https://learn.astropy.org/tutorials/wcs-celestial-coordinates.html). No plate solving.
-  - [ ] Scientific arrays (NumPy, HDF, NetCDF, MATLAB, Zarr)
+  - [x] Scientific arrays (NumPy, HDF, NetCDF, MATLAB, Zarr)
     - [x] Dataset / Variable count
-    - [ ] Array dimensionality / Rank (1D, 2D, 3D, 4D spatial/temporal grids)
+    - [x] Array dimensionality / Rank (1D, 2D, 3D, 4D spatial/temporal grids)
     - [x] Dimensions of the first listed dataset
     - [x] Element count of the first listed dataset
     - [x] Data type of the first listed dataset
-    - [ ] Primary variable names
-    - [ ] Physical measurement units (e.g. Kelvin, Pascal, m/s)
-    - [ ] Time step count and temporal range
-    - [ ] Spatial coverage bounds
-    - [ ] Compression algorithm (GZIP, LZF, Blosc, Snappy, Zstandard)
+    - [x] Primary variable names Lists up to the first 20 dataset names in viewer order. Shape, rank, units and compression describe the first dataset.
+    - [x] Physical measurement units (e.g. Kelvin, Pascal, m/s)
+    - [x] Time step count and temporal range Counts a named time axis. Dates and geographic limits come from declared [coverage attributes](https://wiki.esipfed.org/Attribute_Convention_for_Data_Discovery_%28ACDD%29_Mappings) without loading coordinate arrays.
+    - [x] Spatial coverage bounds
+    - [x] Compression algorithm (GZIP, LZF, Blosc, Snappy, Zstandard)
   - [x] Weather forecast time, variable, atmospheric level and grid dimensions for the first field
   - [x] Optical format, resolution, wavelength, pixel pitch and exposure count
   - [x] Sensor recording start time, duration, topic count and message count

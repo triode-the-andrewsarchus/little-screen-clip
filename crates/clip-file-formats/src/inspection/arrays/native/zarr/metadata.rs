@@ -222,6 +222,14 @@ pub(super) fn array(group: String, meta: &Value, attrs: &Value) -> Option<(Datas
         },
         numeric: !shape.contains(&0),
         axes: axis_names(meta, attrs, shape.len())?,
+        compression: match encoding.compression {
+            Compression::Raw => "None",
+            Compression::Gzip => "Gzip",
+            Compression::Zlib => "Zlib",
+            Compression::Zstd => "Zstd",
+        }
+        .into(),
+        coverage: super::super::super::coverage(attrs),
         shape,
         dtype: encoding.dtype.to_owned(),
         units: attrs["units"]

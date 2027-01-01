@@ -28,11 +28,40 @@ pub struct Dataset {
     pub axes: Vec<String>,
     pub dtype: String,
     pub units: String,
+    #[serde(default)]
+    pub compression: String,
+    #[serde(default)]
+    pub coverage: std::collections::BTreeMap<String, String>,
     pub weather: Option<Weather>,
     pub numeric: bool,
     #[serde(skip)]
     string_bytes: Option<u64>,
     detail: String,
+}
+
+/// Coverage attributes are a fixed allowlist. Never turn a free-form
+/// description into an instruction to read coordinates or time samples.
+pub const COVERAGE_KEYS: [&str; 6] = [
+    "time_coverage_start",
+    "time_coverage_end",
+    "geospatial_lat_min",
+    "geospatial_lat_max",
+    "geospatial_lon_min",
+    "geospatial_lon_max",
+];
+
+pub fn coverage(attrs: &serde_json::Value) -> std::collections::BTreeMap<String, String> {
+    COVERAGE_KEYS
+        .iter()
+        .filter_map(|&key| {
+            let value = match &attrs[key] {
+                serde_json::Value::Number(n) => n.to_string(),
+                serde_json::Value::String(s) if s.len() <= 256 => s.clone(),
+                _ => return None,
+            };
+            Some((key.into(), value))
+        })
+        .collect()
 }
 
 impl Dataset {

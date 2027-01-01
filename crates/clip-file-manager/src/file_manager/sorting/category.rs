@@ -89,7 +89,7 @@ categories! {
     Circuit => "Circuit simulations" [Analysis, Components, Nodes, Models, Subcircuits, Parameterized, Variables, Points, Traces, Wires, Commands, Title, MediaFormat],
     Chip => "IC layouts" [Cells, Layers, Components, Nets, Pins, Vias, Title, Version, MediaFormat],
     EdaProject => "EDA projects" [Boards, Sheets, PackageCount, Layers, Components, Vias, NetClasses, Symbols, Footprints, Title, Version, MediaFormat, TraceRule, Clearance],
-    Array => "Scientific arrays" [Datasets, Shape, Elements, Dtype, Variables, ArrayBytes],
+    Array => "Scientific arrays" [Datasets, Shape, Elements, Dtype, Variables, ArrayBytes, Rank, DatasetNames, AxisNames, Units, TimeSteps, TrackStart, TrackEnd, South, North, West, East, Compression],
     Weather => "Weather data" [Forecast, Variable, Level, Width, Height],
     Astronomy => "Astronomical images" [Target, Exposure, Filter, Telescope, Captured, Width, Height, Resolution, RightAscension, Declination, Integration, StackCount, Focal, FNumber, Instrument, SensorTemp, CameraGain, CameraOffset, ElectronGain, Binning, PixelScale, Wcs],
     Optical => "Optical data" [OpticKind, Width, Height, Wavelength, Pitch, Exposures, Resolution],

@@ -12,6 +12,7 @@ struct Header<'a> {
 #[derive(Default)]
 struct Attributes {
     text: String,
+    coverage: std::collections::BTreeMap<String, String>,
     units: String,
     fill: Option<f64>,
     missing: Option<f64>,
@@ -36,6 +37,9 @@ impl Attributes {
             }
             _ => return None,
         };
+        if super::super::COVERAGE_KEYS.contains(&key) {
+            self.coverage.insert(key.into(), text.clone());
+        }
         if key == "units" {
             self.units.clone_from(&text);
         }
@@ -211,6 +215,8 @@ impl<'a> Header<'a> {
             shape,
             dtype: dtype.into(),
             units: attrs.units,
+            compression: "None".into(),
+            coverage: attrs.coverage,
             detail: attrs.text,
             ..Default::default()
         };
@@ -316,6 +322,11 @@ pub(super) fn read(
         records,
     )?;
     let (mut packet, selected) = select(fields, selection)?;
+    if let Some(first) = packet.items.first_mut() {
+        for (k, v) in global.coverage {
+            first.coverage.entry(k).or_insert(v);
+        }
+    }
     let Some(super::Selection {
         source: var,
         slice,

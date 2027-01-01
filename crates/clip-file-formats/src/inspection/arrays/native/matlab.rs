@@ -143,7 +143,8 @@ impl<'a> Variable<'a> {
             return None;
         }
         let name = std::str::from_utf8(name).ok()?.to_owned();
-        let field = dataset(flags, name, shape)?;
+        let mut field = dataset(flags, name, shape)?;
+        field.compression = if inflated.is_some() { "Zlib" } else { "None" }.into();
         let variable = Self {
             raw,
             inflated,

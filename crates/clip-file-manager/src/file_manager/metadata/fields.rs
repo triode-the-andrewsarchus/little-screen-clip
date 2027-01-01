@@ -694,6 +694,9 @@ fields! {
     FNumber => "Focal ratio",
     StackCount => "Stack frames" [134.0],
     ElectronGain => "Gain (e⁻/ADU)" [132.0],
+    Rank => "Rank",
+    DatasetNames => "Variable names" [163.0],
+    TimeSteps => "Time steps",
     Filename => "Filename",
 }
 

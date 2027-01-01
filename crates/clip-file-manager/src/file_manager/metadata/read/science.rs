@@ -71,9 +71,58 @@ pub(super) fn datasets(
         }
     } else {
         out.shape(&first.shape);
+        out.number(Field::Rank, first.shape.len());
         out.text(Field::Dtype, &first.dtype);
+        out.text(
+            Field::DatasetNames,
+            items
+                .iter()
+                .take(20)
+                .map(|item| item.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+        out.text(Field::Units, &first.units);
+        out.text(Field::Compression, &first.compression);
+        axes(out, &first.shape, first.axes.iter().map(String::as_str));
+        coverage(out, &first.coverage);
     }
     Ok(())
+}
+
+fn axes<'a>(out: &mut Summary, shape: &[usize], names: impl Iterator<Item = &'a str>) {
+    let axes: Vec<_> = names.take(shape.len()).collect();
+    if let Some(i) = axes.iter().position(|n| n.eq_ignore_ascii_case("time")) {
+        out.number(Field::TimeSteps, shape[i]);
+    }
+    if axes.iter().any(|s| !s.is_empty() && !s.starts_with("dim ")) {
+        out.text(Field::AxisNames, axes.join(", "));
+    }
+}
+
+fn coverage(out: &mut Summary, attrs: &std::collections::BTreeMap<String, String>) {
+    for (field, key) in [
+        (Field::TrackStart, "time_coverage_start"),
+        (Field::TrackEnd, "time_coverage_end"),
+    ] {
+        if let Some(value) = attrs.get(key) {
+            out.recorded(field, value);
+        }
+    }
+    for (field, key, range) in [
+        (Field::South, "geospatial_lat_min", -90.0..=90.),
+        (Field::North, "geospatial_lat_max", -90.0..=90.),
+        (Field::West, "geospatial_lon_min", -180.0..=360.),
+        (Field::East, "geospatial_lon_max", -180.0..=360.),
+    ] {
+        if let Some(v) = attrs
+            .get(key)
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|n| range.contains(n))
+        {
+            out.measurement(field, v, format!("{v:.5}°"));
+        }
+    }
 }
 
 // A loose JSON marker grants no access to adjacent files.
@@ -87,7 +136,9 @@ fn standalone(file: &File, out: &mut Summary) -> Result<(), String> {
             .collect::<Option<Vec<_>>>()
     {
         out.shape(&shape);
+        out.number(Field::Rank, shape.len());
         out.number(Field::Datasets, 1);
+        zarr_properties(out, &meta, &shape);
         if let Some(dtype) = meta["dtype"]
             .as_str()
             .or_else(|| meta["data_type"].as_str())
@@ -96,6 +147,33 @@ fn standalone(file: &File, out: &mut Summary) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn zarr_properties(out: &mut Summary, meta: &serde_json::Value, shape: &[usize]) {
+    let attrs = &meta["attributes"];
+    coverage(out, &arrays::coverage(attrs));
+    if let Some(units) = attrs["units"].as_str() {
+        out.text(Field::Units, units);
+    }
+    if let Some(names) = meta["dimension_names"]
+        .as_array()
+        .or_else(|| attrs["_ARRAY_DIMENSIONS"].as_array())
+    {
+        axes(out, shape, names.iter().map(|n| n.as_str().unwrap_or("")));
+    }
+    if let Some(v) = meta.get("compressor") {
+        if let Some(name) = v["id"].as_str() {
+            out.text(Field::Compression, name);
+        } else if v.is_null() {
+            out.text(Field::Compression, "None");
+        }
+    } else if let Some(codecs) = meta["codecs"].as_array() {
+        let names = codecs
+            .iter()
+            .filter_map(|c| c["name"].as_str())
+            .filter(|s| *s != "bytes" && *s != "transpose");
+        out.text(Field::Compression, list(names));
+    }
 }
 
 fn observation(
