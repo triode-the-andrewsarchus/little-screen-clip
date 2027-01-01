@@ -47,25 +47,26 @@ fn parse_header(header: &[u8; HEADER_BYTES], length: u64) -> Result<Header, Stri
     })
 }
 
-pub(super) fn read(file: &mut File, cancel: &AtomicBool) -> Result<Report, String> {
+struct Index<'a> {
+    header: Header,
+    object_bytes: u64,
+    fields: Vec<(&'a str, String)>,
+}
+
+fn index<'a>(
+    file: &mut File,
+    bytes: &'a mut Vec<u8>,
+    cancel: &AtomicBool,
+) -> Result<Index<'a>, String> {
     let length = file.metadata().map_err(|e| e.to_string())?.len();
     let mut header = [0; HEADER_BYTES];
     file.read_exact(&mut header)
         .map_err(|_| "Incomplete Bitwig document header")?;
-    let Header {
-        version,
-        serialization,
-        revision,
-        objects,
-        resources,
-    } = parse_header(&header, length)?;
-    file.seek(SeekFrom::Start(HEADER_BYTES as u64))
+    let header = parse_header(&header, length)?;
+    file.take((header.objects - HEADER_BYTES as u64).min(METADATA_BYTES))
+        .read_to_end(bytes)
         .map_err(|e| e.to_string())?;
-    let mut bytes = Vec::new();
-    file.take((objects - HEADER_BYTES as u64).min(METADATA_BYTES))
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    let fields = metadata(&bytes, cancel)?;
+    let fields = metadata(bytes, cancel)?;
     if fields
         .iter()
         .find(|(key, _)| *key == "type")
@@ -74,24 +75,85 @@ pub(super) fn read(file: &mut File, cancel: &AtomicBool) -> Result<Report, Strin
     {
         return Err("Bitwig document is not a project".into());
     }
+    let end = if header.resources > header.objects {
+        header.resources
+    } else {
+        length
+    };
+    Ok(Index {
+        object_bytes: end - header.objects,
+        header,
+        fields,
+    })
+}
+
+fn read_objects(file: &mut File, offset: u64, len: u64, bytes: &mut Vec<u8>) -> Result<(), String> {
+    file.seek(SeekFrom::Start(offset))
+        .map_err(|e| e.to_string())?;
+    bytes.clear();
+    file.take(len)
+        .read_to_end(bytes)
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub(super) fn inventory(file: &mut File, cancel: &AtomicBool) -> Result<super::Inventory, String> {
+    let mut bytes = Vec::new();
+    let Index {
+        header,
+        object_bytes,
+        fields,
+    } = index(file, &mut bytes, cancel)?;
+    let mut info = super::Inventory {
+        application: "Bitwig Studio".into(),
+        ..Default::default()
+    };
+    for (key, value) in fields {
+        match key {
+            "title" => info.title = value,
+            "creator" | "artist" if info.creator.is_empty() => info.creator = value,
+            "application_version_name" => info.application = format!("Bitwig Studio {value}"),
+            _ => {}
+        }
+    }
+    if object_bytes <= super::INDEX_LIMIT {
+        read_objects(file, header.objects, object_bytes, &mut bytes)?;
+        if let Some((tracks, clips)) = arrangement::counts(&bytes, cancel) {
+            info.tracks = Some(tracks);
+            info.clips = Some(clips);
+        }
+    }
+    check(cancel)?;
+    Ok(info)
+}
+
+pub(super) fn read(file: &mut File, cancel: &AtomicBool) -> Result<Report, String> {
+    let mut bytes = Vec::new();
+    let Index {
+        header,
+        object_bytes,
+        fields,
+    } = index(file, &mut bytes, cancel)?;
+    let Header {
+        version,
+        serialization,
+        revision,
+        objects,
+        resources,
+    } = header;
     let mut report = Report::new("Bitwig Studio project");
 
     report.summary = "Saved project metadata · Export as DAWproject for arrangement details".into();
     report.row("File format", format!("Version {version}"), format!("Serialization {serialization} · Document revision {revision}\nObject offset: {objects}\nResource offset: {resources}"));
     append_fields(&mut report, fields);
-    file.seek(SeekFrom::Start(objects))
-        .map_err(|e| e.to_string())?;
-    let end = if resources > objects {
-        resources
-    } else {
-        length
-    };
-    bytes.clear();
-    file.take((end - objects).min(super::PROJECT_BYTES))
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
+    read_objects(
+        file,
+        objects,
+        object_bytes.min(super::PROJECT_BYTES),
+        &mut bytes,
+    )?;
     arrangement::append(&mut report, &bytes, cancel);
-    report.limited |= end - objects > super::PROJECT_BYTES;
+    report.limited |= object_bytes > super::PROJECT_BYTES;
     check(cancel)?;
     Ok(report)
 }

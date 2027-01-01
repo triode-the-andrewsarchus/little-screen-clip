@@ -55,9 +55,31 @@ impl<'a> Chunk<'a> {
     }
 }
 
-pub(super) fn read(bytes: &[u8], cancel: &AtomicBool) -> Result<Report, String> {
+pub(super) fn inventory(bytes: &[u8], cancel: &AtomicBool) -> Result<super::Inventory, String> {
+    let project = project(bytes, cancel)?;
+    let tracks = project.labeled("TRACK");
+    let bpm = project.prop("TEMPO").and_then(first_field);
+    Ok(super::Inventory {
+        bpm: super::number(bpm),
+        tracks: Some(tracks.count()),
+        clips: Some(
+            project
+                .labeled("TRACK")
+                .map(|track| track.labeled("ITEM").count())
+                .sum(),
+        ),
+        application: "REAPER".into(),
+        ..Default::default()
+    })
+}
+
+fn project<'a>(bytes: &'a [u8], cancel: &AtomicBool) -> Result<Chunk<'a>, String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "Expected a UTF-8 REAPER project")?;
-    let project = parse(text.trim_start_matches('\u{feff}'), cancel)?;
+    parse(text.trim_start_matches('\u{feff}'), cancel)
+}
+
+pub(super) fn read(bytes: &[u8], cancel: &AtomicBool) -> Result<Report, String> {
+    let project = project(bytes, cancel)?;
     let mut report = arrangement_report("REAPER project", "s");
     if let Some(tempo) = project.prop("TEMPO") {
         let mut fields = tempo.split_ascii_whitespace();

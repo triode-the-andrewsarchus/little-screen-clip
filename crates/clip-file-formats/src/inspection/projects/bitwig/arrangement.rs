@@ -18,7 +18,7 @@ struct Context {
 }
 
 struct Walker<'a> {
-    report: &'a mut Report,
+    report: Option<&'a mut Report>,
     cancel: &'a AtomicBool,
     remaining: usize,
     tracks: usize,
@@ -26,15 +26,14 @@ struct Walker<'a> {
     positioned: usize,
 }
 
+pub(super) fn counts(mut input: &[u8], cancel: &AtomicBool) -> Option<(usize, usize)> {
+    let mut walker = Walker::new(None, cancel);
+    walker.object(&mut input, Context::default()).ok()?;
+    (walker.tracks > 0).then_some((walker.tracks, walker.clips))
+}
+
 pub(super) fn append(report: &mut Report, mut input: &[u8], cancel: &AtomicBool) {
-    let mut walker = Walker {
-        report,
-        cancel,
-        remaining: 1_000_000,
-        tracks: 0,
-        clips: 0,
-        positioned: 0,
-    };
+    let mut walker = Walker::new(Some(report), cancel);
     let status = walker.object(&mut input, Context::default());
     let Walker {
         tracks,
@@ -62,7 +61,17 @@ pub(super) fn append(report: &mut Report, mut input: &[u8], cancel: &AtomicBool)
     }
 }
 
-impl Walker<'_> {
+impl<'a> Walker<'a> {
+    fn new(report: Option<&'a mut Report>, cancel: &'a AtomicBool) -> Self {
+        Self {
+            report,
+            cancel,
+            remaining: 1_000_000,
+            tracks: 0,
+            clips: 0,
+            positioned: 0,
+        }
+    }
     fn charge(&mut self) -> ResultField<()> {
         if self.cancel.load(std::sync::atomic::Ordering::Relaxed) {
             return Err("Cancelled");
@@ -115,8 +124,10 @@ impl Walker<'_> {
     }
 
     fn record(&mut self, class: u32, ctx: Context, clip: bool, obj: &Object) {
-        if class == 144 {
-            self.report.row(
+        if class == 144
+            && let Some(report) = self.report.as_deref_mut()
+        {
+            report.row(
                 format!("Track {}", ctx.lane.unwrap_or(0) + 1),
                 &obj.name,
                 "Arranger track",
@@ -127,6 +138,9 @@ impl Walker<'_> {
     }
     fn clip(&mut self, obj: &Object, lane: usize) {
         self.clips += 1;
+        let Some(report) = self.report.as_deref_mut() else {
+            return;
+        };
         let name = if obj.name.is_empty() {
             "Clip"
         } else {
@@ -140,12 +154,11 @@ impl Walker<'_> {
             || "Time unavailable".into(),
             |(s, d)| format!("Start {s} · Length {d} · native project time"),
         );
-        if self.report.row(name, format!("Track {}", lane + 1), detail)
+        if report.row(name, format!("Track {}", lane + 1), detail)
             && let Some((s, d)) = timing
         {
-            self.report.span(lane, s, s + d);
-            self.positioned +=
-                usize::from(self.report.rows.last().is_some_and(|r| r.span.is_some()));
+            report.span(lane, s, s + d);
+            self.positioned += usize::from(report.rows.last().is_some_and(|r| r.span.is_some()));
         }
     }
 
@@ -160,13 +173,15 @@ impl Walker<'_> {
         let n = match ty {
             0x08 => {
                 let bytes = text(input)?;
-                if bytes.len() <= 4096 {
+                if bytes.len() <= 4096
+                    && let Some(report) = self.report.as_deref_mut()
+                {
                     let value = String::from_utf8_lossy(bytes);
                     match key {
                         68 | 347 | 374 | 646 | 651 | 656 => obj.name = value.into_owned(),
                         25 => {
-                            self.report.media_reference(&value);
-                            self.report.row("Media", &*value, "Local path");
+                            report.media_reference(&value);
+                            report.row("Media", &*value, "Local path");
                         }
                         _ => {}
                     }
@@ -289,6 +304,7 @@ fn object_stream_distinguishes_arrangement_from_launcher_slots() {
         word(&mut data, 3);
     }
     word(&mut data, 0);
+    assert_eq!(counts(&data, &false.into()), Some((1, 1)));
     let mut report = Report::default();
     append(&mut report, &data, &AtomicBool::new(false));
     assert_eq!(report.rows.len(), 2);

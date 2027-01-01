@@ -45,6 +45,12 @@ fn reaper_items_and_overlapping_envelopes_have_separate_lanes() {
   >
 >"#;
     let mut file = source(bytes);
+    let info = inventory(&mut file, "rpp", &false.into()).unwrap();
+    assert_eq!(
+        (info.bpm, info.tracks, info.clips),
+        (Some(118.0), Some(1), Some(1))
+    );
+    file.rewind().unwrap();
     let report = read(&mut file, "rpp", &AtomicBool::new(false)).unwrap();
     assert!(matches!(report.visual, Visual::Timeline { unit: "s" }));
     assert_eq!(entry(&report, "Owned sample"), (1, 1.25, 4.75));
@@ -86,6 +92,12 @@ fn ableton_arrangement_ignores_launcher_spans_and_keeps_sample_paths_passive() {
     let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
     gzip.write_all(xml).unwrap();
     let mut file = source(&gzip.finish().unwrap());
+    let info = inventory(&mut file, "als", &false.into()).unwrap();
+    assert_eq!(
+        (info.bpm, info.tracks, info.clips),
+        (Some(96.0), Some(1), Some(1))
+    );
+    file.rewind().unwrap();
     let report = read(&mut file, "als", &AtomicBool::new(false)).unwrap();
     assert_eq!(entry(&report, "Gull clip"), (1, 4.0, 12.0));
     assert_eq!(entry(&report, "Automation"), (2, 5.0, 8.0));
@@ -121,6 +133,12 @@ fn dawproject_uses_arrangement_lanes_and_skips_conflicting_time_units() {
   </Lanes></Lanes></Arrangement>
 </Project>"##).unwrap();
     let mut file = source(&archive.finish().unwrap().into_inner());
+    let info = inventory(&mut file, "dawproject", &false.into()).unwrap();
+    assert_eq!(
+        (info.bpm, info.tracks, info.clips),
+        (Some(105.0), Some(1), Some(2))
+    );
+    file.rewind().unwrap();
     let report = read(&mut file, "dawproject", &AtomicBool::new(false)).unwrap();
     assert_eq!(entry(&report, "Recorder"), (1, 4.0, 12.0));
     assert_eq!(entry(&report, "Automation"), (2, 5.0, 10.0));
@@ -178,6 +196,10 @@ fn bitwig_header(kind: &str) -> Vec<u8> {
 fn bitwig_projects_report_native_version_and_reject_other_document_types() {
     let cancel = AtomicBool::new(false);
     let mut file = source(&bitwig_header("application/bitwig-project"));
+    let info = inventory(&mut file, "bwproject", &cancel).unwrap();
+    assert_eq!(info.title, "Harbor Layout");
+    assert!(info.tracks.is_none());
+    file.rewind().unwrap();
     let report = read(&mut file, "bwproject", &cancel).unwrap();
     assert!(report.limited);
     assert!(

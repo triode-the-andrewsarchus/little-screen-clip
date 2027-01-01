@@ -5,9 +5,63 @@ use std::fmt::Write;
 pub(super) fn read(data: &[u8], ext: &str, report: &mut Report, token: &AtomicBool) -> Result<()> {
     match ext {
         "sysx" => sysex(data, report, token),
-        "vstpreset" => vst(data, report, token),
+        "vstpreset" => vst(data, Some(report), token).map(drop),
         _ => rack(data, report),
     }
+}
+
+#[derive(Default)]
+pub struct PresetInfo {
+    pub instrument: String,
+    pub class_id: String,
+    pub vendor: String,
+    pub author: String,
+    pub title: String,
+    pub parameters: Option<usize>,
+    pub messages: Option<usize>,
+}
+
+pub fn preset_info(data: &[u8], ext: &str, token: &AtomicBool) -> Result<PresetInfo> {
+    check(token)?;
+    match ext {
+        "vstpreset" => vst(data, None, token),
+        "sysx" => sysex_info(data, token),
+        _ => {
+            let rack = rack_data(data)?;
+            Ok(PresetInfo {
+                instrument: rack["model"].as_str().ok_or("Missing Rack model")?.into(),
+                vendor: rack["plugin"].as_str().ok_or("Missing Rack plugin")?.into(),
+                parameters: rack["params"].as_array().map(Vec::len),
+                author: rack["author"].as_str().unwrap_or_default().into(),
+                title: rack["name"].as_str().unwrap_or_default().into(),
+                ..Default::default()
+            })
+        }
+    }
+}
+
+fn sysex_info(mut data: &[u8], token: &AtomicBool) -> Result<PresetInfo> {
+    let mut info = PresetInfo::default();
+    let mut n = 0;
+    while !data.is_empty() {
+        check(token)?;
+        let (size, maker) = packet(data)?;
+        if n == 0 {
+            info.vendor = maker
+        } else if info.vendor != maker {
+            info.vendor = "Multiple".into()
+        }
+        data = &data[size..];
+        n += 1;
+        if n > 65536 {
+            return Err("SysEx packet limit".into());
+        }
+    }
+    if n == 0 {
+        return Err("Empty SysEx".into());
+    }
+    info.messages = Some(n);
+    Ok(info)
 }
 
 fn excerpt(bytes: &[u8]) -> String {
@@ -36,24 +90,26 @@ fn manufacturer(body: &[u8]) -> Result<String> {
     };
     Ok(format!("{name} ({:02X})", body[0]))
 }
+fn packet(data: &[u8]) -> Result<(usize, String)> {
+    let rest = data
+        .strip_prefix(&[0xf0])
+        .ok_or("Expected SysEx start byte")?;
+    let end = rest
+        .iter()
+        .position(|v| *v >= 128)
+        .ok_or("Unterminated SysEx message")?;
+    if rest[end] != 0xf7 {
+        return Err("Invalid status byte inside SysEx message".into());
+    }
+    Ok((end + 2, manufacturer(&rest[..end])?))
+}
+
 fn sysex(mut data: &[u8], report: &mut Report, token: &AtomicBool) -> Result<()> {
     report.title = "MIDI System Exclusive".into();
     let mut messages = 0;
-    while let Some((&byte, rest)) = data.split_first() {
+    while !data.is_empty() {
         check(token)?;
-        if byte != 0xf0 {
-            return Err("Expected SysEx start byte".into());
-        }
-        let end = rest
-            .iter()
-            .position(|v| *v >= 128)
-            .ok_or("Unterminated SysEx message")?;
-        if rest[end] != 0xf7 {
-            return Err("Invalid status byte inside SysEx message".into());
-        }
-        let body = &rest[..end];
-        let maker = manufacturer(body)?;
-        let size = end + 2;
+        let (size, maker) = packet(data)?;
         messages += 1;
         if !report.row(
             format!("#{messages}  {maker}"),
@@ -62,7 +118,7 @@ fn sysex(mut data: &[u8], report: &mut Report, token: &AtomicBool) -> Result<()>
         ) {
             break;
         }
-        data = &rest[end + 1..];
+        data = &data[size..];
     }
     if messages == 0 {
         return Err("Empty SysEx file".into());
@@ -71,7 +127,7 @@ fn sysex(mut data: &[u8], report: &mut Report, token: &AtomicBool) -> Result<()>
     Ok(())
 }
 
-fn vst(data: &[u8], report: &mut Report, token: &AtomicBool) -> Result<()> {
+fn vst(data: &[u8], mut report: Option<&mut Report>, token: &AtomicBool) -> Result<PresetInfo> {
     if !data.starts_with(b"VST3") || dword(data, 4)? != 1 {
         return Err("Expected a VST3 preset version 1".into());
     }
@@ -88,20 +144,40 @@ fn vst(data: &[u8], report: &mut Report, token: &AtomicBool) -> Result<()> {
     if count > 1024 {
         return Err("Too many preset chunks".into());
     }
-    report.title = "VST3 preset".into();
-    report.summary = format!("{count} chunks · plugin state inspected offline");
-    report.row("Class ID", String::from_utf8_lossy(class), "");
+    let mut info = PresetInfo {
+        class_id: String::from_utf8_lossy(class).into_owned(),
+        ..Default::default()
+    };
+    if let Some(report) = report.as_deref_mut() {
+        report.title = "VST3 preset".into();
+        report.summary = format!("{count} chunks · plugin state inspected offline");
+        report.row("Class ID", &info.class_id, "");
+    }
     let records = list
         .get(8..8 + 20 * count)
         .ok_or("Truncated preset directory")?;
+    // A hostile directory can reference the same Info chunk repeatedly.
+    let mut xml_budget = 4 << 20;
     for entry in records.as_chunks::<20>().0 {
         check(token)?;
-        chunk(&data[..offset], entry, report)?;
+        chunk(
+            &data[..offset],
+            entry,
+            report.as_deref_mut(),
+            &mut info,
+            &mut xml_budget,
+        )?;
     }
-    Ok(())
+    Ok(info)
 }
 
-fn chunk(payload: &[u8], entry: &[u8; 20], report: &mut Report) -> Result<()> {
+fn chunk(
+    payload: &[u8],
+    entry: &[u8; 20],
+    mut report: Option<&mut Report>,
+    info: &mut PresetInfo,
+    xml_budget: &mut usize,
+) -> Result<()> {
     let kind = &entry[..4];
     let offset = u64::from_le_bytes(at(entry, 4)?) as usize;
     let size = u64::from_le_bytes(at(entry, 12)?) as usize;
@@ -110,40 +186,60 @@ fn chunk(payload: &[u8], entry: &[u8; 20], report: &mut Report) -> Result<()> {
         .filter(|_| offset >= 48)
         .and_then(|s| s.get(..size))
         .ok_or("Invalid preset chunk range")?;
-    let label = match kind {
-        b"Comp" => "Component",
-        b"Cont" => "Controller",
-        b"Info" => "Metadata",
-        _ => std::str::from_utf8(kind).unwrap_or("Chunk"),
-    };
-    report.row(
-        label,
-        format!("{size} bytes"),
-        format!("Offset {offset}\n{}", excerpt(bytes)),
-    );
+    if let Some(report) = report.as_deref_mut() {
+        let label = match kind {
+            b"Comp" => "Component",
+            b"Cont" => "Controller",
+            b"Info" => "Metadata",
+            _ => std::str::from_utf8(kind).unwrap_or("Chunk"),
+        };
+        report.row(
+            label,
+            format!("{size} bytes"),
+            format!("Offset {offset}\n{}", excerpt(bytes)),
+        );
+    }
     if kind == b"Info" && size <= 1 << 20 {
+        *xml_budget = xml_budget
+            .checked_sub(size)
+            .ok_or("VST3 metadata exceeds 4 MiB")?;
         let xml = bytes.strip_suffix(&[0]).unwrap_or(bytes);
         if let Ok(doc) = crate::xml(xml) {
             for node in doc.descendants().filter(|n| n.has_tag_name("Attribute")) {
-                if let (Some(key), Some(value)) = (node.attribute("id"), node.attribute("value"))
-                    && !report.row(key, value, "VST3 metadata")
+                let (Some(key), Some(value)) = (node.attribute("id"), node.attribute("value"))
+                else {
+                    continue;
+                };
+                match key {
+                    "PlugInName" | "PluginName" => info.instrument = value.to_owned(),
+                    "PlugInVendor" | "PluginVendor" | "Vendor" => info.vendor = value.to_owned(),
+                    "Author" | "PresetAuthor" => info.author = value.to_owned(),
+                    "PresetName" | "Name" => info.title = value.to_owned(),
+                    _ => {}
+                }
+                if let Some(r) = report.as_deref_mut()
+                    && !r.row(key, value, "VST3 metadata")
                 {
                     break;
                 }
             }
-        } else {
+        } else if let Some(report) = report {
             report.limited = true;
         }
     }
     Ok(())
 }
 
-fn rack(data: &[u8], report: &mut Report) -> Result<()> {
-    use serde_json::Value;
+fn rack_data(data: &[u8]) -> Result<serde_json::Value> {
     if data.len() > 2 << 20 {
         return Err("Rack preset exceeds 2 MiB".into());
     }
-    let value: Value = serde_json::from_slice(data).map_err(|e| e.to_string())?;
+    serde_json::from_slice(data).map_err(|e| e.to_string())
+}
+
+fn rack(data: &[u8], report: &mut Report) -> Result<()> {
+    use serde_json::Value;
+    let value = rack_data(data)?;
     let plugin = value["plugin"].as_str().ok_or("Missing Rack plugin")?;
     let model = value["model"].as_str().ok_or("Missing Rack model")?;
     report.title = "VCV Rack module preset".into();
@@ -173,17 +269,44 @@ fn rack(data: &[u8], report: &mut Report) -> Result<()> {
     Ok(())
 }
 
+pub struct WaveHeader {
+    pub width: usize,
+    pub count: usize,
+    pub size: usize,
+    flags: usize,
+}
+
+impl WaveHeader {
+    pub fn parse(data: &[u8], length: u64) -> Result<Self> {
+        if !data.starts_with(b"vawt") {
+            return Err("Expected a vawt wavetable header".into());
+        }
+        let width = dword(data, 4)?;
+        let count = word(data, 8)?;
+        let flags = word(data, 10)?;
+        if !(2..=65536).contains(&width) || count == 0 {
+            return Err("Invalid wavetable dimensions".into());
+        }
+        let size = if flags & 4 != 0 { 2 } else { 4 };
+        if length < 12 + (width * count * size) as u64 {
+            return Err("Incomplete wave data".into());
+        }
+        Ok(Self {
+            width,
+            count,
+            size,
+            flags,
+        })
+    }
+}
+
 pub(super) fn waves(data: &[u8], report: &mut Report, token: &AtomicBool) -> Result<Vec<Vec<f32>>> {
-    if !data.starts_with(b"vawt") {
-        return Err("Expected a vawt wavetable header".into());
-    }
-    let width = dword(data, 4)?;
-    let count = word(data, 8)?;
-    let flags = word(data, 10)?;
-    if !(2..=65536).contains(&width) || count == 0 {
-        return Err("Invalid wavetable dimensions".into());
-    }
-    let size = if flags & 4 != 0 { 2 } else { 4 };
+    let WaveHeader {
+        width,
+        count,
+        size,
+        flags,
+    } = WaveHeader::parse(data, data.len() as u64)?;
     let stride = width * size;
     let packed = data
         .get(12..12 + stride * count)
@@ -271,10 +394,13 @@ mod tests {
         data.extend(48u64.to_le_bytes());
         data.extend((info.len() as u64).to_le_bytes());
         let mut report = Report::default();
-        vst(&data, &mut report, &AtomicBool::new(false)).unwrap();
+        vst(&data, Some(&mut report), &AtomicBool::new(false)).unwrap();
         assert_eq!(report.rows[2].value, "Banks");
+        let tags = preset_info(&data, "vstpreset", &false.into()).unwrap();
+        assert_eq!(tags.class_id, "B".repeat(32));
+        assert!(tags.instrument.is_empty());
         data.pop();
-        assert!(vst(&data, &mut report, &AtomicBool::new(false)).is_err());
+        assert!(vst(&data, Some(&mut report), &AtomicBool::new(false)).is_err());
     }
     #[test]
     fn wavetable_cycles_are_distinct_and_finite() {

@@ -38,6 +38,7 @@ fn kind(entry: &Entry) -> Option<Probe> {
     let ext = file_format::lowercase_extension(path)?;
     Some(match ext.as_ref() {
         "png" | "webp" => Probe::Image,
+        "pgm" if entry.document_format() == Some(file_format::Format::Reference) => Probe::Header,
         "xml" | "json" | "json5" | "yaml" | "yml" | "dsl" | "tex" | "diag" | "edn" | "bf"
         | "bob" | "mmd" | "dot" => Probe::Drawing,
         "tif" | "tiff" | "geotiff" | "geotif" | "cog" | "hgt" | "asc" | "grd" | "bt" | "scala"
@@ -157,6 +158,14 @@ fn header(entry: &Entry, file: &File, cancel: &AtomicBool) -> Option<Category> {
         .as_deref()
         .unwrap_or_default()
     {
+        // The directory probe already separated Netpbm images from programs.
+        "pgm" => {
+            let mut head = [0; 20];
+            let n = file.read_at(&mut head, 0).ok()?;
+            (file_format::program_header(&head[..n])
+                && head.get(4..20) != Some(b"MPC1000 PGM 1.00"))
+            .then_some(Category::Preset)
+        }
         "ase" | "exs" => {
             let mut head = [0; 6];
             file.read_exact_at(&mut head, 0).ok()?;

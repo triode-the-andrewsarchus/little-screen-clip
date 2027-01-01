@@ -4,6 +4,7 @@ mod games;
 mod graphics;
 mod records;
 mod science;
+mod sound;
 mod storage;
 use super::{
     Entry, Field, ResultSummary, Summary,
@@ -162,8 +163,13 @@ fn read_tags(
         | Category::ColorProfile
         | Category::Palette
         | Category::Lut => graphics::read(input, out)?,
-        Category::Audio => audio(entry, cancel, out),
-        Category::VcvRack => vcv_patch(entry, input.file, cancel, out)?,
+        Category::Audio
+        | Category::Multisample
+        | Category::VcvRack
+        | Category::Preset
+        | Category::Daw
+        | Category::AudioPatch
+        | Category::Wavetable => sound::read(input, out)?,
         Category::Video => video(entry, cancel, out)?,
         Category::Book | Category::Handwriting => document(entry, input.file, cancel, out)?,
         Category::Gps | Category::VectorMap | Category::RasterMap => geography(input, out)?,
@@ -348,6 +354,31 @@ mod tests {
         load(&entry(&copy), &false.into()).unwrap()
     }
 
+    #[test]
+    fn program_files_keep_graymaps_midi_and_mpc_assignments_separate() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("demo.pgm");
+        std::fs::write(&path, b"P5\n1 1\n255\n\0").unwrap();
+        assert_eq!(sorting::family(&entry(&path)), Category::Image);
+        std::fs::write(&path, [0xc0, 1, 0xc0, 2, 0xc3, 3]).unwrap();
+        let midi = load(&entry(&path), &false.into()).unwrap();
+        assert_eq!(midi.family, Some(Category::Preset));
+        assert_eq!(midi.value(Field::Messages), Some(&Value::Number(3)));
+        assert_eq!(midi.value(Field::Channels), Some(&Value::Number(2)));
+        let mut bank = vec![0; 0x2a04];
+        bank[..2].copy_from_slice(&0x2a04u16.to_le_bytes());
+        bank[4..20].copy_from_slice(b"MPC1000 PGM 1.00");
+        bank[24..28].copy_from_slice(b"Kick");
+        std::fs::write(&path, bank).unwrap();
+        let item = entry(&path);
+        let mpc = load(&item, &false.into()).unwrap();
+        assert_eq!(
+            mpc.family.unwrap_or_else(|| sorting::family(&item)),
+            Category::Multisample
+        );
+        assert_eq!(mpc.value(Field::Pads), Some(&Value::Number(1)));
+    }
+
     fn record(name: &str, content: &str) -> Summary {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(name);
@@ -529,6 +560,31 @@ mod tests {
             assert!(load(&entry(&path), &AtomicBool::new(true)).is_err());
         }
     }
+    #[test]
+    fn music_projects_and_patches_sort_by_saved_structure() {
+        let project = record(
+            "simple.rpp",
+            "<REAPER_PROJECT 0.1 \"7.0\"\nTEMPO 121.5 4 4\n<TRACK\nNAME \"A\"\n>\n>\n",
+        );
+        assert_eq!(project.cell(Field::Tempo), "121.5");
+        assert_eq!(project.value(Field::Tracks), Some(&Value::Number(1)));
+        let patch = fixture_summary("harbor.maxpat");
+        assert!(matches!(
+            patch.value(Field::Links),
+            Some(Value::Number(1..))
+        ));
+        let preset = record(
+            "Studio.vcvm",
+            r#"{"plugin":"Synth","model":"Oscillator","author":"Lee","params":[{"id":1,"value":0.5}]}"#,
+        );
+        assert_eq!(preset.cell(Field::Author), "Lee");
+        assert_eq!(preset.cell(Field::Instrument), "Oscillator");
+        assert_eq!(preset.value(Field::Parameters), Some(&Value::Number(1)));
+        let table = fixture_summary("tide.wt");
+        assert_eq!(table.value(Field::Cycles), Some(&Value::Number(6)));
+        assert_eq!(table.value(Field::CycleLength), Some(&Value::Number(2048)));
+    }
+
     #[test]
     fn creative_groups_use_source_dimensions_and_indexes() {
         let sketch = fixture_summary("harbor.sketch");

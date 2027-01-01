@@ -10,6 +10,36 @@ pub struct Pad {
     pub note: u8,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum ProgramInfo {
+    Bank { pads: usize, regions: usize },
+    Midi { messages: usize, channels: usize },
+}
+
+/// Return counts only for complete programs. Reading never resolves a sample path.
+pub fn program_info(bytes: &[u8], token: &AtomicBool) -> Result<ProgramInfo> {
+    let mut report = Report::default();
+    let pads = read(bytes, &mut report, token)?;
+    if !pads.is_empty() {
+        return Ok(ProgramInfo::Bank {
+            pads: pads.iter().filter(|p| p.layers != 0).count(),
+            regions: pads.iter().map(|p| usize::from(p.layers)).sum(),
+        });
+    }
+    if report.limited {
+        return Err("Program table truncated".into());
+    }
+    let used = report
+        .rows
+        .iter()
+        .filter_map(|r| r.span)
+        .fold(0u16, |bits, s| bits | 1 << s.lane);
+    Ok(ProgramInfo::Midi {
+        messages: report.rows.len(),
+        channels: used.count_ones() as usize,
+    })
+}
+
 pub(super) fn read(bytes: &[u8], report: &mut Report, token: &AtomicBool) -> Result<Vec<Pad>> {
     if bytes.get(4..20) == Some(b"MPC1000 PGM 1.00") {
         return mpc(bytes, report, token);
@@ -212,6 +242,13 @@ mod tests {
         let pads = read(&bytes, &mut doc, &RUN).unwrap();
         assert_eq!(pads[0].layers, 2);
         assert_eq!(pads[0].note, 36);
+        assert_eq!(
+            program_info(&bytes, &RUN),
+            Ok(ProgramInfo::Bank {
+                pads: 1,
+                regions: 2
+            })
+        );
         assert!(doc.rows[0].detail.contains("Click"));
         assert_eq!(doc.rows[64].value, "12");
         assert!(read(&bytes[..500], &mut doc, &RUN).is_err());

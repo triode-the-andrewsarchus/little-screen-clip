@@ -18,24 +18,50 @@ use std::{
 const PROJECT_BYTES: u64 = 32 << 20;
 type Xml<'a, 'input> = Node<'a, 'input>;
 
+#[derive(Default)]
+pub struct Inventory {
+    pub bpm: Option<f64>,
+    pub tracks: Option<usize>,
+    pub clips: Option<usize>,
+    pub title: String,
+    pub creator: String,
+    pub application: String,
+}
+
+const INDEX_LIMIT: u64 = 8 << 20;
+
+/// Only inspect the arrangement index. No device, media or effect is opened.
+pub fn inventory(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inventory, String> {
+    check(cancel)?;
+    match ext {
+        "rpp" => reaper::inventory(&bytes(file, INDEX_LIMIT)?, cancel),
+        "dawproject" => exchange::inventory(file, cancel),
+        "als" => ableton::inventory(&live_set(file, INDEX_LIMIT, cancel)?),
+        "bwproject" => bitwig::inventory(file, cancel),
+        _ => Err("Unknown project format".into()),
+    }
+}
+
+fn live_set(file: &mut File, limit: u64, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
+    let input = bytes(file, limit)?;
+    let mut xml = Vec::new();
+    GzDecoder::new(input.as_slice())
+        .take(limit + 1)
+        .read_to_end(&mut xml)
+        .map_err(|e| format!("Invalid compressed Ableton Live set: {e}"))?;
+    if xml.len() as u64 > limit {
+        return Err("Expanded Ableton Live set exceeds the preview limit".into());
+    }
+    check(cancel)?;
+    Ok(xml)
+}
+
 pub(super) fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Report, String> {
     check(cancel)?;
     let mut report = match ext {
         "rpp" => reaper::read(&bytes(file, PROJECT_BYTES)?, cancel),
         "dawproject" => exchange::read(file, cancel),
-        "als" => {
-            let input = bytes(file, PROJECT_BYTES)?;
-            let mut xml = Vec::new();
-            GzDecoder::new(input.as_slice())
-                .take(PROJECT_BYTES + 1)
-                .read_to_end(&mut xml)
-                .map_err(|e| format!("Invalid compressed Ableton Live set: {e}"))?;
-            if xml.len() as u64 > PROJECT_BYTES {
-                return Err("Expanded Ableton Live set exceeds the preview limit".into());
-            }
-            check(cancel)?;
-            ableton::read(&xml, cancel)
-        }
+        "als" => ableton::read(&live_set(file, PROJECT_BYTES, cancel)?, cancel),
         "bwproject" => bitwig::read(file, cancel),
         _ => Err("Unknown project format".into()),
     }?;

@@ -1,13 +1,37 @@
 use super::{Report, Xml, arrangement_report, check, item, number, timed, value};
 use std::sync::atomic::AtomicBool;
 
-pub(super) fn read(bytes: &[u8], cancel: &AtomicBool) -> Result<Report, String> {
-    let xml = crate::xml(bytes)?;
-    let root = xml.root_element();
+fn live_set<'a, 'b>(root: Xml<'a, 'b>) -> Result<Xml<'a, 'b>, String> {
     if !root.has_tag_name("Ableton") {
         return Err("Invalid Ableton Live project root".into());
     }
-    let set = item(root, "LiveSet").ok_or("Missing Ableton Live set")?;
+    item(root, "LiveSet").ok_or_else(|| "Missing Ableton Live set".into())
+}
+
+pub(super) fn inventory(bytes: &[u8]) -> Result<super::Inventory, String> {
+    let xml = crate::xml(bytes)?;
+    let root = xml.root_element();
+    let set = live_set(root)?;
+    let main = item(set, "MainTrack").or_else(|| item(set, "MasterTrack"));
+    let tracks = item(set, "Tracks");
+    let bpm = main.and_then(tempo);
+    Ok(super::Inventory {
+        bpm: number(bpm),
+        tracks: tracks.map(|rows| rows.children().filter(Xml::is_element).count()),
+        clips: tracks.map(|rows| {
+            rows.descendants()
+                .filter(|node| is_arrangement_clip(*node))
+                .count()
+        }),
+        application: root.attribute("Creator").unwrap_or("Ableton Live").into(),
+        ..Default::default()
+    })
+}
+
+pub(super) fn read(bytes: &[u8], cancel: &AtomicBool) -> Result<Report, String> {
+    let xml = crate::xml(bytes)?;
+    let root = xml.root_element();
+    let set = live_set(root)?;
     let mut report = arrangement_report("Ableton Live set", "beats");
     if let Some(version) = root.attribute("Creator") {
         report.row(
@@ -36,9 +60,15 @@ pub(super) fn read(bytes: &[u8], cancel: &AtomicBool) -> Result<Report, String> 
     Ok(report)
 }
 
+fn tempo<'a>(main: Xml<'a, '_>) -> Option<&'a str> {
+    value(
+        main.descendants().find(|node| node.has_tag_name("Tempo"))?,
+        "Manual",
+    )
+}
+
 fn transport(report: &mut Report, main: Xml<'_, '_>) {
-    let tempo = main.descendants().find(|node| node.has_tag_name("Tempo"));
-    if let Some(bpm) = tempo.and_then(|node| value(node, "Manual")) {
+    if let Some(bpm) = tempo(main) {
         report.row("Tempo", format!("{bpm} BPM"), "Saved manual tempo");
     }
     let signature = main

@@ -146,6 +146,20 @@ impl Diagram {
         Ok(self.report)
     }
 }
+/// Resolve the patch's own object IDs and wires, including nested canvases.
+/// Both native parsers are passive and produce a graph without painting it.
+pub fn patch_counts(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<[usize; 3], String> {
+    let report = match ext {
+        "maxpat" => super::blocks::read(file, ext, cancel)?.report,
+        "pd" => read(file, ext)?,
+        _ => return Err("Unknown patch".into()),
+    };
+    let Visual::Graph(graph) = report.visual else {
+        return Err("Expected a patch graph".into());
+    };
+    Ok([graph.nodes.len(), graph.edges.len(), graph.sheets.len()])
+}
+
 pub(super) fn read(file: &mut File, ext: &str) -> Result<Report, String> {
     if ext == "xmind" {
         return mind::read(file);

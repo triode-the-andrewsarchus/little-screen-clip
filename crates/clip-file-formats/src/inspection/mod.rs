@@ -46,7 +46,7 @@ pub mod graph;
 pub mod models;
 mod packages;
 pub mod paging;
-mod projects;
+pub mod projects;
 mod resin;
 mod sandbox;
 pub(crate) use sandbox::outlook_text;

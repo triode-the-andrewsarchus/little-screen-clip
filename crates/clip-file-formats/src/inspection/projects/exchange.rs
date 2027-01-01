@@ -2,42 +2,94 @@ use super::{Report, Xml, arrangement_report, check, item, number, timed};
 use little_clip_core::zip_content::{archive_file, entry};
 use std::{collections::HashMap, fs::File, sync::atomic::AtomicBool};
 
-pub(super) fn read(file: &File, cancel: &AtomicBool) -> Result<Report, String> {
+fn project<T>(
+    file: &File,
+    cancel: &AtomicBool,
+    limit: usize,
+    visit: impl FnOnce(Xml<'_, '_>, &[(&str, &str)]) -> Result<T, String>,
+) -> Result<T, String> {
     let mut archive = archive_file(file.try_clone().map_err(|e| e.to_string())?, 1 << 30)?;
-    let project = entry(&mut archive, "project.xml", 24 << 20)?;
+    let project = entry(&mut archive, "project.xml", limit)?;
     check(cancel)?;
     let xml = crate::xml(&project)?;
     let root = xml.root_element();
     if !root.has_tag_name("Project") {
         return Err("Invalid DAWproject document root".into());
     }
-    let arrangement = item(root, "Arrangement");
-    let unit = arrangement
-        .and_then(|node| item(node, "Lanes"))
-        .map(unit)
-        .unwrap_or("beats");
-    let mut report = arrangement_report("DAWproject", unit);
-    if let Ok(metadata) = entry(&mut archive, "metadata.xml", 256 << 10)
-        && let Ok(xml) = crate::xml(&metadata)
-    {
-        for field in xml
-            .root_element()
-            .children()
-            .filter(|node| node.is_element())
-        {
-            if let Some(text) = field.text().filter(|text| !text.trim().is_empty()) {
-                report.row(field.tag_name().name(), text, "Project metadata");
+    let metadata = entry(&mut archive, "metadata.xml", 256 << 10).ok();
+    let doc = metadata.as_deref().and_then(|data| crate::xml(data).ok());
+    let fields: Vec<_> = doc
+        .iter()
+        .flat_map(|d| d.root_element().children())
+        .filter(Xml::is_element)
+        .filter_map(|node| {
+            Some((
+                node.tag_name().name(),
+                node.text().filter(|s| !s.trim().is_empty())?,
+            ))
+        })
+        .collect();
+    visit(root, &fields)
+}
+
+pub(super) fn inventory(file: &File, cancel: &AtomicBool) -> Result<super::Inventory, String> {
+    project(file, cancel, super::INDEX_LIMIT as usize, |root, fields| {
+        let mut info = super::Inventory {
+            application: item(root, "Application")
+                .and_then(|n| n.attribute("name"))
+                .unwrap_or_default()
+                .to_owned(),
+            bpm: number(
+                item(root, "Transport")
+                    .and_then(|t| item(t, "Tempo"))
+                    .and_then(|n| n.attribute("value")),
+            ),
+            tracks: item(root, "Structure")
+                .map(|s| s.descendants().filter(|n| n.has_tag_name("Track")).count()),
+            clips: item(root, "Arrangement").map(|a| {
+                a.descendants()
+                    .filter(|n| n.has_tag_name("Clip") && !nested(*n))
+                    .count()
+            }),
+            ..Default::default()
+        };
+        for &(name, text) in fields {
+            match name {
+                "Title" => info.title = text.into(),
+                "Artist" | "Creator" => info.creator = text.into(),
+                _ => {}
             }
         }
-    }
-    transport(&mut report, root);
-    let tracks = tracks(&mut report, root, cancel)?;
-    let clips = match arrangement {
-        Some(arrangement) => read_arrangement(&mut report, arrangement, &tracks, unit, cancel)?,
-        None => 0,
-    };
-    report.summary = format!("{} tracks · {clips} arrangement clips", tracks.len());
-    Ok(report)
+        Ok(info)
+    })
+}
+
+fn nested(node: Xml<'_, '_>) -> bool {
+    node.ancestors()
+        .skip(1)
+        .any(|parent| parent.has_tag_name("Clip"))
+}
+
+pub(super) fn read(file: &File, cancel: &AtomicBool) -> Result<Report, String> {
+    project(file, cancel, 24 << 20, |root, fields| {
+        let arrangement = item(root, "Arrangement");
+        let unit = arrangement
+            .and_then(|node| item(node, "Lanes"))
+            .map(unit)
+            .unwrap_or("beats");
+        let mut report = arrangement_report("DAWproject", unit);
+        for &(name, text) in fields {
+            report.row(name, text, "Project metadata");
+        }
+        transport(&mut report, root);
+        let tracks = tracks(&mut report, root, cancel)?;
+        let clips = match arrangement {
+            Some(arrangement) => read_arrangement(&mut report, arrangement, &tracks, unit, cancel)?,
+            None => 0,
+        };
+        report.summary = format!("{} tracks · {clips} arrangement clips", tracks.len());
+        Ok(report)
+    })
 }
 
 fn transport(report: &mut Report, root: Xml<'_, '_>) {
@@ -135,12 +187,7 @@ fn read_arrangement(
             check(cancel)?;
         }
         let kind = node.tag_name().name();
-        if !matches!(kind, "Clip" | "Points" | "Marker")
-            || node
-                .ancestors()
-                .skip(1)
-                .any(|parent| parent.has_tag_name("Clip"))
-        {
+        if !matches!(kind, "Clip" | "Points" | "Marker") || nested(node) {
             continue;
         }
         let (lane, track) = node
