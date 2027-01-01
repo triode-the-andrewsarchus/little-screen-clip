@@ -332,6 +332,18 @@ impl Viewers {
                     super::system::collect(source, cancel)
                         .map(|document| (Loaded::System(Box::new(document)), None))
                 } else {
+                    if matches!(position, Some(super::DocumentPosition::DocumentPackage))
+                        && matches!(scope, CompanionScope::Local)
+                        && let Ok(root) =
+                            little_clip_core::kernel_interface::DocumentResources::in_directory(
+                                source,
+                            )
+                        && let Some(data) =
+                            super::reference::recording_directory(&root, false, cancel)
+                    {
+                        let viewer = super::reference::Viewer::from_inspection(data?);
+                        return Ok((Loaded::Reference(Box::new(viewer)), None));
+                    }
                     let marker = matches!(position, Some(super::DocumentPosition::DocumentPackage))
                         .then(|| super::reference::package_metadata(source))
                         .transpose()?;

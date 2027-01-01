@@ -356,7 +356,7 @@ fn named_family(ext: &str) -> Option<Category> {
         "arrow" | "feather" | "parquet" | "duckdb" | "ddb" => C::Table,
         "hdf" | "h4" | "hdf4" | "h5" | "hdf5" | "nc4" | "npy" | "npz" | "zarr" | "grib"
         | "grib2" | "grb" | "grb2" | "fits" | "xisf" | "lscbench" | "lsccapture" | "lscfield"
-        | "lsclight" | "lscmask" | "lscstokes" => C::Scientific,
+        | "lsclight" | "lscmask" | "lscstokes" | "bag" | "mcap" => C::Scientific,
         "gguf" | "onnx" | "safetensors" => C::Model,
         "vcf" | "vcard" | "mbox" => C::Correspondence,
         "m3u" | "m3u8" | "pls" | "xspf" | "asx" | "cue" | "m4s" => C::Playlist,
@@ -693,7 +693,7 @@ mod tests {
                 "csv tsv ods ots xls xlsx xlsb xlsm xltx xltm xlam gsheet",
             ),
             (C::Table, "sqlite db3 duckdb ddb parquet arrow feather"),
-            (C::Scientific, "hdf5 h4 h5 fits grib2"),
+            (C::Scientific, "hdf5 h4 h5 fits grib2 mcap bag"),
             (C::Document, "doc docx odt ipynb"),
             (C::Archive, "tar.xz zip gz cpio lha LZH"),
         ];

@@ -179,6 +179,7 @@ Each row fits its subject into the available space. Use the dimensions and units
 | --- | --- | --- |
 | [Motion capture](strip:motion) | .bvh | Hover to loop the motion. Open to orbit the skeleton, inspect a joint and play or scrub poses. |
 | [LiDAR surveys](strip:lidar) | .las .laz | Inspect a sampled point cloud. Switch between elevation, intensity, classification and recorded color when available. |
+| [Sensor recordings](strip:sensor-recording) | .bag .mcap | Choose a topic, then **Compare** on another. Drag the timeline to align the most recent frames, signals or scans. In a ROS 2 recording folder open the folder preview to include the segments in its manifest. Large logs show sampled data. |
 | [Robot assemblies](strip:robot) | .urdf .sdf | Move joints and compare visual and collision geometry. |
 | [Level resources](strip:levels) | .wad .pk3 .pk4 | Browse saved maps, plan views and supported textures. |
 | [Compiled maps](strip:valvemap) | .bsp | Pan and zoom across the overhead plan. Find entities, coordinates and map sections in the records below. |

@@ -11,6 +11,7 @@ mod stacks;
 #[cfg(test)]
 mod tests;
 mod wire;
+pub(super) use wire::Message as ProtoMessage;
 
 use super::{AtomicBool, File, Inspection, Ordering, Report, Visual};
 use std::{collections::BTreeMap, io::Read, path::Path, sync::Arc};

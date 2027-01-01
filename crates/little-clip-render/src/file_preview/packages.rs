@@ -69,6 +69,15 @@ fn metadata_name(path: &Path) -> Option<&str> {
     }
 }
 
+pub(super) fn recording(path: &Path) -> Option<Preview> {
+    if !path.symlink_metadata().ok()?.is_dir() {
+        return None;
+    }
+    let root = DocumentResources::in_directory(path).ok()?;
+    let data = inspection::robotics::directory(&root, true, &false.into())?.ok()?;
+    Some(super::inspector::summarize(data))
+}
+
 pub(super) fn candidate(path: &Path) -> bool {
     !package_markers(path).is_empty() || metadata_name(path).is_some()
 }

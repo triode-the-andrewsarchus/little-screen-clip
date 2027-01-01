@@ -3,6 +3,15 @@
 mod engraving;
 mod grading;
 pub(super) use clip_file_formats::inspection::probe;
+pub(super) fn recording_directory(
+    root: &DocumentResources,
+    strip: bool,
+    token: &AtomicBool,
+) -> Option<Result<PreviewData, String>> {
+    clip_file_formats::inspection::robotics::directory(root, strip, token)
+        .map(|r| r.map(preview_data))
+}
+
 pub(super) fn package_metadata(dir: &Path) -> Result<std::path::PathBuf, String> {
     let root = DocumentResources::in_directory(dir).map_err(|e| e.to_string())?;
     for &name in little_clip_core::file_format::package_markers(dir) {
@@ -52,7 +61,10 @@ fn inspect_viewer(
     if matches!(ext, "pxd" | "pxm" | "pxd-directory" | "pxm-directory") {
         clip_file_formats::inspection::read_layered_design(file, ext, token, companions)
             .map(preview_data)
-    } else if ext.starts_with("boot-") || ext.starts_with("capture-") {
+    } else if matches!(ext, "mcap" | "bag")
+        || ext.starts_with("boot-")
+        || ext.starts_with("capture-")
+    {
         clip_file_formats::inspection::read(file, ext, token).map(preview_data)
     } else {
         inspect(file, ext, token, companions)
@@ -68,7 +80,11 @@ pub(super) fn inspect(
     if ext.starts_with("boot-") {
         return clip_file_formats::inspection::boot::preview(file, ext, token).map(preview_data);
     }
-    let mut doc = clip_file_formats::inspection::read_with_resources(file, ext, token, companions)?;
+    let mut doc = if matches!(ext, "mcap" | "bag") {
+        clip_file_formats::inspection::read_strip(file, ext, token)?
+    } else {
+        clip_file_formats::inspection::read_with_resources(file, ext, token, companions)?
+    };
     // Strips and Canvas use the spans, not the potentially large hotspot index.
     // Keep the primary measurement to distinguish call stacks from time axes.
     if let Some(p) = doc.report.profile.as_deref_mut() {
@@ -230,6 +246,12 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
         return super::optical_view::strip(path, kind, token)
             .map(document_data)
             .unwrap_or_else(|e| PreviewData::new(String::new(), e, Icon::Text));
+    }
+    if path.is_dir()
+        && let Ok(root) = DocumentResources::in_directory(path)
+        && let Some(data) = recording_directory(&root, true, token)
+    {
+        return data.unwrap_or_else(|error| PreviewData::new(String::new(), error, Icon::Text));
     }
     let marker;
     let path = if !little_clip_core::file_format::package_markers(path).is_empty() && path.is_dir()

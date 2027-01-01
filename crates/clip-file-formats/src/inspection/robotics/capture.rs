@@ -1,0 +1,103 @@
+use super::{Collector, wire::Wire};
+use mcap::{
+    records::op,
+    sans_io::{LinearReadEvent, LinearReader, LinearReaderOptions},
+};
+use std::{collections::HashMap, io::Read};
+
+#[derive(Default)]
+struct Directory {
+    schemas: HashMap<u16, String>,
+    channels: HashMap<u16, usize>,
+    header: bool,
+    end: bool,
+}
+
+pub(super) fn read(mut input: impl Read, c: &mut Collector<'_>) -> Result<(), String> {
+    let options = LinearReaderOptions::default()
+        .with_record_length_limit(48 << 20)
+        .with_validate_chunk_crcs(true);
+    let mut reader = LinearReader::new_with_options(options);
+    let mut directory = Directory::default();
+    let mut remaining = c.bytes_left;
+    while let Some(event) = reader.next_event() {
+        let event = event.map_err(|e| format!("MCAP: {e}"))?;
+        match event {
+            LinearReadEvent::ReadRequest(n) => {
+                if remaining == 0 {
+                    c.partial = true;
+                    break;
+                }
+                let size = n.clamp(4096, 64 << 10).min(remaining);
+                let n = input.read(reader.insert(size)).map_err(|e| e.to_string())?;
+                remaining -= n;
+                reader.notify_read(n);
+            }
+            LinearReadEvent::Record { opcode, data } => {
+                if !c.admit(data.len() + 9)? {
+                    break;
+                }
+                directory.record(opcode, data, c)?;
+                if directory.end {
+                    break;
+                }
+            }
+        }
+    }
+    if !directory.header || !directory.end && !c.partial {
+        return Err("Incomplete MCAP data section".into());
+    }
+    Ok(())
+}
+
+impl Directory {
+    fn record(&mut self, opcode: u8, data: &[u8], c: &mut Collector<'_>) -> Result<(), String> {
+        let mut r = Wire::plain(data);
+        match opcode {
+            op::HEADER => {
+                r.text().ok_or("Missing MCAP profile")?;
+                r.text().ok_or("Missing recording library")?;
+                self.header = true;
+            }
+            op::SCHEMA => {
+                let id = r.u16().ok_or("Missing schema ID")?;
+                let name = r.text().ok_or("Missing schema name")?;
+                if self.schemas.len() >= 1024 || name.len() > 1024 {
+                    return Err("MCAP schema budget exceeded".into());
+                }
+                self.schemas.insert(id, name.to_owned());
+            }
+            op::CHANNEL => self.channel(&mut r, c)?,
+            op::MESSAGE => self.message(&mut r, c)?,
+            op::DATA_END => self.end = true,
+            _ => {}
+        }
+        Ok(())
+    }
+    fn message(&mut self, r: &mut Wire<'_>, c: &mut Collector<'_>) -> Result<(), String> {
+        let id = r.u16().ok_or("Missing channel")?;
+        // A salvaged chunk can lack its channel declaration. Keep its
+        // timeline and bytes without inferring a payload schema.
+        let topic = if let Some(&topic) = self.channels.get(&id) {
+            topic
+        } else {
+            let topic = c.topic(&format!("Channel {id}"), "Undeclared", "opaque")?;
+            self.channels.insert(id, topic);
+            topic
+        };
+        r.u32().ok_or("Missing sequence number")?;
+        let t = r.u64().ok_or("Missing log time")?;
+        let publish = r.u64().ok_or("Missing publication time")?;
+        c.message(topic, t, Some(publish), r.rest())?;
+        Ok(())
+    }
+    fn channel(&mut self, r: &mut Wire<'_>, c: &mut Collector<'_>) -> Result<(), String> {
+        let id = r.u16().ok_or("Invalid MCAP channel")?;
+        let schema = r.u16().ok_or("Missing MCAP schema ID")?;
+        let name = r.text().ok_or("Invalid topic")?;
+        let encoding = r.text().ok_or("Invalid message encoding")?;
+        let kind = self.schemas.get(&schema).map_or("", String::as_str);
+        self.channels.insert(id, c.topic(name, kind, encoding)?);
+        Ok(())
+    }
+}

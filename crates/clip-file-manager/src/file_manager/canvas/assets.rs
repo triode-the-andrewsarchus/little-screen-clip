@@ -245,6 +245,8 @@ impl Sources {
                             | "nc4"
                             | "lbrn"
                             | "lbrn2"
+                            | "mcap"
+                            | "bag"
                             | "npy"
                             | "npz"
                             | "mat"
@@ -286,24 +288,10 @@ impl Sources {
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
-        // A real save marker takes precedence over a bounded folder mosaic.
-        let (file, name) = match self.admit(name, kind) {
-            Some(file) => (file, name),
+        let file = match self.admit(name, kind) {
+            Some(file) => file,
             None if kind == Kind::Metadata => return None,
-            None => {
-                let directory = self.root.directory_reference(name).ok()?;
-                for marker in little_clip_core::file_format::package_markers(Path::new(name)) {
-                    let marker = format!("{name}/{marker}");
-                    if let Some(file) = self.admit(&marker, Kind::Card) {
-                        return self.card(file, &marker, cancel);
-                    }
-                }
-                let marker = format!("{name}/level.dat");
-                if let Some(file) = self.admit(&marker, Kind::Card) {
-                    return self.card(file, &marker, cancel);
-                }
-                return self.folder(directory, cancel);
-            }
+            None => return self.folder(name, cancel),
         };
         // Transport streams and TypeScript share .ts. Probe the held input,
         // never the path supplied by the canvas.
@@ -977,4 +965,53 @@ fn pixelmator_packages_share_the_preview_across_files_and_canvas() {
             assert_eq!(report.summary, "520 × 320 px · 4 layers");
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn ros2_recording_folders_need_a_manifest_and_canvas_budget() {
+    use clip_file_formats::{inspection::Visual, reference::Content};
+    let tmp = tempfile::tempdir().unwrap();
+    let folder = tmp.path().join("mission");
+    std::fs::create_dir(&folder).unwrap();
+    let sources = example_sources(tmp.path());
+    let marker = folder.join("metadata.yaml");
+    let token = &false.into();
+    std::fs::write(&marker, "name: ordinary folder\n").unwrap();
+    let entry = || {
+        little_clip_core::file_inventory::read_entry(
+            std::fs::read_dir(tmp.path())
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap(),
+            true,
+        )
+    };
+    assert!(!entry().is_document_package());
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../clip-file-formats/tests/fixtures/rover.mcap"),
+        folder.join("data.mcap"),
+    )
+    .unwrap();
+    std::fs::write(&marker,"rosbag2_bagfile_information:\n  storage_identifier: mcap\n  relative_file_paths: [data.mcap]\n").unwrap();
+    assert!(entry().is_document_package());
+    let Some(Preview::Card(cards::Card::Record(card))) =
+        sources.load("mission", Kind::Folder, token)
+    else {
+        panic!("Missing recording card")
+    };
+    let strip = crate::file_manager::reference::load(&folder, token);
+    for data in [strip.reference().map(AsRef::as_ref), card.reference()] {
+        let Some(Content::Inspection(report)) = data else {
+            panic!()
+        };
+        assert!(matches!(report.visual, Visual::Recording(_)));
+    }
+    sources.remaining.store(0, Ordering::Relaxed);
+    assert!(matches!(
+        sources.load("mission", Kind::Folder, token),
+        Some(Preview::Card(cards::Card::Label(_)))
+    ));
 }

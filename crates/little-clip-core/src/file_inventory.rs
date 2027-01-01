@@ -21,6 +21,7 @@ pub enum FormatHint {
     NxPart,
     IqCapture { pair_revision: Option<u64> },
     Colmap { group_revision: u64 },
+    Package { marker_revision: u64 },
 }
 
 /// One enumeration snapshot, including metadata failures and source revision.
@@ -81,6 +82,7 @@ impl Entry {
                 Some(FormatHint::IqCapture { .. }) => Some(file_format::Format::IqCapture),
                 Some(
                     FormatHint::Audio
+                    | FormatHint::Package { .. }
                     | FormatHint::Colmap { .. }
                     | FormatHint::NxPart
                     | FormatHint::PhaseOneCapture,
@@ -118,7 +120,14 @@ impl Entry {
         self.directory
             && self.system.is_none()
             && !self.symlink
-            && !file_format::package_markers(&self.path).is_empty()
+            && (!file_format::package_markers(&self.path).is_empty()
+                || self.package_revision().is_some())
+    }
+    pub fn package_revision(&self) -> Option<u64> {
+        match self.recognized_format {
+            Some(FormatHint::Package { marker_revision }) => Some(marker_revision),
+            _ => None,
+        }
     }
     pub fn is_minecraft(&self) -> bool {
         self.minecraft_world.is_some()
@@ -316,6 +325,9 @@ fn collect_directory(
         if let Some(pair) = entry.sigmf_pair_revision() {
             pair.hash(&mut hasher);
         }
+        if let Some(package) = entry.package_revision() {
+            package.hash(&mut hasher);
+        }
         if let Some(world) = entry.minecraft_world {
             world.hash(&mut hasher);
         }
@@ -464,6 +476,16 @@ fn directory_read_error(path: &Path, error: std::io::Error) -> String {
     }
 }
 
+fn directory_hint(path: &Path) -> Option<FormatHint> {
+    let root = crate::kernel_interface::DocumentResources::in_directory(path).ok()?;
+    let marker = file_format::ros2_metadata(&root)?;
+    let mut revision = std::collections::hash_map::DefaultHasher::new();
+    identity(&marker.metadata().ok()?).hash(&mut revision);
+    Some(FormatHint::Package {
+        marker_revision: revision.finish(),
+    })
+}
+
 /// Observes an entry, optionally probing content hints on the listing worker.
 ///
 /// Protected/nonregular sources never enter that payload probe. Failed metadata
@@ -486,8 +508,12 @@ pub fn read_entry(child: std::fs::DirEntry, inspect_content_hints: bool) -> Entr
     let link_metadata = std::fs::symlink_metadata(&path);
     let entry_identity = link_metadata.as_ref().ok().map(identity);
     entry_identity.hash(&mut hasher);
+    let inspect_directory = inspect_content_hints
+        && directory
+        && !symlink
+        && route == Some(crate::kernel_interface::Kind::Content);
     Entry {
-        recognized_format: None,
+        recognized_format: inspect_directory.then(|| directory_hint(&path)).flatten(),
         typescript: inspect_content_hints
             && regular_file
             && crate::text_format::is_typescript_source(&path),

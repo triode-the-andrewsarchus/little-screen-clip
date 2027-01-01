@@ -21,6 +21,7 @@ pub mod probe;
 pub mod profile;
 mod property_list;
 pub mod raster_gis;
+pub mod robotics;
 pub mod sidecar;
 mod software;
 mod special_raster;
@@ -100,6 +101,7 @@ pub enum Visual {
     LightBurn(std::sync::Arc<lightburn::Project>),
     Photo(Box<sidecar::Photo>),
     Raster(std::sync::Arc<raster_gis::Raster>),
+    Recording(std::sync::Arc<robotics::Recording>),
     Graph(Box<graph::Graph>),
     Asset(Box<visual::Asset>),
     Frames(paging::Frames),
@@ -239,6 +241,7 @@ impl Report {
     pub fn heap_bytes(&self) -> usize {
         let visual = match &self.visual {
             Visual::Raster(v) => v.heap_bytes(),
+            Visual::Recording(v) => v.heap_bytes(),
             Visual::Photo(v) => v.heap_bytes(),
             Visual::LightBurn(v) => v.heap_bytes(),
             Visual::Artwork(v) => v.heap_bytes(),
@@ -424,6 +427,7 @@ fn read_scoped(
     }
     file.rewind().map_err(|e| e.to_string())?;
     let result = match (ext, root) {
+        ("mcap" | "bag" | "ros2-directory", dir) => robotics::read(file, ext, dir, strip, cancel)?,
         ("zarr-directory", Some(dir)) => arrays::read_directory(file, dir, cancel)?,
         (".zarray" | ".zgroup" | "zarr.json", _) => {
             arrays::zarr_metadata(file, ext).ok_or("Invalid Zarr metadata")?

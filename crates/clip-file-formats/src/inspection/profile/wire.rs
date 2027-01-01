@@ -1,4 +1,4 @@
-//! A borrowed field cursor shared by the pprof and Perfetto readers.
+//! A borrowed field cursor shared by pprof, Perfetto and sensor recordings.
 //! Decode repeated messages incrementally instead of trusting counts.
 use super::*;
 
@@ -16,12 +16,15 @@ enum Value<'a> {
     Int(u64),
     Bytes(&'a [u8]),
 }
-pub(super) struct Message<'a>(Vec<(u32, Value<'a>)>);
+pub(in crate::inspection) struct Message<'a>(Vec<(u32, Value<'a>)>);
 impl<'a> Message<'a> {
-    pub fn parse(mut data: &'a [u8]) -> Result<Self> {
+    pub fn parse(data: &'a [u8]) -> Result<Self> {
+        Self::bounded(data, 500_000)
+    }
+    pub fn bounded(mut data: &'a [u8], limit: usize) -> Result<Self> {
         let mut out = Vec::new();
         while !data.is_empty() {
-            if out.len() >= 500_000 {
+            if out.len() >= limit {
                 return Err("Profile message field limit".into());
             }
             let key = varint(&mut data)?;

@@ -300,7 +300,9 @@ impl crate::ScreenRenderer {
             // A child's contents can change without touching the parent directory.
             return packages::load(path, &false.into()).map(Arc::new);
         }
-        self.minecraft_preview(path)
+        packages::recording(path)
+            .map(Arc::new)
+            .or_else(|| self.minecraft_preview(path))
             .or_else(|| packages::folder(path).map(Arc::new))
     }
 

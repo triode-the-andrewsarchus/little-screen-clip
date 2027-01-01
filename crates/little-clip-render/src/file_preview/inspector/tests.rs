@@ -64,6 +64,8 @@ fn scientific_maps_and_textures_retain_only_pixels_that_fit() {
         "tide.nc",
         "pennant.lbrn",
         "tile.lbrn2",
+        "rover.bag",
+        "rover.mcap",
         "ridge.tif",
         "ridge.asc",
         "surface.npy",

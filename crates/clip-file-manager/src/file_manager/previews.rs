@@ -41,7 +41,7 @@ pub(super) fn with_listing_revision(
 fn entry_revision(entry: &Entry) -> EntryRevision {
     (
         entry.revision,
-        entry.minecraft_world,
+        entry.minecraft_world.or_else(|| entry.package_revision()),
         entry.sigmf_pair_revision(),
     )
 }

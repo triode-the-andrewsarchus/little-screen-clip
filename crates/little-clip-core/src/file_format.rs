@@ -82,6 +82,30 @@ pub enum Format {
     IqCapture,
     Eda,
 }
+/// A ROS 2 directory has no conventional suffix. Confirm the metadata root
+/// before treating its folder as a recording. Listing workers do not open any
+/// segments. A standalone YAML file still uses the ordinary source reader.
+pub fn ros2_metadata(root: &crate::kernel_interface::DocumentResources) -> Option<File> {
+    use std::os::unix::fs::FileExt;
+    let file = root.open_reference_no_links("metadata.yaml").ok()?;
+    if file.metadata().ok()?.len() > 1 << 20 {
+        return None;
+    }
+    let mut bytes = [0; 2048];
+    let n = file.read_at(&mut bytes, 0).ok()?;
+    let head = String::from_utf8_lossy(&bytes[..n]);
+    let line = head
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim)
+        .find(|s| !s.is_empty() && *s != "---" && !s.starts_with('#'))?;
+    let (_, value) = line
+        .split_once(':')
+        .filter(|(key, _)| key.trim_matches(['"', '\'']) == "rosbag2_bagfile_information")?;
+    let value = value.trim();
+    (value.is_empty() || value.starts_with(['{', '#'])).then_some(file)
+}
+
 /// Markers are relative to the package root, never absolute desktop paths.
 pub fn package_markers(path: &Path) -> &'static [&'static str] {
     match lowercase_extension(path).as_deref() {
@@ -318,6 +342,8 @@ fn is_inspection(ext: &str) -> bool {
             | "cos"
             | "lbrn"
             | "lbrn2"
+            | "bag"
+            | "mcap"
             | "npy"
             | "npz"
             | "zarr"

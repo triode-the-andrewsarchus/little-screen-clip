@@ -67,7 +67,7 @@ pub(super) fn inspect(
     record(None, Some(Format::Reference), data, edge)
 }
 
-fn record(
+pub(super) fn record(
     entry: Option<Entry>,
     format: Option<Format>,
     mut data: PreviewData,

@@ -149,3 +149,18 @@ fn regular_folders_only_show_visible_direct_names_and_mark_partial_lists() {
     );
     assert!(folder(Path::new("/proc")).is_none());
 }
+
+#[test]
+fn ros2_directory_previews_require_a_real_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    std::fs::write(path.join("metadata.yaml"),"rosbag2_bagfile_information:\n  storage_identifier: mcap\n  relative_file_paths: [segment.mcap]\n").unwrap();
+    assert!(recording(path).is_none());
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../clip-file-formats/tests/fixtures/rover.mcap"),
+        path.join("segment.mcap"),
+    )
+    .unwrap();
+    assert!(matches!(recording(path), Some(Preview::Page(_))));
+}

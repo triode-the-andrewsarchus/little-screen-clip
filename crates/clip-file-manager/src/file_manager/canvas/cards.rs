@@ -45,6 +45,14 @@ pub(super) enum Output {
     Pixels(ColorImage),
 }
 
+pub(super) fn recording(root: &DocumentResources, edge: u32, cancel: &AtomicBool) -> Option<Card> {
+    let data = files::reference::recording_directory(root, true, cancel)?.ok()?;
+    let Output::Card(card) = records::record(None, Some(Format::Reference), data, edge)? else {
+        return None;
+    };
+    Some(card)
+}
+
 pub(super) fn accepts(path: &Path) -> bool {
     // Only cheap filename hints here. Content probes and companion discovery
     // run later on the document worker, after admission.
