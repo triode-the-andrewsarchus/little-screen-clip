@@ -1,4 +1,5 @@
 use super::*;
+use std::fs::File;
 
 const ARRAY: &[u8] = br#"{"zarr_format":2,"shape":[2,2],"chunks":[2,2],"dtype":"<i2","compressor":null,"fill_value":0,"order":"C","filters":null}"#;
 

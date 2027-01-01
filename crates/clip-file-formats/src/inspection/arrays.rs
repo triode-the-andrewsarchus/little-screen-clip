@@ -302,6 +302,65 @@ fn is_hdf5(file: &File, ext: &str) -> bool {
         && (magic == *b"\x89HDF\r\n\x1a\n" || (ext == "mat" && magic == *b"MATLAB 7"))
 }
 
+// A copied metadata file does not authorize reads from its parent directory.
+// Show only what is stored in this one JSON file.
+pub(super) fn zarr_metadata(file: &mut File, name: &str) -> Option<Inspection> {
+    let (bytes, _) = little_clip_core::file_source::read_held_snapshot(file, 256 << 10).ok()?;
+    let metadata: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let node = match (name, metadata["zarr_format"].as_u64()?) {
+        (".zarray", 2) => "array",
+        (".zgroup", 2) => "group",
+        ("zarr.json", 3) => metadata["node_type"].as_str()?,
+        _ => return None,
+    };
+    let version = metadata["zarr_format"].as_u64()?;
+    let mut report = Report::new(format!("Zarr v{version} {node}"));
+    report.summary = "Metadata only".into();
+    match node {
+        "array" => {
+            let shape = dimensions(&metadata["shape"])?;
+            let (dtype, chunks) = if version == 2 {
+                (&metadata["dtype"], &metadata["chunks"])
+            } else {
+                (
+                    &metadata["data_type"],
+                    &metadata["chunk_grid"]["configuration"]["chunk_shape"],
+                )
+            };
+            if !dtype.is_string() && !dtype.is_array() {
+                return None;
+            }
+            let dtype = dtype.as_str().unwrap_or("Structured type");
+            report.row("Shape", shape, "");
+            report.row("Type", dtype, "");
+            if let Some(chunks) = dimensions(chunks) {
+                report.row("Chunk shape", chunks, "");
+            }
+        }
+        "group" => (),
+        _ => return None,
+    }
+    Some(Inspection {
+        report,
+        image: None,
+    })
+}
+
+fn dimensions(value: &serde_json::Value) -> Option<String> {
+    let axes = value.as_array()?;
+    if axes.is_empty() {
+        return Some("Scalar".into());
+    }
+    if axes.len() > 32 {
+        return None;
+    }
+    let axes = axes
+        .iter()
+        .map(|axis| axis.as_u64().map(|n| n.to_string()))
+        .collect::<Option<Vec<_>>>()?;
+    Some(axes.join(" × "))
+}
+
 pub(super) fn read(file: &File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
     inspect(file, ext, None, cancel)
 }

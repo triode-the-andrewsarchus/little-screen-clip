@@ -4,6 +4,7 @@ mod lifetime;
 pub use identity::{MountIdentity, Namespace, path_descriptor_mount_id};
 pub use lifetime::{MountLifetime, current_boot_id, unique_mount_id};
 
+use rustix::fs::ResolveFlags;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
@@ -462,6 +463,16 @@ impl DocumentResources {
         self.open(Self::relative(name)?)
     }
 
+    /// Open a resource whose exact name is part of its admission policy.
+    ///
+    /// # Errors
+    /// Rejects symlinks anywhere in the reference in addition to the ordinary
+    /// confinement and file checks of [`Self::open_reference`].
+    pub fn open_reference_no_links(&self, name: &str) -> io::Result<File> {
+        let pinned = self.resolve(Self::relative(name)?, ResolveFlags::NO_SYMLINKS)?;
+        open_pinned_content(&pinned)
+    }
+
     /// Pin an ordinary subdirectory under this same document root.
     ///
     /// # Errors
@@ -472,7 +483,7 @@ impl DocumentResources {
         } else {
             Self::relative(name)?
         };
-        PinnedContentDir::try_from(self.resolve(relative)?)
+        PinnedContentDir::try_from(self.resolve(relative, ResolveFlags::empty())?)
     }
 
     /// Reads a relative resource without exceeding the supplied byte limit.
@@ -507,24 +518,24 @@ impl DocumentResources {
     }
 
     pub(crate) fn pin(&self, relative: &Path) -> io::Result<File> {
-        let pinned = self.resolve(relative)?;
+        let pinned = self.resolve(relative, ResolveFlags::empty())?;
         require_regular_content(&pinned)?;
         Ok(pinned)
     }
 
-    fn resolve(&self, relative: &Path) -> io::Result<File> {
-        use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
+    fn resolve(&self, relative: &Path, additional: ResolveFlags) -> io::Result<File> {
+        use rustix::fs::{Mode, OFlags, openat2};
         Ok(File::from(openat2(
             &self.0,
             relative,
             OFlags::PATH | OFlags::CLOEXEC,
             Mode::empty(),
-            ResolveFlags::BENEATH | ResolveFlags::NO_MAGICLINKS,
+            ResolveFlags::BENEATH | ResolveFlags::NO_MAGICLINKS | additional,
         )?))
     }
 
     pub(crate) fn open(&self, relative: &Path) -> io::Result<File> {
-        open_pinned_content(&self.resolve(relative)?)
+        open_pinned_content(&self.resolve(relative, ResolveFlags::empty())?)
     }
 }
 pub fn read_content(path: &Path) -> io::Result<Vec<u8>> {

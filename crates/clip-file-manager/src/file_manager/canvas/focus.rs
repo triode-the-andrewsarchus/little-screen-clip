@@ -366,6 +366,11 @@ fn open(
     ancestors: Vec<PathBuf>,
     token: &AtomicBool,
 ) -> Result<View, String> {
+    // Magnify the confined card. Never reopen project metadata as a
+    // general-purpose attachment or follow a newly substituted symlink.
+    if assets::Kind::of(name).is_none() {
+        return Ok(View::Preview);
+    }
     let path = Path::new(name);
     let ext = path.extension().unwrap_or_default().to_ascii_lowercase();
     let Ok(mut file) = root.open_reference(name) else {

@@ -293,9 +293,7 @@ impl Viewer {
     }
 
     fn interact(&mut self, index: usize) {
-        if let Some(name) = self.doc.nodes[index].body.resource()
-            && self.assets.allowed(name)
-        {
+        if let Some(name) = self.assets.allowed(&self.doc.nodes[index].body) {
             self.selected = Some(index);
             self.web = None;
             self.playlist.stop();
@@ -807,6 +805,72 @@ mod tests {
         assert!(!cards.contains_key("../hidden.rs"));
         let restricted = Viewer::load(&path, &token, CompanionScope::SourceOnly).unwrap();
         assert!(!restricted.assets.loading());
+    }
+
+    #[test]
+    fn explicit_project_files_are_cards_without_granting_hidden_path_access() {
+        use clip_file_formats::reference::Content;
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        std::fs::create_dir(dir.join("data")).unwrap();
+        std::fs::create_dir(dir.join(".secret")).unwrap();
+        let files = [
+            (".gitignore", "/target\n"),
+            (".gitattributes", "*.rs text\n"),
+            (".editorconfig", "root = true\n"),
+            (
+                "data/.zarray",
+                r#"{"zarr_format":2,"shape":[2,3],"dtype":"<f4"}"#,
+            ),
+            (".zgroup", r#"{"zarr_format":2}"#),
+            (".env", "TOKEN=hidden\n"),
+            (".secret/.gitignore", "hidden\n"),
+            ("data/.zattrs", r#"{"owner":"hidden"}"#),
+        ];
+        let mut names = vec![];
+        for (name, body) in files {
+            std::fs::write(dir.join(name), body).unwrap();
+            names.push(name.to_owned());
+        }
+        symlink("../.env", dir.join("data/.gitignore")).unwrap();
+        symlink("data", dir.join("alias")).unwrap();
+        names.extend([
+            "data/.gitignore".into(),
+            "alias/.zarray".into(),
+            "../.gitignore".into(),
+        ]);
+        let mut viewer =
+            Viewer::load(&board(dir, &names), &false.into(), CompanionScope::Local).unwrap();
+        settle(&mut viewer);
+        let cards = &viewer.assets.cards;
+        assert_eq!(cards.len(), 5, "{:?}", cards.keys());
+        for name in &names[..3] {
+            assert!(matches!(&cards[name], cards::Card::Code(lines) if !lines.is_empty()));
+        }
+        for (name, title) in [
+            ("data/.zarray", "Zarr v2 array"),
+            (".zgroup", "Zarr v2 group"),
+        ] {
+            let cards::Card::Record(card) = &cards[name] else {
+                panic!("expected {title}")
+            };
+            let Some(Content::Inspection(report)) = card.reference() else {
+                panic!()
+            };
+            assert_eq!(report.title, title);
+            assert_eq!(report.summary, "Metadata only");
+        }
+        assert!(assets::Kind::of(".gitignore").is_none());
+        let background = Body::Group {
+            label: String::new(),
+            background: ".gitignore".into(),
+            style: Default::default(),
+        };
+        assert!(viewer.assets.allowed(&background).is_none());
+        for node in &viewer.doc.nodes[5..8] {
+            assert!(viewer.assets.allowed(&node.body).is_none());
+        }
     }
 
     #[test]

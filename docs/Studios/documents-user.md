@@ -72,6 +72,8 @@ Zoom in to see filenames above larger images. Pause briefly for sharper detail. 
 
 Inside an Obsidian vault, file paths start at the nearest enclosing folder with an `.obsidian` directory. Other boards use the folder containing the canvas. Files outside that scope and attachments over the preview budget stay as references. Keep SigMF metadata and data files together with matching names. A Minecraft world can be referenced by its save folder, `level.dat` or a region file. Previews of models or designs that need separate resources may be incomplete.
 
+A file node can name `.gitignore`, `.gitattributes`, `.editorconfig`, `.zarray` or `.zgroup` directly. These previews skip symlinks and hidden folders. A Zarr marker shows just its metadata. Reference the `.zarr` folder to preview the store. Other hidden files, including `.env`, stay as references.
+
 ![JSON Canvas in Files](screen:viewer-canvas)
 
 ## Markdown

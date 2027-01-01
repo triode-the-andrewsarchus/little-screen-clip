@@ -393,6 +393,9 @@ fn read_scoped(
     file.rewind().map_err(|e| e.to_string())?;
     let result = match (ext, root) {
         ("zarr-directory", Some(dir)) => arrays::read_directory(file, dir, cancel)?,
+        (".zarray" | ".zgroup" | "zarr.json", _) => {
+            arrays::zarr_metadata(file, ext).ok_or("Invalid Zarr metadata")?
+        }
         ("pxd-directory" | "pxm-directory", Some(dir)) => {
             design::read_directory(file, dir, cancel)?
         }

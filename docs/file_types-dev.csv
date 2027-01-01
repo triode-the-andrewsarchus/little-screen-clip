@@ -611,8 +611,8 @@ Comic,.cbx,FALSE,FALSE,FALSE,FALSE,FALSE,,,Comic-book archive (format varies by 
 Comic,.cbz,TRUE,TRUE,TRUE,TRUE,FALSE,4.087,4.087,"Comic Book ZIP archive. Natural-order page reader with zoom/fit-width, clickable first/last-page thumbnail strips, guarded rename and original archive preservation. Lazy reads from retained ordinary-file handles (up to 2 GiB archives, 8,192 entries and 32 MiB expanded image members). Shared bounded raster decoders and source-change checks.","ComicInfo metadata, reading-direction conventions, ZIP64/encrypted archives, animated-page playback, and archive editing/export."
 Configuration,.cfg,TRUE,TRUE,TRUE,TRUE,TRUE,0.871,0.871,"Configuration source highlighting, minimap and text editing.",
 Configuration,.conf,TRUE,TRUE,TRUE,TRUE,TRUE,,,General configuration source. WireGuard and Limine have separate rows.,
-Configuration,.editorconfig,TRUE,TRUE,FALSE,TRUE,TRUE,,,EditorConfig. Files recognizes the hidden basename as text and Canvas excludes hidden paths.,Inspect per-pattern editor settings.
-Configuration,.env,TRUE,TRUE,FALSE,TRUE,TRUE,,,Environment assignments. The clipboard card shows key names only and stops at ambiguous multiline input. Canvas excludes hidden paths.,Parse assignments and exports in Files without exposing secrets.
+Configuration,.editorconfig,TRUE,TRUE,TRUE,TRUE,TRUE,,,EditorConfig source. Canvas accepts an explicit file node in a visible folder without symlinks.,Inspect per-pattern editor settings.
+Configuration,.env,TRUE,TRUE,FALSE,TRUE,TRUE,,,Environment assignments. The clipboard card shows key names only and stops at ambiguous multiline input. Canvas excludes .env files.,Parse assignments and exports in Files without exposing secrets.
 Configuration,.env.local,FALSE,FALSE,FALSE,FALSE,FALSE,,,,"Environment variable configurations (key-value pairs, comments, exports)."
 Configuration,.env.production,FALSE,FALSE,FALSE,FALSE,FALSE,,,,"Environment variable configurations (key-value pairs, comments, exports)."
 Configuration,.git-credentials,FALSE,FALSE,FALSE,FALSE,FALSE,,,,Git credential storage helper URLs and authentication records.
@@ -1090,9 +1090,9 @@ Git,.git/HEAD,FALSE,FALSE,FALSE,FALSE,FALSE,,,,Symbolic reference to current bra
 Git,.git/index,FALSE,FALSE,FALSE,FALSE,FALSE,,,,"Binary staging index (staged file paths, modes, SHA-1/SHA-256 hashes, timestamps, and stage flags)."
 Git,.git/ORIG_HEAD,FALSE,FALSE,FALSE,FALSE,FALSE,,,,Previous HEAD commit pointer for rollback and undo operations.
 Git,.git/packed-refs,FALSE,FALSE,FALSE,FALSE,FALSE,,,,Flat list of packed reference names and target commit hashes.
-Git,.gitattributes,TRUE,TRUE,FALSE,TRUE,TRUE,,,Source text. Canvas excludes hidden paths.,"Git file attributes (diff drivers, line-ending filters, merge strategies, LFS tracking)."
+Git,.gitattributes,TRUE,TRUE,TRUE,TRUE,TRUE,,,Source text. Canvas accepts an explicit file node in a visible folder without symlinks.,"Git file attributes (diff drivers, line-ending filters, merge strategies, LFS tracking)."
 Git,.gitconfig,FALSE,FALSE,FALSE,FALSE,FALSE,,,Generic text fallback only.,"Git user and system configuration (aliases, remotes, credentials, signing keys)."
-Git,.gitignore,TRUE,TRUE,FALSE,TRUE,TRUE,,,Source text. Canvas excludes hidden paths.,"Git file exclusion pattern rules, negated patterns, and path matching."
+Git,.gitignore,TRUE,TRUE,TRUE,TRUE,TRUE,,,Source text. Canvas accepts an explicit file node in a visible folder without symlinks.,"Git file exclusion pattern rules, negated patterns, and path matching."
 Git,.gitmodules,FALSE,FALSE,FALSE,FALSE,FALSE,,,Generic text fallback only.,"Git submodule paths, repository URLs, and branch tracking."
 Graph data,.bif,FALSE,FALSE,FALSE,FALSE,FALSE,,,Bayesian Interchange Format.,"Nodes, conditional probability tables, relationships and eventual interactive inference. PRONOM record (https://pronom.nationalarchives.gov.uk/fmt/1650)."
 Graph data,.gexf,FALSE,FALSE,FALSE,FALSE,FALSE,,,"GraphML, GEXF, Pajek or RDF / OWL.","Explore neighborhoods, attributes, clusters, metrics and alternate layouts."
@@ -1566,8 +1566,8 @@ Scientific data,.rds,FALSE,FALSE,FALSE,FALSE,FALSE,,,R object.,"Preserve value l
 Scientific data,.sas7bdat,FALSE,FALSE,FALSE,FALSE,FALSE,,,SAS.,"Preserve value labels, missing-value conventions, types and distributions in paged tables."
 Scientific data,.sav,FALSE,FALSE,FALSE,FALSE,FALSE,,,SPSS data.,"Preserve value labels, missing-value conventions, types and distributions in paged tables."
 Scientific data,.zarr,TRUE,TRUE,TRUE,TRUE,FALSE,0.459,0.459,"Zarr v2 and v3 directory stores and ZIP stores, including shapes, types, chunk sizes and codecs. Directory slices request at most 256 chunks and 64 MiB of stored data including metadata.",
-Scientific data,.zarray,TRUE,TRUE,FALSE,TRUE,FALSE,0.713,0.713,Zarr v2 store marker. Canvas reads the parent .zarr package and excludes direct hidden paths.,
-Scientific data,.zgroup,TRUE,TRUE,FALSE,TRUE,FALSE,0.8,0.8,Zarr v2 store marker. Canvas reads the parent .zarr package and excludes direct hidden paths.,
+Scientific data,.zarray,TRUE,TRUE,TRUE,TRUE,FALSE,0.713,0.713,Zarr v2 marker. An explicit Canvas node or clipboard card shows only its metadata. Select the .zarr folder to preview the store.,
+Scientific data,.zgroup,TRUE,TRUE,TRUE,TRUE,FALSE,0.8,0.8,Zarr v2 marker. An explicit Canvas node or clipboard card shows only its metadata. Select the .zarr folder to preview the store.,
 Scientific data,zarr.json,TRUE,TRUE,TRUE,TRUE,FALSE,,,Zarr v3 store marker. Clipboard displays JSON.,
 Scientific workbook,.ggb,FALSE,FALSE,FALSE,FALSE,FALSE,,,GeoGebra.,"Keep equations, named datasets, plots and workbook structure linked."
 Scientific workbook,.mcd,FALSE,FALSE,FALSE,FALSE,FALSE,,,Mathcad.,"Keep equations, named datasets, plots and workbook structure linked."

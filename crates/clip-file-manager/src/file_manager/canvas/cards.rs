@@ -125,6 +125,24 @@ pub(super) fn load_scoped(
     Some(result)
 }
 
+/// Read a single explicitly named project file. A marker on its own never
+/// grants access to the parent store, chunks or neighbouring configuration.
+pub(super) fn metadata(mut file: File, name: &str, edge: u32, cancel: &AtomicBool) -> Option<Card> {
+    let leaf = Path::new(name).file_name()?.to_str()?;
+    if matches!(leaf, ".zarray" | ".zgroup") {
+        let Output::Card(card) = records::inspect(&mut file, leaf, edge, cancel, None)? else {
+            return None;
+        };
+        return Some(card);
+    }
+    let dir = tempfile::tempdir().ok()?;
+    let path = dir.path().join(leaf);
+    copy_source(&mut file, &path, cancel)?;
+    Some(Card::Code(
+        text_strip::load(&path, cancel).ok()?.excerpt(32),
+    ))
+}
+
 fn resource_folder(
     root: Option<&DocumentResources>,
     path: &Path,

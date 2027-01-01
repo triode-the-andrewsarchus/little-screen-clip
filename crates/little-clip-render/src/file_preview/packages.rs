@@ -4,12 +4,10 @@ use clip_file_formats::inspection;
 use little_clip_core::{
     file_format::package_markers,
     file_inventory::identity,
-    file_source::{FileSource, ReadCheck, read_held_snapshot},
+    file_source::{FileSource, ReadCheck},
     kernel_interface::{DocumentResources, pin_content_directory},
 };
-use serde_json::Value;
 use std::{
-    fs::File,
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -78,7 +76,7 @@ pub(super) fn candidate(path: &Path) -> bool {
 pub(super) fn load(path: &Path, cancel: &AtomicBool) -> Option<Preview> {
     if let Some(name) = metadata_name(path) {
         let (mut file, source) = ReadCheck::default().open(path, None, cancel).ok()?;
-        let result = zarr_metadata(&mut file, name)?;
+        let result = super::inspector::summarize(inspection::read(&mut file, name, cancel).ok()?);
         source.check_file(&file).ok()?;
         source.check().ok()?;
         return (!cancel.load(Ordering::Relaxed)).then_some(result);
@@ -126,7 +124,7 @@ fn inspect_directory(
     {
         Ok(result) => super::inspector::summarize(result),
         Err(_) if format == "zarr-directory" && !cancel.load(Ordering::Relaxed) => {
-            zarr_metadata(&mut marker, name)?
+            super::inspector::summarize(inspection::read(&mut marker, name, cancel).ok()?)
         }
         Err(_) => return None,
     };
@@ -134,61 +132,6 @@ fn inspect_directory(
         .check_file(&resources.open_reference(name).ok()?)
         .ok()?;
     Some(result)
-}
-
-// A copied metadata file does not authorize reads from its parent directory.
-// Show only what is stored in this one JSON file.
-fn zarr_metadata(file: &mut File, name: &str) -> Option<Preview> {
-    let (bytes, _) = read_held_snapshot(file, 256 << 10).ok()?;
-    let metadata: Value = serde_json::from_slice(&bytes).ok()?;
-    let node = match (name, metadata["zarr_format"].as_u64()?) {
-        (".zarray", 2) => "array",
-        (".zgroup", 2) => "group",
-        ("zarr.json", 3) => metadata["node_type"].as_str()?,
-        _ => return None,
-    };
-    let version = metadata["zarr_format"].as_u64()?;
-    let mut summary = Summary::new(format!("Zarr v{version} {node}"), "Metadata only");
-    match node {
-        "array" => {
-            let shape = dimensions(&metadata["shape"])?;
-            let (dtype, chunks) = if version == 2 {
-                (&metadata["dtype"], &metadata["chunks"])
-            } else {
-                (
-                    &metadata["data_type"],
-                    &metadata["chunk_grid"]["configuration"]["chunk_shape"],
-                )
-            };
-            if !dtype.is_string() && !dtype.is_array() {
-                return None;
-            }
-            let dtype = dtype.as_str().unwrap_or("Structured type");
-            summary.row("Shape", shape);
-            summary.row("Type", dtype);
-            if let Some(chunks) = dimensions(chunks) {
-                summary.row("Chunk shape", chunks);
-            }
-        }
-        "group" => (),
-        _ => return None,
-    }
-    Some(Preview::Summary(summary))
-}
-
-fn dimensions(value: &Value) -> Option<String> {
-    let axes = value.as_array()?;
-    if axes.is_empty() {
-        return Some("Scalar".into());
-    }
-    if axes.len() > 32 {
-        return None;
-    }
-    let axes = axes
-        .iter()
-        .map(|axis| axis.as_u64().map(|n| n.to_string()))
-        .collect::<Option<Vec<_>>>()?;
-    Some(axes.join(" × "))
 }
 
 #[cfg(test)]

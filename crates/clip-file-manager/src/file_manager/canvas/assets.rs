@@ -48,18 +48,39 @@ pub(super) enum Kind {
     Image,
     Video,
     Card,
+    Metadata,
     Note,
     Folder,
 }
 
 impl Kind {
+    // Only a file node can name one of these five files. Linked resources
+    // inside a model, note or other attachment still use the ordinary rules.
+    pub(super) fn attachment(body: &Body) -> Option<(&str, Self)> {
+        let name = body.resource()?;
+        let path = Path::new(name);
+        let kind = match path.file_name()?.to_str()? {
+            ".editorconfig" | ".gitignore" | ".gitattributes" | ".zarray" | ".zgroup"
+                if matches!(body, Body::File { .. }) && Self::visible(path.parent()?) =>
+            {
+                Self::Metadata
+            }
+            _ => Self::of(name)?,
+        };
+        Some((name, kind))
+    }
+
+    fn visible(path: &Path) -> bool {
+        path.components().all(|c| match c {
+            std::path::Component::CurDir => true,
+            std::path::Component::Normal(s) => !s.as_encoded_bytes().starts_with(b"."),
+            _ => false,
+        })
+    }
+
     pub(super) fn of(name: &str) -> Option<Self> {
         let path = Path::new(name);
-        if path.components().any(|c| match c {
-            std::path::Component::CurDir => false,
-            std::path::Component::Normal(s) => s.as_encoded_bytes().starts_with(b"."),
-            _ => true,
-        }) {
+        if !Self::visible(path) {
             return None;
         }
         match path
@@ -194,10 +215,12 @@ impl Sources {
     }
 
     fn admit(&self, name: &str, kind: Kind) -> Option<File> {
-        if kind == Kind::Folder {
-            return None;
+        let file = match kind {
+            Kind::Folder => return None,
+            Kind::Metadata => self.root.open_reference_no_links(name),
+            _ => self.root.open_reference(name),
         }
-        let file = self.root.open_reference(name).ok()?;
+        .ok()?;
         let size = file.metadata().ok()?.len();
         // A movie poster is sampled through a size- and time-limited child,
         // without buffering the source. Charge a bounded probe per movie.
@@ -235,11 +258,12 @@ impl Sources {
                 size.clamp(512 * 1024, 32 << 20)
             }
             Kind::Card | Kind::Folder => size.max(512 * 1024),
-            Kind::Note => size.max(4096),
+            Kind::Note | Kind::Metadata => size.max(4096),
             Kind::Image => size,
         };
         let (budget, limit) = match kind {
             Kind::Note => (&self.remaining_notes, 64 * 1024),
+            Kind::Metadata => (&self.remaining_notes, 256 * 1024),
             Kind::Card | Kind::Folder => (&self.remaining, 256 * 1024 * 1024),
             Kind::Image | Kind::Video => (&self.remaining, 64 * 1024 * 1024),
         };
@@ -261,6 +285,7 @@ impl Sources {
         // A real save marker takes precedence over a bounded folder mosaic.
         let (file, name) = match self.admit(name, kind) {
             Some(file) => (file, name),
+            None if kind == Kind::Metadata => return None,
             None => {
                 let directory = self.root.directory_reference(name).ok()?;
                 for marker in little_clip_core::file_format::package_markers(Path::new(name)) {
@@ -294,6 +319,7 @@ impl Sources {
         match kind {
             Kind::Folder => None,
             Kind::Card => self.card(file, name, cancel),
+            Kind::Metadata => cards::metadata(file, name, self.edge, cancel).map(Preview::Card),
             Kind::Note => self.note(&file, name, cancel),
             Kind::Video => {
                 let pixels = poster(file, self.edge.min(384), cancel)?;
@@ -516,8 +542,7 @@ impl Assets {
         let mut seen = HashSet::new();
         let mut pending = Vec::new();
         for (index, node) in doc.nodes.iter().enumerate() {
-            if let Some(name) = node.body.resource()
-                && let Some(kind) = Kind::of(name)
+            if let Some((name, kind)) = Kind::attachment(&node.body)
                 && seen.insert(name)
             {
                 pending.push(Request {
@@ -612,8 +637,9 @@ impl Assets {
         !self.pending.is_empty() || !self.active.is_empty()
     }
 
-    pub(super) fn allowed(&self, name: &str) -> bool {
-        self.sources.is_some() && Kind::of(name).is_some()
+    pub(super) fn allowed<'a>(&self, body: &'a Body) -> Option<&'a str> {
+        self.sources.as_ref()?;
+        Kind::attachment(body).map(|(name, _)| name)
     }
     pub(super) fn player(&mut self) -> Option<&mut playback::Playback> {
         self.player.as_mut()
@@ -729,7 +755,7 @@ impl Assets {
                 .unwrap_or(0);
             let request = self.pending.swap_remove(next);
             let pool = match request.kind {
-                Kind::Card | Kind::Folder => &DOCUMENTS,
+                Kind::Card | Kind::Metadata | Kind::Folder => &DOCUMENTS,
                 Kind::Video => &VIDEOS,
                 _ => &RASTERS,
             };
