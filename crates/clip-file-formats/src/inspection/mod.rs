@@ -39,6 +39,7 @@ pub mod paging;
 mod projects;
 mod resin;
 mod sandbox;
+pub(crate) use sandbox::outlook_text;
 mod tables;
 
 use little_clip_core::{ImageThumbnail, file_source::FileSource};

@@ -24,7 +24,7 @@ fn read(path: &Path, token: &AtomicBool) -> Result<Document, String> {
     if token.load(Ordering::Relaxed) {
         return Err("Email opening cancelled".into());
     }
-    Document::parse(&bytes)
+    Document::from_file(path, &bytes, token)
 }
 pub(super) struct Summary {
     subject: String,
@@ -93,7 +93,7 @@ impl Viewer {
             );
         }
         shell.render_header(ui, |ui| {
-            clip_ui::buttons::choice(ui, &mut self.mode, Mode::Source, "Source");
+            clip_ui::buttons::choice(ui, &mut self.mode, Mode::Source, self.document.source_label);
             clip_ui::buttons::choice(ui, &mut self.mode, Mode::Message, "Message");
         });
         if self.mode == Mode::Source {

@@ -12,6 +12,8 @@ encoding_rs = "0.8"
 glam = "0.33"
 cesu8 = "1.1"
 cfb = "0.14"
+codepage = "0.1"
+compressed-rtf = "1.0.1"
 little-clip-core = { path = "../little-clip-core" }
 clip-kernels = { path = "../clip-kernels" }
 serde.workspace = true

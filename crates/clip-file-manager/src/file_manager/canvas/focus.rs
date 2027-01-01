@@ -22,6 +22,7 @@ enum View {
     Session(Box<StudioSession>, Option<TempDir>),
     Midi(Box<crate::midi_view::MidiViewerState>),
     Score(Box<files::reference::Viewer>),
+    Mail(Box<files::mail::Viewer>),
     Font(Box<files::font_strip::viewer::Viewer>),
     Book(Box<files::ebook::Viewer>, TempDir),
     Archive(Box<files::container_preview::archive::Viewer>, TempDir),
@@ -159,6 +160,7 @@ impl Interaction {
                     view.poll(ui.ctx());
                     view.ui(ui, &mut back, palette);
                 }
+                View::Mail(view) => view.ui(ui, &mut back, palette),
                 View::Score(view) => view.ui(ui, &mut back, palette),
                 View::Book(view, _dir) => {
                     view.poll(ui.ctx());

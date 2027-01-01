@@ -258,6 +258,30 @@ fn visio_strips_and_canvas_load_multipage_drawings() {
 }
 
 #[test]
+fn outlook_cards_and_focused_messages_share_the_mail_reader() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../clip-file-formats/tests/fixtures");
+    let root = Arc::new(DocumentResources::in_directory(&folder).unwrap());
+    let token = AtomicBool::new(false);
+    for name in ["harbor.msg", "harbor.oft", "winmail.dat"] {
+        let path = folder.join(name);
+        assert!(cards::accepts(&path));
+        let Some(cards::Output::Card(cards::Card::Record(card))) =
+            cards::load(&mut File::open(&path).unwrap(), name, 256, &token, None)
+        else {
+            panic!("missing mail card {name}")
+        };
+        assert!(card.ready.data.mail().is_some(), "{name}");
+        assert!(
+            matches!(
+                open(root.clone(), name, "", vec![], &token),
+                Ok(View::Mail(_))
+            ),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn midi_attachment_opens_the_playable_score() {
     let dir = tempfile::tempdir().unwrap();
     let score =

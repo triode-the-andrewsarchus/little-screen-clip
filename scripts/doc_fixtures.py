@@ -122,6 +122,7 @@ SAMPLES = {
     'books': CORE / 'ebooks/journey.epub',
     'comics': FILES / 'comic.cbt',
     'columnar': FORMATS / 'channels.parquet',
+    'outlook': FORMATS / 'harbor.msg',
     'email': CORE / 'email/harbor.eml',
     'calendar': CORE / 'calendar/harbor.ics',
     'database': FILES / 'database/harbor.sqlite',

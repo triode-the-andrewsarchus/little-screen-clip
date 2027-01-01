@@ -1972,6 +1972,8 @@ dependencies = [
  "cfb",
  "chrono",
  "clip-kernels",
+ "codepage",
+ "compressed-rtf",
  "cozy-chess",
  "crc32fast",
  "encoding_rs",
@@ -2661,6 +2663,16 @@ dependencies = [
  "ryu",
  "serde",
  "static_assertions",
+]
+
+[[package]]
+name = "compressed-rtf"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "51b7f2aaf6791c6517669240b82ef12c1283b39772f0cad3bc5c73f19f6e7f16"
+dependencies = [
+ "byteorder",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

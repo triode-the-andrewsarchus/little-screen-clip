@@ -136,6 +136,7 @@ The header tells you what the row counts. A document can have more pages, cells 
 | [Books](strip:books) | .epub .fb2 | Chapter previews and navigation into the text, with saved cover art where present. |
 | [Comics](strip:comics) | .cbz .cbt .cb7 .cbr | Choose a thumbnail on the left or use the arrow keys to turn pages. Scroll to zoom and drag to pan. Double-click to fit the page, or choose **Fit width** to read from the top. |
 | [Email](strip:email) | .eml | Message details. A recognized Proxmark dump uses the tag strip. |
+| [Outlook messages](strip:outlook) | .msg .oft winmail.dat | Read the message or draft, inspect saved properties and select an attachment to see its name, type and size. Rich-text-only messages need bubblewrap and the document worker. |
 | [Mailboxes](strip:mailbox) | .mbox | Message subjects, envelopes and excerpts. Select a message to read its available details. |
 | [Saved web pages](strip:web-archive) | .mht .mhtml | Offline message and page excerpts. Choose **Show offline layout** to see saved styles and embedded images when available. |
 | [Contacts](strip:contact) | .vcf .vcard | Contact fields and an embedded portrait when present. |

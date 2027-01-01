@@ -1,4 +1,5 @@
-//! Bounded, read-only RFC 5322/MIME message inspection. No attachments are opened or extracted.
+//! Bounded, read-only message inspection. No attachments are opened or extracted.
+mod outlook;
 use crate::html_preview::{self, Block};
 use mail_parser::{AddressList, MessageParser, PartFlags};
 
@@ -29,7 +30,9 @@ pub struct Document {
     pub body: Vec<Block>,
     /// Attachment list; payloads remain in the original file.
     pub attachments: Vec<Attachment>,
-    /// Bounded original-source preview, with replacement characters for non-UTF-8 bytes.
+    /// The source tab shows a property inventory for binary containers.
+    pub source_label: &'static str,
+    /// Bounded original-source preview or Outlook property inventory.
     pub source: String,
     /// Whether the original-source preview is incomplete.
     pub source_truncated: bool,
@@ -39,6 +42,30 @@ pub struct Document {
     pub problems: Vec<String>,
 }
 impl Document {
+    /// Read a saved message by its declared format. Binary formats require
+    /// a matching container signature and never fall back to MIME parsing.
+    ///
+    /// # Errors
+    /// Rejects invalid containers, cancelled requests and oversized inputs.
+    pub fn from_file(
+        path: &std::path::Path,
+        bytes: &[u8],
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<Self, String> {
+        if bytes.len() > MAX_BYTES {
+            return Err("Email exceeds the 16 MiB opening limit".into());
+        }
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("Email opening cancelled".into());
+        }
+        let mail =
+            little_clip_core::file_format::MailKind::for_path(path).ok_or("Unknown mail format")?;
+        match mail {
+            little_clip_core::file_format::MailKind::Mime => Self::parse(bytes),
+            _ => outlook::read(mail, bytes, cancel),
+        }
+    }
+
     /// Reads decoded headers, a body alternative and attachment metadata.
     ///
     /// # Errors
@@ -95,6 +122,7 @@ impl Document {
             headers,
             body,
             attachments,
+            source_label: "Source",
             source,
             source_truncated,
             source_lossy,
@@ -133,6 +161,12 @@ fn message_headers(message: &mail_parser::Message<'_>) -> Vec<(String, String)> 
     if let Some(id) = message.message_id() {
         headers.push(("Message-ID".into(), field(id)));
     }
+    if let Some(ids) = message.in_reply_to() {
+        headers.push((
+            "In-Reply-To".into(),
+            field(&ids.iter().take(16).collect::<Vec<_>>().join(", ")),
+        ));
+    }
     headers
 }
 fn message_body(
@@ -155,23 +189,28 @@ fn message_body(
         .find(|part| !part.is_content_type("text", "html"))
     {
         let value = decoded_body(part, problems)?;
-        let normalized = value.replace("\r\n", "\n");
-        let mut paragraphs: Vec<_> = normalized
-            .split("\n\n")
-            .filter(|s| !s.trim().is_empty())
-            .take(4097)
-            .map(|s| Block::Text(s.into()))
-            .collect();
-        if paragraphs.len() > 4096 {
-            paragraphs.truncate(4096);
-            problems.push("The body preview ends after 4,096 paragraphs.".into());
-        }
-        paragraphs
+        paragraphs(&value, problems)
     } else {
         Vec::new()
     };
     Ok(body)
 }
+
+fn paragraphs(value: &str, problems: &mut Vec<String>) -> Vec<Block> {
+    let normalized = value.replace("\r\n", "\n");
+    let mut paragraphs: Vec<_> = normalized
+        .split("\n\n")
+        .filter(|s| !s.trim().is_empty())
+        .take(4097)
+        .map(|s| Block::Text(s.into()))
+        .collect();
+    if paragraphs.len() > 4096 {
+        paragraphs.truncate(4096);
+        problems.push("The body preview ends after 4,096 paragraphs.".into());
+    }
+    paragraphs
+}
+
 fn decoded_body(
     part: mail_parser::MessagePart<'_>,
     problems: &mut Vec<String>,

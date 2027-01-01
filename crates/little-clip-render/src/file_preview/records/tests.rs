@@ -130,3 +130,18 @@ fn notebook_lists_saved_cells_without_displaying_output_payloads() {
     fs::write(&path, "{}").unwrap();
     assert!(load(&path, &false.into()).is_none());
 }
+
+#[test]
+fn outlook_clips_show_the_subject_and_saved_attachment_name() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../clip-file-formats/tests/fixtures");
+    for name in ["harbor.msg", "harbor.oft", "winmail.dat"] {
+        let card = summary(&root.join(name));
+        assert!(card.title.starts_with("Harbor"), "{name}");
+        assert!(
+            card.rows
+                .iter()
+                .any(|(label, value)| label == "Attachment" && value == "plan.txt")
+        );
+    }
+    assert!(!candidate(&root.join("other.dat")));
+}

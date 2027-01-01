@@ -332,6 +332,35 @@ fn is_inspection(ext: &str) -> bool {
     )
 }
 
+/// Saved messages share a viewer but have independent container checks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MailKind {
+    Mime,
+    Message,
+    Template,
+    Tnef,
+}
+
+impl MailKind {
+    /// Identify the conventional TNEF name without claiming unrelated .dat files.
+    pub fn for_path(path: &Path) -> Option<Self> {
+        match lowercase_extension(path)?.as_ref() {
+            "eml" => Some(Self::Mime),
+            "msg" => Some(Self::Message),
+            "oft" => Some(Self::Template),
+            "dat"
+                if path
+                    .file_name()?
+                    .to_str()?
+                    .eq_ignore_ascii_case("winmail.dat") =>
+            {
+                Some(Self::Tnef)
+            }
+            _ => None,
+        }
+    }
+}
+
 impl Format {
     /// Returns the shared filename hint without reading or admitting the source.
     pub fn for_path(path: &Path) -> Option<Self> {
@@ -344,7 +373,7 @@ impl Format {
             }
             "ipynb" => Some(Self::Notebook),
             "epub" | "cbz" | "cbt" | "cb7" | "cbr" | "fb2" => Some(Self::Book),
-            "eml" => Some(Self::Mail),
+            _ if MailKind::for_path(path).is_some() => Some(Self::Mail),
             "ics" => Some(Self::Calendar),
             "musicxml" | "mxl" | "abc" | "ly" | "ily" | "gpl" | "ase" | "act" | "pal" | "cube"
             | "aseprite" | "vcf" | "vcard" | "url" | "webloc" | "m3u" | "m3u8" | "pls" | "xspf"
@@ -745,6 +774,9 @@ mod tests {
             ("a.EPUB", Format::Book),
             ("a.CBZ", Format::Book),
             ("a.EML", Format::Mail),
+            ("A.msg", Format::Mail),
+            ("A.OFT", Format::Mail),
+            ("WINMAIL.Dat", Format::Mail),
             ("a.ICS", Format::Calendar),
             ("Board.CANVAS", Format::JsonCanvas),
             ("Books.base", Format::ObsidianBase),

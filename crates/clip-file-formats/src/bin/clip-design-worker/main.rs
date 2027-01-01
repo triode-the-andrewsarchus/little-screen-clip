@@ -1,6 +1,5 @@
-//! Passive Pixelmator index and Quick Look reader. The launcher supplies one
-//! pinned ZIP at /input. Directory packages use the same small snapshot.
-//! Leave full layer decoding to the viewer's isolated archive reader.
+//! Passive document readers. The launcher supplies either a pinned Pixelmator
+//! ZIP or a single compressed Outlook rich text property at /input.
 #![forbid(unsafe_code)]
 
 mod index;
@@ -153,19 +152,43 @@ fn project(mut archive: ZipArchive<File>, file: &File, first: u64) -> Result<Opt
     Ok(Some(Drawing { header, image }))
 }
 
+fn rich_text(input: File) -> Result<()> {
+    let mut data = Vec::new();
+    input.take((2 << 20) + 1).read_to_end(&mut data)?;
+    if !(16..=2 << 20).contains(&data.len()) {
+        return Err("Invalid rich text size".into());
+    }
+    let length = u32::from_le_bytes(data[4..8].try_into()?) as usize;
+    if length > 4 << 20 || (&data[8..12] == b"MELA" && length > data.len() - 16) {
+        return Err("Invalid uncompressed rich text size".into());
+    }
+    let rtf = compressed_rtf::decompress_rtf(&data)?;
+    if rtf.len() > 4 << 20 {
+        return Err("Rich text exceeds preview limits".into());
+    }
+    let text = little_clip_core::document::extract_rtf_text(rtf.as_bytes(), 256 << 10)?;
+    serde_json::to_writer(io::stdout().lock(), &(text.text, text.complete))?;
+    Ok(())
+}
+
+fn run() -> Result<ExitCode> {
+    let input =
+        little_clip_core::kernel_interface::open_content(std::path::Path::new("/input"), false)?;
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|v| v == "--outlook-rtf")
+    {
+        rich_text(input)?;
+    } else if let Some(drawing) = read(input)? {
+        drawing.write(io::stdout().lock())?;
+    } else {
+        return Ok(ExitCode::from(3));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 fn main() -> ExitCode {
-    let result =
-        little_clip_core::kernel_interface::open_content(std::path::Path::new("/input"), false)
-            .map_err(Into::into)
-            .and_then(read)
-            .and_then(|drawing| {
-                if let Some(drawing) = drawing {
-                    drawing.write(io::stdout().lock())?;
-                    Ok(ExitCode::SUCCESS)
-                } else {
-                    Ok(ExitCode::from(3))
-                }
-            });
+    let result = run();
     result.unwrap_or_else(|error| {
         eprintln!("{error}");
         ExitCode::FAILURE

@@ -36,6 +36,7 @@ pub(super) fn candidate(path: &Path, format: Option<Format>) -> bool {
         format,
         Some(
             Format::Font
+                | Format::Mail
                 | Format::Spreadsheet
                 | Format::Subtitle
                 | Format::Toolpath
@@ -71,6 +72,9 @@ pub(super) fn open_named(
         return camera(path, token);
     }
     match format {
+        Some(Format::Mail) => Ok(View::Mail(Box::new(files::mail::Viewer::load(
+            path, token,
+        )?))),
         Some(Format::Font) => Ok(View::Font(Box::new(
             files::font_strip::viewer::Viewer::load(path, token)?,
         ))),

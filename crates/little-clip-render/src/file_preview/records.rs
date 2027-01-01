@@ -18,7 +18,7 @@ type Reader = fn(&Path, &str, &AtomicBool) -> Option<Summary>;
 fn reader(path: &Path) -> Option<Reader> {
     Some(match lowercase_extension(path)?.as_ref() {
         "ics" => calendar,
-        "eml" => email,
+        _ if little_clip_core::file_format::MailKind::for_path(path).is_some() => email,
         "ipynb" => notebook,
         "canvas" => canvas,
         "base" => base,
@@ -92,7 +92,9 @@ fn calendar(path: &Path, title: &str, cancel: &AtomicBool) -> Option<Summary> {
 }
 
 fn email(path: &Path, _title: &str, cancel: &AtomicBool) -> Option<Summary> {
-    let document = email::Document::parse(&snapshot(path, email::MAX_BYTES, cancel)?).ok()?;
+    let document =
+        email::Document::from_file(path, &snapshot(path, email::MAX_BYTES, cancel)?, cancel)
+            .ok()?;
     let mut card = Summary::new(
         &document.subject,
         format!("Email · Attachments {}", document.attachments.len()),

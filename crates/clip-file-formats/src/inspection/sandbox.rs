@@ -82,6 +82,15 @@ impl Worker {
         args: &[String],
         token: &AtomicBool,
     ) -> Result<Option<Vec<u8>>, String> {
+        self.invoke(args, token, |binary| bind_input(request(binary), file))
+    }
+
+    fn invoke(
+        self,
+        args: &[String],
+        token: &AtomicBool,
+        prepare: impl FnOnce(bool) -> Result<CommandRequest, String>,
+    ) -> Result<Option<Vec<u8>>, String> {
         let (name, binary) = match self {
             Self::Table => ("clip-table-worker", false),
             Self::Font => ("clip-font-worker", true),
@@ -100,7 +109,7 @@ impl Worker {
         }) else {
             return Ok(None);
         };
-        let output = bind_input(request(binary), file)?
+        let output = prepare(binary)?
             .arg("--ro-bind")
             .arg(worker)
             .args(["/reader", "--", "/reader"])
@@ -112,6 +121,21 @@ impl Worker {
         }
         checked_output(output).map(Some)
     }
+}
+
+// The rich-text parser only sees a private, read-only copy of one MAPI
+// property. The compound file and its other attachments stay in the host.
+pub(crate) fn outlook_text(input: &[u8], cancel: &AtomicBool) -> Result<(String, bool), String> {
+    let bytes = Worker::Design
+        .invoke(&["--outlook-rtf".into()], cancel, |binary| {
+            // Bubblewrap materializes the read-only input before the child starts.
+            Ok(request(binary)
+                .max_output_bytes(2 << 20)
+                .stdin_bytes(input.to_vec())
+                .args(["--ro-bind-data", "0", "/input"]))
+        })?
+        .ok_or("The rich text reader is unavailable")?;
+    serde_json::from_slice(&bytes).map_err(|e| e.to_string())
 }
 
 pub(super) fn run(
