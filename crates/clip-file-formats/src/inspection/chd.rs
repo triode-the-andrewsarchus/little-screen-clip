@@ -255,6 +255,16 @@ impl Media {
     }
 }
 
+pub(super) fn geometry(file: &File) -> Result<super::storage::Geometry> {
+    let h = header(file, &mut Report::default())?;
+    Ok(super::storage::Geometry {
+        format: format!("CHD v{}", h.version),
+        capacity: h.bytes,
+        unit: Some(h.hunk),
+        ..Default::default()
+    })
+}
+
 pub(super) fn read(file: &File, cancel: &AtomicBool) -> Result<Inspection> {
     let len = file.metadata().map_err(|e| e.to_string())?.len();
     let mut report = Report::new("CHD");

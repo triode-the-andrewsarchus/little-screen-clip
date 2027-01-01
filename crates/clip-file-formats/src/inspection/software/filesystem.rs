@@ -20,6 +20,32 @@ pub(super) struct Listing {
     pub limited: bool,
 }
 
+pub(super) fn geometry(
+    file: &File,
+    ext: &str,
+    capacity: u64,
+) -> Result<super::super::storage::Geometry, String> {
+    let mut header = Package::default();
+    let kind = headers::inspect(file, ext, &mut header)?;
+    let field = |key: &str| {
+        header
+            .fields
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+    };
+    let unit = field("Block bytes").and_then(|v| v.parse::<u64>().ok());
+    let declared = field("Logical blocks").and_then(|n| n.parse::<u64>().ok()?.checked_mul(unit?));
+    Ok(super::super::storage::Geometry {
+        capacity: declared.unwrap_or(capacity),
+        format: kind.into(),
+        filesystem: if kind == "Iso" { "ISO 9660" } else { kind }.into(),
+        unit,
+        volume: field("Name").unwrap_or_default().into(),
+        partitions: Some(0),
+    })
+}
+
 fn command(file: &File, deadline: Instant) -> Result<CommandRequest, String> {
     // The distribution's /usr/bin/7z may be a shell wrapper. /bin/sh is
     // intentionally not present inside the worker.

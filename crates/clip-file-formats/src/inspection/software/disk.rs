@@ -82,7 +82,55 @@ fn volume_format(bytes: &[u8]) -> Option<&'static str> {
     })
 }
 
-fn trailer(file: &File, size: u64, package: &mut Package) -> Result<()> {
+pub(super) fn geometry(
+    file: &File,
+    ext: &str,
+    size: u64,
+) -> Result<super::super::storage::Geometry> {
+    use super::super::{storage::Geometry, virtual_disk};
+    if ext == "dmg" {
+        let capacity = trailer(file, size, &mut Package::default())?;
+        return Ok(Geometry {
+            capacity,
+            format: "UDIF".into(),
+            ..Default::default()
+        });
+    }
+    let mut prefix_data = vec![0; size.min(64 << 10) as usize];
+    file.read_exact_at(&mut prefix_data, 0)
+        .map_err(|e| e.to_string())?;
+    if let Some(fs) = volume_format(&prefix_data) {
+        return Ok(Geometry {
+            format: "Raw".into(),
+            capacity: size,
+            filesystem: fs.into(),
+            partitions: Some(0),
+            ..Default::default()
+        });
+    }
+    let ranges = virtual_disk::partitions(&prefix_data, size);
+    if ranges.is_empty() {
+        return Err("No recognized volume".into());
+    }
+    let mut filesystems = std::collections::BTreeSet::new();
+    for r in ranges.iter().take(16) {
+        if let Some(fs) = volume_format(&prefix(file, r.start, r.end - r.start)?) {
+            filesystems.insert(fs);
+        }
+    }
+    let gpt = [512, 4096]
+        .iter()
+        .any(|&i| prefix_data.get(i..i + 8) == Some(b"EFI PART"));
+    Ok(Geometry {
+        format: if gpt { "GPT" } else { "MBR" }.into(),
+        capacity: size,
+        filesystem: filesystems.into_iter().collect::<Vec<_>>().join(", "),
+        partitions: Some(ranges.len()),
+        ..Default::default()
+    })
+}
+
+fn trailer(file: &File, size: u64, package: &mut Package) -> Result<u64> {
     let offset = size.checked_sub(512).ok_or("Missing UDIF trailer")?;
     let mut bytes = [0u8; 512];
     file.read_exact_at(&mut bytes, offset)
@@ -112,7 +160,7 @@ fn trailer(file: &File, size: u64, package: &mut Package) -> Result<()> {
         .checked_mul(512)
         .ok_or("Invalid UDIF sector count")?;
     package.field("Virtual size", &format!("{virtual_size} bytes"));
-    Ok(())
+    Ok(virtual_size)
 }
 
 fn volume(

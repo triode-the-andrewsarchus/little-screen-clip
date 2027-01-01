@@ -33,19 +33,21 @@ fn run() -> Result<ExitCode> {
         return write(arrays::read(file, &format, &args.collect::<Vec<_>>())?);
     }
     let first = args.next().ok_or("Missing page")?;
-    if first == "catalog" && args.len() == 0 {
-        return write(source::inventory(file, &format)?);
+    match (first.as_str(), args.next()) {
+        ("catalog", None) => write(source::inventory(file, &format)?),
+        (page, Some(column)) if args.next().is_none() => table_page(file, &format, page, &column),
+        _ => Err("Invalid table request".into()),
     }
+}
+
+fn table_page(file: File, format: &str, first: &str, column: &str) -> Result<ExitCode> {
     let page = first.parse::<usize>()?;
-    let column = args
-        .next()
-        .ok_or("Missing column window")?
-        .parse::<usize>()?;
-    if args.next().is_some() || page > 100_000_000 || column > 1_000_000 {
+    let column = column.parse::<usize>()?;
+    if page > 100_000_000 || column > 1_000_000 {
         return Err("Invalid table window".into());
     }
     let skip = page.checked_mul(HEIGHT).ok_or("Page offset overflow")?;
-    write(source::read(file, &format, skip, column * WIDTH)?)
+    write(source::read(file, format, skip, column * WIDTH)?)
 }
 
 fn main() -> ExitCode {

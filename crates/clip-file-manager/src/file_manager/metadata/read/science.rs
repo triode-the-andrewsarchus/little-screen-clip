@@ -3,25 +3,24 @@ use super::*;
 use clip_file_formats::inspection::{arrays, astronomy};
 use little_clip_core::kernel_interface::DocumentResources;
 
-pub(super) fn read(
-    family: Category,
-    entry: &Entry,
-    file: &mut File,
-    cancel: &AtomicBool,
-    out: &mut Summary,
-) -> Result<(), String> {
-    let ext = little_clip_core::file_format::inspection_extension(&entry.path)
-        .or_else(|| lowercase_extension(&entry.path))
+pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
+    let ext = little_clip_core::file_format::inspection_extension(&input.entry.path)
+        .or_else(|| lowercase_extension(&input.entry.path))
         .unwrap_or_default();
-    match family {
-        Category::Medical => volume(file, &ext, None, cancel, out),
-        Category::Sensor => recording(file, &ext, cancel, out),
-        Category::Optical => optical(file, &ext, entry.size_bytes, out),
-        Category::Astronomy => observation(file, &ext, cancel, out),
-        Category::Array if matches!(entry.name.as_str(), "zarr.json" | ".zarray" | ".zgroup") => {
-            standalone(file, out)
+    match input.family {
+        Category::Medical => volume(input.file, &ext, None, input.cancel, out),
+        Category::Sensor => recording(input.file, &ext, input.cancel, out),
+        Category::Optical => optical(input.file, &ext, input.entry.size_bytes, out),
+        Category::Astronomy => observation(input.file, &ext, input.cancel, out),
+        Category::Array
+            if matches!(
+                input.entry.name.as_str(),
+                "zarr.json" | ".zarray" | ".zgroup"
+            ) =>
+        {
+            standalone(input.file, out)
         }
-        _ => datasets(file, &ext, None, cancel, out),
+        _ => datasets(input.file, &ext, None, input.cancel, out),
     }
 }
 

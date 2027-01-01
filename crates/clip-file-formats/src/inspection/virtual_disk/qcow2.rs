@@ -14,15 +14,24 @@ fn be64(record: &[u8], at: usize) -> u64 {
     u64::from_be_bytes(record[at..at + 8].try_into().unwrap())
 }
 
-pub(super) fn read(disk: &mut Disk<'_>, report: &mut Report) -> Result<Allocation> {
-    let h = disk.fetch(0, SECTOR)?;
-    let version = be32(&h, 4);
-    let bits = be32(&h, 20);
+fn geometry_fields(h: &[u8]) -> Result<(u32, u64, u64)> {
+    let version = be32(h, 4);
+    let bits = be32(h, 20);
     if &h[..4] != b"QFI\xfb" || !matches!(version, 2 | 3) || !(9..=21).contains(&bits) {
         return Err("Expected a QCOW2 v2 or v3 header".into());
     }
-    let cluster = 1 << bits;
-    let mut map = Allocation::new(be64(&h, 24))?;
+    Ok((version, be64(h, 24), 1 << bits))
+}
+
+pub(super) fn geometry(disk: &mut Disk<'_>) -> Result<(String, u64, u64)> {
+    let (version, size, cluster) = geometry_fields(&disk.fetch(0, SECTOR)?)?;
+    Ok((format!("QCOW2 v{version}"), size, cluster))
+}
+
+pub(super) fn read(disk: &mut Disk<'_>, report: &mut Report) -> Result<Allocation> {
+    let h = disk.fetch(0, SECTOR)?;
+    let (version, size, cluster) = geometry_fields(&h)?;
+    let mut map = Allocation::new(size)?;
     let (flags, header_len) = features(&h, version, cluster, report)?;
     let extended = flags & 16 != 0;
     let external = flags & 4 != 0;

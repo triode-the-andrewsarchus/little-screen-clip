@@ -2,6 +2,7 @@
 mod data;
 mod records;
 mod science;
+mod storage;
 use super::{
     Entry, Field, ResultSummary, Summary,
     sorting::{self, Category},
@@ -88,6 +89,16 @@ fn prefix(file: &File, limit: usize) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// The admitted, rewound source and the category after content probes.
+/// All group readers share the same handle, path and cancellation scope.
+struct Input<'a> {
+    family: Category,
+    entry: &'a Entry,
+    file: &'a mut File,
+    cancel: &'a AtomicBool,
+    ext: &'a str,
+}
+
 fn read_tags(
     family: Category,
     entry: &Entry,
@@ -95,16 +106,27 @@ fn read_tags(
     cancel: &AtomicBool,
     out: &mut Summary,
 ) -> Result<(), String> {
+    let ext = lowercase_extension(&entry.path).unwrap_or_default();
+    let input = Input {
+        family,
+        entry,
+        file,
+        cancel,
+        ext: &ext,
+    };
     match family {
         Category::Array
         | Category::Weather
         | Category::Astronomy
         | Category::Optical
         | Category::Medical
-        | Category::Sensor => science::read(family, entry, file, cancel, out)?,
+        | Category::Sensor => science::read(input, out)?,
         Category::RasterMap => {
-            let ([width, height], bands) =
-                clip_file_formats::inspection::raster_gis::dimensions(file, &entry.path, cancel)?;
+            let ([width, height], bands) = clip_file_formats::inspection::raster_gis::dimensions(
+                input.file,
+                &entry.path,
+                cancel,
+            )?;
             out.dimensions(width, height);
             out.number(Field::Bands, bands);
         }
@@ -116,16 +138,19 @@ fn read_tags(
         | Category::Document
         | Category::Presentation
         | Category::Spreadsheet
-        | Category::Notebook => records::read(family, entry, file, cancel, out)?,
-        Category::Model | Category::Database | Category::Table => {
-            data::read(family, entry, file, cancel, out)?
+        | Category::Notebook => records::read(input, out)?,
+        Category::Model | Category::Database | Category::Table => data::read(input, out)?,
+        Category::Vm | Category::Disk | Category::VirtualDisk | Category::Archive => {
+            storage::read(input, out)?
         }
         Category::Audio => audio(entry, cancel, out),
-        Category::VcvRack => vcv_patch(entry, file, cancel, out)?,
-        Category::Image | Category::Layered if entry.is_photo() => photo(entry, file, cancel, out)?,
+        Category::VcvRack => vcv_patch(entry, input.file, cancel, out)?,
+        Category::Image | Category::Layered if entry.is_photo() => {
+            photo(entry, input.file, cancel, out)?
+        }
         Category::Video => video(entry, cancel, out)?,
-        Category::Book | Category::Handwriting => document(entry, file, cancel, out)?,
-        Category::Gps | Category::VectorMap => geography(entry, file, cancel, out)?,
+        Category::Book | Category::Handwriting => document(entry, input.file, cancel, out)?,
+        Category::Gps | Category::VectorMap => geography(entry, input.file, cancel, out)?,
         Category::Brushes => out.number(
             Field::BrushCount,
             little_clip_core::brushes::count_brushes(&entry.path, cancel)?,
@@ -484,6 +509,28 @@ mod tests {
             assert!(load(&entry(&path), &AtomicBool::new(true)).is_err());
         }
     }
+    #[test]
+    fn archive_totals_exclude_directory_entries_and_use_numeric_sizes() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bundle.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        zip.add_directory("set/", options).unwrap();
+        for name in ["set/a", "set/b"] {
+            zip.start_file(name, options).unwrap();
+            zip.write_all(&[1; 4000]).unwrap();
+        }
+        zip.finish().unwrap();
+        let s = load(&entry(&path), &false.into()).unwrap();
+        assert_eq!(s.value(Field::Unpacked), Some(&Value::Number(8000)));
+        assert_eq!(s.value(Field::PackageCount), Some(&Value::Number(2)));
+        assert!(s.cell(Field::Ratio).ends_with('×'));
+        let iso = fixture_summary("harbor.iso");
+        assert_eq!(iso.cell(Field::Filesystem), "ISO 9660");
+        assert_eq!(iso.value(Field::BlockSize), Some(&Value::Number(2048)));
+    }
+
     #[test]
     fn counts_comic_pages_from_the_inventory() {
         let dir = tempfile::tempdir().unwrap();

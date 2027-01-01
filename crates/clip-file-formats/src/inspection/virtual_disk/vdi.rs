@@ -84,6 +84,13 @@ impl BlockTable {
     }
 }
 
+pub(super) fn geometry(disk: &mut Disk<'_>) -> Result<(String, u64, u64)> {
+    let h = disk.fetch(0, SECTOR)?;
+    let mut report = Report::default();
+    describe(&h, &mut report)?;
+    Ok((report.title, le64(&h, 368), u64::from(le32(&h, 376))))
+}
+
 fn describe(h: &[u8], report: &mut Report) -> Result<()> {
     if le32(h, 64) != 0xbeda_107f || le32(h, 68) != 0x0001_0001 || le32(h, 72) < 384 {
         return Err("Expected a VirtualBox VDI 1.1 header".into());

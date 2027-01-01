@@ -3,16 +3,9 @@
 use super::*;
 use clip_file_formats::inspection::{models, tables};
 
-pub(super) fn read(
-    family: Category,
-    entry: &Entry,
-    file: &mut File,
-    cancel: &AtomicBool,
-    out: &mut Summary,
-) -> Result<(), String> {
-    let ext = lowercase_extension(&entry.path).unwrap_or_default();
-    if family == Category::Model {
-        let stats = models::inventory(file, &ext, cancel)?;
+pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
+    if input.family == Category::Model {
+        let stats = models::inventory(input.file, input.ext, input.cancel)?;
         out.text(Field::Architecture, stats.architecture);
         out.number(Field::Parameters, stats.parameters);
         out.number(Field::Tensors, stats.tensors);
@@ -20,15 +13,15 @@ pub(super) fn read(
             Field::Quantization,
             stats.types.into_iter().collect::<Vec<_>>().join(", "),
         );
-        if ext == "onnx" {
+        if input.ext == "onnx" {
             out.number(Field::Nodes, stats.nodes)
         }
         return Ok(());
     }
-    let stats = if family == Category::Database && !matches!(ext.as_ref(), "duckdb" | "ddb") {
-        super::super::super::database::inventory(&snapshot(file, 16 << 20)?, cancel)?
+    let stats = if input.family == Category::Database && !matches!(input.ext, "duckdb" | "ddb") {
+        super::super::super::database::inventory(&snapshot(input.file, 16 << 20)?, input.cancel)?
     } else {
-        tables::inventory(file, &ext, cancel)?
+        tables::inventory(input.file, input.ext, input.cancel)?
     };
     for (field, n) in [
         (Field::Columns, stats.columns),

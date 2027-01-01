@@ -12,15 +12,7 @@ use std::io::Read;
 type Element<'a> = roxmltree::Node<'a, 'a>;
 
 pub(super) fn read(file: &File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
-    if cancel.load(Ordering::Relaxed) {
-        return Err("Appliance preview cancelled".into());
-    }
-    let mut archive = package::Package::default();
-    let bytes = if ext == "ova" {
-        archive.scan(file, cancel)?
-    } else {
-        descriptor(file)?
-    };
+    let (archive, bytes) = source(file, ext, cancel)?;
     let xml = crate::xml(&bytes)?;
     let root = xml.root_element();
     let report = match (ext, root.tag_name().name()) {
@@ -32,6 +24,45 @@ pub(super) fn read(file: &File, ext: &str, cancel: &AtomicBool) -> Result<Inspec
         report,
         image: None,
     })
+}
+
+fn source(
+    file: &File,
+    ext: &str,
+    cancel: &AtomicBool,
+) -> Result<(package::Package, Vec<u8>), String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Appliance preview cancelled".into());
+    }
+    let mut archive = package::Package::default();
+    let bytes = if ext == "ova" {
+        archive.scan(file, cancel)?
+    } else {
+        descriptor(file)?
+    };
+    Ok((archive, bytes))
+}
+
+#[derive(Default)]
+pub struct Machine {
+    pub systems: usize,
+    pub name: String,
+    pub guest: String,
+    pub cpus: Option<u32>,
+    pub ram: Option<u64>,
+}
+
+/// Inspect only the current configuration of the first machine. Alternate
+/// deployment profiles and saved hardware in snapshots do not add to CPU/RAM.
+pub fn machine(file: &File, ext: &str, cancel: &AtomicBool) -> Result<Machine, String> {
+    let (_, bytes) = source(file, ext, cancel)?;
+    let xml = crate::xml(&bytes)?;
+    let root = xml.root_element();
+    match (ext, root.tag_name().name()) {
+        ("vbox", "VirtualBox") => vbox::inventory(root),
+        ("ova" | "ovf", "Envelope") => ovf::inventory(root),
+        _ => Err("Unexpected virtual machine descriptor".into()),
+    }
 }
 
 const MAX_XML: u64 = 4 << 20;

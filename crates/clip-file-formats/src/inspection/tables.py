@@ -42,7 +42,6 @@ def window(batches, skip):
 
 def arrow():
     import pyarrow as pa
-    import pyarrow.compute as pc
 
     if kind == "parquet":
         import pyarrow.parquet as pq
@@ -87,6 +86,13 @@ def arrow():
             info = "Arrow IPC stream"
     if catalog:
         return dict(columns=len(schema), groups=getattr(source, "num_record_batches", None))
+    return arrow_page(schema, info, batches, start)
+
+
+def arrow_page(schema, info, batches, start):
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
     fields = list(schema)[left : left + width]
     parts = list(window(batches, offset - start))
     columns, data = [], []
@@ -134,6 +140,10 @@ def database():
         indexes = db.execute("select count(*) from duckdb_indexes()").fetchone()[0]
         views = db.execute("select count(*) from duckdb_views() where not internal").fetchone()[0]
         return dict(tables=tables, rows=records, indexes=indexes, views=views, estimated=True)
+    return database_page(db)
+
+
+def database_page(db):
     tables = db.execute("""select schema_name, table_name, estimated_size from duckdb_tables()
         where not internal order by 1,2 limit 1024""").fetchall()
     views = db.execute(

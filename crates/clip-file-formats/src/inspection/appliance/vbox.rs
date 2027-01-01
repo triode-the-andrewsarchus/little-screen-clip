@@ -2,14 +2,7 @@ use super::*;
 use std::collections::HashMap;
 
 pub(super) fn machine(root: Element<'_>) -> Result<Report, String> {
-    let vm = children(root, "Machine")
-        .next()
-        .ok_or("No VirtualBox machine")?;
-    // Snapshot trees also have Hardware and StorageControllers. Only the
-    // machine's direct children describe its current configuration.
-    let hardware = children(vm, "Hardware")
-        .next()
-        .ok_or("Missing VirtualBox hardware")?;
+    let (vm, hardware) = current(root)?;
     let name = first(&[attr(vm, "name"), "VirtualBox VM"]);
     let os = attr(vm, "OSType");
     let firmware = children(hardware, "Firmware")
@@ -51,7 +44,7 @@ pub(super) fn machine(root: Element<'_>) -> Result<Report, String> {
             media.len(),
             if media.len() == 1 { "image" } else { "images" }
         ));
-        inventory(&mut diagram, registry)?;
+        media_inventory(&mut diagram, registry)?;
     }
     let mut report = diagram.finish()?;
     report.summary = summary.join(" · ");
@@ -79,7 +72,7 @@ fn peripherals(
     Ok(())
 }
 
-fn inventory(diagram: &mut Diagram, registry: Vec<Element<'_>>) -> Result<(), String> {
+fn media_inventory(diagram: &mut Diagram, registry: Vec<Element<'_>>) -> Result<(), String> {
     diagram.sheet("Media registry")?;
     let mut nodes = HashMap::new();
     for medium in registry {
@@ -101,13 +94,7 @@ fn add_hardware(
     hardware: Element<'_>,
     summary: &mut Vec<String>,
 ) -> Result<(), String> {
-    let cpu = hardware
-        .descendants()
-        .find(|n| named(*n, "CPU"))
-        .map_or("", |n| attr(n, "count"));
-    let ram = children(hardware, "Memory")
-        .next()
-        .map_or("", |n| attr(n, "RAMSize"));
+    let (cpu, ram) = quantities(hardware);
     for (quantity, unit, kind) in [(cpu, "vCPU", "Processor"), (ram, "MiB RAM", "Memory")] {
         if !quantity.is_empty() {
             let label = format!("{quantity} {unit}");
@@ -191,4 +178,38 @@ fn nic(tree: &mut Topology<'_>, adapter: Element<'_>) -> Result<(), String> {
         tree.attach(parent, label, "Network", kind)?;
     }
     Ok(())
+}
+
+fn current(root: Element<'_>) -> Result<(Element<'_>, Element<'_>), String> {
+    let vm = children(root, "Machine")
+        .next()
+        .ok_or("No VirtualBox machine")?;
+    // Snapshot trees also have Hardware and StorageControllers. Only the
+    // machine's direct children describe its current configuration.
+    let hardware = children(vm, "Hardware")
+        .next()
+        .ok_or("Missing VirtualBox hardware")?;
+    Ok((vm, hardware))
+}
+
+fn quantities(hardware: Element<'_>) -> (&str, &str) {
+    let cpu = hardware
+        .descendants()
+        .find(|n| named(*n, "CPU"))
+        .map_or("", |n| attr(n, "count"));
+    let ram = children(hardware, "Memory")
+        .next()
+        .map_or("", |n| attr(n, "RAMSize"));
+    (cpu, ram)
+}
+pub(super) fn inventory(root: Element<'_>) -> Result<Machine, String> {
+    let (vm, hardware) = current(root)?;
+    let (cpu, ram) = quantities(hardware);
+    Ok(Machine {
+        systems: 1,
+        name: attr(vm, "name").into(),
+        guest: attr(vm, "OSType").into(),
+        cpus: cpu.parse().ok(),
+        ram: ram.parse::<u64>().ok().and_then(|n| n.checked_mul(1 << 20)),
+    })
 }

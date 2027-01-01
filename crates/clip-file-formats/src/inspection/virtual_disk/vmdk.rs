@@ -4,6 +4,32 @@ use super::*;
 
 const MAX_DESCRIPTOR: u64 = 1 << 20;
 
+pub(super) fn geometry(disk: &mut Disk<'_>) -> Result<(String, u64, u64)> {
+    let h = disk.fetch(0, disk.length.min(SECTOR))?;
+    if h.starts_with(b"COWD") && h.len() >= 512 {
+        return Ok((
+            "VMFS sparse".into(),
+            sectors(le32(&h, 12).into())?,
+            sectors(le32(&h, 16).into())?,
+        ));
+    }
+    let mut report = Report::default();
+    let descriptor = if h.starts_with(b"KDMV") {
+        let header = sparse_header(disk, h)?;
+        let size = sectors(le64(&header, 12))?;
+        if size > 0 {
+            return Ok(("VMDK sparse".into(), size, sectors(le64(&header, 20))?));
+        }
+        embedded_descriptor(disk, &mut report, &header)?
+    } else {
+        if disk.length > MAX_DESCRIPTOR {
+            return Err("Oversized VMDK descriptor".into());
+        }
+        Descriptor::parse(&disk.fetch(0, disk.length)?, &mut report, disk)?
+    };
+    Ok(("VMDK descriptor".into(), descriptor.capacity, 0))
+}
+
 pub(super) fn read(disk: &mut Disk<'_>, report: &mut Report) -> Result<Allocation> {
     let header = disk.fetch(0, disk.length.min(SECTOR))?;
     if header.starts_with(b"COWD") {

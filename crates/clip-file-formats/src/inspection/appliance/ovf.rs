@@ -19,11 +19,7 @@ pub(super) fn envelope(
             return Err("Appliance preview cancelled".into());
         }
         let name = first(&[text(vm, "Name"), attr(vm, "id"), "Virtual machine"]);
-        let os = children(vm, "OperatingSystemSection")
-            .next()
-            .map_or("", |n| {
-                first(&[text(n, "Description"), attr(n, "osType"), attr(n, "id")])
-            });
+        let os = guest(vm);
         let mut tree = Topology::new(
             &mut diagram,
             name,
@@ -359,17 +355,52 @@ fn instance(item: Element<'_>) -> &str {
 }
 
 fn quantity(amount: &str, units: &str) -> String {
+    bytes(amount, units).map_or_else(|| format!("{amount} {units}"), format_size)
+}
+
+fn bytes(amount: &str, units: &str) -> Option<u64> {
     let scale = match units.to_ascii_lowercase().replace(' ', "").as_str() {
         "" | "byte" | "bytes" => 1,
         "byte*2^10" | "kilobytes" | "kib" => 1 << 10,
         "byte*2^20" | "byte*1024*1024" | "megabytes" | "mib" => 1 << 20,
         "byte*2^30" | "gigabytes" | "gib" => 1 << 30,
         "byte*2^40" | "terabytes" | "tib" => 1 << 40,
-        _ => return format!("{amount} {units}"),
+        _ => return None,
     };
     amount
         .parse::<u64>()
         .ok()
         .and_then(|n| n.checked_mul(scale))
-        .map_or_else(|| format!("{amount} {units}"), format_size)
+}
+
+fn guest(vm: Element<'_>) -> &str {
+    children(vm, "OperatingSystemSection")
+        .next()
+        .map_or("", |n| {
+            first(&[text(n, "Description"), attr(n, "osType"), attr(n, "id")])
+        })
+}
+
+pub(super) fn inventory(root: Element<'_>) -> Result<Machine, String> {
+    let mut systems = root.descendants().filter(|n| named(*n, "VirtualSystem"));
+    let count = systems.clone().count();
+    let vm = systems.next().ok_or("No virtual systems in OVF")?;
+    let mut out = Machine {
+        systems: count,
+        name: first(&[text(vm, "Name"), attr(vm, "id")]).into(),
+        guest: guest(vm).into(),
+        ..Default::default()
+    };
+    for item in children(vm, "VirtualHardwareSection")
+        .flat_map(|n| children(n, "Item"))
+        .filter(|n| attr(*n, "configuration").is_empty())
+    {
+        let n = text(item, "VirtualQuantity");
+        match text(item, "ResourceType") {
+            "3" => out.cpus = n.parse().ok(),
+            "4" => out.ram = bytes(n, text(item, "AllocationUnits")),
+            _ => {}
+        }
+    }
+    Ok(out)
 }

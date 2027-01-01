@@ -251,6 +251,17 @@ impl Inventory {
     }
 }
 
+/// Number of regular payload files and their declared size. Ignore padding,
+/// tracker URLs and per-piece hashes, and never contact any peers.
+pub fn totals(file: &mut File, cancel: &AtomicBool) -> Result<(usize, u64)> {
+    let raw = bytes(file, 4 << 20)?;
+    let source = bencode::parse(&raw, cancel)?;
+    let info = get(source.dict()?, "info")?.dict()?;
+    let name = component(get(info, "name")?.bytes()?)?;
+    let (list, _) = inventory(info, &name)?;
+    Ok((list.count, list.total))
+}
+
 fn decode(raw: &[u8], cancel: &AtomicBool) -> Result<Report> {
     let source = bencode::parse(raw, cancel)?;
     let top = source.dict()?;

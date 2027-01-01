@@ -89,6 +89,14 @@ impl Summary {
         self.put(field, Value::Number(value), display);
     }
 
+    pub fn bytes(&mut self, field: Field, value: u64) {
+        self.amount(
+            field,
+            value,
+            little_clip_core::file_inventory::format_size(value),
+        )
+    }
+
     pub fn shape(&mut self, shape: &[usize]) {
         let text = if shape.is_empty() {
             "Scalar".into()

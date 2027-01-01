@@ -208,3 +208,14 @@ fn rejects_truncation_duplicate_descriptors_links_entities_and_cancellation() {
             .contains("cancelled")
     );
 }
+
+#[test]
+fn saved_snapshot_hardware_does_not_inflate_sort_keys() {
+    use std::io::{Seek, Write};
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(br#"<VirtualBox><Machine name="Atlas" OSType="Linux"><Snapshot><Hardware><CPU count="64"/></Hardware></Snapshot><Hardware><CPU count="4"/><Memory RAMSize="8192"/></Hardware></Machine></VirtualBox>"#).unwrap();
+    file.rewind().unwrap();
+    let info = super::machine(&file, "vbox", &false.into()).unwrap();
+    assert_eq!((info.cpus, info.ram), (Some(4), Some(8 << 30)));
+    assert_eq!(info.guest, "Linux");
+}

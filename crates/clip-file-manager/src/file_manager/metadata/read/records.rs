@@ -4,23 +4,15 @@ use super::*;
 use clip_file_formats::{bases, calendar, canvas, email, jupyter, reference};
 use little_clip_core::file_format::MailKind;
 
-pub(super) fn read(
-    family: Category,
-    entry: &Entry,
-    file: &mut File,
-    cancel: &AtomicBool,
-    out: &mut Summary,
-) -> Result<(), String> {
-    match family {
-        Category::Document | Category::Presentation => office(
-            file,
-            &lowercase_extension(&entry.path).unwrap_or_default(),
-            family,
-            out,
-        ),
+pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
+    match input.family {
+        Category::Document | Category::Presentation => {
+            office(input.file, input.ext, input.family, out)
+        }
         Category::Spreadsheet => {
-            let ext = lowercase_extension(&entry.path).unwrap_or_default();
-            if let Some(s) = little_clip_core::spreadsheet::inventory(file, &ext, cancel) {
+            if let Some(s) =
+                little_clip_core::spreadsheet::inventory(input.file, input.ext, input.cancel)
+            {
                 out.number(Field::Sheets, s.sheets);
                 for (key, value) in [
                     (Field::Rows, s.rows),
@@ -33,24 +25,24 @@ pub(super) fn read(
                 }
             }
         }
-        Category::Mail => mail(entry, file, cancel, out)?,
-        Category::Contact => contact(file, out)?,
-        Category::Calendar => events(file, out)?,
+        Category::Mail => mail(input.entry, input.file, input.cancel, out)?,
+        Category::Contact => contact(input.file, out)?,
+        Category::Calendar => events(input.file, out)?,
         Category::Base => {
-            let bytes = snapshot(file, bases::MAX_BYTES)?;
+            let bytes = snapshot(input.file, bases::MAX_BYTES)?;
             let doc = bases::Base::parse(std::str::from_utf8(&bytes).map_err(|e| e.to_string())?)?;
             out.number(Field::Views, doc.views.len());
             out.number(Field::Properties, doc.property_count());
             out.number(Field::Formulas, doc.formulas.len());
         }
         Category::Canvas => {
-            let doc = canvas::Document::parse(&snapshot(file, canvas::MAX_BYTES)?)?;
+            let doc = canvas::Document::parse(&snapshot(input.file, canvas::MAX_BYTES)?)?;
             out.number(Field::Nodes, doc.nodes.len());
             out.number(Field::Links, doc.edges.len());
             out.number(Field::BrokenLinks, doc.dangling);
         }
         Category::Notebook => {
-            let doc = jupyter::parse(&snapshot(file, jupyter::MAX_BYTES)?, cancel)?;
+            let doc = jupyter::parse(&snapshot(input.file, jupyter::MAX_BYTES)?, input.cancel)?;
             out.number(Field::Cells, doc.cells.len());
             out.number(
                 Field::CodeCells,

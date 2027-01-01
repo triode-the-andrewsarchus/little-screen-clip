@@ -200,6 +200,44 @@ pub(super) fn read_archive(
     result.archive_source = Some(source.clone());
     Ok(result)
 }
+/// Only use a complete inventory. The normal strip can still show partial
+/// cards when the smaller budget used for sorting runs out.
+pub(in crate::file_manager) fn totals(
+    file: &mut File,
+    path: &Path,
+    cancel: &AtomicBool,
+) -> Result<(usize, u64), String> {
+    if compressed::supported(path) && file.metadata().map_err(|e| e.to_string())?.len() > 4 << 20 {
+        return Err("Compressed stream exceeds the metadata budget".into());
+    }
+    let members = Members {
+        display_limit: Some(ARCHIVE_ENTRIES),
+        decoded_limit: Some(4 << 20),
+        ..Default::default()
+    };
+    let inventory = scan(file, path, cancel, members)?;
+    if !inventory.verified
+        || inventory.omitted != 0
+        || inventory.children.len() != inventory.observed
+    {
+        return Err("Incomplete archive inventory".into());
+    }
+    let mut count = 0;
+    let mut sum = 0u64;
+    for entry in inventory.children {
+        if let Child::Member {
+            directory: false,
+            size,
+            ..
+        } = entry
+        {
+            count += 1;
+            sum = sum.checked_add(size).ok_or("Invalid total member size")?;
+        }
+    }
+    Ok((count, sum))
+}
+
 fn scan(
     file: &mut File,
     path: &Path,
@@ -362,6 +400,7 @@ struct Members {
     omitted: usize,
     notice: Option<String>,
     display_limit: Option<usize>,
+    decoded_limit: Option<u64>,
     target: Option<usize>,
     comic_page: bool,
     payload: Option<Vec<u8>>,

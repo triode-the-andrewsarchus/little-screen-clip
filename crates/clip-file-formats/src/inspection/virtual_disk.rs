@@ -18,6 +18,36 @@ const PREFIX: u64 = 64 << 10;
 // One map shared by allocation runs and partition entries (at least 128 bytes per GPT entry).
 const MAX_RUNS: usize = 8192 - PREFIX as usize / 128;
 
+pub(super) fn geometry(
+    file: &File,
+    ext: &str,
+    cancel: &AtomicBool,
+) -> Result<super::storage::Geometry> {
+    let mut disk = Disk::open(file, cancel)?;
+    let (format, capacity, unit) = match ext {
+        "vdi" => vdi::geometry(&mut disk)?,
+        "qcow2" => qcow2::geometry(&mut disk)?,
+        _ => vmdk::geometry(&mut disk)?,
+    };
+    if capacity == 0 {
+        return Err("Invalid disk capacity".into());
+    }
+    Ok(super::storage::Geometry {
+        format,
+        capacity,
+        unit: Some(unit).filter(|n| *n > 0),
+        ..Default::default()
+    })
+}
+
+/// Reuse the same validated MBR/GPT entries as the interactive disk map.
+pub(super) fn partitions(prefix: &[u8], size: u64) -> Vec<super::storage::Region> {
+    let mut report = Report::default();
+    report.map_size(size, "bytes");
+    partitions::inspect(prefix, size, &mut report);
+    report.storage.map.map_or_else(Vec::new, |m| m.ranges)
+}
+
 pub(super) fn read(file: &File, ext: &str, cancel: &AtomicBool) -> Result<Inspection> {
     let mut disk = Disk::open(file, cancel)?;
     let mut report = Report::default();

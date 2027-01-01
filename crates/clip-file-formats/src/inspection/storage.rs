@@ -2,6 +2,29 @@
 //! links point back to the same records used for search and comparison.
 use super::{Report, Visual, graph};
 
+/// Image header facts, independent of allocation maps or guest file listings.
+#[derive(Default, Debug)]
+pub struct Geometry {
+    pub format: String,
+    pub filesystem: String,
+    pub capacity: u64,
+    pub unit: Option<u64>,
+    pub partitions: Option<usize>,
+    pub volume: String,
+}
+
+pub fn geometry(
+    file: &std::fs::File,
+    ext: &str,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Geometry, String> {
+    match ext {
+        "vdi" | "vmdk" | "qcow2" => super::virtual_disk::geometry(file, ext, cancel),
+        "chd" => super::chd::geometry(file),
+        _ => super::software::geometry(file, ext),
+    }
+}
+
 #[derive(Default)]
 pub struct Storage {
     pub map: Option<Layout>,

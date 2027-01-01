@@ -1,6 +1,6 @@
 //! Bounded, passive inspection from a single retained ordinary file. Rows carry
 //! their visual data so a selection in a strip and a reader uses the same source.
-mod appliance;
+pub mod appliance;
 pub mod arrays;
 pub mod artwork;
 mod bibliography;
@@ -29,6 +29,7 @@ mod special_raster;
 pub mod storage;
 pub(crate) mod streaming;
 mod torrent;
+pub use torrent::totals as torrent_totals;
 mod virtual_disk;
 pub mod visual;
 pub mod voxel;

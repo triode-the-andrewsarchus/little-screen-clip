@@ -126,7 +126,12 @@ pub(super) fn load_path(
         }
     };
     if tar.is_some() {
-        inventory_with(decoder, &limits, DECODED, members)
+        inventory_with(
+            decoder,
+            &limits,
+            members.decoded_limit.unwrap_or(DECODED),
+            members,
+        )
     } else {
         single_stream(decoder, &limits, members, path)
     }
@@ -146,8 +151,8 @@ fn single_stream(
     let mut decoded = Bounded {
         inner: decoder,
         limits,
-        remaining: DECODED,
-        label: "Compressed stream exceeds the 64 MiB decoding limit",
+        remaining: members.decoded_limit.unwrap_or(DECODED),
+        label: "Compressed stream exceeds the decoding limit",
     };
     if members.output.is_none() && members.target.is_none() {
         let size = io::copy(&mut decoded, &mut io::sink()).map_err(|e| e.to_string())?;

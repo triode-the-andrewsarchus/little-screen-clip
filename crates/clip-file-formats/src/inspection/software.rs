@@ -13,6 +13,14 @@ use std::{collections::BTreeMap, fs::File, io::Cursor, sync::atomic::AtomicBool}
 /// Shared with Files' read-only RAR, Cabinet and 7-Zip stream worker.
 pub const LIBARCHIVE_READER: &str = include_str!("libarchive.py");
 
+pub(super) fn geometry(file: &File, ext: &str) -> Result<super::storage::Geometry, String> {
+    let capacity = file.metadata().map_err(|e| e.to_string())?.len();
+    match ext {
+        "dmg" | "img" => disk::geometry(file, ext, capacity),
+        _ => filesystem::geometry(file, ext, capacity),
+    }
+}
+
 #[derive(Default, serde::Deserialize)]
 struct Package {
     #[serde(skip)]
