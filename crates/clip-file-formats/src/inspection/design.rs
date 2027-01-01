@@ -65,7 +65,11 @@ fn pixelmator(
     } else {
         vec![]
     };
-    let packet = sandbox::run(file, SCRIPT, &args, true, cancel)?;
+    let packet = if !full && let Some(packet) = sandbox::Worker::Design.read(file, &[], cancel)? {
+        packet
+    } else {
+        sandbox::run(file, SCRIPT, &args, true, cancel)?
+    };
     let mut result = if full {
         match layers::decode(&packet, root, cancel) {
             Ok(result) => result,
@@ -124,7 +128,7 @@ fn bundle(
     let mut snapshot = ZipWriter::new(source.as_file_mut());
     store(&mut snapshot, name, file, &marker, cancel)?;
     let mut members = vec![(name, marker)];
-    if let Some((name, handle, identity)) = saved_picture(dir)? {
+    if let Some((name, handle, identity)) = saved_picture(dir, full)? {
         store(&mut snapshot, name, &handle, &identity, cancel)?;
         members.push((name, identity));
     }
@@ -141,17 +145,28 @@ fn bundle(
     Ok(result)
 }
 
-fn saved_picture(
-    dir: &DocumentResources,
-) -> Result<Option<(&'static str, File, FileSource)>, String> {
-    for name in [
+/// Saved Pixelmator composites in display order. Use the smaller Quick Look
+/// member for a strip but prefer the large composite for a full viewer.
+pub fn pixelmator_previews(full: bool) -> [&'static str; 6] {
+    let mut names = [
         "QuickLook/Preview.tiff",
         "QuickLook/Thumbnail.webp",
         "QuickLook/Thumbnail.tiff",
         "QuickLook/Thumbnail.png",
         "QuickLook/Icon.webp",
         "QuickLook/Icon.tiff",
-    ] {
+    ];
+    if !full {
+        names[..4].rotate_left(1);
+    }
+    names
+}
+
+fn saved_picture(
+    dir: &DocumentResources,
+    full: bool,
+) -> Result<Option<(&'static str, File, FileSource)>, String> {
+    for name in pixelmator_previews(full) {
         let Ok(handle) = dir.open_reference(name) else {
             continue;
         };

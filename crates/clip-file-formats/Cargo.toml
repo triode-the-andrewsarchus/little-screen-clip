@@ -14,6 +14,7 @@ cfb = "0.14"
 little-clip-core = { path = "../little-clip-core" }
 clip-kernels = { path = "../clip-kernels" }
 serde.workspace = true
+rusqlite.workspace = true
 rustix.workspace = true
 serde_json.workspace = true
 serde-saphyr = { workspace = true, features = ["deserialize"] }

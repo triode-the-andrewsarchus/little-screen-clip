@@ -28,7 +28,7 @@ pub use software::LIBARCHIVE_READER;
 mod astronomy;
 mod correspondence;
 mod design;
-pub use design::{layers as design_layers, read_layered_design};
+pub use design::{layers as design_layers, pixelmator_previews, read_layered_design};
 mod games;
 pub mod graph;
 mod models;

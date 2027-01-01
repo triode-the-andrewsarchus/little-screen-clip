@@ -10,6 +10,13 @@ struct IndexLimits {
     prefix: u64,
 }
 
+const PACKAGE: IndexLimits = IndexLimits {
+    entries: 131_072,
+    zip64: true,
+    bytes: 16 << 20,
+    prefix: 0,
+};
+
 const DOCUMENT: IndexLimits = IndexLimits {
     entries: 8192,
     zip64: false,
@@ -57,7 +64,7 @@ pub fn archive_file(
     file: std::fs::File,
     max_bytes: u64,
 ) -> Result<ZipArchive<std::fs::File>, String> {
-    open_file(file, max_bytes, DOCUMENT)
+    open_file(file, max_bytes, DOCUMENT, 0)
 }
 
 /// Opens a large application or design package ZIP. A validated CRX header can precede the ZIP payload.
@@ -70,24 +77,28 @@ pub fn package_archive(
     file: std::fs::File,
     prefix: u64,
 ) -> Result<ZipArchive<std::fs::File>, String> {
-    open_file(
-        file,
-        1 << 33,
-        IndexLimits {
-            entries: 131_072,
-            zip64: true,
-            bytes: 16 << 20,
-            prefix,
-        },
-    )
+    open_file(file, 1 << 33, IndexLimits { prefix, ..PACKAGE }, prefix)
+}
+
+/// Open a package whose ZIP records use absolute file offsets, including
+/// the application header. Only the ZIP signature is displaced.
+///
+/// # Errors
+/// Rejects invalid signatures, relative offsets and unbounded ZIP indexes.
+pub fn absolute_package_archive(
+    file: std::fs::File,
+    header_len: u64,
+) -> Result<ZipArchive<std::fs::File>, String> {
+    open_file(file, 1 << 33, PACKAGE, header_len)
 }
 
 fn open_file(
     mut file: std::fs::File,
     max_bytes: u64,
     limits: IndexLimits,
+    signature: u64,
 ) -> Result<ZipArchive<std::fs::File>, String> {
-    let length = validate_source(&mut file, max_bytes, limits.prefix)?;
+    let length = validate_source(&mut file, max_bytes, signature)?;
     let tail_length = length.min(65_557 + 76);
     file.seek(SeekFrom::End(-(tail_length as i64)))
         .map_err(|e| e.to_string())?;
@@ -217,6 +228,22 @@ pub fn entry<R: Read + Seek>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn absolute_package_offsets_keep_the_leading_header_in_the_index() {
+        use std::io::Write;
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(b"head").unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        zip.start_file("record", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"payload").unwrap();
+        let file = zip.finish().unwrap();
+        assert!(package_archive(file.try_clone().unwrap(), 4).is_err());
+        assert!(absolute_package_archive(file.try_clone().unwrap(), 5).is_err());
+        let mut archive = absolute_package_archive(file, 4).unwrap();
+        assert_eq!(entry(&mut archive, "record", 10).unwrap(), b"payload");
+    }
 
     #[test]
     fn application_zip64_stays_single_volume_and_bounded() {

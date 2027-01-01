@@ -68,6 +68,7 @@ pub(super) fn input(file: &File) -> Result<CommandRequest, String> {
 pub(super) enum Worker {
     Table,
     Font,
+    Design,
 }
 
 impl Worker {
@@ -83,6 +84,7 @@ impl Worker {
         let (name, binary) = match self {
             Self::Table => ("clip-table-worker", false),
             Self::Font => ("clip-font-worker", true),
+            Self::Design => ("clip-design-worker", true),
         };
         let Some(worker) = std::env::current_exe().ok().and_then(|host| {
             let host = host.as_path();

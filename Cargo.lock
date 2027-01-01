@@ -1997,6 +1997,7 @@ dependencies = [
  "regex",
  "resvg 0.50.0",
  "roxmltree 0.21.2",
+ "rusqlite",
  "rustix 1.1.6",
  "scraper",
  "serde",
