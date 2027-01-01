@@ -1,8 +1,10 @@
 //! Open CASCADE and OpenSCAD run in a private, offline bubblewrap namespace.
 //! The DRAW script, paths and arguments are fixed. Only the input stream comes
 //! from the model. No host project directories or user settings are mounted.
+mod properties;
 use super::{Details, Model3d, ModelFormat};
 use crate::CommandRequest;
+pub use properties::{MassProperties, mass_properties};
 use rustix::process::Resource;
 use std::{
     fs::File,
@@ -308,17 +310,12 @@ pub(super) fn isolated(work_dir: &str) -> Result<CommandRequest, String> {
     Ok(request)
 }
 
-fn draw(
-    bytes: Vec<u8>,
-    read: &str,
-    token: &AtomicBool,
-    remaining: Duration,
-) -> Result<Vec<u8>, String> {
+fn draw_request(remaining: Duration) -> Result<CommandRequest, String> {
     let draw = ["/usr/bin/DRAWEXE", "/usr/bin/occt-draw"]
         .into_iter()
         .find(|path| Path::new(path).is_file())
         .ok_or("Install Open CASCADE DRAW for STEP, BREP and IGES previews")?;
-    let request = sandbox("/tmp")?.timeout(remaining).args([
+    Ok(sandbox("/tmp")?.timeout(remaining).args([
         "--setenv",
         "CASROOT",
         "/occt",
@@ -328,7 +325,16 @@ fn draw(
         "--ro-bind",
         draw,
         "/draw",
-    ]);
+    ]))
+}
+
+fn draw(
+    bytes: Vec<u8>,
+    read: &str,
+    token: &AtomicBool,
+    remaining: Duration,
+) -> Result<Vec<u8>, String> {
+    let request = draw_request(remaining)?;
     // Two ordinary scene rows may run together. Small parts finish before
     // the extra threads pay off. Older DRAW versions can lack dparallel.
     let threads = std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, 4));

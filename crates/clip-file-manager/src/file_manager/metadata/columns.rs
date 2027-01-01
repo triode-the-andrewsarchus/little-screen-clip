@@ -147,12 +147,13 @@ impl Metadata {
                 if response.changed() {
                     action = Some(ColumnEdit::Show(field, visible));
                 }
-                if Field::OPTIONAL.contains(&field) {
+                if field.optional_analysis() {
                     response.on_hover_text(match family{
                         Category::Audio|Category::Video=>"Optional estimate from up to the first 30 seconds. Decodes a small sample on a background worker.",
                         Category::Book=>"Checks the first 32 PDF or DjVu pages for extractable text without OCR. A longer file stays unknown if the sample is blank.",
                         Category::Text if field==Field::SchemaCheck=>"Checks JSON Schema documents against built-in drafts offline. Other schemas stay unvalidated.",
                         Category::Text=>"Optional syntax-based counts for files up to 256 KiB. Declaration, documentation and decision estimates cover Rust and Python. No code runs.",
+                        Category::Cad=>"Runs an isolated Open CASCADE measurement for STEP, IGES and BREP up to 16 MiB and 5 seconds. Uses millimetres for STEP and IGES, model units for BREP. Centroids and principal moments assume unit density.",
                         Category::Scene if Field::SURVEY_STATS.contains(&field)=>"LAS and LAZ. Samples up to 32,000 points. GPS times use the file's time basis. Return percentages exclude invalid return numbers.",
                         Category::Scene if Field::SPLAT_STATS.contains(&field)=>"Decodes Gaussian splats in an isolated scene worker without rendering. Skips files over 32 MiB or 5 seconds.",
                         Category::Scene if matches!(field,Field::ViewportLevels|Field::RenderLevels)=>"Maximum subdivision level across Blend modifiers. Skips files over 8 MiB compressed or expanded.",

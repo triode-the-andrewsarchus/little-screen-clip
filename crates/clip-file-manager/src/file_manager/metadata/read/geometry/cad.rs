@@ -1,8 +1,20 @@
 //! Passive model records. A header never implies a complete shape count.
 use super::*;
 
-pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
+pub(super) fn read(mut input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     out.text(Field::MediaFormat, input.ext.to_ascii_uppercase());
+    let properties_requested = input.wants(Field::CAD_PROPERTIES);
+    headers(&mut input, out)?;
+    if properties_requested
+        && let Some(measured) =
+            model3d::mass_properties(&input.entry.path, input.file, input.cancel)
+    {
+        measurements(measured, matches!(input.ext, "brep" | "brp"), out);
+    }
+    Ok(())
+}
+
+fn headers(input: &mut Input<'_>, out: &mut Summary) -> Result<(), String> {
     match input.ext {
         "step" | "stp" | "p21" | "stpz" | "ifc" | "ifczip" => {
             let size = input.file.metadata().map_err(|e| e.to_string())?.len();
@@ -39,6 +51,54 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
         _ => (),
     }
     Ok(())
+}
+
+fn measurements(data: model3d::MassProperties, brep: bool, out: &mut Summary) {
+    for (field, count) in [
+        (Field::Solids, data.solids),
+        (Field::Faces, data.faces),
+        (Field::Edges, data.edges),
+    ] {
+        // Existing STEP columns count saved definitions and must not change when
+        // enabling an unrelated measurement on a repeated assembly.
+        if out.value(field).is_none()
+            && let Some(n) = count
+        {
+            out.number(field, n)
+        }
+    }
+    let unit = if brep { "u" } else { "mm" };
+    for (field, n, power) in [
+        (Field::SurfaceArea, data.area, "²"),
+        (Field::SolidVolume, data.volume, "³"),
+    ] {
+        if let Some(n) = n {
+            out.measurement(field, n, format!("{n:.4} {unit}{power}"))
+        }
+    }
+    for (keys, values) in [
+        ([Field::ExtentX, Field::ExtentY, Field::ExtentZ], data.spans),
+        (
+            [Field::CentroidX, Field::CentroidY, Field::CentroidZ],
+            data.centroid,
+        ),
+    ] {
+        if let Some(values) = values {
+            for (field, n) in keys.into_iter().zip(values) {
+                out.measurement(field, n, format!("{n:.4} {unit}"))
+            }
+        }
+    }
+    if let Some(values) = data.moments {
+        for (field, n) in [Field::Inertia1, Field::Inertia2, Field::Inertia3]
+            .into_iter()
+            .zip(values)
+        {
+            // Length to the fifth can exceed fixed-point range. Non-negative finite
+            // IEEE-754 values have the same order as their unsigned bit patterns.
+            out.amount(field, n.abs().to_bits(), format!("{n:.4e} {unit}⁵"))
+        }
+    }
 }
 
 fn topology(t: model3d::Topology, out: &mut Summary) {

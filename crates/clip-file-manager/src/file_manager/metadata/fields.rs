@@ -590,6 +590,12 @@ fields! {
     Threaded => "Threaded holes" [145.0],
     PartNumber => "Part number" [141.0],
     Bodies => "Bodies",
+    Inertia1 => "I max / ρ" [125.0],
+    Inertia2 => "I mid / ρ" [125.0],
+    Inertia3 => "I min / ρ" [125.0],
+    ExtentX => "Extent X",
+    ExtentY => "Extent Y",
+    ExtentZ => "Extent Z",
     Filename => "Filename",
 }
 
@@ -636,27 +642,20 @@ impl Field {
         Self::MeanRgb,
         Self::PointDensity,
     ];
+    pub const CAD_PROPERTIES: &[Self] = &[
+        Self::Inertia1,
+        Self::Inertia2,
+        Self::Inertia3,
+        Self::ExtentX,
+        Self::ExtentY,
+        Self::ExtentZ,
+        Self::SurfaceArea,
+        Self::SolidVolume,
+        Self::CentroidX,
+        Self::CentroidY,
+        Self::CentroidZ,
+    ];
     pub const OPTIONAL: &[Self] = &[
-        Self::SurveyCount,
-        Self::GpsMinimum,
-        Self::GpsMaximum,
-        Self::GpsSpan,
-        Self::FirstShare,
-        Self::LastShare,
-        Self::GroundShare,
-        Self::TallPlants,
-        Self::BuildingsShare,
-        Self::MinIntensity,
-        Self::MaxIntensity,
-        Self::MeanIntensity,
-        Self::SplatRadius,
-        Self::MeanRadius,
-        Self::MedianRadius,
-        Self::MinScale,
-        Self::MaxScale,
-        Self::MeanAlpha,
-        Self::MeanRgb,
-        Self::PointDensity,
         Self::ViewportLevels,
         Self::RenderLevels,
         Self::ClosedEdges,
@@ -665,11 +664,6 @@ impl Field {
         Self::Degenerate,
         Self::Flipped,
         Self::SelfCrossing,
-        Self::SurfaceArea,
-        Self::SolidVolume,
-        Self::CentroidX,
-        Self::CentroidY,
-        Self::CentroidZ,
         Self::TextLayer,
         Self::SchemaCheck,
         Self::CodeLines,
@@ -698,7 +692,14 @@ impl Field {
         Self::Bars,
         Self::Speech,
     ];
+    pub fn optional_analysis(self) -> bool {
+        Self::SURVEY_STATS.contains(&self)
+            || Self::SPLAT_STATS.contains(&self)
+            || Self::CAD_PROPERTIES.contains(&self)
+            || Self::OPTIONAL.contains(&self)
+    }
+
     pub fn opt_in(self) -> bool {
-        Self::UNIVERSAL.contains(&self) || Self::OPTIONAL.contains(&self)
+        Self::UNIVERSAL.contains(&self) || self.optional_analysis()
     }
 }

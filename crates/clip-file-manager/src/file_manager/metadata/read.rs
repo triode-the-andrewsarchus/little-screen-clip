@@ -694,6 +694,35 @@ def Shader "Paint" {
     }
 
     #[test]
+    #[ignore = "requires Open CASCADE DRAW and unprivileged user namespaces"]
+    fn isolated_cad_properties_use_the_solid_not_the_triangle_preview() {
+        let bytes =
+            include_bytes!("../../../../little-clip-core/tests/fixtures/models/box-cad.zip");
+        let mut zip = little_clip_core::zip_content::archive(bytes).unwrap();
+        let step = little_clip_core::zip_content::entry(&mut zip, "box.step", 32 << 10).unwrap();
+        for (name, bytes) in [
+            ("box.step", step.as_slice()),
+            ("box.stpz", bytes.as_slice()),
+        ] {
+            let row = requested(name, bytes, Category::Cad, Field::SolidVolume);
+            assert_eq!(
+                row.cell(Field::SolidVolume),
+                "1500.0000 mm³",
+                "{name} {row:?}"
+            );
+            assert_eq!(row.cell(Field::SurfaceArea), "1070.0000 mm²");
+            assert_eq!(row.cell(Field::CentroidX), "12.5000 mm");
+            assert_eq!(row.cell(Field::CentroidZ), "2.0000 mm");
+            assert_eq!(row.cell(Field::ExtentY), "15.0000 mm");
+            assert!(row.cell(Field::Inertia1).starts_with("1.0625e5"));
+            assert!(row.value(Field::MassG).is_none());
+        }
+        let iges = little_clip_core::zip_content::entry(&mut zip, "box.igs", 64 << 10).unwrap();
+        let row = requested("box.igs", &iges, Category::Cad, Field::SurfaceArea);
+        assert_eq!(row.cell(Field::SurfaceArea), "1070.0000 mm²", "{row:?}");
+    }
+
+    #[test]
     fn cad_uses_saved_paper_layouts_and_top_level_script_controls() {
         let dxf = record(
             "plate.dxf",

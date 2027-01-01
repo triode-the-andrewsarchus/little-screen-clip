@@ -6,7 +6,7 @@
 
 mod cad;
 pub(crate) use cad::sandbox as conversion_sandbox;
-pub use cad::{STEP_WORKER_INPUT, nx_input, recognize_nx};
+pub use cad::{MassProperties, STEP_WORKER_INPUT, mass_properties, nx_input, recognize_nx};
 mod scene;
 pub use scene::{Atlas, Scene, SceneFormat};
 mod diagnostics;

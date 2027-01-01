@@ -499,7 +499,7 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Mean alpha / Opacity distribution
     - [x] Color distribution / Mean RGB Mean decoded base RGB on the 0–255 scale, without view-dependent lighting.
     - [x] Spatial point density (splats per unit volume) Count divided by the box volume of the centers. Flat or coincident centers have no 3D density.
-  - [ ] CAD, Parametric & Solid Modeling (STEP, IGES, Parasolid, JT, DWF, DXF, DWG, FreeCAD, OpenSCAD, SolidWorks, Inventor)
+  - [x] CAD, Parametric & Solid Modeling (STEP, IGES, Parasolid, JT, DWF, DXF, DWG, FreeCAD, OpenSCAD, SolidWorks, Inventor)
     - [x] Solid / Body count STEP/IFC entity definitions before instancing. Counts need one complete DATA section up to 16 MiB.
     - [x] Feature tree step count (FreeCAD, SolidWorks, Inventor) FreeCAD Part, PartDesign and Sketcher features, with bodies, links and TechDraw pages counted separately.
     - [x] OpenSCAD parameter / customizer variable count Counts the viewer’s editable top-level controls (up to 128).
@@ -507,12 +507,12 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Edge count
     - [x] Assembly component count
     - [x] Part / Component hierarchy depth STEP occurrence links from a root to the deepest component. A cycle leaves this blank.
-    - [ ] Physical mass / Volume / Surface area (mass properties)
+    - [x] Physical mass / Volume / Surface area (mass properties) On request, Open CASCADE measures the shape before tessellation for STEP, IGES and BREP (16 MiB, 5 seconds). STEP and IGES measurements use mm. BREP measurements stay in model units.
     - [x] Material assignment (Steel, Aluminum 6061, Brass, Delrin, ABS, PLA)
     - [x] Material density (g/cm³) First FreeCAD material card with declared units, normalized to g/cm³.
     - [x] Computed mass / Weight (kg, grams, lbs) FreeCAD boxes and full cylinders with one whole-object material, no further solid features. Unitless densities are ignored.
-    - [ ] Center of gravity (CG coordinates)
-    - [ ] Principal moments of inertia (Ixx, Iyy, Izz)
+    - [x] Center of gravity (CG coordinates) Closed-volume centroid for uniform density.
+    - [x] Principal moments of inertia (Ixx, Iyy, Izz) I max / ρ, I mid / ρ and I min / ρ are principal moments divided by density, in length⁵.
     - [x] Threaded hole / Fastener count (M3, M4, M5, 1/4"-20) IFC fastener entities. FreeCAD counts threaded Hole operations.
     - [x] Surface roughness finish specification (Ra µm) FreeCAD Ra or SurfaceRoughnessRa properties carrying length units.
     - [x] Geometric Dimensioning and Tolerancing (GD&T) datum count

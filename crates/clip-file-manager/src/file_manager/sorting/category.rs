@@ -76,7 +76,7 @@ categories! {
     Motion => "Motion capture" [Frames, Joints, Duration, Fps, Channels],
     Fabrication => "Additive manufacturing" [Layers, LayerHeight, PrintTime, Slicer, Printer, Filament, Exposure, Width, Height],
     Laser => "Laser fabrication" [Layers, EnabledLayers, Engraving, Vectors, Bitmaps],
-    Cad => "CAD" [MediaFormat, CadSystem, Units, Solids, Faces, Edges, Components, StructDepth, FirstMaterial, Parameters, Sheets, Layers, Datums, Project, CadSchema, Entities, Storeys, Spaces, Walls, Doors, Windows, Slabs, Fasteners, Latitude, Longitude, Author, Authored, Version, Shapes, Bodies, Threaded, MaterialDensity, MassG, FinishRa, PartNumber, Revision, Models],
+    Cad => "CAD" [MediaFormat, CadSystem, Units, Solids, Faces, Edges, Components, StructDepth, FirstMaterial, Parameters, Sheets, Layers, Datums, Project, CadSchema, Entities, Storeys, Spaces, Walls, Doors, Windows, Slabs, Fasteners, Latitude, Longitude, Author, Authored, Version, Shapes, Bodies, Threaded, MaterialDensity, MassG, FinishRa, PartNumber, Revision, Models, SurfaceArea, SolidVolume, CentroidX, CentroidY, CentroidZ, Inertia1, Inertia2, Inertia3, ExtentX, ExtentY, ExtentZ],
     Font => "Fonts" [FontFamily, Style, Weight, Glyphs, Faces, Height, PostScript, FontWidth, MediaFormat, IsVariable, AxisCount, AxisNames, LayoutFeatures, FeatureTags, Coverage, LayoutScripts, Version, Designer, Vendor, License, LicenseUrl],
     Gps => "GPS tracks" [Distance, Duration, TrackStart, TrackEnd, Latitude, Longitude, Positions],
     VectorMap => "Vector maps" [Shapes, Layers, Positions, Latitude, Longitude],
