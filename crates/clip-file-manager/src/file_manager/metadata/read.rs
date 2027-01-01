@@ -728,6 +728,60 @@ mod tests {
         assert_eq!(row.count(Field::LogEntries), None);
     }
 
+    fn requested(name: &str, bytes: &[u8], family: Category, field: Field) -> Summary {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let row = entry(&path);
+        let token = AtomicBool::new(false);
+        let mut choices = Choices::default();
+        assert!(
+            with_choices(&row, &choices, &token)
+                .unwrap()
+                .value(field)
+                .is_none()
+        );
+        choices.edit(family, super::super::ColumnEdit::Show(field, true));
+        with_choices(&row, &choices, &token).unwrap()
+    }
+    #[test]
+    fn syntax_scans_skip_literals_and_block_comments() {
+        let row = requested(
+            "part.rs",
+            br##"use std::fs;
+/// true
+pub struct Part;
+#[test]
+fn should_work() {
+    let message = r#"fn fake() // TODO"#;
+    /* fn hidden()
+       HACK */
+    if message.is_empty() { assert_eq!(1,2); } // FIXME
+}
+"##,
+            Category::Text,
+            Field::Functions,
+        );
+        for f in [
+            Field::Functions,
+            Field::Tests,
+            Field::Assertions,
+            Field::Imports,
+            Field::TypeDecls,
+            Field::Exports,
+        ] {
+            assert_eq!(row.count(f), Some(1), "{f:?} {row:?}");
+        }
+        assert_eq!(row.count(Field::CommentLines), Some(3));
+        assert_eq!(row.count(Field::CodeMarkers), Some(2));
+        assert_eq!(row.cell(Field::DocRatio), "50.0%");
+        assert_eq!(row.count(Field::Complexity), Some(2));
+        let py=requested("app.py",b"# def hidden():\nfrom x import y\ndef test_read():\n    \"\"\"example\"\"\"\n    if y and x:\n        assert True\n",Category::Text,Field::Functions);
+        assert_eq!(py.cell(Field::DocRatio), "100.0%");
+        assert_eq!(py.count(Field::Functions), Some(1));
+        assert_eq!(py.count(Field::Tests), Some(1));
+        assert_eq!(py.count(Field::Complexity), Some(3));
+    }
     #[test]
     fn csv_dialect_and_header_evidence_are_not_assumed_from_suffix() {
         let row = record("table.csv", "Shape|Pieces\n\"Round, small\"|7\nSquare|\n");

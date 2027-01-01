@@ -114,7 +114,7 @@ categories! {
     Web => "Web pages & shortcuts" [Title, Website, Scheme, Language, Links],
     Bibliography => "Bibliographies" [References, Earliest, Latest, WithDoi],
     Genealogy => "Genealogy" [People, Families, Sources],
-    Text => "Text & code" [Language, Lines, Words, Reading, NonBlank, Blank, Encoding, Bom, Endings, IndentStyle, IndentSize, MaxColumns, HasShebang, LogEntries, FirstLog, LastLog, Warnings, Errors],
+    Text => "Text & code" [Language, Lines, Words, Reading, NonBlank, Blank, Encoding, Bom, Endings, IndentStyle, IndentSize, MaxColumns, HasShebang, LogEntries, FirstLog, LastLog, Warnings, Errors, CodeLines, CommentLines, CodeMarkers, Complexity, Functions, TypeDecls, Exports, Tests, Assertions, Imports, DocRatio],
     Chess => "Chess" [],
     Cartridge => "Game ROMs" [Console, Title, Market, Maker],
     World => "Game worlds" [Title, Version, Regions, Chunks, MediaFormat, SpawnX, SpawnZ],

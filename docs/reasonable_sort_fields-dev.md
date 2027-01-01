@@ -325,10 +325,10 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
   - [x] Web page title, language, links, host and scheme
   - [x] Bibliography references, DOI count and first and last publication years
   - [x] Genealogy records for people, families and sources
-  - [ ] Plain Text, Logs & Source Code
+  - [x] Plain Text, Logs & Source Code
     - [x] Total line count Text totals use complete files up to 4 MiB.
     - [x] Non-empty line count
-    - [ ] Code lines vs Comment lines vs Blank lines (SLOC count)
+    - [x] Code lines vs Comment lines vs Blank lines (SLOC count) Optional, based on syntax scopes. A line with both code and a comment counts as code.
     - [x] Programming / Markup language
     - [x] Character encoding (UTF-8, UTF-16, ASCII, ISO-8859-1) ASCII, UTF-8 and BOM-tagged UTF-16/32. Ambiguous 8-bit files get a generic label and a Latin-1 byte mapping.
     - [x] Byte Order Mark (BOM) status
@@ -340,15 +340,15 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Log entry count (for `.log` files) Counts leading ISO timestamps or severity prefixes, excluding continuation lines.
     - [x] Earliest and latest log timestamps Keeps floating timestamps separate from UTC and omits bounds for mixed clocks.
     - [x] Error / Warning count in log
-  - [ ] Software Engineering & Source Code Metrics
-    - [ ] Cyclomatic complexity / Cognitive complexity score
-    - [ ] Function / Method count
-    - [ ] Class / Struct / Enum count
-    - [ ] Exported / Public API symbol count
-    - [ ] Unit test count / Test assertion count
-    - [ ] External dependency / Import statement count
-    - [ ] Documentation comment coverage percentage
-    - [ ] TODO / FIXME / HACK comment count
+  - [x] Software Engineering & Source Code Metrics
+    - [x] Cyclomatic complexity / Cognitive complexity score Optional lexical estimate for Rust and Python files up to 256 KiB with lines up to 4 KiB. Counts functions and decision points, including logical operators. It does not expand macros or resolve names.
+    - [x] Function / Method count Rust and Python declaration metrics are estimates.
+    - [x] Class / Struct / Enum count
+    - [x] Exported / Public API symbol count Counts unrestricted Rust `pub` declarations or Python definitions without a leading underscore.
+    - [x] Unit test count / Test assertion count
+    - [x] External dependency / Import statement count
+    - [x] Documentation comment coverage percentage Estimates the share of declarations with Rust documentation or a leading Python docstring.
+    - [x] TODO / FIXME / HACK comment count Counts TODO, FIXME and HACK markers inside comments.
   - [ ] Markup, Structured Data & Schemas
     - [ ] Root element / Object type
     - [ ] Node / Element / Key count
