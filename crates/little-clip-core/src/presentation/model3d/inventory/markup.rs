@@ -43,6 +43,10 @@ pub(super) fn read(kind: Format, file: &mut File, size: u64, info: &mut Inventor
             info.objects = Some(count("object"));
             info.vertices = Some(count("vertex"));
             info.faces = Some(count("triangle"));
+            info.triangles = info.faces;
+            info.topology = "Triangles";
+            info.units = root.attribute("unit").unwrap_or("millimeter").to_owned();
+            info.textures = Some(count("texture2d") + count("texture"));
             info.materials = Some(if kind == Format::Amf {
                 count("material")
             } else {
@@ -56,6 +60,23 @@ pub(super) fn read(kind: Format, file: &mut File, size: u64, info: &mut Inventor
         (Format::Scene(Scene::Collada), "COLLADA") => {
             info.objects = Some(count("geometry"));
             info.materials = Some(count("material"));
+            info.textures = Some(count("image"));
+            info.clips = Some(count("animation_clip"));
+            info.nodes = Some(count("node"));
+            if let Some(asset) = root.children().find(|n| n.has_tag_name("asset")) {
+                for n in asset.children().filter(|n| n.is_element()) {
+                    if n.has_tag_name("unit") {
+                        info.units = n.attribute("name").unwrap_or_default().into()
+                    } else if n.has_tag_name("up_axis") {
+                        info.up = match n.text().map(str::trim) {
+                            Some("X_UP") => "X",
+                            Some("Y_UP") => "Y",
+                            Some("Z_UP") => "Z",
+                            _ => "",
+                        };
+                    }
+                }
+            }
             info.vertices = positions(root);
             info.faces = polygons(root);
         }

@@ -431,29 +431,29 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Contact count (vCard card count)
 
 - [ ] 3D and CAD
-  - [ ] General 3D Models & Meshes (glTF, OBJ, STL, FBX, USD, Blend)
+  - [x] General 3D Models & Meshes (glTF, OBJ, STL, FBX, USD, Blend)
     - [x] Vertex count
     - [x] Polygon / Face count
-    - [ ] Triangle count
-    - [ ] Submesh / Node count
+    - [x] Triangle count Includes triangles equivalent to OBJ and FBX polygons after fan triangulation.
+    - [x] Submesh / Node count
     - [x] Material count
     - [x] Object, camera, photo and scan counts
-    - [ ] Texture / Image map count
-    - [ ] Total texture memory / VRAM footprint
-    - [ ] Bounding box dimensions (Width X × Height Y × Depth Z in scene units)
-    - [ ] Bounding box volume
-    - [ ] Scene unit (meters, centimeters, millimeters, inches)
-    - [ ] Up-axis (Y-up vs Z-up)
-    - [ ] Coordinate handedness (Right-handed vs Left-handed)
-    - [ ] Rigged / Skeletal hierarchy presence
+    - [x] Texture / Image map count
+    - [x] Total texture memory / VRAM footprint Estimate for one RGBA8 base level per embedded glTF image, up to 64 images and 32 KiB of header each. An external or unreadable image leaves this blank.
+    - [x] Bounding box dimensions (Width X × Height Y × Depth Z in scene units) glTF uses the default scene's transformed position bounds at rest. No skinning, morph playback or loading external buffers.
+    - [x] Bounding box volume
+    - [x] Scene unit (meters, centimeters, millimeters, inches) Uses explicit scene metadata or [format units](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.pdf#page=25). OBJ and STL have no inherent unit.
+    - [x] Up-axis (Y-up vs Z-up)
+    - [x] Coordinate handedness (Right-handed vs Left-handed)
+    - [x] Rigged / Skeletal hierarchy presence
     - [x] Bone / Joint count
-    - [ ] Animation clip count
-    - [ ] Total animation duration
-    - [ ] Morph target / Blend shape count
-    - [ ] Vertex color presence
-    - [ ] UV map / Texture coordinate channel count
-    - [ ] Normal map presence / Tangent space availability
-    - [ ] Level of Detail (LOD) count
+    - [x] Animation clip count
+    - [x] Total animation duration Sum of the final sampler times per glTF clip, when saved.
+    - [x] Morph target / Blend shape count
+    - [x] Vertex color presence
+    - [x] UV map / Texture coordinate channel count
+    - [x] Normal map presence / Tangent space availability
+    - [x] Level of Detail (LOD) count Maximum [MSFT_lod](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Vendor/MSFT_lod) chain length including its base.
   - [x] 3D Materials, Shaders & Surface Appearances (.mtl, .mtlx, Material Bindings)
     - [x] Name of the first material
     - [x] Shading model (Principled BSDF, Metallic-Roughness, Specular-Glossiness, Blinn-Phong, Lambert) Uses the first Wavefront definition, glTF material, or recognized USD shader with literal inputs. Wavefront shows the saved illumination code or [extended PBR parameters](https://github.com/tinyobjloader/tinyobjloader/blob/release/pbr-mtl.md).
@@ -486,8 +486,8 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [ ] Total surface area (m², cm²)
     - [ ] Enclosed volume (m³, cm³)
     - [ ] Center of mass / Centroid coordinates (X, Y, Z)
-    - [ ] Principal bounding dimension / Longest axis length
-    - [ ] Topology type (Triangles-only, Quads-only, N-gons, Mixed topology)
+    - [x] Principal bounding dimension / Longest axis length
+    - [x] Topology type (Triangles-only, Quads-only, N-gons, Mixed topology)
     - [ ] Subdivision surface modifier level
   - [ ] Gaussian Splats (PLY, Splat, SPZ, SOG)
     - [x] Splat count / Gaussian point count

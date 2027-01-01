@@ -111,6 +111,34 @@ fn usd(bytes: &[u8], out: &mut Inventory) -> Result<()> {
         let mut objects = 0;
         let mut materials = 0;
         for line in text.lines() {
+            if let Some((k, v)) = line.split_once('=') {
+                match k.trim() {
+                    "upAxis" => {
+                        out.up = match v.trim().trim_matches('"') {
+                            "Y" => "Y",
+                            "Z" => "Z",
+                            _ => "",
+                        }
+                    }
+                    "metersPerUnit" => {
+                        if let Some(scale) = v
+                            .trim()
+                            .parse::<f64>()
+                            .ok()
+                            .filter(|n| n.is_finite() && *n > 0.)
+                        {
+                            out.units = match scale {
+                                1. => "m".into(),
+                                0.01 => "cm".into(),
+                                0.001 => "mm".into(),
+                                0.0254 => "in".into(),
+                                n => format!("{n} m"),
+                            };
+                        }
+                    }
+                    _ => {}
+                }
+            }
             let mut words = line.split_ascii_whitespace();
             if words.next() != Some("def") {
                 continue;

@@ -88,6 +88,25 @@ fn scene(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     }
     let h = model3d::inventory(&input.entry.path, input.file, input.cancel)?;
     out.text(Field::MediaFormat, h.format);
+    out.text(Field::Units, &h.units);
+    out.text(Field::Topology, h.topology);
+    out.text(Field::UpAxis, h.up);
+    out.text(Field::Handedness, h.handed);
+    if let Some(d) = h.dimensions {
+        dimensions(out, d)
+    }
+    if let Some(bytes) = h.texture_bytes {
+        out.bytes(Field::TextureRam, bytes)
+    }
+    for (key, value) in [
+        (Field::Rigged, h.rigged),
+        (Field::VertexColors, h.colors),
+        (Field::Tangents, h.tangents),
+    ] {
+        if let Some(b) = value {
+            out.flag(key, b)
+        }
+    }
     out.text(Field::Version, h.version);
     if let Some(m) = h.first_material {
         appearance(&m, out);
@@ -95,6 +114,14 @@ fn scene(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     for (key, value) in [
         (Field::Vertices, h.vertices),
         (Field::Faces, h.faces),
+        (Field::Triangles, h.triangles),
+        (Field::Nodes, h.nodes),
+        (Field::Textures, h.textures),
+        (Field::Clips, h.clips),
+        (Field::Duration, h.duration_ms),
+        (Field::MorphTargets, h.morphs),
+        (Field::UvSets, h.uv_sets),
+        (Field::LevelCount, h.lod),
         (Field::Objects, h.objects),
         (Field::Points, h.points),
         (Field::Cameras, h.cameras),
@@ -159,5 +186,17 @@ fn appearance(m: &model3d::materials::Appearance, out: &mut Summary) {
         if let Some(v) = value {
             out.flag(key, v);
         }
+    }
+}
+
+fn dimensions(out: &mut Summary, [x, y, z]: [f64; 3]) {
+    for (key, n) in [
+        (Field::SpanX, x),
+        (Field::SpanY, y),
+        (Field::SpanZ, z),
+        (Field::BoxVolume, x * y * z),
+        (Field::Longest, x.max(y).max(z)),
+    ] {
+        out.measurement(key, n, format!("{n:.4}"));
     }
 }

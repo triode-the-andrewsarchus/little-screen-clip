@@ -432,6 +432,48 @@ def Shader "Paint" {
         assert!(usd.value(Field::ScatterColor).is_none());
     }
 
+    #[test]
+    fn gltf_scene_uses_instances_but_counts_shared_geometry_once() {
+        use base64::prelude::*;
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(3, 4)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let uri = format!(
+            "data:image/png;base64,{}",
+            BASE64_STANDARD.encode(png.into_inner())
+        );
+        let mut doc = serde_json::json!({"asset":{"version":"2.0"},
+            "nodes":[{"mesh":0,"scale":[2,2,2],"children":[1]},{"mesh":0,"translation":[3,0,0]}],"scenes":[{"nodes":[0]}],
+            "skins":[{"joints":[0,1]},{"joints":[1]}],
+            "meshes":[{"primitives":[{"attributes":{"POSITION":0,"COLOR_0":1,"TEXCOORD_0":2},"targets":[{"POSITION":0}]}]}],
+            "accessors":[{"count":3,"min":[0,0,0],"max":[1,2,3]},{"count":3},{"count":3},{"count":2,"min":[0],"max":[1.75]}],
+            "animations":[{"samplers":[{"input":3},{"input":3}]}],
+            "textures":[{"source":0},{"source":0}],"images":[{"uri":uri}]});
+        let row = record("mesh.gltf", &doc.to_string());
+        assert_eq!(row.count(Field::Triangles), Some(1));
+        assert_eq!(row.count(Field::Nodes), Some(2));
+        assert_eq!(row.count(Field::Textures), Some(2));
+        assert_eq!(row.count(Field::TextureRam), Some(48));
+        assert_eq!(row.count(Field::Duration), Some(1750));
+        assert_eq!(row.count(Field::Joints), Some(2));
+        assert_eq!(row.count(Field::MorphTargets), Some(1));
+        assert_eq!(row.count(Field::UvSets), Some(1));
+        assert_eq!(row.cell(Field::BoxVolume), "192.0000");
+        doc["nodes"][1]["children"] = serde_json::json!([0]);
+        doc["images"][0]["uri"] = serde_json::json!("no-external.png");
+        let damaged = record("mesh.gltf", &doc.to_string());
+        assert!(damaged.value(Field::BoxVolume).is_none());
+        assert!(damaged.value(Field::TextureRam).is_none());
+        assert_eq!(damaged.count(Field::Nodes), Some(2));
+        let obj = record(
+            "part.obj",
+            "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4   # cap\n",
+        );
+        assert_eq!(obj.count(Field::Triangles), Some(2));
+        assert_eq!(obj.cell(Field::Topology), "Quads");
+    }
+
     fn record(name: &str, content: &str) -> Summary {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(name);

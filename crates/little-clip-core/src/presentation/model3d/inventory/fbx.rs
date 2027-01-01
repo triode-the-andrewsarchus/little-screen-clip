@@ -44,7 +44,11 @@ struct Counts {
     meshes: u64,
     materials: u64,
     vertices: u64,
-    faces: u64,
+    polys: super::meshes::Polygons,
+    clips: u64,
+    textures: u64,
+    colors: bool,
+    tangents: bool,
     index_bytes: usize,
 }
 
@@ -72,6 +76,10 @@ pub(super) fn read(data: &[u8], token: &AtomicBool, out: &mut Inventory) -> Resu
             match (depth, n.name) {
                 (0, b"Objects") | (1, b"Geometry") => stack.push((n.children, depth + 1)),
                 (1, b"Material") => counts.materials += 1,
+                (1, b"AnimationStack") => counts.clips += 1,
+                (1, b"Texture") => counts.textures += 1,
+                (2, b"LayerElementColor") => counts.colors = true,
+                (2, b"LayerElementTangent") => counts.tangents = true,
                 (2, b"Vertices") => counts.positions(n.properties)?,
                 (2, b"PolygonVertexIndex") => counts.polygons(n.properties)?,
                 _ => {}
@@ -81,7 +89,11 @@ pub(super) fn read(data: &[u8], token: &AtomicBool, out: &mut Inventory) -> Resu
     if counts.meshes > 0 {
         out.objects = Some(counts.meshes);
         out.vertices = Some(counts.vertices);
-        out.faces = (counts.faces > 0).then_some(counts.faces);
+        counts.polys.apply(out);
+        out.clips = Some(counts.clips);
+        out.textures = Some(counts.textures);
+        out.colors = Some(counts.colors);
+        out.tangents = Some(counts.tangents);
         out.materials = Some(counts.materials);
     }
     Ok(())
@@ -132,12 +144,17 @@ impl Counts {
         if bytes.len() != size {
             return Err("Incomplete FBX polygon index".into());
         }
-        self.faces += bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .filter(|n| n[3] & 0x80 != 0)
-            .count() as u64;
+        let mut corners = 0;
+        for index in bytes.as_chunks::<4>().0 {
+            corners += 1;
+            if index[3] & 0x80 != 0 {
+                self.polys.add(corners);
+                corners = 0;
+            }
+        }
+        if corners != 0 {
+            return Err("Incomplete FBX polygon".into());
+        }
         Ok(())
     }
 }
@@ -154,7 +171,11 @@ mod tests {
             bytes.extend(i.to_le_bytes())
         }
         counts.polygons(&bytes).unwrap();
-        assert_eq!(counts.faces, 2);
+        assert_eq!(counts.polys.faces, 2);
+        let mut out = Inventory::default();
+        std::mem::take(&mut counts.polys).apply(&mut out);
+        assert_eq!(out.triangles, Some(3));
+        assert_eq!(out.topology, "Mixed");
         assert!(counts.polygons(&bytes[..bytes.len() - 1]).is_err());
         bytes[1..5].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(counts.polygons(&bytes).is_err());

@@ -2,6 +2,7 @@
 //! tessellate surfaces, sample a point stream, or use a rendered approximation.
 mod containers;
 mod fbx;
+mod gltf;
 mod markup;
 mod meshes;
 
@@ -26,6 +27,23 @@ pub struct Inventory {
     pub objects: Option<u64>,
     pub vertices: Option<u64>,
     pub faces: Option<u64>,
+    pub triangles: Option<u64>,
+    pub nodes: Option<u64>,
+    pub textures: Option<u64>,
+    pub texture_bytes: Option<u64>,
+    pub dimensions: Option<[f64; 3]>,
+    pub units: String,
+    pub topology: &'static str,
+    pub up: &'static str,
+    pub handed: &'static str,
+    pub rigged: Option<bool>,
+    pub clips: Option<u64>,
+    pub duration_ms: Option<u64>,
+    pub morphs: Option<u64>,
+    pub colors: Option<bool>,
+    pub uv_sets: Option<u64>,
+    pub tangents: Option<bool>,
+    pub lod: Option<u64>,
     pub points: Option<u64>,
     pub materials: Option<u64>,
     pub first_material: Option<Box<super::materials::Appearance>>,
@@ -58,7 +76,7 @@ pub fn inventory(path: &Path, file: &mut File, cancel: &AtomicBool) -> Result<In
         }
         Format::Colmap => colmap(path, file, size, &mut info)?,
         Format::Ply => polygon(file, size, &mut info)?,
-        Format::Gltf | Format::Vrm => meshes::gltf(file, size, &mut info)?,
+        Format::Gltf | Format::Vrm => gltf::read(file, size, cancel, &mut info)?,
         Format::Obj | Format::Stl => meshes::lines(kind, file, size, cancel, &mut info)?,
         Format::ThreeMf
         | Format::Amf
