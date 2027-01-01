@@ -27,7 +27,7 @@ const SLDBLOCK: &[u8] = b"\x14\0\x06\0\x08\0";
 const SKP: &[u8] = b"\xff\xfe\xff\x0eS\0k\0e\0t\0c\0h\0U\0p\0 \0M\0o\0d\0e\0l\0";
 
 /// A saved view may be absent even when the container has useful properties.
-#[derive(Debug, Clone)]
+#[derive(Default, Debug, Clone)]
 pub struct Preview {
     pub title: String,
     pub image: Option<ImageThumbnail>,
@@ -141,6 +141,42 @@ fn classify(path: &Path, prefix: &[u8]) -> Option<(Kind, &'static str)> {
     valid.then_some((kind, label))
 }
 
+/// Read CAD document properties without decoding pictures, meshes or sheets.
+///
+/// # Errors
+/// Returns an error for invalid, oversized or cancelled input.
+pub fn properties(
+    path: &Path,
+    bytes: &[u8],
+    cancel: &AtomicBool,
+) -> Result<Vec<(String, String)>, String> {
+    cancelled(cancel)?;
+    if bytes.len() > 16 << 20 {
+        return Err("CAD metadata exceeds the read limit".into());
+    }
+    let mut view = Preview::default();
+    let kind = classify(path, bytes).map(|p| p.0);
+    match kind {
+        Some(Kind::Sat | Kind::Sab) => {
+            acis::inspect(&mut view, bytes, matches!(kind, Some(Kind::Sab)), cancel)?
+        }
+        Some(Kind::Dwf) => {
+            let at = locate(bytes, ZIP, 160).ok_or("Missing CAD package")?;
+            let mut zip = package::dwf::open(&mut view, bytes, at)?;
+            package::dwf::inspect(&mut view, &mut zip, cancel, None, false)?;
+        }
+        Some(k @ (Kind::Inventor | Kind::Revit | Kind::Edge | Kind::Drawing))
+            if bytes.starts_with(OLE) =>
+        {
+            compound::inspect(&mut view, k, bytes, cancel, false)?
+        }
+        _ if bytes.starts_with(OLE) => compound::summary(&mut view, bytes)?,
+        _ => (),
+    }
+    cancelled(cancel)?;
+    Ok(view.details)
+}
+
 /// Inspect a guarded snapshot without resolving any path contained in it.
 ///
 /// # Errors
@@ -193,7 +229,9 @@ fn inspect(
             return Ok(view);
         }
         Drawing if !bytes.starts_with(OLE) => drawings::solidworks(&mut view, bytes, cancel)?,
-        Revit | Inventor | Edge | Drawing => compound::inspect(&mut view, kind, bytes, cancel)?,
+        Revit | Inventor | Edge | Drawing => {
+            compound::inspect(&mut view, kind, bytes, cancel, true)?
+        }
         Creo => creo::inspect(&mut view, path, bytes, cancel)?,
         Catia => drawings::catia(&mut view, bytes)?,
         Archicad => drawings::archicad(&mut view, bytes, cancel)?,

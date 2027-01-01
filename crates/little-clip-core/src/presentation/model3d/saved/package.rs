@@ -1,6 +1,6 @@
 //! Read the saved project view, never a material, user attachment or arbitrary
 //! image in the package. A distributed Fusion archive identifies its root by name.
-mod dwf;
+pub(super) mod dwf;
 
 use super::{
     IMAGE_BYTES, Kind, MAX_BYTES, PNG, Preview, Sheets, ZIP, cancelled, locate, picture, wide,
@@ -49,7 +49,7 @@ pub(super) fn inspect(
             }
             Ok(())
         }
-        Kind::Dwf => dwf::inspect(view, &mut zip, cancel, sheets),
+        Kind::Dwf => dwf::inspect(view, &mut zip, cancel, sheets, true),
         Kind::ThreeDXml | Kind::Fusion => design(view, kind, &mut zip),
         _ => Err("Unsupported CAD package".into()),
     }

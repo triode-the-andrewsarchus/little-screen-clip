@@ -113,6 +113,7 @@ impl Inventory {
     fn publish(self, view: &mut Preview) {
         let count: usize = self.parts.values().sum();
         let summary = format!("{count} instances · {} component names", self.parts.len());
+        view.details.push(("Components".into(), count.to_string()));
         view.details.push(("Assembly browser".into(), summary));
         for (name, n) in self.parts {
             let short = name

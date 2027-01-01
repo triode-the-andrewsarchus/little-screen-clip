@@ -14,38 +14,47 @@ pub(super) fn inspect(
     kind: Kind,
     bytes: &[u8],
     cancel: &AtomicBool,
+    images: bool,
 ) -> Result<(), String> {
     let mut doc = cfb::CompoundFile::open(Cursor::new(bytes)).map_err(|e| e.to_string())?;
     cancelled(cancel)?;
     match kind {
-        Kind::Revit => revit(view, &mut doc)?,
+        Kind::Revit => revit(view, &mut doc, images)?,
         Kind::Inventor if doc.is_storage("RSeStorage") || doc.is_stream(INVENTOR) => {
             inventor::inspect(&mut doc, view, cancel);
-            properties(view, &mut doc, INVENTOR);
-            properties(view, &mut doc, TRACKING);
+            properties(view, &mut doc, INVENTOR, images);
+            properties(view, &mut doc, TRACKING, images);
         }
         Kind::Edge if doc.is_stream(EDGE) || doc.is_stream("PSMroots") => {
-            properties(view, &mut doc, EDGE);
-            properties(view, &mut doc, SUMMARY);
+            properties(view, &mut doc, EDGE, images);
+            properties(view, &mut doc, SUMMARY, images);
         }
         Kind::Drawing
             if doc.is_stream("Preview")
                 || doc.is_stream("PreviewPNG")
                 || doc.is_storage("Contents") =>
         {
-            view.image = stream(&mut doc, "PreviewPNG", IMAGE_BYTES)
-                .and_then(|b| picture(&b))
-                .or_else(|| {
-                    stream(&mut doc, "Preview", IMAGE_BYTES).and_then(|b| picture(b.get(4..)?))
-                });
-            properties(view, &mut doc, SUMMARY);
+            if images {
+                view.image = stream(&mut doc, "PreviewPNG", IMAGE_BYTES)
+                    .and_then(|b| picture(&b))
+                    .or_else(|| {
+                        stream(&mut doc, "Preview", IMAGE_BYTES).and_then(|b| picture(b.get(4..)?))
+                    });
+            }
+            properties(view, &mut doc, SUMMARY, images);
         }
         _ => return Err("Missing CAD document streams".into()),
     }
     Ok(())
 }
 
-fn revit(view: &mut Preview, doc: &mut Ole<'_>) -> Result<(), String> {
+pub(super) fn summary(view: &mut Preview, bytes: &[u8]) -> Result<(), String> {
+    let mut doc = cfb::CompoundFile::open(Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    properties(view, &mut doc, SUMMARY, false);
+    Ok(())
+}
+
+fn revit(view: &mut Preview, doc: &mut Ole<'_>, images: bool) -> Result<(), String> {
     let info = stream(doc, "BasicFileInfo", 128 << 10).ok_or("Missing Revit file information")?;
     // New versions store a version year and build separately. Do not
     // expose the subsequent path and workstation fields.
@@ -53,6 +62,9 @@ fn revit(view: &mut Preview, doc: &mut Ole<'_>) -> Result<(), String> {
         && let Some(value) = wide(&info[18..], n)
     {
         view.details.push(("Revit version".into(), value));
+    }
+    if !images {
+        return Ok(());
     }
     let name = doc
         .read_root_storage()
@@ -84,7 +96,7 @@ fn revit(view: &mut Preview, doc: &mut Ole<'_>) -> Result<(), String> {
     Ok(())
 }
 
-fn properties(view: &mut Preview, doc: &mut Ole<'_>, name: &str) {
+fn properties(view: &mut Preview, doc: &mut Ole<'_>, name: &str, images: bool) {
     let Some(data) = stream(doc, name, IMAGE_BYTES) else {
         return;
     };
@@ -94,7 +106,7 @@ fn properties(view: &mut Preview, doc: &mut Ole<'_>, name: &str) {
         {
             view.details.push((label.into(), value));
         }
-        if view.image.is_none() && id == if name == EDGE { 10 } else { 17 } {
+        if images && view.image.is_none() && id == if name == EDGE { 10 } else { 17 } {
             view.image = crate::compound::clipboard_image(field, picture);
         }
     }

@@ -584,6 +584,12 @@ fields! {
     Slabs => "Slabs",
     Fasteners => "Fasteners",
     Project => "Project" [160.0],
+    MaterialDensity => "Density g/cm³" [136.0],
+    MassG => "Mass (g)",
+    FinishRa => "Ra (µm)",
+    Threaded => "Threaded holes" [145.0],
+    PartNumber => "Part number" [141.0],
+    Bodies => "Bodies",
     Filename => "Filename",
 }
 

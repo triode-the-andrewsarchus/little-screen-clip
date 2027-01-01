@@ -67,19 +67,26 @@ fn score_root(manifest: &[u8]) -> Result<String, String> {
         .ok_or_else(|| "Missing MuseScore root document in container.xml".into())
 }
 
+pub(super) mod cad;
+fn types<'a>(root: roxmltree::Node<'a, '_>) -> std::collections::HashMap<&'a str, &'a str> {
+    root.descendants()
+        .filter(|n| n.has_tag_name("Object"))
+        .filter_map(|n| Some((n.attribute("name")?, n.attribute("type")?)))
+        .collect()
+}
+
+fn objects<'a, 'b>(root: roxmltree::Node<'a, 'b>) -> impl Iterator<Item = roxmltree::Node<'a, 'b>> {
+    root.descendants().filter(|n| {
+        n.has_tag_name("Object") && n.parent().is_some_and(|p| p.has_tag_name("ObjectData"))
+    })
+}
+
 fn freecad(root: roxmltree::Node<'_, '_>) -> Result<Report, String> {
     let mut report = Report::new("FreeCAD · model features");
-    let mut types = std::collections::HashMap::new();
-    for n in root.descendants().filter(|n| n.has_tag_name("Object")) {
-        if let (Some(name), Some(kind)) = (n.attribute("name"), n.attribute("type")) {
-            types.insert(name, kind);
-        }
-    }
+    let types = types(root);
     let mut by_name = std::collections::HashMap::new();
     let mut groups = Vec::new();
-    for obj in root.descendants().filter(|n| {
-        n.has_tag_name("Object") && n.parent().is_some_and(|p| p.has_tag_name("ObjectData"))
-    }) {
+    for obj in objects(root) {
         let name = obj.attribute("name").unwrap_or_default();
         let mut children = Vec::new();
         let mut detail = String::new();

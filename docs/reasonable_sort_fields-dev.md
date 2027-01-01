@@ -501,7 +501,7 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Spatial point density (splats per unit volume) Count divided by the box volume of the centers. Flat or coincident centers have no 3D density.
   - [ ] CAD, Parametric & Solid Modeling (STEP, IGES, Parasolid, JT, DWF, DXF, DWG, FreeCAD, OpenSCAD, SolidWorks, Inventor)
     - [x] Solid / Body count STEP/IFC entity definitions before instancing. Counts need one complete DATA section up to 16 MiB.
-    - [ ] Feature tree step count (FreeCAD, SolidWorks, Inventor)
+    - [x] Feature tree step count (FreeCAD, SolidWorks, Inventor) FreeCAD Part, PartDesign and Sketcher features, with bodies, links and TechDraw pages counted separately.
     - [x] OpenSCAD parameter / customizer variable count Counts the viewer’s editable top-level controls (up to 128).
     - [x] Surface / Face count
     - [x] Edge count
@@ -509,15 +509,15 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Part / Component hierarchy depth STEP occurrence links from a root to the deepest component. A cycle leaves this blank.
     - [ ] Physical mass / Volume / Surface area (mass properties)
     - [x] Material assignment (Steel, Aluminum 6061, Brass, Delrin, ABS, PLA)
-    - [ ] Material density (g/cm³)
-    - [ ] Computed mass / Weight (kg, grams, lbs)
+    - [x] Material density (g/cm³) First FreeCAD material card with declared units, normalized to g/cm³.
+    - [x] Computed mass / Weight (kg, grams, lbs) FreeCAD boxes and full cylinders with one whole-object material, no further solid features. Unitless densities are ignored.
     - [ ] Center of gravity (CG coordinates)
     - [ ] Principal moments of inertia (Ixx, Iyy, Izz)
-    - [x] Threaded hole / Fastener count (M3, M4, M5, 1/4"-20) IFC fastener entities.
-    - [ ] Surface roughness finish specification (Ra µm)
+    - [x] Threaded hole / Fastener count (M3, M4, M5, 1/4"-20) IFC fastener entities. FreeCAD counts threaded Hole operations.
+    - [x] Surface roughness finish specification (Ra µm) FreeCAD Ra or SurfaceRoughnessRa properties carrying length units.
     - [x] Geometric Dimensioning and Tolerancing (GD&T) datum count
     - [x] Design units (millimeters, inches)
-    - [x] Drawing sheet count (for 2D CAD DWG/DXF/DWF) DXF paper layouts exclude model space.
+    - [x] Drawing sheet count (for 2D CAD DWG/DXF/DWF) DXF paper layouts exclude model space. DWF ePlot sheets or DWFx fixed pages.
     - [x] Layer / Level count
     - [x] Authoring CAD system / Kernel (FreeCAD, OpenSCAD, Siemens NX, SolidWorks, CATIA, AutoCAD, Inventor)
   - [x] Open BIM & Architectural Models (IFC)

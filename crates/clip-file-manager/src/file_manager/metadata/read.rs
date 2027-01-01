@@ -661,6 +661,39 @@ def Shader "Paint" {
     }
 
     #[test]
+    fn saved_cad_fields_do_not_require_a_thumbnail_or_executable_geometry() {
+        let xml = r#"<Document ProgramVersion="1.1"><Objects><Object name="Box" type="Part::Box"/></Objects>
+        <ObjectData><Object name="Box"><Properties>
+        <Property name="Material"><Map><Item key="Name" value="Steel"/><Item key="Density" value="7.9e-06 kg/mm^3"/></Map></Property>
+        <Property name="Length"><Float value="20"/></Property>
+        <Property name="Width"><Float value="10"/></Property>
+        <Property name="Height"><Float value="5"/></Property>
+        <Property name="Ra"><String value="800 nm"/></Property>
+        </Properties></Object></ObjectData></Document>"#;
+        let info = packed("block.FCStd", &[("Document.xml", xml)]);
+        assert_eq!(info.cell(Field::MaterialDensity), "7.9");
+        assert_eq!(info.cell(Field::MassG), "7.9");
+        assert_eq!(info.cell(Field::FinishRa), "0.8");
+        assert_eq!(info.cell(Field::FirstMaterial), "Steel");
+        assert_eq!(info.count(Field::Shapes), Some(1));
+        let change=xml.replace("</Objects>",r#"<Object name="Hole" type="PartDesign::Hole"/></Objects>"#)
+            .replace("</ObjectData>",r#"<Object name="Hole"><Properties><Property name="Threaded"><Bool value="true"/></Property></Properties></Object></ObjectData>"#);
+        let part = packed("part.FCStd", &[("Document.xml", &change)]);
+        assert_eq!(part.count(Field::Threaded), Some(1));
+        assert_eq!(part.value(Field::MassG), None);
+        let package = packed(
+            "diagram.dwfx",
+            &[(
+                "manifest.xml",
+                r#"<Manifest><Properties><Property name="SourceProductName" value="CAD"/></Properties><Sections><Section type="com.autodesk.dwf.ePlot"/><Section type="com.autodesk.dwf.eModel"/></Sections></Manifest>"#,
+            )],
+        );
+        assert_eq!(package.count(Field::Sheets), Some(1));
+        assert_eq!(package.count(Field::Models), Some(1));
+        assert_eq!(package.cell(Field::CadSystem), "CAD");
+    }
+
+    #[test]
     fn cad_uses_saved_paper_layouts_and_top_level_script_controls() {
         let dxf = record(
             "plate.dxf",

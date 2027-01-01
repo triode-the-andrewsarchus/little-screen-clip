@@ -49,6 +49,7 @@ pub mod graph;
 pub mod models;
 pub mod notation;
 mod packages;
+pub use packages::cad::{FreeCadInventory, freecad_inventory};
 pub mod paging;
 pub mod projects;
 mod resin;

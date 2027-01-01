@@ -8,15 +8,7 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
             let size = input.file.metadata().map_err(|e| e.to_string())?.len();
             let limit = if size > 16 << 20 { 128 << 10 } else { 16 << 20 };
             let info = model3d::part21(&prefix(input.file, limit)?, input.ext, input.cancel)?;
-            for (label, value) in info.header.properties {
-                match label.as_str() {
-                    "Author" => out.text(Field::Author, value),
-                    "Timestamp" => out.recorded(Field::Authored, &value),
-                    "Schema" => out.text(Field::CadSchema, value),
-                    "Preprocessor" | "Originating system" => out.text(Field::CadSystem, value),
-                    _ => (),
-                }
-            }
+            properties(info.header.properties, out);
             if let Some(t) = info.topology {
                 topology(t, out)
             }
@@ -34,6 +26,15 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
             let script = model3d::scad::Script::parse(text)?;
             out.number(Field::Parameters, script.parameters.len());
             out.text(Field::CadSystem, "OpenSCAD");
+        }
+        "fcstd" => freecad(inspection::freecad_inventory(input.file)?, out),
+        "dwf" | "dwfx" | "sat" | "sab" | "iam" | "ipt" | "idw" | "rfa" | "rvt" | "par" | "asm"
+        | "psm" | "dft" | "sldasm" | "slddrw" | "sldprt" => {
+            let bytes = snapshot(input.file, 16 << 20)?;
+            properties(
+                model3d::saved::properties(&input.entry.path, &bytes, input.cancel)?,
+                out,
+            );
         }
         _ => (),
     }
@@ -65,6 +66,77 @@ fn topology(t: model3d::Topology, out: &mut Summary) {
         out.number(Field::Datums, t.datums);
         if let Some(depth) = t.depth {
             out.number(Field::StructDepth, depth)
+        }
+    }
+}
+
+fn properties(values: Vec<(String, String)>, out: &mut Summary) {
+    for (key, value) in values {
+        let field = match key.as_str() {
+            "Title" => Field::Project,
+            "Author" => Field::Author,
+            "Timestamp" => {
+                out.recorded(Field::Authored, &value);
+                continue;
+            }
+            "Schema" => Field::CadSchema,
+            "Preprocessor" | "Originating system" | "Product" | "Created with" | "Application" => {
+                Field::CadSystem
+            }
+            "DWF version" | "File version" | "Revit version" | "Inventor release" => Field::Version,
+            "Part number" => Field::PartNumber,
+            "Revision" => Field::Revision,
+            _ => {
+                saved_count(&key, &value, out);
+                continue;
+            }
+        };
+        out.text(field, value);
+    }
+}
+
+fn saved_count(key: &str, value: &str, out: &mut Summary) {
+    let field = match key {
+        "Components" => Field::Components,
+        "Sheets" | "Fixed pages" => Field::Sheets,
+        "Models" => Field::Models,
+        "Bodies" => Field::Bodies,
+        "Faces" => Field::Faces,
+        "Edges" => Field::Edges,
+        "Records" => Field::Entities,
+        _ => return,
+    };
+    if let Ok(n) = value.parse::<u64>() {
+        out.number(field, n)
+    }
+}
+
+fn freecad(info: inspection::FreeCadInventory, out: &mut Summary) {
+    out.text(Field::CadSystem, "FreeCAD");
+    out.text(Field::Project, info.title);
+    out.text(Field::Version, info.version);
+    out.text(Field::Author, info.author);
+    out.recorded(Field::Authored, &info.date);
+    out.number(Field::Shapes, info.features);
+    out.number(Field::Bodies, info.bodies);
+    out.number(Field::Components, info.links);
+    out.number(Field::Sheets, info.sheets);
+    out.number(Field::Threaded, info.threaded);
+    out.text(Field::FirstMaterial, info.material);
+    for (field, value) in [
+        (Field::MaterialDensity, info.density_g_cm3),
+        (Field::MassG, info.mass_g),
+        (Field::FinishRa, info.roughness_um),
+    ] {
+        if let Some(n) = value {
+            out.measurement(
+                field,
+                n,
+                format!("{n:.5}")
+                    .trim_end_matches('0')
+                    .trim_end_matches('.')
+                    .to_string(),
+            );
         }
     }
 }

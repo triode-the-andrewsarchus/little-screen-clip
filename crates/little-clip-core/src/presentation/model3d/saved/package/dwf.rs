@@ -18,7 +18,7 @@ struct Thumbnail {
     path: String,
 }
 
-pub(super) fn open<'a>(
+pub(in super::super) fn open<'a>(
     view: &mut Preview,
     bytes: &'a [u8],
     at: usize,
@@ -66,11 +66,12 @@ fn parts(zip: &Archive<'_>) -> Parts {
     parts
 }
 
-pub(super) fn inspect(
+pub(in super::super) fn inspect(
     view: &mut Preview,
     zip: &mut Archive<'_>,
     cancel: &AtomicBool,
     sheets: Option<&mut Sheets>,
+    images: bool,
 ) -> Result<(), String> {
     let Parts {
         manifest,
@@ -79,17 +80,11 @@ pub(super) fn inspect(
         mut candidates,
         opc,
     } = parts(zip);
-    if pages != 0 {
-        view.details.push(("Fixed pages".into(), pages.to_string()));
-    }
-    if let Some(path) = properties
-        && let Ok(bytes) = zip_content::entry(zip, &path, MAX_PROPERTIES)
-        && let Ok(doc) = xml(&bytes)
-    {
-        product(view, doc.root_element());
-    }
+    document_properties(view, zip, properties, pages);
     cancelled(cancel)?;
-    let mut pictures = package_thumbnail(zip)
+    let mut pictures = images
+        .then(|| package_thumbnail(zip))
+        .flatten()
         .map(|path| Thumbnail { row: None, path })
         .into_iter()
         .collect::<Vec<_>>();
@@ -100,6 +95,10 @@ pub(super) fn inspect(
         if !root.has_tag_name("Manifest") {
             return Err("Invalid DWF manifest".into());
         }
+        if !images {
+            describe(view, root);
+            return Ok(());
+        }
         if resources(view, root, &mut pictures, zip, &path) {
             // The manifest is authoritative. Other ePlot images can be
             // reference photographs, watermarks, or material textures.
@@ -109,6 +108,9 @@ pub(super) fn inspect(
         return Err("Missing DWF package manifest".into());
     }
     cancelled(cancel)?;
+    if !images {
+        return Ok(());
+    }
     decode_views(view, zip, cancel, pictures, sheets)?;
     if view.image.is_none() {
         view.image = largest_preview(zip, candidates);
@@ -207,6 +209,23 @@ fn package_thumbnail(zip: &mut Archive<'_>) -> Option<String> {
         })
         .and_then(|n| attr(n, "Target"))
         .map(|s| s.trim_start_matches('/').to_owned())
+}
+
+fn document_properties(
+    view: &mut Preview,
+    zip: &mut Archive<'_>,
+    properties: Option<String>,
+    pages: usize,
+) {
+    if pages != 0 {
+        view.details.push(("Fixed pages".into(), pages.to_string()));
+    }
+    if let Some(path) = properties
+        && let Ok(bytes) = zip_content::entry(zip, &path, MAX_PROPERTIES)
+        && let Ok(doc) = xml(&bytes)
+    {
+        product(view, doc.root_element());
+    }
 }
 
 fn product(view: &mut Preview, root: Node<'_, '_>) {
