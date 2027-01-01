@@ -410,6 +410,23 @@ impl Camera {
         self.transform_capped(rect, bounds, target, 1.6)
     }
 
+    /// Fit image-like documents to their pane, including physical drawings
+    /// whose coordinate units can be much smaller than screen points.
+    pub(super) fn image_view(
+        &mut self,
+        ui: &mut Ui,
+        area: Rect,
+        bounds: Rect,
+    ) -> Option<(egui::Response, egui::emath::TSTransform)> {
+        if !area.is_positive() {
+            return None;
+        }
+        let response = ui.allocate_rect(area, egui::Sense::click_and_drag());
+        self.navigate(ui, area, &response);
+        let transform = self.transform_capped(area, bounds, None, f32::INFINITY)?;
+        Some((response, transform))
+    }
+
     pub(super) fn transform_capped(
         &mut self,
         rect: Rect,

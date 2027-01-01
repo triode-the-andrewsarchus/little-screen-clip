@@ -148,6 +148,8 @@ The header tells you what the row counts. A document can have more pages, cells 
 | [Arrow and Parquet tables](strip:columnar) | .arrow .feather .parquet .duckdb .ddb | Open to page through rows and columns. Select a base table for DuckDB. |
 | [HDF datasets](strip:hdf) | .hdf .h4 .hdf4 .h5 .hdf5 | Browse dataset paths and select a numeric array. Move a dimension slider to sample another plane. |
 | [Raster maps](strip:geo-raster) | .tif .tiff .geotif .geotiff .cog .hgt .asc .grd .img .bt | Click a point to pin its coordinates and sample values. Change the RGB bands for false color, or use Terrain and Relief on elevations. Surfer, ERDAS and Binary Terrain need the optional GDAL tools. |
+| [Image volumes](strip:volume) | .nii .nii.gz .nrrd | Drag across a slice to line up all three planes. Scroll to step through slices, drag the volume to rotate it or double-click a pane to expand it. **Level** and **Width** adjust contrast. Large volumes are sampled. |
+| [DICOM images](strip:dicom) | .dcm | Open a slice to see compatible neighbors in the same folder. A dedicated folder can show several series. These local previews are for inspection only. Image pixels may contain identifying text. |
 | [NumPy arrays](strip:numpy) | .npy .npz | Pick an array, move through its leading axes and inspect values, profiles or a histogram. Complex numbers show magnitude. Object arrays show metadata only. |
 | [NetCDF variables](strip:netcdf) | .nc .nc4 | Check the units and dimensions, then compare a row profile with the heatmap. |
 | [MATLAB workspaces](strip:matlab) | .mat | Choose a saved variable and inspect a plane, profile or histogram. Large Level 5 arrays can show metadata only. |

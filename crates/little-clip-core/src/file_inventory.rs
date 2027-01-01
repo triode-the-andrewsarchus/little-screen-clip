@@ -73,7 +73,7 @@ impl Entry {
     }
 
     pub fn document_format(&self) -> Option<file_format::Format> {
-        if self.is_document_package() {
+        if self.is_document_package() || self.regular_file && file_format::is_dicom(&self.path) {
             return Some(file_format::Format::Reference);
         }
         self.regular_file
@@ -478,7 +478,7 @@ fn directory_read_error(path: &Path, error: std::io::Error) -> String {
 
 fn directory_hint(path: &Path) -> Option<FormatHint> {
     let root = crate::kernel_interface::DocumentResources::in_directory(path).ok()?;
-    let marker = file_format::ros2_metadata(&root)?;
+    let marker = file_format::ros2_metadata(&root).or_else(|| file_format::dicom_marker(&root))?;
     let mut revision = std::collections::hash_map::DefaultHasher::new();
     identity(&marker.metadata().ok()?).hash(&mut revision);
     Some(FormatHint::Package {
@@ -713,6 +713,36 @@ mod tests {
         assert!(!observed.system);
         assert_eq!(observed.entries.len(), 1);
         assert_eq!(observed.entries[0].path, original.join("original.txt"));
+    }
+
+    #[test]
+    fn dicom_folder_detection_requires_two_regular_images_and_no_unrelated_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("scans");
+        std::fs::create_dir(&folder).unwrap();
+        let package =
+            || read_directory(tmp.path(), &false.into()).unwrap().entries[0].is_document_package();
+        let mut prefix = [0; 132];
+        prefix[128..].copy_from_slice(b"DICM");
+        std::fs::write(folder.join("a.DCM"), prefix).unwrap();
+        assert!(!package());
+        std::os::unix::fs::symlink("a.DCM", folder.join("b.dcm")).unwrap();
+        assert!(!package());
+        std::fs::remove_file(folder.join("b.dcm")).unwrap();
+        std::fs::write(folder.join("b.dcm"), b"legacy schematic library").unwrap();
+        assert!(!package());
+        std::fs::write(folder.join("b.dcm"), prefix).unwrap();
+        assert!(package());
+        let list = read_directory(&folder, &false.into()).unwrap();
+        for entry in list.entries {
+            assert_eq!(
+                entry.document_format(),
+                Some(file_format::Format::Reference)
+            );
+            assert_eq!(file_format::inspection_extension(&entry.path), None);
+        }
+        std::fs::write(folder.join("notes.txt"), "mixed folder").unwrap();
+        assert!(!package());
     }
 
     #[test]

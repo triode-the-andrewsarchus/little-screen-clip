@@ -69,17 +69,9 @@ impl State {
         r: &Raster,
     ) -> [f32; 2] {
         let fallback = self.pinned.unwrap_or([0.5; 2]);
-        if !area.is_positive() {
-            return fallback;
-        }
-        let response = ui.allocate_rect(area, egui::Sense::click_and_drag());
-        self.camera.navigate(ui, area, &response);
         let [w, h] = r.size.map(|n| n as f32);
         let bounds = Rect::from_min_size(Pos2::ZERO, vec2(w, h));
-        let Some(t) = self
-            .camera
-            .transform_capped(area, bounds, None, f32::INFINITY)
-        else {
+        let Some((response, t)) = self.camera.image_view(ui, area, bounds) else {
             return fallback;
         };
         let image = t * bounds;

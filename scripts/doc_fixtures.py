@@ -76,6 +76,8 @@ SAMPLES = {
     'lightburn': FORMATS / 'tile.lbrn2',
     'numpy': FORMATS / 'surface.npz',
     'sensor-recording': FORMATS / 'rover.mcap',
+    'volume': FORMATS / 'phantom.nii.gz',
+    'dicom': FORMATS / 'phantom.dcm',
     'geo-raster': FORMATS / 'ridge.tif',
     'netcdf': FORMATS / 'tide.nc',
     'matlab': FORMATS / 'tide.mat',

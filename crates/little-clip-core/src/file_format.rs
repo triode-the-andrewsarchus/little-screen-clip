@@ -106,6 +106,41 @@ pub fn ros2_metadata(root: &crate::kernel_interface::DocumentResources) -> Optio
     (value.is_empty() || value.starts_with(['{', '#'])).then_some(file)
 }
 
+/// DICOM is Files-only. Do not advertise it via the shared clipboard and
+/// Canvas inspection registry, even when the source has no patient tags.
+pub fn is_dicom(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("dcm"))
+}
+
+/// Require a dedicated folder and two Part 10 files. A loose image among
+/// unrelated downloads must never turn the enclosing folder into a viewer.
+pub fn dicom_marker(root: &crate::kernel_interface::DocumentResources) -> Option<File> {
+    use std::os::unix::fs::FileExt;
+    let dir = root.directory_reference(".").ok()?;
+    let entries = std::fs::read_dir(dir.anchor()).ok()?;
+    let mut found = Vec::new();
+    for entry in entries.take(32) {
+        let name = entry.ok()?.file_name();
+        if name.as_encoded_bytes().starts_with(b".") || name.eq_ignore_ascii_case("DICOMDIR") {
+            continue;
+        }
+        if !is_dicom(Path::new(&name)) {
+            return None;
+        }
+        if found.len() < 2 {
+            let f = root.open_reference_no_links(name.to_str()?).ok()?;
+            let mut marker = [0; 4];
+            f.read_exact_at(&mut marker, 128).ok()?;
+            if &marker != b"DICM" {
+                return None;
+            }
+            found.push(f);
+        }
+    }
+    (found.len() == 2).then(|| found.remove(0))
+}
+
 /// Markers are relative to the package root, never absolute desktop paths.
 pub fn package_markers(path: &Path) -> &'static [&'static str] {
     match lowercase_extension(path).as_deref() {
@@ -173,7 +208,14 @@ pub fn inspection_extension(path: &Path) -> Option<Cow<'_, str>> {
         {
             return Some(Cow::Borrowed("pxm-directory"));
         }
-        for ext in ["pkg.tar.zst", "pkg.tar.xz", "psf.gz", "psfu.gz", "pcf.gz"] {
+        for ext in [
+            "pkg.tar.zst",
+            "pkg.tar.xz",
+            "psf.gz",
+            "psfu.gz",
+            "pcf.gz",
+            "nii.gz",
+        ] {
             if name
                 .get(name.len().saturating_sub(ext.len() + 1)..)
                 .is_some_and(|s| {
@@ -344,6 +386,8 @@ fn is_inspection(ext: &str) -> bool {
             | "lbrn2"
             | "bag"
             | "mcap"
+            | "nii"
+            | "nrrd"
             | "npy"
             | "npz"
             | "zarr"

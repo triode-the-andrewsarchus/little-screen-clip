@@ -125,7 +125,7 @@ fn other_document(
     token: &AtomicBool,
 ) -> Result<View, String> {
     match path {
-        path if files::reference::is_score(path) => Ok(View::Score(Box::new(
+        path if files::reference::is_score(path) => Ok(View::Reference(Box::new(
             files::reference::Viewer::load(path, token, CompanionScope::SourceOnly)?,
         ))),
         path if brushes::is_brush_file(path) => Ok(View::Brushes(Box::new(

@@ -141,17 +141,9 @@ impl State {
         poster: Option<&TextureHandle>,
         project: &Arc<Project>,
     ) {
-        if !area.is_positive() {
-            return;
-        }
-        let response = ui.allocate_rect(area, egui::Sense::drag());
-        self.camera.navigate(ui, area, &response);
         let [w, h] = project.size();
         let bounds = Rect::from_min_size(Pos2::ZERO, vec2(w, h));
-        let Some(t) = self
-            .camera
-            .transform_capped(area, bounds, None, f32::INFINITY)
-        else {
+        let Some((_, t)) = self.camera.image_view(ui, area, bounds) else {
             return;
         };
         let density = ui

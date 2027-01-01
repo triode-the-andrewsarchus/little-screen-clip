@@ -52,7 +52,7 @@ pub(super) fn read(
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Kind {
+pub(in crate::inspection) enum Kind {
     I8,
     U8,
     I16,
@@ -79,7 +79,7 @@ const TYPES: [(Kind, &str, &str); 10] = [
 ];
 
 impl Kind {
-    fn size(self) -> usize {
+    pub(in crate::inspection) fn size(self) -> usize {
         match self {
             Self::I8 | Self::U8 => 1,
             Self::I16 | Self::U16 => 2,
@@ -88,7 +88,12 @@ impl Kind {
         }
     }
 
-    fn value(self, data: &[u8], index: usize, little: bool) -> Option<f64> {
+    pub(in crate::inspection) fn value(
+        self,
+        data: &[u8],
+        index: usize,
+        little: bool,
+    ) -> Option<f64> {
         let size = self.size();
         let bytes = data.get(index.checked_mul(size)?..)?.get(..size)?;
         let mut buf = [0; 8];

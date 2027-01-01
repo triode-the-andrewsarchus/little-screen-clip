@@ -339,7 +339,7 @@ impl Viewers {
                                 source,
                             )
                         && let Some(data) =
-                            super::reference::recording_directory(&root, false, cancel)
+                            super::reference::package_directory(&root, false, cancel)
                     {
                         let viewer = super::reference::Viewer::from_inspection(data?);
                         return Ok((Loaded::Reference(Box::new(viewer)), None));
@@ -1340,6 +1340,8 @@ fn kind(path: &Path) -> Kind {
         || little_clip_core::subtitles::is_subtitle_path(path)
     {
         Kind::Text
+    } else if little_clip_core::file_format::is_dicom(path) {
+        Kind::Document(Format::Reference)
     } else if let Some(format) = Format::for_path(path) {
         Kind::Document(format)
     } else {
@@ -2048,6 +2050,37 @@ mod tests {
     #[test]
     fn blender_projects_open_in_the_model_studio() {
         assert!(matches!(kind(Path::new("kettle.BLEND")), Kind::Model));
+    }
+
+    #[test]
+    fn volume_inputs_reach_the_interactive_viewer_instead_of_generic_archive_or_binary_views() {
+        use clip_file_formats::{inspection::Visual, reference::Content};
+        let base =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../clip-file-formats/tests/fixtures");
+        let token = false.into();
+        let tmp = tempfile::tempdir().unwrap();
+        for (source, name) in [
+            ("phantom.dcm", "Scan.DCM"),
+            ("phantom.nii.gz", "Study.NII.GZ"),
+            ("phantom.nrrd", "Study.NRRD"),
+        ] {
+            let path = tmp.path().join(name);
+            std::fs::copy(base.join(source), &path).unwrap();
+            assert_eq!(kind(&path), Kind::Document(Format::Reference), "{name}");
+            let strip = super::super::reference::load(&path, &token);
+            let Some(Content::Inspection(doc)) = strip.reference().map(AsRef::as_ref) else {
+                panic!("{name}")
+            };
+            assert!(strip.image.is_some());
+            assert!(matches!(doc.visual, Visual::Volume(None)));
+            assert!(
+                matches!(
+                    load(&path, &AppConfig::default(), &token),
+                    Ok(Loaded::Reference(_))
+                ),
+                "{name}"
+            );
+        }
     }
 
     #[test]

@@ -18,6 +18,7 @@ static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(2, 
 pub(super) struct Frame<K> {
     pub current: Option<K>,
     pub started: f64,
+    delay: f64,
     pending: Option<AsyncSlot<K, Result<ColorImage, String>>>,
     pub shown: Option<(K, TextureHandle)>,
     pub error: Option<String>,
@@ -28,6 +29,7 @@ impl<K> Default for Frame<K> {
         Self {
             current: None,
             started: 0.,
+            delay: 0.045,
             pending: None,
             shown: None,
             error: None,
@@ -36,6 +38,15 @@ impl<K> Default for Frame<K> {
 }
 
 impl<K: Copy + PartialEq> Frame<K> {
+    /// Interactive cuts through a resident volume need to follow the cursor
+    /// while it moves. Expensive document redraws still wait for a pause.
+    pub fn live() -> Self {
+        Self {
+            delay: 0.,
+            ..Self::default()
+        }
+    }
+
     pub fn updating(&self) -> bool {
         self.current != self.shown.as_ref().map(|x| x.0) && self.error.is_none()
     }
@@ -58,7 +69,7 @@ impl<K: Copy + PartialEq> Frame<K> {
             return;
         }
         ui.ctx().request_repaint_after(Duration::from_millis(24));
-        if now - self.started < 0.045 {
+        if now - self.started < self.delay {
             return;
         }
         self.pending.get_or_insert_with(|| {

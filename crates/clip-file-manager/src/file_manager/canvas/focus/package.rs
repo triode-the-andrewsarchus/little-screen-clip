@@ -36,14 +36,14 @@ impl PackageViewer {
                 let path = PathBuf::from(format!("Document.{ext}"));
                 let view = if file_format::inspection_extension(&path).is_some() {
                     let data = files::reference::inspect(&mut file, ext, token, None).ok()?;
-                    View::Score(Box::new(files::reference::Viewer::from_inspection(data)))
+                    View::Reference(Box::new(files::reference::Viewer::from_inspection(data)))
                 } else {
                     studio(&mut file, &path, "", token).ok()?
                 };
                 if !matches!(
                     view,
                     View::Session(..)
-                        | View::Score(_)
+                        | View::Reference(_)
                         | View::Book(..)
                         | View::Paper(_)
                         | View::Office(_)
@@ -75,7 +75,7 @@ impl PackageViewer {
                 session.tick(ui.ctx());
                 session.render(ui, palette, close);
             }
-            View::Score(reader) => reader.ui(ui, close, palette),
+            View::Reference(reader) => reader.ui(ui, close, palette),
             View::Book(reader, _) => {
                 reader.poll(ui.ctx());
                 reader.ui(ui, close, palette);

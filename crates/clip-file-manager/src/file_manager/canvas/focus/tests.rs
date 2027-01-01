@@ -344,7 +344,7 @@ fn confined_studios_identify_real_attachments_and_reject_an_escaped_base() {
         assert!(matches!(load(name).unwrap(), View::Eda(..)), "{name}");
     }
     put("score.ly", br#"{ c'4 r2. }"#);
-    assert!(matches!(load("score.ly").unwrap(), View::Score(_)));
+    assert!(matches!(load("score.ly").unwrap(), View::Reference(_)));
     put(
         "work.base",
         b"views:\n  - type: table\n    name: Reading\n    order: [file.name, author]\n",
@@ -489,6 +489,8 @@ fn visual_records_reach_the_file_and_canvas_readers() {
         "tile.lbrn2",
         "rover.bag",
         "rover.mcap",
+        "phantom.nii.gz",
+        "phantom.nrrd",
         "ridge.tif",
         "ridge.asc",
         "surface.npy",
@@ -609,13 +611,15 @@ fn check_inspection_route(
         panic!("Missing {name} controls")
     };
     assert_eq!(canvas.rows.len(), strip.rows.len());
-    assert!(
-        matches!(
-            open(root.clone(), name, "", vec![], token),
-            Ok(View::Preview)
-        ),
-        "{name}"
-    );
+    let focused = open(root, name, "", vec![], token).unwrap();
+    if matches!(
+        name,
+        "rover.mcap" | "rover.bag" | "phantom.nii.gz" | "phantom.nrrd"
+    ) {
+        assert!(matches!(focused, View::Reference(_)), "{name}");
+    } else {
+        assert!(matches!(focused, View::Preview), "{name}");
+    }
 }
 
 #[test]
@@ -655,4 +659,22 @@ fn a_web_font_card_has_visible_ink_and_opens_the_specimen_viewer() {
     assert!(sample.pixels().iter().any(|p| p.a() > 0));
     let view = open(root, name, "", Vec::new(), &token).unwrap();
     assert!(matches!(view, View::Font(_)));
+}
+
+#[test]
+fn volume_and_recording_focus_stays_in_the_bound_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../clip-file-formats/tests/fixtures");
+    let dir = tmp.path().join("recording");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::copy(fixture.join("rover.mcap"), dir.join("part.mcap")).unwrap();
+    std::fs::write(dir.join("metadata.yaml"),
+        "rosbag2_bagfile_information:\n  storage_identifier: mcap\n  relative_file_paths: [part.mcap]\n").unwrap();
+    std::fs::copy(fixture.join("phantom.dcm"), tmp.path().join("image.dcm")).unwrap();
+    let root = Arc::new(DocumentResources::in_directory(tmp.path()).unwrap());
+    let focus = |name| open(root.clone(), name, "", vec![], &false.into()).unwrap();
+    assert!(matches!(focus("recording"), View::Reference(_)));
+    assert!(!cards::accepts(Path::new("image.dcm")));
+    assert!(matches!(focus("image.dcm"), View::Preview));
+    assert!(matches!(focus("../recording"), View::Preview));
 }

@@ -21,7 +21,7 @@ enum View {
     Opening(Task<Result<Box<View>, String>>),
     Session(Box<StudioSession>, Option<TempDir>),
     Midi(Box<crate::midi_view::MidiViewerState>),
-    Score(Box<files::reference::Viewer>),
+    Reference(Box<files::reference::Viewer>),
     Mail(Box<files::mail::Viewer>),
     Font(Box<files::font_strip::viewer::Viewer>),
     Book(Box<files::ebook::Viewer>, TempDir),
@@ -161,7 +161,7 @@ impl Interaction {
                     view.ui(ui, &mut back, palette);
                 }
                 View::Mail(view) => view.ui(ui, &mut back, palette),
-                View::Score(view) => view.ui(ui, &mut back, palette),
+                View::Reference(view) => view.ui(ui, &mut back, palette),
                 View::Book(view, _dir) => {
                     view.poll(ui.ctx());
                     view.ui(ui, &mut back, palette);
@@ -361,6 +361,20 @@ fn display(ui: &Ui, tex: &TextureHandle, clip: Rect, rect: Rect) {
     );
 }
 
+// A focused folder can expose the bounded ROS recording reader. It does
+// not acquire the local Files viewer's authority to inspect other packages.
+fn open_folder(root: &DocumentResources, name: &str, token: &AtomicBool) -> Result<View, String> {
+    let Ok(directory) = root.directory_reference(name) else {
+        return Ok(View::Preview);
+    };
+    let Some(data) = files::reference::recording_directory(&directory.into(), false, token) else {
+        return Ok(View::Preview);
+    };
+    Ok(View::Reference(Box::new(
+        files::reference::Viewer::from_inspection(data?),
+    )))
+}
+
 fn open(
     root: Arc<DocumentResources>,
     name: &str,
@@ -370,21 +384,19 @@ fn open(
 ) -> Result<View, String> {
     // Magnify the confined card. Never reopen project metadata as a
     // general-purpose attachment or follow a newly substituted symlink.
-    if assets::Kind::of(name).is_none() {
+    let Some(kind) = assets::Kind::of(name) else {
         return Ok(View::Preview);
-    }
+    };
     let path = Path::new(name);
     let ext = path.extension().unwrap_or_default().to_ascii_lowercase();
     let Ok(mut file) = root.open_reference(name) else {
-        return Ok(View::Preview);
+        return open_folder(&root, name, token);
     };
     let source = FileSource::capture_file(&file)?;
     let result = match ext.as_encoded_bytes() {
         b"canvas" => nested(&file, root, source.path(), ancestors, token)?,
         b"pdf" => View::Paper(paper::Paper::new(&file, sub, token)?),
-        _ if !sub.is_empty() && assets::Kind::of(name) == Some(assets::Kind::Note) => {
-            fragment(&file, sub, token)?
-        }
+        _ if !sub.is_empty() && kind == assets::Kind::Note => fragment(&file, sub, token)?,
         b"svg" | b"svgz" => drawing(&file)?,
         b"clip-analysis" => View::Analysis(Box::new(files::signal_view::Viewer::restore(
             &held(&file),
@@ -440,6 +452,14 @@ fn media(
     root: &DocumentResources,
 ) -> Result<View, String> {
     let path = Path::new(name);
+    if let Some(ext) = file_format::inspection_extension(path)
+        && files::reference::needs_full_inspection(&ext)
+    {
+        let data = files::reference::inspect_viewer(file, &ext, token, None)?;
+        return Ok(View::Reference(Box::new(
+            files::reference::Viewer::from_inspection(data),
+        )));
+    }
     if let Some(viewer) = map_view(path, file, token, root)? {
         return Ok(View::Map(viewer));
     }

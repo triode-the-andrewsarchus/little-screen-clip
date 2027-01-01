@@ -245,6 +245,8 @@ impl Sources {
                             | "nc4"
                             | "lbrn"
                             | "lbrn2"
+                            | "nii"
+                            | "nrrd"
                             | "mcap"
                             | "bag"
                             | "npy"
@@ -260,7 +262,12 @@ impl Sources {
             {
                 size.clamp(512 * 1024, 32 << 20)
             }
-            Kind::Card if little_clip_core::model3d::is_survey(Path::new(name)) => {
+            Kind::Card
+                if little_clip_core::model3d::is_survey(Path::new(name))
+                    || little_clip_core::file_format::inspection_extension(Path::new(name))
+                        .as_deref()
+                        == Some("nii.gz") =>
+            {
                 size.clamp(512 * 1024, 32 << 20)
             }
             Kind::Card | Kind::Folder => size.max(512 * 1024),

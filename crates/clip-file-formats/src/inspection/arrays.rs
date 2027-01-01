@@ -3,6 +3,7 @@
 pub(super) mod atlas;
 mod directory;
 mod native;
+pub(super) use native::Kind;
 #[cfg(test)]
 mod tests;
 

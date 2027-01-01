@@ -16,6 +16,7 @@ pub mod hardware;
 pub mod levels;
 pub mod lightburn;
 pub mod linux_config;
+pub mod medical;
 pub mod outline;
 pub mod probe;
 pub mod profile;
@@ -102,6 +103,7 @@ pub enum Visual {
     Photo(Box<sidecar::Photo>),
     Raster(std::sync::Arc<raster_gis::Raster>),
     Recording(std::sync::Arc<robotics::Recording>),
+    Volume(Option<std::sync::Arc<medical::Study>>),
     Graph(Box<graph::Graph>),
     Asset(Box<visual::Asset>),
     Frames(paging::Frames),
@@ -242,6 +244,7 @@ impl Report {
         let visual = match &self.visual {
             Visual::Raster(v) => v.heap_bytes(),
             Visual::Recording(v) => v.heap_bytes(),
+            Visual::Volume(study) => study.as_ref().map_or(0, |s| s.heap_bytes()),
             Visual::Photo(v) => v.heap_bytes(),
             Visual::LightBurn(v) => v.heap_bytes(),
             Visual::Artwork(v) => v.heap_bytes(),
@@ -427,6 +430,7 @@ fn read_scoped(
     }
     file.rewind().map_err(|e| e.to_string())?;
     let result = match (ext, root) {
+        ("nii" | "nii.gz" | "nrrd" | "dcm", dir) => medical::read(file, ext, dir, strip, cancel)?,
         ("mcap" | "bag" | "ros2-directory", dir) => robotics::read(file, ext, dir, strip, cancel)?,
         ("zarr-directory", Some(dir)) => arrays::read_directory(file, dir, cancel)?,
         (".zarray" | ".zgroup" | "zarr.json", _) => {

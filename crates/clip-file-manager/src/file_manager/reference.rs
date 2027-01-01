@@ -12,6 +12,19 @@ pub(super) fn recording_directory(
         .map(|r| r.map(preview_data))
 }
 
+pub(super) fn package_directory(
+    root: &DocumentResources,
+    strip: bool,
+    token: &AtomicBool,
+) -> Option<Result<PreviewData, String>> {
+    recording_directory(root, strip, token).or_else(|| {
+        little_clip_core::file_format::dicom_marker(root)?;
+        Some(
+            clip_file_formats::inspection::medical::directory(root, strip, token).map(preview_data),
+        )
+    })
+}
+
 pub(super) fn package_metadata(dir: &Path) -> Result<std::path::PathBuf, String> {
     let root = DocumentResources::in_directory(dir).map_err(|e| e.to_string())?;
     for &name in little_clip_core::file_format::package_markers(dir) {
@@ -52,7 +65,13 @@ pub(super) fn identified(
 pub(super) mod inspection;
 pub(super) use inspection::{Inspector, canvas_image};
 
-fn inspect_viewer(
+// Large inputs retain a much smaller sample (or just a poster) in the
+// shelf and on the board. Reopen the full controls on focus in both hosts.
+pub(super) fn needs_full_inspection(ext: &str) -> bool {
+    matches!(ext, "mcap" | "bag" | "dcm" | "nii" | "nii.gz" | "nrrd")
+}
+
+pub(super) fn inspect_viewer(
     file: &mut std::fs::File,
     ext: &str,
     token: &AtomicBool,
@@ -61,11 +80,10 @@ fn inspect_viewer(
     if matches!(ext, "pxd" | "pxm" | "pxd-directory" | "pxm-directory") {
         clip_file_formats::inspection::read_layered_design(file, ext, token, companions)
             .map(preview_data)
-    } else if matches!(ext, "mcap" | "bag")
-        || ext.starts_with("boot-")
-        || ext.starts_with("capture-")
+    } else if needs_full_inspection(ext) || ext.starts_with("boot-") || ext.starts_with("capture-")
     {
-        clip_file_formats::inspection::read(file, ext, token).map(preview_data)
+        clip_file_formats::inspection::read_with_resources(file, ext, token, companions)
+            .map(preview_data)
     } else {
         inspect(file, ext, token, companions)
     }
@@ -80,7 +98,7 @@ pub(super) fn inspect(
     if ext.starts_with("boot-") {
         return clip_file_formats::inspection::boot::preview(file, ext, token).map(preview_data);
     }
-    let mut doc = if matches!(ext, "mcap" | "bag") {
+    let mut doc = if needs_full_inspection(ext) {
         clip_file_formats::inspection::read_strip(file, ext, token)?
     } else {
         clip_file_formats::inspection::read_with_resources(file, ext, token, companions)?
@@ -142,6 +160,7 @@ fn inspection_resources(
         "xmp" | "cos" | "aae" => {
             clip_file_formats::inspection::sidecar::resource_directory(resolved, ext)?
         }
+        "dcm" if focus.is_some() => path.parent()?,
         "pxm-directory" => path.parent()?.parent()?,
         "vmt" | "zarr-directory" | "pxd-directory" => path.parent()?,
         "rpp" | "als" | "dawproject" | "tscn" | "tres" | "bwproject" | "idml" | "vpk"
@@ -177,6 +196,9 @@ fn read(
     token: &AtomicBool,
     focus: Option<CompanionScope>,
 ) -> Result<(PreviewData, Option<engraving::Engraving>), String> {
+    if little_clip_core::file_format::is_dicom(path) {
+        return read_inspection(path, "dcm", token, focus).map(|data| (data, None));
+    }
     if let Some(ext) = little_clip_core::file_format::inspection_extension(path) {
         return read_inspection(path, &ext, token, focus).map(|data| (data, None));
     }
@@ -249,7 +271,7 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
     }
     if path.is_dir()
         && let Ok(root) = DocumentResources::in_directory(path)
-        && let Some(data) = recording_directory(&root, true, token)
+        && let Some(data) = package_directory(&root, true, token)
     {
         return data.unwrap_or_else(|error| PreviewData::new(String::new(), error, Icon::Text));
     }

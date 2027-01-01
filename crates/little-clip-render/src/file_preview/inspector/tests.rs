@@ -44,9 +44,9 @@ fn display_uses_positive_signatures_and_preserves_plain_text_fallbacks() {
 }
 
 #[test]
-fn georeferenced_images_and_grids_render_as_maps_on_the_display() {
+fn geographic_grids_and_volume_posters_reach_the_display() {
     let renderer = crate::ScreenRenderer::fallback(Default::default());
-    for name in ["ridge.tif", "ridge.asc"] {
+    for name in ["ridge.tif", "ridge.asc", "phantom.nii.gz", "phantom.nrrd"] {
         let item = ClipItem::from_files(vec![fixture(name)]);
         assert!(
             matches!(
@@ -66,6 +66,8 @@ fn scientific_maps_and_textures_retain_only_pixels_that_fit() {
         "tile.lbrn2",
         "rover.bag",
         "rover.mcap",
+        "phantom.nii.gz",
+        "phantom.nrrd",
         "ridge.tif",
         "ridge.asc",
         "surface.npy",
@@ -225,4 +227,16 @@ fn standalone_sidecars_keep_their_adjustments_without_browsing_neighbors() {
                 .any(|(label, _)| label == "Rating" || label == "Crop bounds")
         );
     }
+}
+
+#[test]
+fn volume_rendering_does_not_route_dicom_pixels_to_the_device() {
+    let renderer = crate::ScreenRenderer::fallback(Default::default());
+    let path = fixture("phantom.dcm");
+    assert!(!candidate(&path));
+    let item = ClipItem::from_files(vec![path]);
+    assert!(!matches!(
+        renderer.file_preview(&item).as_deref(),
+        Some(Preview::Page(_))
+    ));
 }

@@ -48,6 +48,12 @@ prost = "0.14"
 lz4_flex = "0.14"
 bzip2 = "0.6"
 mcap = "0.26"
+dicom-core = "0.10.1"
+dicom-dictionary-std = "0.10.1"
+dicom-encoding = { version = "0.10.1", default-features = false }
+jpeg-decoder = { version = "0.3.2", default-features = false }
+hayro-jpeg2000 = "0.5.0"
+pure_jpegls = { version = "4.1.0", default-features = false }
 regex.workspace = true
 base64.workspace = true
 zstd.workspace = true

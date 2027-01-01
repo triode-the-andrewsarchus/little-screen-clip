@@ -7,6 +7,7 @@ mod layers;
 mod levels;
 mod lightburn;
 pub(super) mod materials;
+mod medical;
 mod outline;
 mod paging;
 mod raster_gis;
@@ -34,6 +35,7 @@ pub(in crate::file_manager) struct Inspector {
     sidecar: sidecar::State,
     raster: raster_gis::State,
     recording: robotics::State,
+    medical: medical::State,
     layers: layers::State,
     voxel: voxel::State,
     blocks: blocks::State,
@@ -124,6 +126,7 @@ impl Inspector {
             return;
         }
         match &doc.visual {
+            Visual::Volume(Some(study)) => self.medical.show(ui, study),
             Visual::Recording(recording) => self.recording.show(ui, doc, recording),
             Visual::Raster(raster) => self.raster.show(ui, ready.texture.as_ref(), doc, raster),
             Visual::Photo(photo) => self.sidecar.show(ui, ready.texture.as_ref(), doc, photo, c),
@@ -697,7 +700,11 @@ pub(in crate::file_manager) fn canvas_image(ui: &Ui, rect: Rect, ready: &Ready) 
     };
     match (&report.visual, &ready.texture) {
         (
-            Visual::Artwork(_) | Visual::LightBurn(_) | Visual::Raster(_) | Visual::Recording(_),
+            Visual::Artwork(_)
+            | Visual::LightBurn(_)
+            | Visual::Raster(_)
+            | Visual::Recording(_)
+            | Visual::Volume(_),
             Some(texture),
         ) => paint_picture(ui, rect, texture),
         (Visual::Frames(frames), _) if frames.fps > 0. => paging::strip(ui, rect, frames),
@@ -740,7 +747,11 @@ pub(super) fn strip(ui: &Ui, rect: Rect, doc: &Report, c: WorkbenchColors) {
         Visual::Binary(profile) => {
             return binary::ribbon(ui, with_summary(ui, rect, doc, c), profile, c);
         }
-        Visual::LightBurn(_) | Visual::Photo(_) | Visual::Raster(_) | Visual::Recording(_) => {
+        Visual::LightBurn(_)
+        | Visual::Photo(_)
+        | Visual::Raster(_)
+        | Visual::Recording(_)
+        | Visual::Volume(_) => {
             return facts(ui, rect, &doc.summary, doc.rows.iter(), c);
         }
         Visual::Artwork(data) => return artwork::strip(ui, rect, doc, data, c),
@@ -1122,10 +1133,12 @@ fn fixture(name: &str) -> Report {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../clip-file-formats/tests/fixtures")
         .join(name);
-    let ext = path.extension().unwrap().to_str().unwrap();
     let mut file = std::fs::File::open(&path).unwrap();
     let token = &false.into();
-    let tag = clip_file_formats::inspection::probe::recognize(&file, &path, token).unwrap_or(ext);
+    let ext = little_clip_core::file_format::inspection_extension(&path);
+    let tag = clip_file_formats::inspection::probe::recognize(&file, &path, token)
+        .or(ext.as_deref())
+        .unwrap_or_else(|| path.extension().unwrap().to_str().unwrap());
     clip_file_formats::inspection::read(&mut file, tag, token)
         .unwrap_or_else(|e| panic!("{name}: {e}"))
         .report
