@@ -6,33 +6,33 @@ See [List controls](File%20Manager/browsing-user.md#list) for sorting, paging an
 
 The [format tracker](file_types-dev.csv) uses the Files group name in `Category` and keeps the format identifier in `Format`. For example, a PNG containing a character card can sort by greeting count. A plain PNG sorts with images. Rows without viewer support use the intended category for future work.
 
-- [ ] Universal File Attributes (All Files)
+- [x] Universal File Attributes (All Files)
   - [x] Name (natural / alphanumeric sort)
   - [x] Type (group by category, then sort extensions within a group)
   - [x] Size (file size on disk in bytes / formatted units)
   - [x] Modification date (mtime / timestamp of last file write)
-  - [ ] Creation / Birth date (btime / birthtime where supported by filesystem)
-  - [ ] Access date (atime / timestamp of last read)
-  - [ ] Change date (ctime / timestamp of inode metadata change)
-  - [ ] File permissions (numeric mode e.g. `0644`, `0755` or symbolic `rwxr-xr-x`)
-  - [ ] Owner / User (UID and username)
-  - [ ] Group (GID and group name)
-  - [ ] Inode number
-  - [ ] Device ID / Mount point
-  - [ ] Hard link count
-  - [ ] Symlink status (target path, broken vs valid link)
-  - [ ] Hidden status (dotfile prefix or hidden flag)
-  - [ ] Read-only / Write-protected flag
-  - [ ] Cryptographic checksum / Hash (BLAKE3, SHA-256, MD5)
+  - [x] Creation / Birth date (btime / birthtime where supported by filesystem)
+  - [x] Access date (atime / timestamp of last read)
+  - [x] Change date (ctime / timestamp of inode metadata change)
+  - [x] File permissions (numeric mode e.g. `0644`, `0755` or symbolic `rwxr-xr-x`)
+  - [x] Owner / User (UID and username)
+  - [x] Group (GID and group name)
+  - [x] Inode number
+  - [x] Device ID / Mount point
+  - [x] Hard link count
+  - [x] Symlink status (target path, broken vs valid link)
+  - [x] Hidden status (dotfile prefix or hidden flag)
+  - [x] Read-only / Write-protected flag
+  - [x] Cryptographic checksum / Hash (BLAKE3, SHA-256, MD5) Files offers SHA-256 on request for regular files up to 256 MiB.
 
 - [ ] Images
   - [ ] General Image Attributes (all raster and vector images)
-    - [ ] Resolution / Dimensions (pixel width × height)
+    - [x] Resolution / Dimensions (pixel width × height)
     - [x] Width (pixels)
     - [x] Height (pixels)
     - [x] Total Megapixels (MP)
-    - [ ] Aspect ratio (numeric ratio and standard fractions: 16:9, 4:3, 1:1, 3:2)
-    - [ ] Orientation (portrait, landscape, square)
+    - [x] Aspect ratio (numeric ratio and standard fractions: 16:9, 4:3, 1:1, 3:2)
+    - [x] Orientation (portrait, landscape, square)
     - [ ] Color space (sRGB, Display P3, Adobe RGB, ProPhoto, Rec.2020, Grayscale, CMYK)
     - [ ] Color bit depth (8-bit, 10-bit, 12-bit, 16-bit, 32-bit float per channel)
     - [ ] Channel count (1-channel gray, 3-channel RGB, 4-channel RGBA, CMYK)
@@ -91,11 +91,11 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Saved color space for layered images
     - [x] Bit depth and saved document revision
     - [ ] Embedded profile name
-    - [ ] Canvas orientation (Portrait, Landscape, Square)
+    - [x] Canvas orientation (Portrait, Landscape, Square)
     - [ ] Brush engine / Tool type
     - [ ] Animation duration (Lottie)
     - [ ] Vector keyframe count
-  - [ ] Sprite projects and brushes
+  - [x] Sprite projects and brushes
     - [x] Frame count, duration, dimensions and layers in sprite projects
     - [x] Brush count
   - [ ] Texture Maps & GPU Game Textures (KTX, KTX2, DDS, TGA, PNG)
@@ -144,10 +144,10 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
 - [ ] Video
   - [ ] General Video Attributes
     - [x] Duration
-    - [ ] Resolution / Dimensions (pixel width × height: 4K, 1080p, 720p)
+    - [x] Resolution / Dimensions (pixel width × height: 4K, 1080p, 720p)
     - [x] Video width (pixels)
     - [x] Video height (pixels)
-    - [ ] Aspect ratio (16:9, 21:9 anamorphic, 4:3, 9:16 vertical)
+    - [x] Aspect ratio (16:9, 21:9 anamorphic, 4:3, 9:16 vertical)
     - [ ] Display aspect ratio (DAR) vs Storage aspect ratio (SAR / pixel aspect ratio)
     - [x] Video codec (H.264 / AVC, H.265 / HEVC, AV1, VP9, ProRes, DNxHD)
     - [ ] Container format (MP4, MKV, QuickTime MOV, WebM, AVI, MXF, TS)

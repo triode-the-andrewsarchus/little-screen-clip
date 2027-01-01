@@ -687,6 +687,9 @@ mod tests {
         );
         assert!(summary.value(Field::Pixels) == Some(&Value::Number(1536)));
         assert_eq!(summary.cell(Field::Pixels), "1536 px");
+        assert_eq!(summary.cell(Field::Resolution), "48 × 32");
+        assert_eq!(summary.cell(Field::Orientation), "Landscape");
+        assert_eq!(summary.cell(Field::Aspect), "3:2");
     }
 
     #[test]

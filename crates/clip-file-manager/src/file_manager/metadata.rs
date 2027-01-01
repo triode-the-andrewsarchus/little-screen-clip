@@ -12,6 +12,7 @@ use std::{
     time::Duration,
 };
 
+mod attributes;
 mod columns;
 pub(super) use columns::{Choices, ColumnEdit};
 mod identify;
@@ -44,7 +45,9 @@ pub(super) struct Metadata {
     sorts: HashMap<Category, (Field, bool)>,
     // Keep page navigation local to this view. Only column choices are persisted.
     pub(super) column_focus: HashMap<Category, Field>,
-    choices: Choices,
+    choices: std::sync::Arc<Choices>,
+    reload: HashSet<Category>,
+    attributes: std::sync::Arc<attributes::Lookup>,
     present: HashSet<(Category, Field)>,
     total: usize,
     progress: HashMap<Category, (usize, usize)>,
@@ -87,6 +90,7 @@ impl Metadata {
         if changed {
             self.retire();
             self.values.clear();
+            self.attributes = Default::default();
             self.column_focus.clear();
             self.present.clear();
             self.cursor = 0;
@@ -120,8 +124,13 @@ impl Metadata {
         for &index in visible {
             self.has_non_photo_image |=
                 self.families[index] == Category::Image && !directory.entries[index].is_photo();
-            let group = self.progress.entry(self.families[index]).or_default();
-            if eligible(&directory.entries[index]) {
+            let family = self.families[index];
+            let entry = &directory.entries[index];
+            if self.reload.contains(&family) {
+                self.values.remove(&key(entry));
+            }
+            let group = self.progress.entry(family).or_default();
+            if eligible(entry) || (entry.identity.is_some() && self.choices.has_extras(family)) {
                 self.total += 1;
                 group.1 += 1;
                 if candidates.len() < CAPACITY {
@@ -129,6 +138,7 @@ impl Metadata {
                 }
             }
         }
+        self.reload.clear();
         let live: HashSet<_> = candidates
             .iter()
             .map(|&index| key(&directory.entries[index]))
@@ -170,10 +180,14 @@ impl Metadata {
             }
             let source = entry.clone();
             let context = self.context.clone();
+            let choices = self.choices.clone();
+            let attributes = self.attributes.clone();
             self.pending.push((
                 entry.clone(),
                 Task::start(jobs(), Duration::from_secs(15), move |cancel| {
-                    context.read(&source.path, cancel, || read::load(&source, cancel))
+                    context.read(&source.path, cancel, || {
+                        attributes.read(&source, &choices, cancel)
+                    })
                 }),
             ));
         }
@@ -214,6 +228,11 @@ impl Metadata {
             }
         }
         changed
+    }
+    pub fn has_progress(&self, family: Category) -> bool {
+        self.progress
+            .get(&family)
+            .is_some_and(|&(_, total)| total != 0)
     }
     pub fn status(&self, family: Category) -> String {
         let (finished, total) = self.progress.get(&family).copied().unwrap_or_default();

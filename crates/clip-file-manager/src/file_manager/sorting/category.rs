@@ -25,7 +25,7 @@ macro_rules! categories {
                     if count > max { max = count; }
                     i += 1;
                 }
-                max
+                max + Field::UNIVERSAL.len()
             };
 
             pub const ALL: &[Self] = &[$(Self::$id),*];
@@ -44,13 +44,13 @@ categories! {
     Wavetable => "Wavetables" [Cycles, CycleLength, SampleDepth],
     Playlist => "Playlists & streaming" [],
     VcvRack => "VCV Rack" [Modules, Cables, Rows],
-    Image => "Images" [Width, Height, Pixels, Captured, Camera, Focal],
+    Image => "Images" [Width, Height, Pixels, Captured, Camera, Focal, Resolution, Aspect, Orientation],
     CharacterCard => "Character cards" [Title, Creator, Greetings, Lore],
     Workflow => "Workflows" [Nodes, Links],
-    Layered => "Layered images" [Layers, Width, Height, Pixels, ColorDepth, ColorSpace, Revision, Saved, Version, Blocks],
+    Layered => "Layered images" [Layers, Width, Height, Pixels, ColorDepth, ColorSpace, Revision, Saved, Version, Blocks, Resolution, Aspect, Orientation],
     VectorDesign => "Vector design" [Artboards, Pages, Paths, Objects, Layers, DrawingRecords, PaperWidth, PaperHeight, Title, Revision, Saved, Version],
     PageLayout => "Page layouts" [Pages, PaperWidth, PaperHeight, Layers, Links, Revision, Saved, Version],
-    Sprite => "Sprite projects" [Frames, Duration, Width, Height, Layers],
+    Sprite => "Sprite projects" [Frames, Duration, Width, Height, Layers, Resolution, Aspect, Orientation],
     ColorProfile => "Color profiles" [ColorSpace, DeviceClass, Pcs, Version],
     Lut => "LUTs" [Grid, Title, Colors, DomainMin, DomainMax],
     Palette => "Palettes" [Colors, Title, MediaFormat],
@@ -69,7 +69,7 @@ categories! {
     RadioProgramming => "Radio programming" [],
     Flowgraph => "Signal flowgraphs" [],
     IqCapture => "SDR recordings" [],
-    Video => "Video" [Duration, Width, Height, Codec, Fps],
+    Video => "Video" [Duration, Width, Height, Codec, Fps, Resolution, Aspect],
     Subtitle => "Subtitles" [],
     Scene => "3D models" [Vertices, Faces, Points, Objects, Materials, Joints, Cameras, Photos, Scans, Version, MediaFormat],
     Material => "Materials" [Materials, Textures, FirstMaterial, Roughness, Shininess],
@@ -80,7 +80,7 @@ categories! {
     Font => "Fonts" [FontFamily, Style, Weight, Glyphs, Faces, Height],
     Gps => "GPS tracks" [Distance, Duration, TrackStart, TrackEnd, Latitude, Longitude, Positions],
     VectorMap => "Vector maps" [Shapes, Layers, Positions, Latitude, Longitude],
-    RasterMap => "Raster maps" [Width, Height, Bands, Pixels],
+    RasterMap => "Raster maps" [Width, Height, Bands, Pixels, Resolution],
     Orbit => "Orbital trajectories" [Body, TrackStart, TrackEnd, Positions],
     Pcb => "PCB layouts" [BoardWidth, BoardHeight, Copper, Components, Vias, Nets, Thickness, Pins, Boards, Title, Version, MediaFormat],
     Schematic => "Schematics" [Components, Nets, Wires, Sheets, Title, Version, MediaFormat],
@@ -91,8 +91,8 @@ categories! {
     EdaProject => "EDA projects" [Boards, Sheets, PackageCount, Layers, Components, Vias, NetClasses, Symbols, Footprints, Title, Version, MediaFormat],
     Array => "Scientific arrays" [Datasets, Shape, Elements, Dtype],
     Weather => "Weather data" [Forecast, Variable, Level, Width, Height],
-    Astronomy => "Astronomical images" [Target, Exposure, Filter, Telescope, Captured, Width, Height],
-    Optical => "Optical data" [OpticKind, Width, Height, Wavelength, Pitch, Exposures],
+    Astronomy => "Astronomical images" [Target, Exposure, Filter, Telescope, Captured, Width, Height, Resolution],
+    Optical => "Optical data" [OpticKind, Width, Height, Wavelength, Pitch, Exposures, Resolution],
     Sensor => "Sensor recordings" [Duration, TrackStart, Topics, Messages],
     Medical => "Medical imaging" [Width, Height, Slices, Spacing, Frames],
     Spreadsheet => "Spreadsheets" [Sheets, Rows, Columns, Formulas, Website],

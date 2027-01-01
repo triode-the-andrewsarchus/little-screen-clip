@@ -12,6 +12,8 @@ Click a heading within a group to sort just that group. Try **Greetings** or **L
 
 Open **Columns** on the group heading to choose which fields to show. Files remembers that choice for the same group in other folders. By default, a column disappears after the group finishes loading if none of the files has a value for it. Clear **Hide empty columns** to keep those headings, or choose **Reset columns** to restore the defaults. Hiding the active sort field clears its sort.
 
+Type in **Find a column** to filter the list. The **File attributes** section adds dates, permissions, ownership, links and filesystem details to any group. **Read-only** means the file has no write bits. The optional **SHA-256** column reads each ordinary file up to 256 MiB in the background. It skips symbolic links and special files. Image **Resolution** sorts by pixel count. **Aspect ratio** sorts by width divided by height.
+
 When the headings don’t all fit, use the arrows beside **Columns**. For example, **1–4 / 8** means the first four of eight fields are visible. Paging keeps the current sort. If its heading is on another page, the group title shows the field and direction.
 
 For files with multiple datasets, **Datasets** counts them and **Dimensions**, **Elements** and **Data type** describe the first one listed. Weather columns use the first forecast field. In **Medical imaging**, **Voxel spacing** shows the three distances in millimeters and sorts by the volume of one voxel. Spreadsheet row, column and formula counts refer to the first visible sheet. Missing values can mean the file lacks that information or that reading it would require a larger scan.

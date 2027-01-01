@@ -19,6 +19,8 @@ pub(in crate::file_manager) struct Choices(BTreeMap<String, Selection>);
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 struct Selection {
     hidden: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    extra: BTreeSet<String>,
     show_empty: bool,
 }
 
@@ -27,6 +29,13 @@ impl Choices {
         let key = family.label();
         let selection = self.0.entry(key.into()).or_default();
         match change {
+            ColumnEdit::Show(field, enabled) if field.opt_in() => {
+                if enabled {
+                    selection.extra.insert(field.label().into());
+                } else {
+                    selection.extra.remove(field.label());
+                }
+            }
             ColumnEdit::Show(field, true) => {
                 selection.hidden.remove(field.label());
             }
@@ -36,7 +45,7 @@ impl Choices {
             ColumnEdit::ShowEmpty(enabled) => selection.show_empty = enabled,
             ColumnEdit::Reset => *selection = Selection::default(),
         }
-        if selection.hidden.is_empty() && !selection.show_empty {
+        if selection.hidden.is_empty() && selection.extra.is_empty() && !selection.show_empty {
             self.0.remove(key);
         }
     }
@@ -45,7 +54,23 @@ impl Choices {
         self.0.is_empty()
     }
 
-    fn enabled(&self, family: Category, field: Field) -> bool {
+    fn extras(&self, family: Category) -> Option<&BTreeSet<String>> {
+        self.0
+            .get(family.label())
+            .map(|s| &s.extra)
+            .filter(|e| !e.is_empty())
+    }
+
+    pub(super) fn has_extras(&self, family: Category) -> bool {
+        self.extras(family).is_some()
+    }
+
+    pub(super) fn enabled(&self, family: Category, field: Field) -> bool {
+        if field.opt_in() {
+            return self
+                .extras(family)
+                .is_some_and(|e| e.contains(field.label()));
+        }
         self.0
             .get(family.label())
             .is_none_or(|s| !s.hidden.contains(field.label()))
@@ -54,14 +79,33 @@ impl Choices {
 
 impl Metadata {
     pub fn set_choices(&mut self, choices: &Choices) -> bool {
-        self.column_focus.retain(|family, _| {
-            self.choices.0.get(family.label()) == choices.0.get(family.label())
-        });
-        self.choices.clone_from(choices);
+        for &family in Category::ALL {
+            if self.choices.0.get(family.label()) == choices.0.get(family.label()) {
+                continue;
+            }
+            self.column_focus.remove(&family);
+            if let Some(&field) = family
+                .fields()
+                .iter()
+                .chain(Field::UNIVERSAL)
+                .find(|&&field| {
+                    choices.enabled(family, field) && !self.choices.enabled(family, field)
+                })
+            {
+                self.column_focus.insert(family, field);
+            }
+            if self.choices.extras(family) != choices.extras(family) {
+                self.reload.insert(family);
+            }
+        }
+        if !self.reload.is_empty() {
+            self.retire();
+        }
+        self.choices = std::sync::Arc::new(choices.clone());
         let before = self.sorts.len();
         self.sorts
             .retain(|family, (field, _)| choices.enabled(*family, *field));
-        self.sorts.len() < before
+        !self.reload.is_empty() || self.sorts.len() < before
     }
 
     // Don't move headings every time a tag arrives. Collapse empty columns
@@ -74,10 +118,41 @@ impl Metadata {
             .is_some_and(|(done, total)| done == total);
         let hide_empty = settled && !selection.is_some_and(|s| s.show_empty);
         let sort = self.sort(family).map(|s| s.0);
-        family.fields().iter().copied().filter(move |&field| {
-            self.choices.enabled(family, field)
-                && (!hide_empty || sort == Some(field) || self.present.contains(&(family, field)))
-        })
+        family
+            .fields()
+            .iter()
+            .chain(Field::UNIVERSAL)
+            .copied()
+            .filter(move |&field| {
+                self.choices.enabled(family, field)
+                    && (!hide_empty
+                        || sort == Some(field)
+                        || self.present.contains(&(family, field)))
+            })
+    }
+
+    fn column_list(&self, ui: &mut egui::Ui, family: Category, search: &str) -> Option<ColumnEdit> {
+        let mut action = None;
+        for fields in [family.fields(), Field::UNIVERSAL] {
+            if fields == Field::UNIVERSAL {
+                ui.separator();
+                ui.strong("File attributes");
+            }
+            for &field in fields {
+                if !search.is_empty() && !field.label().to_ascii_lowercase().contains(search) {
+                    continue;
+                }
+                let mut visible = self.choices.enabled(family, field);
+                let response = ui.checkbox(&mut visible, field.label());
+                if response.changed() {
+                    action = Some(ColumnEdit::Show(field, visible));
+                }
+                if field == Field::Sha256 {
+                    response.on_hover_text("Reads the whole file on a background worker. Skips links and files over 256 MiB.");
+                }
+            }
+        }
+        action
     }
 
     pub fn column_menu(
@@ -96,18 +171,21 @@ impl Metadata {
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
                 ui.strong(family.label());
-                let mut action = None;
-                egui::ScrollArea::vertical()
+                let id = ui.scope_id().with(("column_filter", family));
+                let mut search = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
+                let filter = egui::TextEdit::singleline(&mut search)
+                    .id(id)
+                    .desired_width(174.)
+                    .hint_text("Find a column");
+                if ui.add(filter).changed() {
+                    ui.data_mut(|d| d.insert_temp(id, search.clone()));
+                }
+                let search = search.trim().to_ascii_lowercase();
+                let mut action = egui::ScrollArea::vertical()
                     .id_salt(("column_options", family))
                     .max_height((ui.ctx().content_rect().height() * 0.55).max(64.0))
-                    .show(ui, |ui| {
-                        for &field in family.fields() {
-                            let mut visible = self.choices.enabled(family, field);
-                            if ui.checkbox(&mut visible, field.label()).changed() {
-                                action = Some(ColumnEdit::Show(field, visible));
-                            }
-                        }
-                    });
+                    .show(ui, |ui| self.column_list(ui, family, &search))
+                    .inner;
                 ui.separator();
                 let mut hide = !self
                     .choices
@@ -132,6 +210,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn optional_fields_reload_only_the_edited_group_and_can_be_restored() {
+        let family = Category::Folder;
+        let mut state = Metadata::default();
+        let mut choices = Choices::default();
+        assert!(state.visible_fields(family).next().is_none());
+        choices.edit(family, ColumnEdit::Show(Field::Permissions, true));
+        assert!(state.set_choices(&choices));
+        assert_eq!(state.reload, std::collections::HashSet::from([family]));
+        assert_eq!(state.column_focus[&family], Field::Permissions);
+        assert!(state.visible_fields(family).eq([Field::Permissions]));
+        assert!(
+            !state
+                .visible_fields(Category::Audio)
+                .any(|f| f == Field::Permissions)
+        );
+        state.toggle_sort(family, Field::Permissions);
+        choices.edit(family, ColumnEdit::Reset);
+        assert!(choices.is_empty());
+        assert!(state.set_choices(&choices));
+        assert!(state.sort(family).is_none());
+    }
+
+    #[test]
     fn pending_columns_stay_still_and_empty_columns_are_recoverable() {
         let family = Category::Image;
         let mut metadata = Metadata::default();
@@ -148,7 +249,7 @@ mod tests {
         );
         metadata.toggle_sort(family, Field::Height);
         assert!(metadata.visible_fields(family).any(|f| f == Field::Height));
-        metadata.choices.edit(family, ColumnEdit::ShowEmpty(true));
+        std::sync::Arc::make_mut(&mut metadata.choices).edit(family, ColumnEdit::ShowEmpty(true));
         assert!(
             metadata
                 .visible_fields(family)

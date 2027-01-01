@@ -219,5 +219,47 @@ fields! {
     People => "People",
     Families => "Families",
     Sources => "Sources",
+    Birth => "Created" [184.0],
+    Accessed => "Accessed" [184.0],
+    Changed => "Changed" [184.0],
+    Permissions => "Mode",
+    Owner => "Owner",
+    Group => "Group",
+    Inode => "Inode",
+    Device => "Device",
+    Mount => "Mount point" [154.0],
+    HardLinks => "Hard links",
+    Symlink => "Symlink" [160.0],
+    Hidden => "Hidden",
+    ReadOnly => "Read-only",
+    Sha256 => "SHA-256" [210.0],
+    Resolution => "Resolution" [135.0],
+    Aspect => "Aspect ratio",
+    Orientation => "Orientation",
     Filename => "Filename",
+}
+
+impl Field {
+    /// Filesystem observations apply to every entry, including plain folders.
+    /// Avoid extra metadata calls and content reads unless a user asks for them.
+    pub const UNIVERSAL: &[Self] = &[
+        Self::Birth,
+        Self::Accessed,
+        Self::Changed,
+        Self::Permissions,
+        Self::Owner,
+        Self::Group,
+        Self::Inode,
+        Self::Device,
+        Self::Mount,
+        Self::HardLinks,
+        Self::Symlink,
+        Self::Hidden,
+        Self::ReadOnly,
+        Self::Sha256,
+    ];
+    pub const OPTIONAL: &[Self] = &[];
+    pub fn opt_in(self) -> bool {
+        Self::UNIVERSAL.contains(&self) || Self::OPTIONAL.contains(&self)
+    }
 }

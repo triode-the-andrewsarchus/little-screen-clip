@@ -126,11 +126,41 @@ impl Summary {
         self.put(field, Value::Channels(key), display)
     }
 
+    pub fn flag(&mut self, field: Field, yes: bool) {
+        self.amount(field, u64::from(yes), if yes { "Yes" } else { "No" }.into());
+    }
+
+    pub fn aspect(&mut self, field: Field, width: u32, height: u32) {
+        if width == 0 || height == 0 {
+            return;
+        }
+        let (mut a, mut b) = (width, height);
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        self.measurement(
+            field,
+            f64::from(width) / f64::from(height),
+            format!("{}:{}", width / a, height / a),
+        );
+    }
+
     pub fn dimensions(&mut self, width: u32, height: u32) {
         if width > 0 && height > 0 {
             self.number(Field::Width, width);
             self.number(Field::Height, height);
-            self.number(Field::Pixels, u64::from(width) * u64::from(height));
+            let area = u64::from(width) * u64::from(height);
+            self.number(Field::Pixels, area);
+            self.amount(Field::Resolution, area, format!("{width} × {height}"));
+            self.aspect(Field::Aspect, width, height);
+            self.text(
+                Field::Orientation,
+                match width.cmp(&height) {
+                    std::cmp::Ordering::Greater => "Landscape",
+                    std::cmp::Ordering::Less => "Portrait",
+                    std::cmp::Ordering::Equal => "Square",
+                },
+            );
         }
     }
 

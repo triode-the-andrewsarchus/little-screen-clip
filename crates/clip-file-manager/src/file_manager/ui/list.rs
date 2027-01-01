@@ -1264,17 +1264,6 @@ fn group_title(
     metadata: &super::super::metadata::Metadata,
     colors: WorkbenchColors,
 ) -> Option<GroupSort> {
-    if family.fields().is_empty() {
-        paint_text(
-            ui,
-            title,
-            8.0,
-            title.width() - 16.0,
-            family.label(),
-            colors.text_primary,
-        );
-        return None;
-    }
     let menu = Rect::from_min_max(
         pos2(title.right() - 96.0, title.top()),
         title.right_bottom(),
@@ -1303,8 +1292,10 @@ fn group_title(
             if descending { "↓" } else { "↑" }
         ));
     }
-    label.push_str(" · ");
-    label.push_str(&metadata.status(family));
+    if metadata.has_progress(family) {
+        label.push_str(" · ");
+        label.push_str(&metadata.status(family));
+    }
     paint_text(
         ui,
         title,
