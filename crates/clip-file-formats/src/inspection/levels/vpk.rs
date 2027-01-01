@@ -197,6 +197,18 @@ impl Tree {
     }
 }
 
+pub(super) fn inventory(file: &mut File, cancel: &AtomicBool) -> Result<super::Properties> {
+    let mut report = Report::default();
+    let (dir, embedded) = header(file, &mut report)?;
+    let mut tree = Tree::default();
+    tree.read(&dir, embedded, &mut report, cancel)?;
+    Ok(super::Properties {
+        format: "VPK",
+        resources: (!report.limited).then_some(tree.count),
+        ..Default::default()
+    })
+}
+
 pub(in crate::inspection) fn read_vpk(file: &mut File, cancel: &AtomicBool) -> Result<Inspection> {
     let mut report = Report::default();
     let (bytes, embedded) = header(file, &mut report)?;

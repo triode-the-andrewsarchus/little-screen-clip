@@ -1,5 +1,6 @@
 //! Reuses each format's bounded header/package reader, never rendered previews.
 mod data;
+mod games;
 mod records;
 mod science;
 mod storage;
@@ -37,6 +38,9 @@ pub(super) fn load(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
 }
 
 fn package(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
+    if entry.minecraft_world.is_some() {
+        return games::world(entry, cancel);
+    }
     let (root, mut file) = entry.open_package()?;
     let source = crate::file_source::FileSource::capture_file(&file)?;
     let mut out = Summary::default();
@@ -143,6 +147,7 @@ fn read_tags(
         Category::Vm | Category::Disk | Category::VirtualDisk | Category::Archive => {
             storage::read(input, out)?
         }
+        Category::World | Category::Level | Category::GameResource => games::read(input, out)?,
         Category::Audio => audio(entry, cancel, out),
         Category::VcvRack => vcv_patch(entry, input.file, cancel, out)?,
         Category::Image | Category::Layered if entry.is_photo() => {
@@ -509,6 +514,49 @@ mod tests {
             assert!(load(&entry(&path), &AtomicBool::new(true)).is_err());
         }
     }
+    #[test]
+    fn godot_projects_count_resource_references_and_scenes_count_nodes() {
+        let project = record(
+            "project.godot",
+            "config_version=5\n[application]\nconfig/name=\"Example\"\nrun/main_scene=\"res://main.tscn\"\n[display]\n",
+        );
+        assert_eq!(project.cell(Field::Title), "Example");
+        assert_eq!(project.cell(Field::Version), "5");
+        assert_eq!(project.value(Field::Resources), Some(&Value::Number(1)));
+        let scene = record(
+            "main.tscn",
+            "[gd_scene format=3]\n[node name=\"Main\"]\n[node name=\"Child\" parent=\".\"]\n",
+        );
+        assert_eq!(scene.value(Field::Entities), Some(&Value::Number(2)));
+    }
+
+    #[test]
+    fn worlds_keep_folder_controls_and_reject_replaced_level_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let world = dir.path().join("Harbor");
+        std::fs::create_dir_all(world.join("region")).unwrap();
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../little-clip-core/tests/fixtures/minecraft");
+        for name in ["level.dat", "region/r.-1.2.mca"] {
+            std::fs::copy(fixtures.join(name), world.join(name)).unwrap();
+        }
+        let folder = entry(&world);
+        assert!(folder.directory && super::super::eligible(&folder));
+        let s = load(&folder, &false.into()).unwrap();
+        assert_eq!(s.value(Field::Regions), Some(&Value::Number(1)));
+        let region = load(&entry(&world.join("region/r.-1.2.mca")), &false.into()).unwrap();
+        assert!(matches!(
+            region.value(Field::Chunks),
+            Some(Value::Number(1..))
+        ));
+        let marker = load(&entry(&world.join("level.dat")), &false.into()).unwrap();
+        assert!(marker.value(Field::Regions).is_none());
+        std::fs::write(world.join("level.dat"), b"replaced").unwrap();
+        assert!(load(&folder, &false.into()).is_err());
+        let wad = fixture_summary("harbor.wad");
+        assert!(matches!(wad.value(Field::Maps), Some(Value::Number(1..))));
+    }
+
     #[test]
     fn archive_totals_exclude_directory_entries_and_use_numeric_sizes() {
         use std::io::Write;

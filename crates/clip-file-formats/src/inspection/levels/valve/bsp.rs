@@ -132,7 +132,7 @@ fn name(i: usize, source: bool) -> &'static str {
     }
 }
 
-pub(super) fn read(file: &mut File, c: &mut Catalog<'_>) -> Result<(), String> {
+fn header_data(file: &mut File) -> Result<(Vec<u8>, u64), String> {
     let length = file.metadata().map_err(|e| e.to_string())?.len();
     let mut header = Vec::new();
     file.take(1036)
@@ -141,16 +141,24 @@ pub(super) fn read(file: &mut File, c: &mut Catalog<'_>) -> Result<(), String> {
     if header.len() < 8 {
         return Err("Truncated BSP".into());
     }
-    if header.starts_with(b"IBSP") {
-        return id_tech(file, c);
-    }
+    Ok((header, length))
+}
+fn engine(header: &[u8]) -> Result<(&'static str, bool, u32), String> {
     let source = header.starts_with(b"VBSP");
-    let version = u32_at(&header, if source { 4 } else { 0 });
+    let version = u32_at(header, if source { 4 } else { 0 });
     let engine = match (source, version) {
         (true, 17..=21) => "Source",
         (false, 30) => "GoldSrc",
         _ => return Err("Unsupported BSP version".into()),
     };
+    Ok((engine, source, version))
+}
+pub(super) fn read(file: &mut File, c: &mut Catalog<'_>) -> Result<(), String> {
+    let (header, length) = header_data(file)?;
+    if header.starts_with(b"IBSP") {
+        return id_tech(file, c);
+    }
+    let (engine, source, version) = engine(&header)?;
     let lumps = directory(&header, source, length)?;
     c.report.title = format!("{engine} BSP · v{version}");
     c.report.row("Map", engine, c.report.title.clone());
@@ -225,4 +233,68 @@ fn id_tech(file: &mut File, c: &mut Catalog<'_>) -> Result<(), String> {
         .row("id Tech BSP", "Mesh faces", "Projected mesh edges");
     c.plan(0, "IBSP", map);
     Ok(())
+}
+
+fn id_directory(data: &[u8], length: u64) -> Result<Vec<Lump>, String> {
+    if data.len() < 144 || !matches!(u32_at(data, 4), 46 | 47) {
+        return Err("Unsupported id Tech map".into());
+    }
+    let mut out = Vec::new();
+    for b in data[8..144].as_chunks::<8>().0 {
+        let offset = u64::from(u32_at(b, 0));
+        let size = u32_at(b, 4) as usize;
+        if offset + size as u64 > length {
+            return Err("Truncated id Tech map".into());
+        }
+        out.push(Lump {
+            offset,
+            size,
+            version: 0,
+            compressed: false,
+        });
+    }
+    Ok(out)
+}
+
+pub(super) fn inventory(file: &mut File) -> Result<super::super::Properties, String> {
+    let (data, length) = header_data(file)?;
+    let (format, table, index, size) = if data.starts_with(b"IBSP") {
+        ("id Tech BSP", id_directory(&data, length)?, 10, 44)
+    } else {
+        let (_, source, _) = engine(&data)?;
+        (
+            if source { "Source BSP" } else { "GoldSrc BSP" },
+            directory(&data, source, length)?,
+            3,
+            12,
+        )
+    };
+    let count = |index: usize, size: usize| {
+        (!table[index].compressed && table[index].size.is_multiple_of(size))
+            .then_some(table[index].size / size)
+    };
+    let mut out = super::super::Properties {
+        format,
+        vertices: count(index, size),
+        faces: (index == 10).then(|| count(13, 104)).flatten(),
+        ..Default::default()
+    };
+    let items = &table[0];
+    if !items.compressed && items.size <= 1 << 20 {
+        let mut bytes = vec![0; items.size];
+        file.seek(SeekFrom::Start(items.offset))
+            .and_then(|_| file.read_exact(&mut bytes))
+            .map_err(|e| e.to_string())?;
+        let text = String::from_utf8_lossy(&bytes);
+        if let Ok(records) = sections(text.trim_end_matches('\0')) {
+            out.entities = Some(records.len());
+            out.title = records
+                .iter()
+                .find(|e| e.get("classname") == Some("worldspawn"))
+                .and_then(|e| e.get("message"))
+                .unwrap_or_default()
+                .to_owned()
+        }
+    }
+    Ok(out)
 }

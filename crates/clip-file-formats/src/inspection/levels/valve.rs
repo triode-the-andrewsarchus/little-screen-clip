@@ -128,3 +128,40 @@ fn sections(text: &str) -> Result<Vec<Section<'_>>, String> {
 
 #[cfg(test)]
 mod tests;
+
+pub(super) fn inventory(file: &mut File, ext: &str) -> Result<super::Properties, String> {
+    if ext == "bsp" {
+        return bsp::inventory(file);
+    }
+    let input = crate::inspection::bytes(file, 4 << 20)?;
+    let text = String::from_utf8_lossy(&input);
+    if ext == "vmt" {
+        let parsed = tokens(&text)?;
+        let [shader, "{", body @ .., "}"] = parsed.as_slice() else {
+            return Err("Malformed material".into());
+        };
+        return Ok(super::Properties {
+            format: "VMT",
+            title: shader.to_string(),
+            resources: Some(body.iter().filter(|s| s.starts_with('$')).count()),
+            ..Default::default()
+        });
+    }
+    let roots = sections(&text)?;
+    let mut stack = roots.iter().collect::<Vec<_>>();
+    let (mut entities, mut sides) = (0, 0);
+    while let Some(node) = stack.pop() {
+        match node.kind {
+            "entity" => entities += 1,
+            "side" => sides += 1,
+            _ => {}
+        }
+        stack.extend(&node.children);
+    }
+    Ok(super::Properties {
+        format: "Hammer VMF",
+        entities: Some(entities),
+        faces: Some(sides),
+        ..Default::default()
+    })
+}

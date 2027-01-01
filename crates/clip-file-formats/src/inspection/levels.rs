@@ -13,6 +13,9 @@ pub(super) use vpk::{material, read_vpk};
 use super::{AtomicBool, File, ImageThumbnail, Inspection, Ordering, Report, Visual};
 use std::sync::atomic::AtomicU64;
 
+mod inventory;
+pub use inventory::{Properties, inventory};
+
 pub struct Levels {
     pub generation: u64,
     pub maps: Vec<Plan>,
@@ -134,9 +137,9 @@ impl Catalog<'_> {
     }
 }
 
-pub(super) fn read(file: &mut File, ext: &str, token: &AtomicBool) -> Result<Inspection, String> {
+fn catalog<'a>(ext: &str, token: &'a AtomicBool) -> Catalog<'a> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
-    let mut c = Catalog {
+    Catalog {
         report: Report::new(format!("{} · level resources", ext.to_ascii_uppercase())),
         view: Levels {
             generation: NEXT.fetch_add(1, Ordering::Relaxed),
@@ -152,7 +155,11 @@ pub(super) fn read(file: &mut File, ext: &str, token: &AtomicBool) -> Result<Ins
         models: 0,
         textures: 0,
         map_files: 0,
-    };
+    }
+}
+
+pub(super) fn read(file: &mut File, ext: &str, token: &AtomicBool) -> Result<Inspection, String> {
+    let mut c = catalog(ext, token);
     match ext {
         "wad" => wad::read(file, &mut c)?,
         "bsp" | "vmf" => valve::read(file, ext, &mut c)?,

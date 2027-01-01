@@ -34,6 +34,28 @@ pub(super) fn read(file: &mut (impl Read + Seek), c: &mut Catalog<'_>) -> Result
     resources(file, c, &lumps, palette.as_deref())
 }
 
+pub(super) fn inventory(
+    file: &mut std::fs::File,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<super::Properties, String> {
+    let mut c = super::catalog("wad", cancel);
+    let lumps = directory(file, &mut c)?;
+    if c.report.limited {
+        return Err("WAD index is incomplete".into());
+    }
+    let maps = lumps
+        .windows(2)
+        .filter(|pair| matches!(pair[1].name.as_str(), "THINGS" | "TEXTMAP"))
+        .count();
+    let size = lumps.iter().map(|v| v.size as u64).sum();
+    Ok(super::Properties {
+        format: "WAD",
+        resources: Some(lumps.len()),
+        maps: Some(maps),
+        unpacked: Some(size),
+        ..Default::default()
+    })
+}
 fn resources(
     file: &mut (impl Read + Seek),
     c: &mut Catalog<'_>,

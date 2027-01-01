@@ -45,6 +45,60 @@ fn check(cancel: &AtomicBool) -> Result<(), String> {
     Ok(())
 }
 
+use super::levels::Properties;
+
+/// Header facts from an individual region or a saved NBT document.
+pub(super) fn inventory(
+    file: &mut File,
+    ext: &str,
+    cancel: &AtomicBool,
+) -> Result<Properties, String> {
+    let mut out = Properties::default();
+    if matches!(ext, "mca" | "mcr") {
+        out.format = if ext == "mca" { "Anvil" } else { "McRegion" };
+        out.regions = Some(1);
+        out.chunks = Some(region::chunks(file)?);
+        return Ok(out);
+    }
+    let input = bytes(file, 4 << 20)?;
+    let data = nbt::decode(&input, 8 << 20, cancel)?;
+    if matches!(ext, "litematic" | "schem" | "schematic") {
+        return structure::inventory(&nbt::parse(&data, cancel)?, ext);
+    }
+    out.format = if ext == "nbt" { "NBT" } else { "Java" };
+    metadata(&data, &mut out, cancel)?;
+    Ok(out)
+}
+
+pub(super) fn metadata(
+    data: &[u8],
+    out: &mut Properties,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    let root = nbt::parse(data, cancel)?;
+    let level = root.get("Data").unwrap_or(&root);
+    out.spawn = ["SpawnX", "SpawnZ"].map(|s| level.get(s)?.number().ok());
+    if out.format == "NBT" {
+        out.resources = Some(root.children().len())
+    }
+    if let Some(title) = level.get("LevelName").and_then(|v| v.text()) {
+        out.title = title.into()
+    }
+    if let Some(v) = level
+        .get("Version")
+        .and_then(|t| t.get("Name"))
+        .and_then(|v| v.text())
+    {
+        out.version = v.into()
+    } else if let Some(v) = level
+        .get("DataVersion")
+        .or_else(|| level.get("StorageVersion"))
+    {
+        out.version = v.value()
+    }
+    Ok(())
+}
+
 pub(super) fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
     check(cancel)?;
     match ext {

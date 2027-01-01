@@ -8,6 +8,29 @@ use std::io::{Seek, SeekFrom};
 
 const SECTOR: usize = 4096;
 
+fn location(b: [u8; 4], length: u64) -> Result<(u64, usize), String> {
+    let start = u32::from_be_bytes([0, b[0], b[1], b[2]]) as u64 * SECTOR as u64;
+    let size = usize::from(b[3]) * SECTOR;
+    if start < 8192 || size == 0 || start + size as u64 > length {
+        return Err("McRegion chunk outside file".into());
+    }
+    Ok((start, size))
+}
+
+pub(super) fn chunks(file: &mut File) -> Result<usize, String> {
+    let length = file.metadata().map_err(|e| e.to_string())?.len();
+    let mut header = [0; 2 * SECTOR];
+    file.read_exact(&mut header).map_err(|e| e.to_string())?;
+    let mut chunks = 0;
+    for &b in header[..SECTOR].as_chunks::<4>().0 {
+        if b != [0; 4] {
+            location(b, length)?;
+            chunks += 1
+        }
+    }
+    Ok(chunks)
+}
+
 pub(super) fn read(file: &mut File, cancel: &AtomicBool) -> Result<Inspection, String> {
     let length = file.metadata().map_err(|e| e.to_string())?.len();
     let mut header = [0; SECTOR * 2];
@@ -21,11 +44,7 @@ pub(super) fn read(file: &mut File, cancel: &AtomicBool) -> Result<Inspection, S
         if b == [0; 4] {
             continue;
         }
-        let start = u32::from_be_bytes([0, b[0], b[1], b[2]]) as u64 * SECTOR as u64;
-        let size = usize::from(b[3]) * SECTOR;
-        if start < 8192 || size == 0 || start + size as u64 > length {
-            return Err("McRegion chunk outside file".into());
-        }
+        let (start, size) = location(b, length)?;
         let local = [(slot % 32) as i32, (slot / 32) as i32];
         if entries.len() < 3 && region.is_none() {
             region = coordinates(file, start, size, local, cancel);

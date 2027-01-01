@@ -408,3 +408,44 @@ fn packed(data: &[u8], bits: usize, i: usize) -> Result<usize, String> {
     let id = (id as usize) & ((1 << bits) - 1);
     Ok(id)
 }
+
+pub(super) fn inventory(root: &Tag<'_>, ext: &str) -> Result<super::Properties, String> {
+    let data = root.get("Schematic").unwrap_or(root);
+    let mut out = super::Properties {
+        format: match ext {
+            "schem" => "Sponge",
+            "litematic" => "Litematica",
+            _ => "WorldEdit",
+        },
+        ..Default::default()
+    };
+    if ext == "litematic" {
+        let regions = root.field("Regions")?.children();
+        out.regions = Some(regions.len());
+        let meta = root.get("Metadata");
+        out.title = meta
+            .and_then(|m| m.get("Name")?.text())
+            .unwrap_or_default()
+            .into();
+        out.shape = meta
+            .and_then(|m| xyz(m.get("EnclosingSize")?).ok())
+            .or_else(|| xyz(regions.first()?.get("Size")?).ok())
+            .map(|s| s.map(|v| v.unsigned_abs() as usize));
+        out.entities = Some(regions.iter().map(objects).sum());
+    } else {
+        let size = dimensions(data)?;
+        if size.iter().all(|n| *n > 0) {
+            out.shape = Some(size.map(|n| n as usize))
+        }
+        out.entities = Some(objects(data));
+    }
+    Ok(out)
+}
+
+fn objects(tag: &Tag<'_>) -> usize {
+    tiles(
+        tag.get("Blocks")
+            .filter(|b| b.get("BlockEntities").is_some())
+            .unwrap_or(tag),
+    ) + tag.get("Entities").map_or(0, |t| t.children().len())
+}

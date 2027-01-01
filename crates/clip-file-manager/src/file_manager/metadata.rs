@@ -55,7 +55,9 @@ fn eligible(entry: &Entry) -> bool {
     can_read(entry) && read::supported(entry)
 }
 fn can_read(entry: &Entry) -> bool {
-    (entry.regular_file || (entry.directory && entry.package_revision().is_some()))
+    (entry.regular_file
+        || (entry.directory
+            && (entry.package_revision().is_some() || entry.minecraft_world.is_some())))
         && entry.system.is_none()
         && !entry.symlink
         && entry.identity.is_some()

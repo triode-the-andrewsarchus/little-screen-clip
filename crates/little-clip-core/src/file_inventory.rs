@@ -168,6 +168,23 @@ impl Entry {
         }
         Ok((root, marker))
     }
+    /// Return only the save marker seen by this listing. The world directory
+    /// itself remains browsable and retains its normal folder identity.
+    pub fn open_world_marker(&self) -> Result<std::fs::File, String> {
+        let revision = self.minecraft_world.ok_or("No observed world marker")?;
+        check_revision(&self.path, self.revision)?;
+        let root = crate::kernel_interface::DocumentResources::in_directory(&self.path)
+            .map_err(|e| e.to_string())?;
+        let marker = ["level.dat", "level.dat_old"]
+            .iter()
+            .find_map(|name| root.open_reference_no_links(name).ok())
+            .ok_or("Missing world metadata")?;
+        if index_revision(&marker) != Some(revision) {
+            return Err("World changed since enumeration".into());
+        }
+        Ok(marker)
+    }
+
     pub fn is_minecraft(&self) -> bool {
         self.minecraft_world.is_some()
             || (self.regular_file && crate::minecraft::is_map_file(&self.path))

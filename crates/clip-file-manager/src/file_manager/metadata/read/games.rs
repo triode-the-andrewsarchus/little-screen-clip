@@ -1,0 +1,49 @@
+use super::*;
+use clip_file_formats::inspection::levels;
+pub(super) fn world(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
+    let mut marker = entry.open_world_marker()?;
+    let mut info = levels::inventory(&mut marker, "dat", cancel).unwrap_or_default();
+    let world = little_clip_core::minecraft::World::open(&entry.path, cancel)?;
+    if info.title.is_empty() {
+        info.title = world.title
+    }
+    info.regions = Some(world.dimensions.iter().map(|d| d.positions().count()).sum());
+    entry.open_world_marker()?;
+    let mut out = Summary::default();
+    publish(info, &mut out);
+    Ok(out)
+}
+pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
+    let info = levels::inventory(input.file, input.ext, input.cancel)?;
+    publish(info, out);
+    Ok(())
+}
+fn publish(info: levels::Properties, out: &mut Summary) {
+    out.text(Field::MediaFormat, info.format);
+    out.text(Field::Title, info.title);
+    out.text(Field::Version, info.version);
+    for (field, value) in [
+        (Field::Resources, info.resources),
+        (Field::Entities, info.entities),
+        (Field::Vertices, info.vertices),
+        (Field::Faces, info.faces),
+        (Field::Regions, info.regions),
+        (Field::Chunks, info.chunks),
+        (Field::Maps, info.maps),
+    ] {
+        if let Some(n) = value {
+            out.number(field, n)
+        }
+    }
+    if let Some(shape) = info.shape {
+        out.shape(&shape)
+    }
+    for (field, coord) in [Field::SpawnX, Field::SpawnZ].into_iter().zip(info.spawn) {
+        if let Some(x) = coord {
+            out.measurement(field, f64::from(x), x.to_string())
+        }
+    }
+    if let Some(n) = info.unpacked {
+        out.bytes(Field::Unpacked, n)
+    }
+}
