@@ -49,40 +49,63 @@ fn short(src: &mut &[u8]) -> Result<usize, String> {
     Ok(u16::from_le_bytes(take(src, 2)?.try_into().unwrap()) as usize)
 }
 
-fn name(src: &mut &[u8]) -> Result<String, String> {
+fn raw_name<'a>(src: &mut &'a [u8]) -> Result<&'a [u8], String> {
     let len = short(src)?;
     let raw = take(src, len)?;
     if len > 1024 || take(src, 1)? != [0] || raw.iter().any(|&v| v < 32) {
         return Err("Invalid OrCAD string".into());
     }
-    Ok(encoding_rs::WINDOWS_1252
+    Ok(raw)
+}
+
+fn decode_name(raw: &[u8]) -> String {
+    encoding_rs::WINDOWS_1252
         .decode(raw)
         .0
         .chars()
         .take(128)
-        .collect())
+        .collect()
 }
 
-fn directory(
-    src: &[u8],
-    label: &str,
-    details: &mut Vec<(String, String)>,
-) -> Result<usize, String> {
+fn name(src: &mut &[u8]) -> Result<String, String> {
+    raw_name(src).map(decode_name)
+}
+
+fn directory(src: &[u8], mut visit: impl FnMut(&[u8])) -> Result<usize, String> {
     let mut data = src;
     take(&mut data, 4)?; // modification timestamp
     let n = short(&mut data)?;
     for _ in 0..n {
-        let text = name(&mut data)?;
+        let text = raw_name(&mut data)?;
         take(&mut data, 22)?; // kind, creation and modification times, version
-        if details.len() < 3000 {
-            details.push((label.into(), text))
-        }
+        visit(text);
     }
     Ok(n)
 }
 
-fn page_stream(path: &Path) -> bool {
-    path.starts_with("/Views") && path.parent().and_then(Path::file_name) == Some("Pages".as_ref())
+// The viewer needs the first page path and up to 1024 names. The list
+// needs an exact total and should never collect or decode those names.
+fn pages(
+    file: &Container<'_>,
+    cancel: &AtomicBool,
+    mut visit: impl FnMut(&Path, &str),
+) -> Result<Option<usize>, String> {
+    let mut n = 0;
+    for (i, item) in file.walk().enumerate() {
+        if i >= 8192 {
+            return Ok(None);
+        }
+        check_cancelled(cancel, "OrCAD inspection cancelled")?;
+        let path = item.path();
+        if item.is_stream()
+            && path.starts_with("/Views")
+            && path.parent().and_then(Path::file_name) == Some("Pages".as_ref())
+        {
+            visit(path, item.name());
+            n += 1;
+        }
+    }
+    Ok(Some(n))
 }
 
 pub(in crate::eda) fn metrics(
@@ -92,17 +115,7 @@ pub(in crate::eda) fn metrics(
 ) -> Result<(), String> {
     let mut file = CompoundFile::open(Cursor::new(bytes)).map_err(|e| e.to_string())?;
     if out.format == DESIGN {
-        let mut sheets = 0;
-        for (index, item) in file.walk().enumerate() {
-            if index >= 8192 {
-                return Ok(());
-            }
-            check_cancelled(cancel, "OrCAD inspection cancelled")?;
-            if item.is_stream() && page_stream(item.path()) {
-                sheets += 1
-            }
-        }
-        out.sheets = Some(sheets);
+        out.sheets = pages(&file, cancel, |_, _| {})?;
     } else {
         for (name, target) in [
             ("Symbols Directory", &mut out.symbols),
@@ -111,37 +124,11 @@ pub(in crate::eda) fn metrics(
             let path = Path::new(name);
             if file.is_stream(path) {
                 let data = stream(&mut file, path, 2 << 20)?;
-                *target = Some(directory(&data, name, &mut Vec::new())?);
+                *target = Some(directory(&data, |_| {})?);
             }
         }
     }
     Ok(())
-}
-
-fn pages(
-    file: &Container<'_>,
-    out: &mut Drawing,
-    cancel: &AtomicBool,
-) -> Result<Option<PathBuf>, String> {
-    let mut first = None;
-    for item in file.walk().take(8192) {
-        check_cancelled(cancel, "OrCAD inspection cancelled")?;
-        if !item.is_stream() {
-            continue;
-        }
-        let path = item.path();
-        if !page_stream(path) {
-            continue;
-        }
-        let view = path.iter().nth(2).unwrap_or_default().to_string_lossy();
-        let title = item.name().replace('\u{3}', ":");
-        out.details.push((view.into_owned(), title));
-        first.get_or_insert_with(|| path.to_owned());
-        if out.details.len() >= 1024 {
-            break;
-        }
-    }
-    Ok(first)
 }
 
 fn index(
@@ -149,7 +136,15 @@ fn index(
     out: &mut Drawing,
     cancel: &AtomicBool,
 ) -> Result<Option<PathBuf>, String> {
-    let first = pages(file, out, cancel)?;
+    let mut first = None;
+    pages(file, cancel, |path, name| {
+        if out.details.len() < 1024 {
+            let view = path.iter().nth(2).unwrap_or_default().to_string_lossy();
+            let title = name.replace('\u{3}', ":");
+            out.details.push((view.into_owned(), title));
+            first.get_or_insert_with(|| path.to_owned());
+        }
+    })?;
     let page_count = out.details.len();
     let mut counts = Vec::new();
     if page_count > 0 {
@@ -162,7 +157,11 @@ fn index(
             continue;
         }
         let data = stream(file, &dir, 2 << 20)?;
-        let n = directory(&data, label, &mut out.details)?;
+        let n = directory(&data, |raw| {
+            if out.details.len() < 3000 {
+                out.details.push((label.into(), decode_name(raw)));
+            }
+        })?;
         if n > 0 {
             counts.push(format!("{n} {}", label.to_ascii_lowercase()))
         }

@@ -242,6 +242,28 @@ fn cancelled_and_truncated_images_never_publish() {
 }
 
 #[test]
+fn sorting_rejects_invalid_disk_layouts_without_scanning_the_grain_table() {
+    let info = |data: &[u8]| {
+        let file = tempfile::tempfile().unwrap();
+        file.write_all_at(data, 0).unwrap();
+        geometry(&file, "vmdk", &AtomicBool::new(false))
+    };
+    assert!(info(b"RW 4 ZERO").is_err());
+    assert_eq!(info(b"version=1\nRW 4 ZERO").unwrap().capacity, 2048);
+    let mut header = [0u8; 512];
+    header[..4].copy_from_slice(b"KDMV");
+    header[4] = 1;
+    header[12] = 8;
+    header[44] = 4;
+    header[56] = 1;
+    assert!(info(&header).is_err());
+    header[20] = 1;
+    let shape = info(&header).unwrap();
+    assert_eq!((shape.capacity, shape.unit), (4096, Some(512)));
+    assert!(inspect("vmdk", &header).is_err());
+}
+
+#[test]
 fn vmfs_sparse_extent_uses_its_fixed_table_width() {
     let mut data = vec![0; 35 * 512];
     data[..4].copy_from_slice(b"COWD");

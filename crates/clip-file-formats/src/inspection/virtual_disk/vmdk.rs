@@ -4,36 +4,32 @@ use super::*;
 
 const MAX_DESCRIPTOR: u64 = 1 << 20;
 
+// Sorting and the allocation viewer validate the same header. Only the
+// viewer follows the grain directory or reads any guest sectors.
+struct Header {
+    format: &'static str,
+    map: Allocation,
+    directory: Option<(Sparse, u64)>,
+}
+
 pub(super) fn geometry(disk: &mut Disk<'_>) -> Result<(String, u64, u64)> {
-    let h = disk.fetch(0, disk.length.min(SECTOR))?;
-    if h.starts_with(b"COWD") && h.len() >= 512 {
-        return Ok((
-            "VMFS sparse".into(),
-            sectors(le32(&h, 12).into())?,
-            sectors(le32(&h, 16).into())?,
-        ));
-    }
-    let mut report = Report::default();
-    let descriptor = if h.starts_with(b"KDMV") {
-        let header = sparse_header(disk, h)?;
-        let size = sectors(le64(&header, 12))?;
-        if size > 0 {
-            return Ok(("VMDK sparse".into(), size, sectors(le64(&header, 20))?));
-        }
-        embedded_descriptor(disk, &mut report, &header)?
-    } else {
-        if disk.length > MAX_DESCRIPTOR {
-            return Err("Oversized VMDK descriptor".into());
-        }
-        Descriptor::parse(&disk.fetch(0, disk.length)?, &mut report, disk)?
-    };
-    Ok(("VMDK descriptor".into(), descriptor.capacity, 0))
+    let header = open(disk, &mut Report::default())?;
+    let grain = header.directory.map_or(0, |(sparse, _)| sparse.grain);
+    Ok((header.format.into(), header.map.size, grain))
 }
 
 pub(super) fn read(disk: &mut Disk<'_>, report: &mut Report) -> Result<Allocation> {
+    let mut header = open(disk, report)?;
+    if let Some((sparse, offset)) = header.directory {
+        sparse.scan(disk, &mut header.map, offset)?;
+    }
+    Ok(header.map)
+}
+
+fn open(disk: &mut Disk<'_>, report: &mut Report) -> Result<Header> {
     let header = disk.fetch(0, disk.length.min(SECTOR))?;
     if header.starts_with(b"COWD") {
-        return vmfs(disk, report, &header);
+        return vmfs(report, &header);
     }
     if !header.starts_with(b"KDMV") {
         if disk.length > MAX_DESCRIPTOR {
@@ -50,19 +46,22 @@ pub(super) fn read(disk: &mut Disk<'_>, report: &mut Report) -> Result<Allocatio
         report.title = "VMware VMDK · Embedded disk descriptor".into();
         return descriptor.extents();
     }
-    let mut map = Allocation::new(capacity)?;
+    let map = Allocation::new(capacity)?;
     let sparse = Sparse::parse(&header, &descriptor, report)?;
-    sparse.scan(disk, &mut map, sectors(le64(&header, 56))?)?;
-    Ok(map)
+    Ok(Header {
+        format: "VMDK sparse",
+        map,
+        directory: Some((sparse, sectors(le64(&header, 56))?)),
+    })
 }
 
 // Older VMFS sparse extents (COWD) use 32-bit header fields and fixed-size
 // grain tables. The optional parent relationship lives in a separate file.
-fn vmfs(disk: &mut Disk<'_>, report: &mut Report, h: &[u8]) -> Result<Allocation> {
+fn vmfs(report: &mut Report, h: &[u8]) -> Result<Header> {
     if h.len() < 512 {
         return Err("Truncated VMFS sparse header".into());
     }
-    let mut map = Allocation::new(sectors(u64::from(le32(h, 12)))?)?;
+    let map = Allocation::new(sectors(u64::from(le32(h, 12)))?)?;
     let grain = sectors(u64::from(le32(h, 16)))?;
     let count = u64::from(le32(h, 24));
     if !grain.is_power_of_two() || grain > 1 << 30 || count < map.size.div_ceil(grain * 4096) {
@@ -82,8 +81,11 @@ fn vmfs(disk: &mut Disk<'_>, report: &mut Report, h: &[u8]) -> Result<Allocation
         compressed: false,
         gap: "Unmapped",
     };
-    sparse.scan(disk, &mut map, sectors(u64::from(le32(h, 20)))?)?;
-    Ok(map)
+    Ok(Header {
+        format: "VMFS sparse",
+        map,
+        directory: Some((sparse, sectors(u64::from(le32(h, 20)))?)),
+    })
 }
 
 fn sparse_header(disk: &mut Disk<'_>, mut header: Vec<u8>) -> Result<Vec<u8>> {
@@ -199,14 +201,18 @@ impl Descriptor {
         Ok(())
     }
 
-    fn extents(self) -> Result<Allocation> {
+    fn extents(self) -> Result<Header> {
         if !self.version {
             return Err("Missing VMDK descriptor version".into());
         }
         let mut map = Allocation::new(self.capacity)?;
         map.runs = self.runs;
         map.cursor = map.size;
-        Ok(map)
+        Ok(Header {
+            format: "VMDK descriptor",
+            map,
+            directory: None,
+        })
     }
 }
 

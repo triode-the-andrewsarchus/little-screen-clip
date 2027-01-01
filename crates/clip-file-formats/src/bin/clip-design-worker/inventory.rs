@@ -51,6 +51,20 @@ fn database(file: &File, offset: u64, size: u64) -> Result<rusqlite::Connection>
 }
 
 fn clip(file: &File) -> Result<Inventory> {
+    let db = clip_database(file)?;
+    let (width, height): (f64, f64) = db.query_row(
+        "SELECT CanvasWidth, CanvasHeight FROM Canvas LIMIT 1",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Ok(Inventory {
+        dimensions: Some((width as u32, height as u32)),
+        layers: count(&db, "SELECT 1 FROM Layer").ok(),
+        ..Default::default()
+    })
+}
+
+fn clip_database(file: &File) -> Result<rusqlite::Connection> {
     let mut header = [0; 16];
     file.read_exact_at(&mut header, 0)?;
     if &header[..8] != b"CSFCHUNK" {
@@ -66,17 +80,7 @@ fn clip(file: &File) -> Result<Inventory> {
             break;
         }
         if &header[..8] == b"CHNKSQLi" {
-            let db = database(file, at, size)?;
-            let (width, height): (f64, f64) = db.query_row(
-                "SELECT CanvasWidth, CanvasHeight FROM Canvas LIMIT 1",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )?;
-            return Ok(Inventory {
-                dimensions: Some((width as u32, height as u32)),
-                layers: count(&db, "SELECT 1 FROM Layer").ok(),
-                ..Default::default()
-            });
+            return database(file, at, size);
         }
         at += size;
     }

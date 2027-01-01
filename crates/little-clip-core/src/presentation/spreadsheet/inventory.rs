@@ -142,26 +142,68 @@ fn address(s: &str) -> Option<(usize, usize)> {
     let row = s[i..].parse::<usize>().ok()?;
     (row > 0 && row <= 1_048_576 && col > 0 && col <= 16_384).then_some((row, col))
 }
+// Track the occupied range on each axis, including gaps between cells but
+// excluding leading and trailing padding. Repeated cells stay a single span.
+#[derive(Default)]
+struct Span(Option<std::ops::Range<usize>>);
+
+impl Span {
+    fn include(&mut self, start: usize, end: usize) {
+        let bounds = self.0.get_or_insert(start..end);
+        bounds.start = bounds.start.min(start);
+        bounds.end = bounds.end.max(end);
+    }
+    fn length(self) -> Option<usize> {
+        self.0.map(|bounds| bounds.len())
+    }
+}
+
 fn excel(doc: &Document<'_>, out: &mut Inventory) {
     let mut formulas = 0;
-    let (mut last, mut first) = ((0, 0), (usize::MAX, usize::MAX));
+    let (mut rows, mut columns) = (Span::default(), Span::default());
     for cell in doc.descendants().filter(|n| n.has_tag_name("c")) {
         formulas += usize::from(cell.children().any(|n| n.has_tag_name("f")));
         if let Some((row, col)) = cell.attribute("r").and_then(address) {
-            first = (first.0.min(row), first.1.min(col));
-            last = (last.0.max(row), last.1.max(col));
+            rows.include(row - 1, row);
+            columns.include(col - 1, col);
         }
     }
-    out.rows = last.0.checked_sub(first.0).map(|n| n + 1);
-    out.columns = last.1.checked_sub(first.1).map(|n| n + 1);
+    out.rows = rows.length();
+    out.columns = columns.length();
     out.formulas = Some(formulas);
 }
 
-fn repeat(node: Node<'_, '_>, name: &str) -> usize {
+fn repeat(node: Node<'_, '_>, name: &str) -> Option<usize> {
     attr(node, name)
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(1)
-        .clamp(1, 1_048_576)
+        .unwrap_or("1")
+        .parse()
+        .ok()
+        .filter(|&n| n > 0)
+}
+
+fn row_statistics(row: Node<'_, '_>, columns: &mut Span) -> Option<(bool, usize)> {
+    let (mut x, mut formulas) = (0usize, 0usize);
+    let mut occupied = false;
+    for cell in row
+        .children()
+        .filter(|n| n.has_tag_name("table-cell") || n.has_tag_name("covered-table-cell"))
+    {
+        let width = repeat(cell, "number-columns-repeated")?;
+        let end = x.checked_add(width)?;
+        let formula = attr(cell, "formula").is_some();
+        if formula {
+            formulas = formulas.checked_add(width)?;
+        }
+        if formula
+            || attr(cell, "value-type").is_some()
+            || cell.children().any(|n| n.has_tag_name("p"))
+        {
+            columns.include(x, end);
+            occupied = true;
+        }
+        x = end;
+    }
+    Some((occupied, formulas))
 }
 
 fn opendocument(doc: &Document<'_>, cancel: &AtomicBool) -> Option<Inventory> {
@@ -175,33 +217,21 @@ fn opendocument(doc: &Document<'_>, cancel: &AtomicBool) -> Option<Inventory> {
     let Some(sheet) = tables.find(|n| attr(*n, "display") != Some("false")) else {
         return Some(out);
     };
-    let (mut rows, mut columns, mut formulas, mut y) = (0, 0, 0usize, 0usize);
+    let (mut rows, mut columns) = (Span::default(), Span::default());
+    let (mut formulas, mut y) = (0usize, 0usize);
     for row in sheet.descendants().filter(|n| n.has_tag_name("table-row")) {
         check_cancelled(cancel).ok()?;
-        let height = repeat(row, "number-rows-repeated");
-        y = y.checked_add(height)?.min(1_048_576);
-        let mut x = 0;
-        for cell in row
-            .children()
-            .filter(|n| n.has_tag_name("table-cell") || n.has_tag_name("covered-table-cell"))
-        {
-            let width = repeat(cell, "number-columns-repeated").min(16_384);
-            x = (x + width).min(16_384);
-            let formula = attr(cell, "formula").is_some();
-            if formula {
-                formulas = formulas.checked_add(height.checked_mul(width)?)?
-            }
-            if formula
-                || attr(cell, "value-type").is_some()
-                || cell.children().any(|n| n.has_tag_name("p"))
-            {
-                columns = columns.max(x);
-                rows = y;
-            }
+        let height = repeat(row, "number-rows-repeated")?;
+        let end = y.checked_add(height)?;
+        let (occupied, n) = row_statistics(row, &mut columns)?;
+        if occupied {
+            rows.include(y, end);
+            formulas = formulas.checked_add(height.checked_mul(n)?)?;
         }
+        y = end;
     }
-    out.rows = Some(rows);
-    out.columns = Some(columns);
+    out.rows = Some(rows.length().unwrap_or(0));
+    out.columns = Some(columns.length().unwrap_or(0));
     out.formulas = Some(formulas);
     Some(out)
 }
@@ -209,6 +239,38 @@ fn opendocument(doc: &Document<'_>, cancel: &AtomicBool) -> Option<Inventory> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sheet_dimensions_exclude_empty_padding_and_reject_overflowing_repeats() {
+        let mut xlsx = Inventory {
+            sheets: 1,
+            ..Default::default()
+        };
+        excel(
+            &xml(br#"<worksheet><row><c r="C4"/><c r="E5"/></row></worksheet>"#).unwrap(),
+            &mut xlsx,
+        );
+        let ods = xml(br#"<spreadsheet><table>
+            <table-row number-rows-repeated="3"/>
+            <table-row number-rows-repeated="2">
+                <table-cell number-columns-repeated="2"/>
+                <table-cell value-type="float" number-columns-repeated="3"/>
+                <table-cell number-columns-repeated="1000"/>
+            </table-row>
+            <table-row number-rows-repeated="2000"/>
+        </table></spreadsheet>"#)
+        .unwrap();
+        assert_eq!(xlsx.rows, Some(2));
+        assert_eq!(xlsx.columns, Some(3));
+        assert_eq!(opendocument(&ods, &false.into()), Some(xlsx));
+        let invalid = xml(
+            br#"<spreadsheet><table><table-row number-rows-repeated="18446744073709551615">
+            <table-cell formula="of:=1" number-columns-repeated="3"/>
+        </table-row></table></spreadsheet>"#,
+        )
+        .unwrap();
+        assert!(opendocument(&invalid, &false.into()).is_none());
+    }
+
     #[test]
     fn sparse_excel_and_repeated_opendocument_do_not_allocate_cells() {
         let mut out = Inventory::default();

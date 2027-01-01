@@ -96,57 +96,65 @@ fn polygon(file: &File, size: u64, out: &mut Inventory) -> Result<()> {
     Ok(())
 }
 
-fn colmap(path: &Path, file: &mut File, size: u64, out: &mut Inventory) -> Result<()> {
+fn colmap(path: &Path, file: &File, size: u64, out: &mut Inventory) -> Result<()> {
     if !lidar::colmap_input(path, file) {
         return Err("Unrecognized COLMAP table".into());
     }
-    let name = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or_default();
-    let n = if path.extension().is_some_and(|s| s == "bin") {
+    let (field, label) = match path.file_stem().and_then(|s| s.to_str()) {
+        Some("cameras") => (&mut out.cameras, "cameras"),
+        Some("images") => (&mut out.images, "images"),
+        _ => (&mut out.points, "points"),
+    };
+    if path.extension().is_some_and(|s| s == "bin") {
         let mut header = [0; 8];
         file.read_exact_at(&mut header, 0).map_err(err)?;
-        Some(u64::from_le_bytes(header))
+        *field = Some(u64::from_le_bytes(header));
     } else {
-        let data = range(file, 0, size.min(MAX_INDEX as u64) as usize)?;
-        let mut lines = data.split(|b| *b == b'\n');
-        let declared = lines
-            .clone()
-            .take(16)
-            .filter_map(|s| std::str::from_utf8(s).ok())
-            .find_map(|s| {
-                s.strip_prefix("# Number of ")?
-                    .split_once(':')?
-                    .1
-                    .trim()
-                    .split(',')
-                    .next()?
-                    .parse()
-                    .ok()
-            });
-        if declared.is_some() || size > data.len() as u64 {
-            declared
-        } else {
-            let mut count = 0;
-            while let Some(line) = lines.next() {
-                let row = line.trim_ascii();
-                if !row.is_empty() && !row.starts_with(b"#") {
-                    count += 1;
-                    if name == "images" {
-                        lines.next();
-                    }
-                }
-            }
-            Some(count)
+        let head = range(file, 0, size.min(8192) as usize)?;
+        *field = declared_count(&head, label);
+        if field.is_none() && size <= MAX_INDEX as u64 {
+            let data = if size == head.len() as u64 {
+                head
+            } else {
+                range(file, 0, size as usize)?
+            };
+            *field = Some(colmap_rows(&data, label == "images"));
         }
-    };
-    match name {
-        "cameras" => out.cameras = n,
-        "images" => out.images = n,
-        _ => out.points = n,
     }
     Ok(())
+}
+
+fn declared_count(head: &[u8], label: &str) -> Option<u64> {
+    // Only complete comment lines before the first record can declare totals.
+    for line in head.split_inclusive(|b| *b == b'\n') {
+        let line = std::str::from_utf8(line.strip_suffix(b"\n")?).ok()?.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let comment = line.strip_prefix('#')?.trim();
+        if let Some(rest) = comment.strip_prefix("Number of ")
+            && let Some(count) = rest.strip_prefix(label).and_then(|s| s.strip_prefix(':'))
+        {
+            return count.split(',').next()?.trim().parse().ok();
+        }
+    }
+    None
+}
+
+fn colmap_rows(data: &[u8], images: bool) -> u64 {
+    let mut lines = data.split(|b| *b == b'\n');
+    let mut count = 0;
+    while let Some(line) = lines.next() {
+        let row = line.trim_ascii();
+        if !row.is_empty() && !row.starts_with(b"#") {
+            count += 1;
+            if images {
+                // The next line belongs to this camera pose, even when empty.
+                lines.next();
+            }
+        }
+    }
+    count
 }
 
 #[cfg(test)]
@@ -158,6 +166,20 @@ mod tests {
             .join("tests/fixtures/models")
             .join(name);
         inventory(&path, &mut File::open(&path).unwrap(), &false.into()).unwrap()
+    }
+
+    #[test]
+    fn colmap_counts_use_complete_headers_and_skip_image_observations() {
+        let header =
+            b"# Number of cameras: 11\n# Number of images: 6, mean observations per image: 14\r\n";
+        assert_eq!(declared_count(header, "images"), Some(6));
+        assert_eq!(declared_count(header, "points"), None);
+        assert_eq!(declared_count(b"# Number of points: 9", "points"), None);
+        assert_eq!(
+            declared_count(b"1 camera\n# Number of images: 40\n", "images"),
+            None
+        );
+        assert_eq!(colmap_rows(b"# images\npose\n\npose\n1 2 3\n", true), 2);
     }
 
     #[test]
