@@ -65,7 +65,12 @@ fn scientific_maps_and_textures_retain_only_pixels_that_fit() {
             (image.width * image.height * 4) as usize
         );
         assert!(
-            image.premultiplied_rgba.chunks_exact(4).any(|p| p[3] > 0),
+            image
+                .premultiplied_rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[3] > 0),
             "{name}"
         );
         assert!(load(&path, &true.into()).is_none());

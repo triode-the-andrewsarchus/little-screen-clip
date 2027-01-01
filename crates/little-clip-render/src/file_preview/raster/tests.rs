@@ -18,7 +18,7 @@ fn passive_blender_preview_uses_the_embedded_picture() {
     let card = renderer.file_preview(&item).unwrap();
     assert!(
         matches!(card.as_ref(), Preview::Page(p) if !p.thumbnail.premultiplied_rgba.is_empty()
-        && p.thumbnail.premultiplied_rgba.chunks_exact(4).all(|px|px == [124,60,16,255]))
+        && p.thumbnail.premultiplied_rgba.as_chunks::<4>().0.iter().all(|px| *px == [124, 60, 16, 255]))
     );
     let mut slots = little_clip_core::SlotManager::default();
     slots.push_left(item.clone());

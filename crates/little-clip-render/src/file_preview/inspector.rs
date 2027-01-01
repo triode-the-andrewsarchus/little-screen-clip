@@ -44,7 +44,7 @@ pub(super) fn summarize(Inspection { mut report, image }: Inspection) -> Preview
             if let Some(pixels) = frames
                 .pixels
                 .chunks_exact(stride)
-                .find(|pixels| pixels.chunks_exact(4).any(|px| px[3] != 0))
+                .find(|pixels| pixels.as_chunks::<4>().0.iter().any(|px| px[3] != 0))
             {
                 poster.premultiplied_rgba.copy_from_slice(pixels);
                 Some(poster)

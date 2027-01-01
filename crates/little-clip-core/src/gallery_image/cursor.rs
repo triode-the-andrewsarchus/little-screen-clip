@@ -22,14 +22,15 @@ pub fn variants(bytes: &[u8]) -> Option<Vec<Variant>> {
     }
     let end = 6 + count * 16;
     let mut variants = Vec::with_capacity(count);
-    for entry in bytes.get(6..end)?.chunks_exact(16) {
+    for entry in bytes.get(6..end)?.as_chunks::<16>().0 {
         let size = [entry[0], entry[1]].map(|v| if v == 0 { 256 } else { u16::from(v) });
         let hotspot = [
             u16::from_le_bytes([entry[4], entry[5]]),
             u16::from_le_bytes([entry[6], entry[7]]),
         ];
-        let length = u32::from_le_bytes(entry[8..12].try_into().ok()?) as usize;
-        let start = u32::from_le_bytes(entry[12..16].try_into().ok()?) as usize;
+        let fields = entry.as_chunks::<4>().0;
+        let length = u32::from_le_bytes(fields[2]) as usize;
+        let start = u32::from_le_bytes(fields[3]) as usize;
         if entry[3] != 0
             || hotspot[0] >= size[0]
             || hotspot[1] >= size[1]
