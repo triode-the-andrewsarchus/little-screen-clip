@@ -110,7 +110,7 @@ pub fn parse(path: &Path, bytes: &[u8]) -> Result<Preview, String> {
         .trim_start_matches('\u{feff}');
     match ext.as_str() {
         "musicxml" | "abc" | "ly" | "ily" => score::read(&ext, text),
-        "vcf" | "vcard" => contact(text),
+        "vcf" | "vcard" => contact(text, true),
         "gdoc" | "gsheet" | "gslides" | "gdraw" | "gform" => {
             #[derive(serde::Deserialize)]
             struct DriveShortcut {
@@ -147,7 +147,17 @@ fn shortcut(address: Option<&str>) -> Result<Preview, String> {
         Content::Link(url.to_string()),
     ))
 }
-fn contact(text: &str) -> Result<Preview, String> {
+/// Extract the first card's text fields without decoding embedded artwork.
+pub fn contact_fields(text: &str) -> Result<Vec<(String, String)>, String> {
+    if text.len() > 4 << 20 {
+        return Err("Contact exceeds the preview limit".into());
+    }
+    match contact(text.trim_start_matches('\u{feff}'), false)?.content {
+        Content::Lines(lines) => Ok(lines),
+        _ => Err("No contact fields".into()),
+    }
+}
+fn contact(text: &str, include_photo: bool) -> Result<Preview, String> {
     let unfolded = text
         .replace("\r\n", "\n")
         .replace("\n ", "")
@@ -181,7 +191,7 @@ fn contact(text: &str) -> Result<Preview, String> {
                 "Formatted name"
             }
             "PHOTO" => {
-                if image.is_none() {
+                if include_photo && image.is_none() {
                     image = photo(value)
                 }
                 continue;
@@ -389,7 +399,7 @@ mod tests {
     use super::*;
     #[test]
     fn contact_name_is_present_even_when_the_host_uses_the_filename() {
-        let preview = contact("BEGIN:VCARD\nFN:Harbor Office\nEND:VCARD").unwrap();
+        let preview = contact("BEGIN:VCARD\nFN:Harbor Office\nEND:VCARD", true).unwrap();
         let Content::Lines(fields) = preview.content else {
             panic!()
         };
@@ -426,7 +436,7 @@ mod tests {
         assert!(shortcut(Some("file:///etc/passwd")).is_err());
         assert!(shortcut(Some("https://user:pass@example.com")).is_err());
         assert_eq!(
-            contact("BEGIN:VCARD\nFN:Har\n bor\nTEL:12\nEND:VCARD")
+            contact("BEGIN:VCARD\nFN:Har\n bor\nTEL:12\nEND:VCARD", true)
                 .unwrap()
                 .title,
             "Harbor"

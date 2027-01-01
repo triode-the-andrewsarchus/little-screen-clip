@@ -1,4 +1,5 @@
 //! Reuses each format's bounded header/package reader, never rendered previews.
+mod records;
 mod science;
 use super::{
     Entry, Field, ResultSummary, Summary,
@@ -68,6 +69,12 @@ fn regular(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
     Ok(out)
 }
 
+fn snapshot(file: &mut File, limit: usize) -> Result<Vec<u8>, String> {
+    crate::file_source::read_held_snapshot(file, limit)
+        .map(|(bytes, _)| bytes)
+        .map_err(|e| e.to_string())
+}
+
 fn prefix(file: &File, limit: usize) -> Result<Vec<u8>, String> {
     let size = file
         .metadata()
@@ -100,6 +107,15 @@ fn read_tags(
             out.dimensions(width, height);
             out.number(Field::Bands, bands);
         }
+        Category::Mail
+        | Category::Contact
+        | Category::Calendar
+        | Category::Base
+        | Category::Canvas
+        | Category::Document
+        | Category::Presentation
+        | Category::Spreadsheet
+        | Category::Notebook => records::read(family, entry, file, cancel, out)?,
         Category::Audio => audio(entry, cancel, out),
         Category::VcvRack => vcv_patch(entry, file, cancel, out)?,
         Category::Image | Category::Layered if entry.is_photo() => photo(entry, file, cancel, out)?,
@@ -140,11 +156,7 @@ fn vcv_patch(
     cancel: &AtomicBool,
     out: &mut Summary,
 ) -> Result<(), String> {
-    let (bytes, _) = crate::file_source::read_held_snapshot(
-        file,
-        clip_file_formats::vcv::MAX_PATCH_BYTES as usize,
-    )
-    .map_err(|e| e.to_string())?;
+    let bytes = snapshot(file, clip_file_formats::vcv::MAX_PATCH_BYTES as usize)?;
     if cancel.load(Ordering::Relaxed) {
         return Err("Metadata read cancelled".into());
     }
@@ -285,6 +297,53 @@ mod tests {
         let copy = dir.path().join(name);
         std::fs::copy(path, &copy).unwrap();
         load(&entry(&copy), &false.into()).unwrap()
+    }
+
+    fn record(name: &str, content: &str) -> Summary {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(name);
+        std::fs::write(&path, content).unwrap();
+        load(&entry(&path), &false.into()).unwrap()
+    }
+
+    #[test]
+    fn sorting_uses_headers_and_counts_without_evaluating_the_contents() {
+        let mail = record(
+            "letter.eml",
+            "From: owner@example.org\r\nSubject: Ocean\r\nDate: Wed, 1 Jan 2025 12:04:03 +0000\r\n\r\nFrom: not-a-header",
+        );
+        assert!(mail.cell(Field::Sender).contains("owner@example.org"));
+        assert_eq!(mail.cell(Field::Subject), "Ocean");
+        assert!(mail.value(Field::Sent).is_some());
+        let contact = record(
+            "client.vcf",
+            "BEGIN:VCARD\nVERSION:3.0\nFN:Alex Ray\nORG:Harbor\nPHOTO;ENCODING=b:bad!\nEND:VCARD\n",
+        );
+        assert_eq!(contact.cell(Field::ContactName), "Alex Ray");
+        assert_eq!(contact.cell(Field::Organization), "Harbor");
+        let events = record(
+            "events.ics",
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20261225T100000Z\nEND:VEVENT\nBEGIN:VEVENT\nDTSTART:20200102T100000Z\nEND:VEVENT\nEND:VCALENDAR",
+        );
+        assert_eq!(events.value(Field::Events), Some(&Value::Number(2)));
+        assert!(events.value(Field::FirstEvent) < events.value(Field::LastEvent));
+        let data = record(
+            "samples.csv",
+            "name,description\none,\"line one\nline two\"\n",
+        );
+        assert_eq!(
+            (data.cell(Field::Rows), data.cell(Field::Columns)),
+            ("2", "2")
+        );
+        assert!(data.value(Field::Formulas).is_none());
+        let note = record(
+            "cells.ipynb",
+            r#"{"nbformat":4,"cells":[{"cell_type":"code","source":"exit()"},{"cell_type":"markdown","source":"Hi"}]}"#,
+        );
+        assert_eq!(
+            (note.cell(Field::Cells), note.cell(Field::CodeCells)),
+            ("2", "1")
+        );
     }
 
     #[test]
@@ -447,7 +506,8 @@ mod tests {
         let path = directory.path().join("notebook.ipynb");
         std::fs::write(&path, "{}").unwrap();
         let mut notebook = entry(&path);
-        assert!(!supported(&notebook));
+        assert!(supported(&notebook));
+        assert_eq!(sorting::family(&notebook), Category::Notebook);
         notebook.path.set_extension("xopp");
         assert!(supported(&notebook));
         assert_eq!(sorting::family(&notebook), Category::Handwriting);

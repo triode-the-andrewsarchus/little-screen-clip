@@ -72,7 +72,8 @@ pub fn load(path: &Path, token: &AtomicBool) -> Result<Document, String> {
     let bytes = little_clip_core::file_source::read_file_snapshot(path, MAX_BYTES)?;
     parse(&bytes, token)
 }
-fn parse(bytes: &[u8], token: &AtomicBool) -> Result<Document, String> {
+/// Parse an already bounded notebook snapshot without evaluating outputs.
+pub fn parse(bytes: &[u8], token: &AtomicBool) -> Result<Document, String> {
     if token.load(Ordering::Relaxed) {
         return Err("Notebook loading cancelled".into());
     }

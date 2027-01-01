@@ -1,6 +1,7 @@
 //! Small, passive reader for the interval before the paginated preview arrives.
 //! Only bounded package data. Never access external resources, invoke
 //! converters, or enumerate attachments.
+pub(super) mod properties;
 mod slides;
 use crate::{
     ImageThumbnail, compound,
@@ -64,7 +65,7 @@ fn flat_document(input: &mut File, ext: &str) -> Option<OfficeSummary> {
             let xml = super::isolated::abiword_xml(&bytes).ok()?;
             excerpt(xml.root_element(), &["c", "p"])
         }
-        _ => flat_rtf(&bytes)?,
+        _ => compact(&flat_rtf(&bytes)?),
     };
     Some(OfficeSummary {
         thumbnail: None,
@@ -161,6 +162,10 @@ fn xml_excerpt(bytes: &[u8]) -> Option<String> {
 }
 
 fn excerpt(root: roxmltree::Node<'_, '_>, run_elements: &[&str]) -> String {
+    compact(&run_text(root, run_elements, 2048))
+}
+
+fn run_text(root: roxmltree::Node<'_, '_>, run_elements: &[&str], limit: usize) -> String {
     let mut text = String::new();
     for node in root.descendants() {
         if matches!(
@@ -177,11 +182,11 @@ fn excerpt(root: roxmltree::Node<'_, '_>, run_elements: &[&str]) -> String {
         {
             text.push_str(run);
         }
-        if text.len() > 2048 {
+        if text.len() > limit {
             break;
         }
     }
-    compact(&text)
+    text
 }
 
 fn compact(text: &str) -> String {
@@ -218,7 +223,7 @@ fn flat_rtf(bytes: &[u8]) -> Option<String> {
         }
         text.push_str(run[end..].strip_prefix(' ').unwrap_or(&run[end..]));
     }
-    Some(compact(&text))
+    Some(text)
 }
 
 fn legacy(bytes: &[u8], ext: &str) -> Option<OfficeSummary> {

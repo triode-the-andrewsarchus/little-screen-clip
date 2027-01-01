@@ -19,6 +19,34 @@ pub struct Attachment {
     /// Whether the MIME reader classifies the part as inline.
     pub inline: bool,
 }
+/// Message envelope only. Attachment bodies and rendered text are omitted.
+pub struct Headers {
+    pub subject: String,
+    pub fields: Vec<(String, String)>,
+}
+
+/// The text form accepts a prefix ending after the MIME headers. Binary
+/// formats require the bounded container, just like the full reader.
+pub fn headers(
+    kind: little_clip_core::file_format::MailKind,
+    bytes: &[u8],
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Headers, String> {
+    if bytes.len() > MAX_BYTES || cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err("Email metadata cancelled or too large".into());
+    }
+    if !matches!(kind, little_clip_core::file_format::MailKind::Mime) {
+        return outlook::headers(kind, bytes, cancel);
+    }
+    let message = MessageParser::new()
+        .parse_headers(bytes)
+        .ok_or("Missing mail headers")?;
+    Ok(Headers {
+        subject: field(message.subject().unwrap_or_default()),
+        fields: message_headers(&message),
+    })
+}
+
 /// Display data for one saved message.
 #[derive(Debug)]
 pub struct Document {

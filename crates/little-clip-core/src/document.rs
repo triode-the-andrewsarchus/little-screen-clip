@@ -15,6 +15,7 @@ use std::time::Duration;
 mod formats;
 mod isolated;
 mod summary;
+pub use summary::properties::{OfficeProperties, office_properties};
 mod visio;
 pub use summary::{OfficeSummary, office_summary};
 

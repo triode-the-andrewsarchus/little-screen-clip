@@ -238,8 +238,23 @@ impl Envelope {
     }
 }
 
-pub(super) fn read(kind: MailKind, bytes: &[u8], cancel: &AtomicBool) -> Result<Document, String> {
-    let (label, mut envelope) = match kind {
+struct Opened {
+    label: &'static str,
+    envelope: Envelope,
+    headers: super::Headers,
+    transport: String,
+}
+
+pub(super) fn headers(
+    kind: MailKind,
+    bytes: &[u8],
+    cancel: &AtomicBool,
+) -> Result<super::Headers, String> {
+    Ok(open(kind, bytes, cancel)?.headers)
+}
+
+fn open(kind: MailKind, bytes: &[u8], cancel: &AtomicBool) -> Result<Opened, String> {
+    let (label, envelope) = match kind {
         MailKind::Tnef => ("Outlook TNEF", tnef::read(bytes, cancel)?),
         MailKind::Message => ("Outlook message", compound::read(bytes, cancel)?),
         MailKind::Template => ("Outlook template", compound::read(bytes, cancel)?),
@@ -261,6 +276,28 @@ pub(super) fn read(kind: MailKind, bytes: &[u8], cancel: &AtomicBool) -> Result<
                 .map(field)
         })
         .unwrap_or_else(|| format!("{label} · No subject"));
+    Ok(Opened {
+        label,
+        envelope,
+        headers: super::Headers {
+            subject,
+            fields: headers,
+        },
+        transport,
+    })
+}
+
+pub(super) fn read(kind: MailKind, bytes: &[u8], cancel: &AtomicBool) -> Result<Document, String> {
+    let Opened {
+        label,
+        mut envelope,
+        headers: super::Headers {
+            subject,
+            fields: headers,
+        },
+        transport,
+    } = open(kind, bytes, cancel)?;
+    let ansi = envelope.message.code_page();
     let source = envelope.inventory(label, &transport);
     let attachments = envelope
         .attachments

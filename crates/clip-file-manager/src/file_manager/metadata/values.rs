@@ -117,6 +117,12 @@ impl Summary {
         }
     }
 
+    pub fn event(&mut self, field: Field, moment: &clip_file_formats::calendar::Moment) {
+        // Keep the wall clock and timezone the calendar supplied. A floating
+        // event has no defensible UTC instant.
+        self.put(field, Value::Signed(moment.tick), moment.label.clone());
+    }
+
     pub fn timestamp(&mut self, field: Field, time: DateTime<Utc>) {
         self.put(
             field,

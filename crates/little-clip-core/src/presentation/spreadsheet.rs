@@ -13,7 +13,9 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod inventory;
 mod ods;
+pub use inventory::{Inventory, inventory};
 
 /// A merged range in sheet-relative, zero-based coordinates.
 #[derive(Debug, Clone, PartialEq, Eq)]

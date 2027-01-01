@@ -133,6 +133,16 @@ impl Base {
         Ok(base)
     }
 
+    /// Distinct properties configured or shown across the saved views.
+    /// Does not enumerate any files in the surrounding vault.
+    pub fn property_count(&self) -> usize {
+        self.properties
+            .keys()
+            .chain(self.views.iter().flat_map(|v| &v.order))
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+    }
+
     pub fn label<'a>(&'a self, key: &'a str) -> &'a str {
         self.properties
             .get(key)
