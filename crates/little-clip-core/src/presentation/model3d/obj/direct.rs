@@ -403,3 +403,40 @@ fn index(word: &str, declared: u32) -> Option<u32> {
         _ => declared.checked_sub(i.unsigned_abs()).map(|i| i + 1),
     }
 }
+
+/// Keep original indices across materials so shared edges remain shared.
+/// Diagnostics need authored winding, before rendering repairs the normals.
+pub(in super::super) fn indexed(
+    bytes: &[u8],
+    cancel: &AtomicBool,
+) -> Option<super::super::diagnostics::Mesh> {
+    use super::super::diagnostics::{Face, MAX_FACES, MAX_POINTS, Mesh};
+    use glam::DVec3;
+    let source = Source::read(bytes, cancel)?;
+    if source.positions.len() > MAX_POINTS || source.faces > MAX_FACES {
+        return None;
+    }
+    let point = |v: Vec3| DVec3::new(v.x.into(), v.y.into(), v.z.into());
+    let mut faces = Vec::with_capacity(source.faces);
+    for part in &source.parts {
+        for face in &part.faces {
+            let normal = if source.normals.is_empty() {
+                None
+            } else {
+                let n = face
+                    .iter()
+                    .map(|v| point(source.normals[v.attribute as usize]))
+                    .sum::<DVec3>();
+                (n.is_finite() && n != DVec3::ZERO).then_some(n)
+            };
+            faces.push(Face {
+                normal,
+                corners: face.map(|v| v.position),
+            });
+        }
+    }
+    Some(Mesh {
+        vertices: source.positions.into_iter().map(point).collect(),
+        faces,
+    })
+}

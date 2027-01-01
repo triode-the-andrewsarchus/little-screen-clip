@@ -8,6 +8,7 @@ use super::{
     materials, pinned_revision,
 };
 use crate::kernel_interface::DocumentResources;
+pub(super) use direct::indexed;
 use std::{
     cell::Cell,
     collections::HashMap,

@@ -78,7 +78,7 @@ fn print_job(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     Ok(())
 }
 
-fn scene(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
+fn scene(mut input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     if matches!(input.ext, "sog" | "spz" | "splat") {
         let points =
             little_clip_scene::point_count(input.file, input.ext).map_err(|e| e.to_string())?;
@@ -87,6 +87,11 @@ fn scene(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
         return Ok(());
     }
     let h = model3d::inventory(&input.entry.path, input.file, input.cancel)?;
+    if matches!(input.ext, "stl" | "obj")
+        && let Some(n) = h.triangles
+    {
+        mesh(&mut input, n, out);
+    }
     out.text(Field::MediaFormat, h.format);
     out.text(Field::Units, &h.units);
     out.text(Field::Topology, h.topology);
@@ -198,5 +203,56 @@ fn dimensions(out: &mut Summary, [x, y, z]: [f64; 3]) {
         (Field::Longest, x.max(y).max(z)),
     ] {
         out.measurement(key, n, format!("{n:.4}"));
+    }
+}
+
+fn mesh(input: &mut Input<'_>, triangles: u64, out: &mut Summary) {
+    let inspect = [
+        Field::ClosedEdges,
+        Field::NonManifold,
+        Field::OpenEdges,
+        Field::Degenerate,
+        Field::Flipped,
+        Field::SelfCrossing,
+        Field::SurfaceArea,
+        Field::SolidVolume,
+        Field::CentroidX,
+        Field::CentroidY,
+        Field::CentroidZ,
+    ];
+    if !input.wants(&inspect) {
+        return;
+    }
+    let Some(d) = model3d::diagnostics(
+        input.file,
+        input.ext,
+        triangles,
+        input.wants(&[Field::SelfCrossing]),
+        input.cancel,
+    ) else {
+        return;
+    };
+    dimensions(out, d.dimensions);
+    out.flag(Field::ClosedEdges, d.closed);
+    out.number(Field::OpenEdges, d.boundary);
+    out.number(Field::NonManifold, d.non_manifold);
+    out.number(Field::Degenerate, d.degenerate);
+    if let Some(n) = d.flipped {
+        out.number(Field::Flipped, n)
+    }
+    if let Some(n) = d.self_crossing {
+        out.number(Field::SelfCrossing, n)
+    }
+    out.measurement(Field::SurfaceArea, d.area, format!("{:.5}", d.area));
+    if let Some(v) = d.volume {
+        out.measurement(Field::SolidVolume, v, format!("{v:.5}"))
+    }
+    if let Some(p) = d.centroid {
+        for (key, x) in [Field::CentroidX, Field::CentroidY, Field::CentroidZ]
+            .into_iter()
+            .zip(p)
+        {
+            out.measurement(key, x, format!("{x:.5}"))
+        }
     }
 }

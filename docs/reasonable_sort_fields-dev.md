@@ -477,15 +477,15 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Two-sided / Double-sided lighting flag
     - [x] Referenced texture map count
   - [ ] 3D Geometry & Mesh Diagnostics
-    - [ ] Watertight / Manifold status (boolean: 3D printable without holes)
-    - [ ] Non-manifold edge count
-    - [ ] Boundary / Open naked edge count
-    - [ ] Degenerate / Zero-area face count
-    - [ ] Inverted / Flipped normal count
-    - [ ] Self-intersecting face count
-    - [ ] Total surface area (m², cm²)
-    - [ ] Enclosed volume (m³, cm³)
-    - [ ] Center of mass / Centroid coordinates (X, Y, Z)
+    - [x] Watertight / Manifold status (boolean: 3D printable without holes) On request, OBJ and STL up to 8 MiB and 120,000 triangles. Closed edges requires two triangles per edge and no degenerate triangles. This alone does not guarantee printability.
+    - [x] Non-manifold edge count Edges used by more than two triangles. STL uses exact shared positions.
+    - [x] Boundary / Open naked edge count
+    - [x] Degenerate / Zero-area face count
+    - [x] Inverted / Flipped normal count Compares face winding with nonzero stored normals.
+    - [x] Self-intersecting face count Counts nondegenerate triangles contacting other triangles with no shared vertex. Skips dense or interrupted checks rather than returning partial counts.
+    - [x] Total surface area (m², cm²) Area and volume are in squared and cubed model coordinates. No physical unit is assumed for STL or OBJ.
+    - [x] Enclosed volume (m³, cm³) Absolute signed volume for closed, consistently wound meshes. Overlap between shells can affect the result.
+    - [x] Center of mass / Centroid coordinates (X, Y, Z) Area-weighted surface centroid.
     - [x] Principal bounding dimension / Longest axis length
     - [x] Topology type (Triangles-only, Quads-only, N-gons, Mixed topology)
     - [ ] Subdivision surface modifier level

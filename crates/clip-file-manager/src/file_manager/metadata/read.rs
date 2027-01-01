@@ -474,6 +474,28 @@ def Shader "Paint" {
         assert_eq!(obj.cell(Field::Topology), "Quads");
     }
 
+    #[test]
+    fn optional_mesh_checks_use_winding_and_shared_positions() {
+        let obj = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf -3 -2 -1\n";
+        let row = requested("solid.obj", obj, Category::Scene, Field::ClosedEdges);
+        assert_eq!(row.cell(Field::ClosedEdges), "Yes");
+        assert_eq!(row.count(Field::OpenEdges), Some(0));
+        assert_eq!(row.cell(Field::SolidVolume), "0.16667");
+        assert_eq!(row.cell(Field::Longest), "1.0000");
+        assert!(row.value(Field::SelfCrossing).is_none());
+        let sheet=b"solid x\nfacet normal 0 0 -1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid x\n";
+        let row = requested("sheet.stl", sheet, Category::Scene, Field::OpenEdges);
+        assert_eq!(row.count(Field::OpenEdges), Some(3));
+        assert_eq!(row.count(Field::Flipped), Some(1));
+        assert_eq!(row.cell(Field::SurfaceArea), "0.50000");
+        assert_eq!(row.cell(Field::CentroidX), "0.33333");
+        assert!(row.value(Field::SolidVolume).is_none());
+        let obj=b"v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0.1 0.1 -1\nv 0.1 0.1 1\nv 2 2 2\nf 1 2 3\nf 4 5 6\nf 1 1 1\n";
+        let row = requested("cross.obj", obj, Category::Scene, Field::SelfCrossing);
+        assert_eq!(row.count(Field::SelfCrossing), Some(2));
+        assert_eq!(row.count(Field::Degenerate), Some(1));
+    }
+
     fn record(name: &str, content: &str) -> Summary {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(name);
