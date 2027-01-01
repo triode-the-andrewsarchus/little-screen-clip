@@ -589,19 +589,19 @@ Code,.zsh,TRUE,TRUE,TRUE,TRUE,TRUE,0.845,0.845,POSIX-style shell / Bash / Zsh / 
 Code,[Murex script],FALSE,FALSE,FALSE,FALSE,FALSE,,,Murex scripts have no conventional extension. The text editor handles UTF-8 source.,Identify Murex source and highlight scripts without a conventional extension.
 Color,.acb,FALSE,FALSE,FALSE,FALSE,FALSE,,,Adobe color books and swatches.,Show named color samples.
 Color,.aco,FALSE,FALSE,FALSE,FALSE,FALSE,,,Adobe color books and swatches.,Show named color samples.
-Color,.act,TRUE,TRUE,TRUE,FALSE,FALSE,0.462,0.462,"Adobe color tables, RIFF and text palettes.",
+Color,.act,TRUE,TRUE,TRUE,TRUE,FALSE,0.462,0.462,"Adobe color tables, RIFF and text palettes.",
 Color,.acv,FALSE,FALSE,FALSE,FALSE,FALSE,,,Photoshop curves.,Plot channel curves.
-Color,.ase,TRUE,TRUE,TRUE,FALSE,FALSE,0.428,0.428,"Adobe Swatch Exchange colors from ASEF data, distinguished from Aseprite animation.",
+Color,.ase,TRUE,TRUE,TRUE,TRUE,FALSE,0.428,0.428,"Adobe Swatch Exchange colors from ASEF data, distinguished from Aseprite animation.",
 Color,.cdl,FALSE,FALSE,FALSE,FALSE,FALSE,,,ASC Color Decision List.,Compare transforms on a reference image and inspect curves and gamut alongside ICC and CUBE.
 Color,.clf,FALSE,FALSE,FALSE,FALSE,FALSE,,,Common LUT Format,Compare transforms on a reference image and inspect curves and gamut alongside ICC and CUBE.
 Color,.ctf,FALSE,FALSE,FALSE,FALSE,FALSE,,,Color Transform Format,Compare transforms on a reference image and inspect curves and gamut alongside ICC and CUBE.
-Color,.cube,TRUE,TRUE,TRUE,FALSE,FALSE,4.133,4.133,Compare a reference photograph and color ramps before and after a 3D LUT with domain bounds.,
-Color,.gpl,TRUE,TRUE,TRUE,FALSE,FALSE,0.463,0.463,Labeled RGB swatches from GIMP-style palettes.,
+Color,.cube,TRUE,TRUE,TRUE,TRUE,FALSE,4.133,4.133,Compare a reference photograph and color ramps before and after a 3D LUT with domain bounds.,
+Color,.gpl,TRUE,TRUE,TRUE,TRUE,FALSE,0.463,0.463,Labeled RGB swatches from GIMP-style palettes.,
 Color,.icc,TRUE,TRUE,TRUE,FALSE,FALSE,0.434,0.434,"ICC metadata, white point, available RGB matrix primaries and sampled tone response curves. The viewer overlays sRGB, Display P3 or Adobe RGB in the profile connection space. LUT-only gamuts are unavailable.",
 Color,.icm,TRUE,TRUE,TRUE,FALSE,FALSE,0.931,0.931,"ICC metadata, white point, available RGB matrix primaries and sampled tone response curves. The viewer overlays sRGB, Display P3 or Adobe RGB in the profile connection space. LUT-only gamuts are unavailable.",
 Color,.ies,FALSE,FALSE,FALSE,FALSE,FALSE,,,Photometric IES.,"Polar plots, 3D intensity distribution and possible import into optical simulation. IES specification (https://ies.org/products/approved-method-ies-standard-file-format-for-the-electronic-transfer-of-photometric-data-and-related-information/)."
 Color,.ocio,FALSE,FALSE,FALSE,FALSE,FALSE,,,OpenColorIO,Compare transforms on a reference image and inspect curves and gamut alongside ICC and CUBE.
-Color,.pal,TRUE,TRUE,TRUE,FALSE,FALSE,0.508,0.508,"Adobe color tables, RIFF and text palettes.",
+Color,.pal,TRUE,TRUE,TRUE,TRUE,FALSE,0.508,0.508,"Adobe color tables, RIFF and text palettes.",
 ComfyUI workflow,.json,TRUE,TRUE,TRUE,TRUE,TRUE,1.676,2.337,ComfyUI graph. Inspect connections without running nodes. Switch to the original JSON to edit the source. Clipboard shows JSON.,
 ComfyUI workflow,.png,TRUE,TRUE,TRUE,TRUE,TRUE,2.175,2.175,"Embedded workflow or prompt. Inspect the graph, then switch back to the original picture for raster edits. The little screen shows the picture.",
 Comic,.cb7,TRUE,TRUE,TRUE,TRUE,FALSE,8.358,8.358,7-Zip comics through the isolated libarchive reader.,
@@ -625,8 +625,8 @@ Configuration,.pypirc,FALSE,FALSE,FALSE,FALSE,FALSE,,,,"Package manager configur
 Configuration,.yarnrc,FALSE,FALSE,FALSE,FALSE,FALSE,,,,"Package manager configuration files (registry endpoints, scope auth tokens, index URLs)."
 Configuration,netrc,FALSE,FALSE,FALSE,FALSE,FALSE,,,,"Machine authentication credentials (machine, login, password, account)."
 Contact and calendar,.ics,TRUE,TRUE,TRUE,TRUE,FALSE,0.762,0.762,"Bounded read-only event agenda, clickable event strips, overlap timeline, event properties, source preview and guarded rename. VCALENDAR properties (PRODID, VERSION, CALSCALE, X-WR-CALNAME). Separate all-day, UTC, floating and declared-TZID coordinates. Exclusive ends, supported durations and cancellation state.","Recurrence expansion, embedded time-zone rule evaluation/conversion, task/journal views and calendar editing (declarations remain inspectable in source)."
-Contact and calendar,.vcard,TRUE,TRUE,TRUE,FALSE,FALSE,0.518,0.518,"Contact name, organization, phone, email, address and embedded portrait when present.",
-Contact and calendar,.vcf,TRUE,TRUE,TRUE,FALSE,FALSE,1.201,1.201,"Contact name, organization, phone, email, address and embedded portrait when present.",
+Contact and calendar,.vcard,TRUE,TRUE,TRUE,TRUE,FALSE,0.518,0.518,"Contact name, organization, phone, email, address and embedded portrait when present.",
+Contact and calendar,.vcf,TRUE,TRUE,TRUE,TRUE,FALSE,1.201,1.201,"Contact name, organization, phone, email, address and embedded portrait when present.",
 Craft,.oxs,FALSE,FALSE,FALSE,FALSE,FALSE,,,Open Cross Stitch pattern.,Show the stitch grid and thread palette.
 Craft,.pat,FALSE,FALSE,FALSE,FALSE,FALSE,,,Cross-stitch pattern,Identify cross-stitch patterns and show the thread chart.
 Craft,.pdo,FALSE,FALSE,FALSE,FALSE,FALSE,,,Pepakura Designer,Show cut and fold geometry.
@@ -635,8 +635,8 @@ Creative project,.afdesign,TRUE,TRUE,TRUE,FALSE,FALSE,1.201,1.201,Affinity suite
 Creative project,.afphoto,TRUE,TRUE,TRUE,FALSE,FALSE,1.223,1.223,Affinity suite. Read the current embedded thumbnail and container metadata. No native layer reconstruction.,
 Creative project,.afpub,TRUE,TRUE,TRUE,FALSE,FALSE,1.387,1.387,Affinity suite. Read the current embedded thumbnail and container metadata. No native layer reconstruction.,
 Creative project,.ai,TRUE,TRUE,TRUE,FALSE,FALSE,70.265,70.265,Illustrator first PDF-compatible page or supported legacy PostScript stream. Private editing data stays opaque.,
-Creative project,.ase,TRUE,TRUE,TRUE,FALSE,FALSE,,,"Aseprite animation. Preview up to 64 frames and select one of up to 32 tags, including reverse and ping-pong playback.","Editable layers, slices, source palette and playback outside the preview range."
-Creative project,.aseprite,TRUE,TRUE,TRUE,FALSE,FALSE,2.042,2.042,"Aseprite animation. Preview up to 64 frames and select one of up to 32 tags, including reverse and ping-pong playback.","Editable layers, slices, source palette and playback outside the preview range."
+Creative project,.ase,TRUE,TRUE,TRUE,TRUE,FALSE,,,"Aseprite animation. Preview up to 64 frames and select one of up to 32 tags, including reverse and ping-pong playback.","Editable layers, slices, source palette and playback outside the preview range."
+Creative project,.aseprite,TRUE,TRUE,TRUE,TRUE,FALSE,2.042,2.042,"Aseprite animation. Preview up to 64 frames and select one of up to 32 tags, including reverse and ping-pong playback.","Editable layers, slices, source palette and playback outside the preview range."
 Creative project,.clip,TRUE,TRUE,TRUE,FALSE,FALSE,37.504,37.504,"Clip Studio Paint / Manga Studio illustration. SQLite 3 database header, canvas dimensions, resolution (DPI), and layer names. Embedded canvas preview thumbnail (CanvasPreview record).",
 Creative project,.cpt,FALSE,FALSE,FALSE,FALSE,FALSE,,,Corel Photo-Paint,"Read saved composites, dimensions and layer inventories."
 Creative project,.drm,TRUE,TRUE,TRUE,FALSE,FALSE,1.237,1.237,"Procreate Dreams. Experimental Valkyrie container and bounded embedded PNG inspection only. Synthetic fixture, no timeline decoding.","Native Dreams timeline, keyframes and playback."
@@ -1345,24 +1345,24 @@ Multisample,.sf2,TRUE,TRUE,TRUE,TRUE,FALSE,0.759,0.759,"SoundFont 2 preset selec
 Multisample,.sf3,FALSE,FALSE,FALSE,FALSE,FALSE,,,Compressed SoundFont.,Read compressed samples and map presets.
 Multisample,.sfz,TRUE,TRUE,TRUE,TRUE,FALSE,0.83,0.83,"SFZ v1/v2 and ARIA regions, inheritance, guarded includes, defines, note names, sample references and manual audition. Up to 16 MiB, 32 includes, 128 defines, eight expansion levels and 8,192 regions. Audition stops on navigation or after 10 s / two million interleaved samples.","DSP, keyswitch/round-robin/trigger synthesis, generated/embedded samples and advanced preprocessing."
 Multisample,.xrni,TRUE,TRUE,TRUE,TRUE,FALSE,1.724,1.724,"Renoise ZIP/XML source maps, indexed embedded samples and slice-alias intervals. Raw-source audition, without phrases/DSP.",
-Music notation,.abc,TRUE,TRUE,TRUE,FALSE,FALSE,0.445,0.445,ABC and LilyPond excerpts. Files and Canvas can engrave these and MusicXML sources up to 4 MiB using isolated LilyPond and its converters. External includes are unavailable.,
+Music notation,.abc,TRUE,TRUE,TRUE,TRUE,FALSE,0.445,0.445,ABC and LilyPond excerpts. Files and Canvas can engrave these and MusicXML sources up to 4 MiB using isolated LilyPond and its converters. External includes are unavailable.,
 Music notation,.gp,FALSE,FALSE,FALSE,FALSE,FALSE,,,Guitar Pro tablature. Distinguish GP from Gnuplot and GPX from GPS data.,"Song title, artist, album, composer, tempo, key signature, tuning, track count, measure count."
 Music notation,.gp3,FALSE,FALSE,FALSE,FALSE,FALSE,,,Guitar Pro tablature. Distinguish GP from Gnuplot and GPX from GPS data.,"Song title, artist, album, composer, tempo, key signature, tuning, track count, measure count."
 Music notation,.gp4,FALSE,FALSE,FALSE,FALSE,FALSE,,,Guitar Pro tablature. Distinguish GP from Gnuplot and GPX from GPS data.,"Song title, artist, album, composer, tempo, key signature, tuning, track count, measure count."
 Music notation,.gp5,FALSE,FALSE,FALSE,FALSE,FALSE,,,Guitar Pro tablature. Distinguish GP from Gnuplot and GPX from GPS data.,"Song title, artist, album, composer, tempo, key signature, tuning, track count, measure count."
 Music notation,.gpx,FALSE,FALSE,FALSE,FALSE,FALSE,,,Guitar Pro tablature. Distinguish GP from Gnuplot and GPX from GPS data.,"Song title, artist, album, composer, tempo, key signature, tuning, track count, measure count."
 Music notation,.gtp,FALSE,FALSE,FALSE,FALSE,FALSE,,,Guitar Pro tablature. Distinguish GP from Gnuplot and GPX from GPS data.,"Song title, artist, album, composer, tempo, key signature, tuning, track count, measure count."
-Music notation,.ily,TRUE,TRUE,TRUE,FALSE,FALSE,0.433,0.433,ABC and LilyPond excerpts. Files and Canvas can engrave these and MusicXML sources up to 4 MiB using isolated LilyPond and its converters. External includes are unavailable.,
+Music notation,.ily,TRUE,TRUE,TRUE,TRUE,FALSE,0.433,0.433,ABC and LilyPond excerpts. Files and Canvas can engrave these and MusicXML sources up to 4 MiB using isolated LilyPond and its converters. External includes are unavailable.,
 Music notation,.kar,TRUE,TRUE,TRUE,TRUE,FALSE,0.84,0.84,"Karaoke and RIFF MIDI. Piano roll, track controls and playback.",Synchronized lyrics.
-Music notation,.ly,TRUE,TRUE,TRUE,FALSE,FALSE,0.831,0.831,ABC and LilyPond excerpts. Files and Canvas can engrave these and MusicXML sources up to 4 MiB using isolated LilyPond and its converters. External includes are unavailable.,
+Music notation,.ly,TRUE,TRUE,TRUE,TRUE,FALSE,0.831,0.831,ABC and LilyPond excerpts. Files and Canvas can engrave these and MusicXML sources up to 4 MiB using isolated LilyPond and its converters. External includes are unavailable.,
 Music notation,.mei,FALSE,FALSE,FALSE,FALSE,FALSE,,,"Sibelius, Finale or Music Encoding Initiative.","Inspect score structure, staves, measures and notation."
 Music notation,.mid,TRUE,TRUE,TRUE,TRUE,FALSE,1.317,1.317,"Piano-roll strip, playback and track controls. Files supports MIDI range export and Canvas offers focused playback.","Track names, copyright notices, tempo events, time signature, and lyric meta-events."
 Music notation,.midi,TRUE,TRUE,TRUE,TRUE,FALSE,0.977,0.977,"Piano-roll strip, playback and track controls. Files supports MIDI range export and Canvas offers focused playback.","Track names, copyright notices, tempo events, time signature, and lyric meta-events."
 Music notation,.mscz,TRUE,TRUE,TRUE,FALSE,FALSE,0.439,0.439,"Saved MuseScore thumbnail, instrument list and selectable staff measures with pitch and duration excerpts.","Full page engraving, notation editing and score playback."
 Music notation,.mus,FALSE,FALSE,FALSE,FALSE,FALSE,,,"Sibelius, Finale or Music Encoding Initiative.","Inspect score structure, staves, measures and notation."
-Music notation,.musicxml,TRUE,TRUE,TRUE,FALSE,FALSE,0.439,0.439,MusicXML score excerpts and optional paginated engraving.,"Work, movement, and score identification metadata (composer, lyricist, rights, encoding software)."
+Music notation,.musicxml,TRUE,TRUE,TRUE,TRUE,FALSE,0.439,0.439,MusicXML score excerpts and optional paginated engraving.,"Work, movement, and score identification metadata (composer, lyricist, rights, encoding software)."
 Music notation,.musx,FALSE,FALSE,FALSE,FALSE,FALSE,,,"Sibelius, Finale or Music Encoding Initiative.","Inspect score structure, staves, measures and notation."
-Music notation,.mxl,TRUE,TRUE,TRUE,FALSE,FALSE,0.441,0.441,MusicXML score excerpts and optional paginated engraving.,"Work, movement, and score identification metadata (composer, lyricist, rights, encoding software)."
+Music notation,.mxl,TRUE,TRUE,TRUE,TRUE,FALSE,0.441,0.441,MusicXML score excerpts and optional paginated engraving.,"Work, movement, and score identification metadata (composer, lyricist, rights, encoding software)."
 Music notation,.orca,FALSE,FALSE,FALSE,FALSE,FALSE,,,ORCA live-coding music sequencer.,Inspect the saved grid and operators.
 Music notation,.rmi,TRUE,TRUE,TRUE,TRUE,FALSE,0.9,0.9,"Karaoke and RIFF MIDI. Piano roll, track controls and playback.",Synchronized lyrics.
 Music notation,.sib,FALSE,FALSE,FALSE,FALSE,FALSE,,,"Sibelius, Finale or Music Encoding Initiative.","Inspect score structure, staves, measures and notation."
@@ -1454,12 +1454,12 @@ Photogrammetry,images.bin,TRUE,TRUE,TRUE,TRUE,FALSE,,,"COLMAP sparse reconstruct
 Photogrammetry,images.txt,TRUE,TRUE,TRUE,TRUE,FALSE,,,"COLMAP sparse reconstruction from matching cameras, images and points3D files in text or binary form. Bounded to 1,024 camera definitions, 2,048 poses and up to 240,000 sampled points. Inspect poses and approximate frustums without opening photographs.","Link aligned photos to cameras, intrinsics and reprojection statistics. Dense reconstruction and lens distortion correction."
 Photogrammetry,points3D.bin,TRUE,TRUE,TRUE,TRUE,FALSE,,,"COLMAP sparse reconstruction from matching cameras, images and points3D files in text or binary form. Bounded to 1,024 camera definitions, 2,048 poses and up to 240,000 sampled points. Inspect poses and approximate frustums without opening photographs.","Link aligned photos to cameras, intrinsics and reprojection statistics. Dense reconstruction and lens distortion correction."
 Photogrammetry,points3D.txt,TRUE,TRUE,TRUE,TRUE,FALSE,2.454,5.545,"COLMAP sparse reconstruction from matching cameras, images and points3D files in text or binary form. Bounded to 1,024 camera definitions, 2,048 poses and up to 240,000 sampled points. Inspect poses and approximate frustums without opening photographs.","Link aligned photos to cameras, intrinsics and reprojection statistics. Dense reconstruction and lens distortion correction."
-Playlist,.asx,TRUE,TRUE,TRUE,FALSE,FALSE,0.466,0.466,XML playlists with titles and first media references. Local audio can be played on request. Nested playlists and base redirects are excluded.,
-Playlist,.cue,TRUE,TRUE,TRUE,FALSE,FALSE,0.614,0.614,Select a local album chapter to play from its INDEX 01 to the next chapter on that file.,"Pregap and CD-Text inspection, binary disc images."
-Playlist,.m3u,TRUE,TRUE,TRUE,FALSE,FALSE,0.45,0.45,Playlist entries and user-selected playback of relative local audio. HLS manifests open the offline inspector.,
-Playlist,.m3u8,TRUE,TRUE,TRUE,FALSE,FALSE,0.509,0.509,Playlist entries and user-selected playback of relative local audio. HLS manifests open the offline inspector.,
-Playlist,.pls,TRUE,TRUE,TRUE,FALSE,FALSE,0.446,0.446,Playlist entries and user-selected playback of relative local audio.,
-Playlist,.xspf,TRUE,TRUE,TRUE,FALSE,FALSE,0.567,0.567,Playlist entries and user-selected playback of relative local audio.,
+Playlist,.asx,TRUE,TRUE,TRUE,TRUE,FALSE,0.466,0.466,XML playlists with titles and first media references. Local audio can be played on request. Nested playlists and base redirects are excluded.,
+Playlist,.cue,TRUE,TRUE,TRUE,TRUE,FALSE,0.614,0.614,Select a local album chapter to play from its INDEX 01 to the next chapter on that file.,"Pregap and CD-Text inspection, binary disc images."
+Playlist,.m3u,TRUE,TRUE,TRUE,TRUE,FALSE,0.45,0.45,Playlist entries and user-selected playback of relative local audio. HLS manifests open the offline inspector.,
+Playlist,.m3u8,TRUE,TRUE,TRUE,TRUE,FALSE,0.509,0.509,Playlist entries and user-selected playback of relative local audio. HLS manifests open the offline inspector.,
+Playlist,.pls,TRUE,TRUE,TRUE,TRUE,FALSE,0.446,0.446,Playlist entries and user-selected playback of relative local audio.,
+Playlist,.xspf,TRUE,TRUE,TRUE,TRUE,FALSE,0.567,0.567,Playlist entries and user-selected playback of relative local audio.,
 Presentation,.key,TRUE,TRUE,TRUE,FALSE,FALSE,9.066,9.066,"Packaged Keynote slides, text and available saved thumbnails. Requires an iWork index and successful Keynote import. Folder packages, encrypted documents and layout reconstruction remain unsupported.",
 Presentation,.odp,TRUE,TRUE,TRUE,TRUE,FALSE,1.832,1330.229,PowerPoint or OpenDocument slides. Rendered pages are read-only.,"Presentation properties, slide titles, and presentation notes."
 Presentation,.otp,TRUE,TRUE,TRUE,TRUE,FALSE,1.355,1379.422,"Paginated presentations, templates and slide shows using headless LibreOffice with macros disabled. The viewer works on the converted PDF.",
@@ -1625,8 +1625,8 @@ Stage lighting,.gdtf,FALSE,FALSE,FALSE,FALSE,FALSE,,,"GDTF, MVR or QLC+.","Fixtu
 Stage lighting,.mvr,FALSE,FALSE,FALSE,FALSE,FALSE,,,"GDTF, MVR or QLC+.","Fixture geometry, channel maps, lighting plot, scenes and cue overview."
 Stage lighting,.qxf,FALSE,FALSE,FALSE,FALSE,FALSE,,,"GDTF, MVR or QLC+.","Fixture geometry, channel maps, lighting plot, scenes and cue overview."
 Stage lighting,.qxw,FALSE,FALSE,FALSE,FALSE,FALSE,,,"GDTF, MVR or QLC+.","Fixture geometry, channel maps, lighting plot, scenes and cue overview."
-Streaming media,.m3u,TRUE,TRUE,TRUE,FALSE,FALSE,,,"Offline inspection. No network requests or key fetching. HLS master and media playlists, variant bandwidth, duration and partial segment timelines, discontinuities, sequence numbers and byte ranges. Ordinary audio playlists keep local playback.",
-Streaming media,.m3u8,TRUE,TRUE,TRUE,FALSE,FALSE,0.74,0.74,"Offline inspection. No network requests or key fetching. HLS master and media playlists, variant bandwidth, duration and partial segment timelines, discontinuities, sequence numbers and byte ranges. Ordinary audio playlists keep local playback.",
+Streaming media,.m3u,TRUE,TRUE,TRUE,TRUE,FALSE,,,"Offline inspection. No network requests or key fetching. HLS master and media playlists, variant bandwidth, duration and partial segment timelines, discontinuities, sequence numbers and byte ranges. Ordinary audio playlists keep local playback.",
+Streaming media,.m3u8,TRUE,TRUE,TRUE,TRUE,FALSE,0.74,0.74,"Offline inspection. No network requests or key fetching. HLS master and media playlists, variant bandwidth, duration and partial segment timelines, discontinuities, sequence numbers and byte ranges. Ordinary audio playlists keep local playback.",
 Streaming media,.m4s,TRUE,TRUE,TRUE,FALSE,FALSE,0.515,0.515,"Offline inspection. No network requests or key fetching. ISO BMFF initialization and media fragments. Inspect byte ranges, codecs, track timescales, sample counts, decode times and run sizes without scanning media payloads.",
 Streaming media,.mpd,TRUE,TRUE,TRUE,FALSE,FALSE,0.523,0.523,"Offline inspection. No network requests or key fetching. MPEG-DASH periods, adaptation sets, representations, inherited codec and size fields, segment templates and compressed timeline runs.",
 Structured data,.hjson,FALSE,FALSE,FALSE,FALSE,FALSE,,,Human JSON,Parse relaxed JSON and show the data tree.
@@ -1780,11 +1780,11 @@ Web page,.mht,TRUE,TRUE,TRUE,FALSE,FALSE,0.887,0.887,Offline MIME text and HTML 
 Web page,.mhtml,TRUE,TRUE,TRUE,FALSE,FALSE,0.468,0.468,Offline MIME text and HTML body with an attachment inventory. Offline Chromium layout with saved styles and supported raster images by location or Content-ID. The 1 MiB reconstruction budget can leave larger pages in text view.,
 Web page,.warc,FALSE,FALSE,FALSE,FALSE,FALSE,,,"Web ARChive (ISO 28500. Crawl archive records warcinfo/request/response, target URIs, timestamps, HTTP headers, and raw payload data).","Browse crawl records, URLs and response metadata."
 Web page,.xhtml,TRUE,TRUE,TRUE,TRUE,FALSE,0.458,0.458,HTML headings and text plus an offline page. Clipboard shows source.,"<head> metadata (<meta> tags, Open Graph, Twitter Cards, canonical URL). Embedded JSON-LD structured data (<script type=""application/ld+json"">)."
-Web shortcut,.gdoc,TRUE,TRUE,TRUE,FALSE,FALSE,0.446,0.446,JSON shortcuts with an explicit HTTP(S) URL. Files and Canvas display the address before any user-initiated navigation.,ID-only Drive pointers and separate owner or resource key metadata.
-Web shortcut,.gdraw,TRUE,TRUE,TRUE,FALSE,FALSE,0.457,0.457,JSON shortcuts with an explicit HTTP(S) URL. Files and Canvas display the address before any user-initiated navigation.,ID-only Drive pointers and separate owner or resource key metadata.
-Web shortcut,.gform,TRUE,TRUE,TRUE,FALSE,FALSE,0.429,0.429,JSON shortcuts with an explicit HTTP(S) URL. Files and Canvas display the address before any user-initiated navigation.,ID-only Drive pointers and separate owner or resource key metadata.
-Web shortcut,.gsheet,TRUE,TRUE,TRUE,FALSE,FALSE,0.443,0.443,JSON shortcuts with an explicit HTTP(S) URL. Files and Canvas display the address before any user-initiated navigation.,ID-only Drive pointers and separate owner or resource key metadata.
-Web shortcut,.gslides,TRUE,TRUE,TRUE,FALSE,FALSE,0.72,0.72,JSON shortcuts with an explicit HTTP(S) URL. Files and Canvas display the address before any user-initiated navigation.,ID-only Drive pointers and separate owner or resource key metadata.
+Web shortcut,.gdoc,TRUE,TRUE,TRUE,TRUE,FALSE,0.446,0.446,JSON shortcuts with an explicit HTTP(S) URL. Files and Canvas display the address before any user-initiated navigation.,ID-only Drive pointers and separate owner or resource key metadata.
+Web shortcut,.gdraw,TRUE,TRUE,TRUE,TRUE,FALSE,0.457,0.457,JSON shortcuts with an explicit HTTP(S) URL. Files and Canvas display the address before any user-initiated navigation.,ID-only Drive pointers and separate owner or resource key metadata.
+Web shortcut,.gform,TRUE,TRUE,TRUE,TRUE,FALSE,0.429,0.429,JSON shortcuts with an explicit HTTP(S) URL. Files and Canvas display the address before any user-initiated navigation.,ID-only Drive pointers and separate owner or resource key metadata.
+Web shortcut,.gsheet,TRUE,TRUE,TRUE,TRUE,FALSE,0.443,0.443,JSON shortcuts with an explicit HTTP(S) URL. Files and Canvas display the address before any user-initiated navigation.,ID-only Drive pointers and separate owner or resource key metadata.
+Web shortcut,.gslides,TRUE,TRUE,TRUE,TRUE,FALSE,0.72,0.72,JSON shortcuts with an explicit HTTP(S) URL. Files and Canvas display the address before any user-initiated navigation.,ID-only Drive pointers and separate owner or resource key metadata.
 Web shortcut,.lnk,FALSE,FALSE,FALSE,FALSE,FALSE,,,Windows shortcut.,Show the saved target and arguments without following the shortcut.
-Web shortcut,.url,TRUE,TRUE,TRUE,FALSE,FALSE,0.442,0.442,HTTP(S) address preview with opt-in embedded loading in Files and Canvas.,
-Web shortcut,.webloc,TRUE,TRUE,TRUE,FALSE,FALSE,0.476,0.476,HTTP(S) address preview with opt-in embedded loading in Files and Canvas.,
+Web shortcut,.url,TRUE,TRUE,TRUE,TRUE,FALSE,0.442,0.442,HTTP(S) address preview with opt-in embedded loading in Files and Canvas.,
+Web shortcut,.webloc,TRUE,TRUE,TRUE,TRUE,FALSE,0.476,0.476,HTTP(S) address preview with opt-in embedded loading in Files and Canvas.,

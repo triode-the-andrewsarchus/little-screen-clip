@@ -1,7 +1,48 @@
-//! Aseprite decompression only runs in the disposable Files helper.
+//! Aseprite decompression only runs in a disposable preview helper.
 use super::*;
+use little_clip_core::process::{CommandRequest, bundled_worker};
+use rustix::process::Resource;
 use serde::{Deserialize, Serialize};
-use std::io::{Read, Write};
+use std::{
+    io::{Read, Write},
+    sync::atomic::AtomicBool,
+    time::Duration,
+};
+
+/// Adobe Swatch Exchange shares the `.ase` suffix with Aseprite.
+pub fn recognizes(bytes: &[u8]) -> bool {
+    bytes.len() >= 128 && !bytes.starts_with(b"ASEF") && bytes.get(4..6) == Some(b"\xe0\xa5")
+}
+
+/// Decode an admitted snapshot in the packaged worker. Only hosts that
+/// implement the internal sprite mode can supply a fallback request.
+pub fn render(
+    bytes: Vec<u8>,
+    fallback: Option<CommandRequest>,
+    token: &AtomicBool,
+) -> Result<Preview, String> {
+    if !recognizes(&bytes) {
+        return Err("Invalid Aseprite header".into());
+    }
+    let request = std::env::current_exe()
+        .ok()
+        .and_then(|host| bundled_worker(&host, "clip-sprite-worker"))
+        .map(|worker| CommandRequest::helper(worker).preview_worker())
+        .or(fallback)
+        .ok_or("Aseprite preview worker unavailable")?;
+    let output = request
+        .stdin_bytes(bytes)
+        .resource_limit(Resource::As, 1024 * 1024 * 1024)
+        .resource_limit(Resource::Cpu, 6)
+        .timeout(Duration::from_secs(9))
+        .max_output_bytes(5 * 1024 * 1024)
+        .run_cancellable(token)
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() || output.stdout_truncated {
+        return Err("Sprite decoder failed or exceeded its preview limit".into());
+    }
+    decode(&output.stdout).ok_or_else(|| "Invalid sprite preview".into())
+}
 
 #[derive(Serialize, Deserialize)]
 pub struct Tag {

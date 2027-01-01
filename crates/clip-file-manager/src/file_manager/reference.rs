@@ -111,29 +111,6 @@ use std::{
     },
 };
 
-fn sprite(bytes: Vec<u8>, token: &AtomicBool) -> Result<reference::Preview, String> {
-    use little_clip_core::process::{CommandRequest, bundled_worker};
-    use rustix::process::Resource;
-    let request = match std::env::current_exe()
-        .ok()
-        .and_then(|host| bundled_worker(&host, "clip-sprite-worker"))
-    {
-        Some(worker) => CommandRequest::helper(worker).preview_worker(),
-        None => CommandRequest::new("/proc/self/exe").arg("--internal-sprite"),
-    };
-    let output = request
-        .stdin_bytes(bytes)
-        .resource_limit(Resource::As, 1024 * 1024 * 1024)
-        .resource_limit(Resource::Cpu, 6)
-        .timeout(std::time::Duration::from_secs(9))
-        .max_output_bytes(5 * 1024 * 1024)
-        .run_cancellable(token)
-        .map_err(|e| e.to_string())?;
-    if !output.status.success() {
-        return Err("Sprite decoder failed or exceeded its preview limit".into());
-    }
-    reference::sprite::decode(&output.stdout).ok_or_else(|| "Invalid sprite preview".into())
-}
 fn read_inspection(
     path: &Path,
     ext: &str,
@@ -204,7 +181,11 @@ fn read_snapshot(
             || e.eq_ignore_ascii_case("ase") && !bytes.starts_with(b"ASEF")
     });
     if sprite_file {
-        let render = || sprite(bytes, token).map(document_data);
+        let render = || {
+            let internal = little_clip_core::process::CommandRequest::new("/proc/self/exe")
+                .arg("--internal-sprite");
+            reference::sprite::render(bytes, Some(internal), token).map(document_data)
+        };
         let data = if full {
             render()?
         } else {
