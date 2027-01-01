@@ -225,14 +225,30 @@ impl Packet {
 }
 
 impl Reader {
-    fn run(&self, row: usize, fixed: &[usize], token: &AtomicBool) -> Result<Packet, String> {
+    fn open(file: &File, ext: &str, store: Option<directory::Store>) -> Result<Self, String> {
+        Ok(Self {
+            source: FileSource::capture_file(file)?,
+            file: file.try_clone().map_err(|e| e.to_string())?,
+            ext: ext.into(),
+            store,
+        })
+    }
+    fn run(
+        &self,
+        selection: Option<(usize, &[usize])>,
+        token: &AtomicBool,
+    ) -> Result<Packet, String> {
+        let (row, fixed) = selection.unwrap_or_default();
         if row >= 512 || fixed.len() > 30 || token.load(Ordering::Relaxed) {
             return Err("Invalid or cancelled slice request".into());
         }
         self.source.check_file(&self.file)?;
         let decode = |file: &File, mode: &str| -> Result<Packet, String> {
+            // A directory store snapshots only its index first. Catalog mode
+            // never returns a chunk plan, so no array payloads are requested.
+            let mode = if selection.is_none() { "catalog" } else { mode };
             if matches!(self.ext.as_str(), "npy" | "npz") {
-                return native::numpy::read(file, &self.ext, row, fixed, token);
+                return native::numpy::read(file, &self.ext, selection, token);
             }
             if let Some(packet) = native::read(file, &self.ext, row, fixed, mode, token) {
                 return Ok(packet);
@@ -258,7 +274,7 @@ impl Reader {
         fixed: &[usize],
         token: &AtomicBool,
     ) -> Result<Plane, String> {
-        let packet = self.run(row, fixed, token)?;
+        let packet = self.run(Some((row, fixed)), token)?;
         packet.plane.ok_or_else(|| {
             packet
                 .error
@@ -285,7 +301,7 @@ fn sandboxed(
         mode.to_string(),
         EDGE.to_string(),
     ];
-    let native = if mode == "read" && is_hdf5(file, ext) {
+    let native = if matches!(mode, "read" | "catalog") && is_hdf5(file, ext) {
         sandbox::Worker::Table.read(file, &args, token)?
     } else {
         None
@@ -304,6 +320,21 @@ fn is_hdf5(file: &File, ext: &str) -> bool {
         && file.metadata().is_ok_and(|meta| meta.len() <= 16 << 20)
         && file.read_exact_at(&mut magic, 0).is_ok()
         && (magic == *b"\x89HDF\r\n\x1a\n" || (ext == "mat" && magic == *b"MATLAB 7"))
+}
+
+/// Reads the viewer's dataset order and metadata without asking for samples.
+/// A directory store must supply its own pinned root and root marker.
+pub fn catalog(
+    file: &File,
+    ext: &str,
+    root: Option<&DocumentResources>,
+    token: &AtomicBool,
+) -> Result<(Vec<Dataset>, bool), String> {
+    let store = root
+        .map(|dir| directory::Store::open(file, dir, token))
+        .transpose()?;
+    let packet = Reader::open(file, ext, store)?.run(None, token)?;
+    Ok((packet.items, packet.limited))
 }
 
 // A copied metadata file does not authorize reads from its parent directory.
@@ -384,13 +415,8 @@ fn inspect(
     store: Option<directory::Store>,
     cancel: &AtomicBool,
 ) -> Result<Inspection, String> {
-    let reader = Reader {
-        source: FileSource::capture_file(file)?,
-        file: file.try_clone().map_err(|e| e.to_string())?,
-        ext: ext.into(),
-        store,
-    };
-    let mut packet = reader.run(0, &[], cancel)?;
+    let reader = Reader::open(file, ext, store)?;
+    let mut packet = reader.run(Some((0, &[])), cancel)?;
     let mut report = Report::new(packet.title);
     report.limited = packet.limited;
     let count = packet.items.len();

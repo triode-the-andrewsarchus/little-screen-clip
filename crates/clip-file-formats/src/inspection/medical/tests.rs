@@ -388,3 +388,30 @@ fn volume_mask_rejects_fractional_labels_and_different_physical_geometry() {
     assert!(attach(raw(1., -3.)).is_err());
     assert!(attach(raw(1., 3.75)).is_err());
 }
+
+#[test]
+fn geometry_matches_the_full_reader_without_loading_voxels() {
+    for (name, ext) in [
+        ("phantom.nii.gz", "nii.gz"),
+        ("phantom.nrrd", "nrrd"),
+        ("phantom.dcm", "dcm"),
+    ] {
+        let data = geometry(&mut fixture(name), ext, None, &false.into()).unwrap();
+        let study = image(name, ext);
+        let vol = &study.volumes[0];
+        assert_eq!(data.size, vol.grid.original);
+        assert_eq!(data.frames, vol.original_frames);
+        assert_eq!(data.spacing_mm, vol.grid.mm.then_some(vol.grid.spacing));
+    }
+    let mut input = tempfile::tempfile().unwrap();
+    input
+        .write_all(b"NRRD0005\ntype: uchar\ndimension: 3\nsizes: 640 240 110\nencoding: raw\n\n")
+        .unwrap();
+    input.rewind().unwrap();
+    assert_eq!(
+        geometry(&mut input, "nrrd", None, &false.into())
+            .unwrap()
+            .size,
+        [640, 240, 110]
+    );
+}

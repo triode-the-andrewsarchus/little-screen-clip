@@ -99,7 +99,18 @@ fn grid_header<'a>(
     Ok(header)
 }
 
-fn empty_grid(header: &Header, edge: usize) -> Result<Raster, String> {
+pub(super) fn header_size(file: &File) -> Result<[u32; 2], String> {
+    use std::os::unix::fs::FileExt;
+    let mut buf = [0; 4096];
+    let n = file.read_at(&mut buf, 0).map_err(|e| e.to_string())?;
+    let mut tokens = buf[..n]
+        .split(u8::is_ascii_whitespace)
+        .filter(|s| !s.is_empty())
+        .peekable();
+    dimensions(&grid_header(&mut tokens)?)
+}
+
+fn dimensions(header: &Header) -> Result<[u32; 2], String> {
     let dim = |key: &str| {
         let n = *header.get(key).ok_or("Missing grid dimensions")?;
         if !(1. ..=16_777_216.).contains(&n) || n.fract() != 0. {
@@ -107,7 +118,11 @@ fn empty_grid(header: &Header, edge: usize) -> Result<Raster, String> {
         }
         Ok(n as u32)
     };
-    let [width, height] = [dim("ncols")?, dim("nrows")?];
+    Ok([dim("ncols")?, dim("nrows")?])
+}
+
+fn empty_grid(header: &Header, edge: usize) -> Result<Raster, String> {
+    let [width, height] = dimensions(header)?;
     if u64::from(width) * u64::from(height) > 32 << 20 {
         return Err("Grid exceeds the sample budget".into());
     }

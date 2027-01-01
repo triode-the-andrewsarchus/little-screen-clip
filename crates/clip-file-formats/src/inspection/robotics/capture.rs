@@ -15,7 +15,7 @@ struct Directory {
 
 pub(super) fn read(mut input: impl Read, c: &mut Collector<'_>) -> Result<(), String> {
     let options = LinearReaderOptions::default()
-        .with_record_length_limit(48 << 20)
+        .with_record_length_limit(c.bytes_left.min(48 << 20))
         .with_validate_chunk_crcs(true);
     let mut reader = LinearReader::new_with_options(options);
     let mut directory = Directory::default();
@@ -100,4 +100,58 @@ impl Directory {
         self.channels.insert(id, c.topic(name, kind, encoding)?);
         Ok(())
     }
+}
+
+pub(super) fn inventory(
+    file: &mut std::fs::File,
+    size: u64,
+    token: &super::AtomicBool,
+) -> Result<Option<super::Inventory>, String> {
+    use mcap::sans_io::{SummaryReadEvent, SummaryReader, SummaryReaderOptions};
+    use std::io::Seek;
+    let mut remaining = 4 << 20;
+    let options = SummaryReaderOptions::default()
+        .with_file_size(size)
+        .with_record_length_limit(remaining);
+    let mut reader = SummaryReader::new_with_options(options);
+    while let Some(event) = reader.next_event() {
+        if token.load(super::Ordering::Relaxed) {
+            return Err("Cancelled MCAP summary".into());
+        }
+        match event.map_err(|e| e.to_string())? {
+            SummaryReadEvent::SeekRequest(offset) => {
+                reader.notify_seeked(file.seek(offset).map_err(|e| e.to_string())?)
+            }
+            SummaryReadEvent::ReadRequest(n) => {
+                if remaining == 0 {
+                    return Ok(None);
+                }
+                let n = file
+                    .read(reader.insert(n.clamp(1, 65536).min(remaining)))
+                    .map_err(|e| e.to_string())?;
+                remaining -= n;
+                reader.notify_read(n);
+            }
+        }
+    }
+    let Some(summary) = reader.finish() else {
+        return Ok(None);
+    };
+    let Some(stats) = summary.stats else {
+        return Ok(None);
+    };
+    // Channel IDs are not topic IDs. A single topic may use multiple channels.
+    if summary.channels.len() != stats.channel_count as usize {
+        return Ok(None);
+    }
+    let names = summary
+        .channels
+        .values()
+        .map(|c| c.topic.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    Ok(Some(super::Inventory::from_times(
+        names.len(),
+        stats.message_count,
+        [stats.message_start_time, stats.message_end_time],
+    )))
 }

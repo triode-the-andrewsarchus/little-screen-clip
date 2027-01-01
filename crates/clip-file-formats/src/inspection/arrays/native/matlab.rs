@@ -207,8 +207,7 @@ fn component<'a>(input: &mut &'a [u8], endian: Endian, size: usize) -> Option<(K
 
 pub(super) fn read(
     bytes: &[u8],
-    row: usize,
-    fixed: &[usize],
+    selection: Option<(usize, &[usize])>,
     cancel: &AtomicBool,
 ) -> Option<Packet> {
     let (header, mut rest) = bytes.split_at_checked(128)?;
@@ -231,7 +230,15 @@ pub(super) fn read(
         }
         entries.push(field);
     }
-    let (mut packet, var, slice) = select(entries, row, fixed)?;
+    let (mut packet, selected) = select(entries, selection)?;
+    let Some(super::Selection {
+        source: var,
+        slice,
+        row,
+    }) = selected
+    else {
+        return Some(packet);
+    };
     packet.title = "MATLAB Level 5".into();
     packet.info = format!(
         "{} · {} endian",
@@ -285,13 +292,13 @@ mod tests {
             file.extend(word.to_be_bytes());
         }
         let token = AtomicBool::new(false);
-        let packet = read(&file, 0, &[], &token).unwrap();
+        let packet = read(&file, Some((0, &[])), &token).unwrap();
         assert_eq!(packet.items[0].name, "x");
         let plane = packet.plane.unwrap();
         assert!(plane.magnitude);
         assert_eq!(plane.values, [Some(5.), Some(17.), Some(13.), None]);
         for end in 0..file.len() {
-            assert!(read(&file[..end], 0, &[], &token).is_none());
+            assert!(read(&file[..end], Some((0, &[])), &token).is_none());
         }
     }
 

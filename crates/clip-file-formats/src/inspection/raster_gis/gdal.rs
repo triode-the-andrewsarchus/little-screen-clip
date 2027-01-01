@@ -71,12 +71,7 @@ fn command(file: &File, program: &str, driver: &str) -> Result<CommandRequest, S
         .args(["-if", driver]))
 }
 
-pub(super) fn read(
-    file: &mut File,
-    tag: &str,
-    edge: usize,
-    cancel: &AtomicBool,
-) -> Result<Raster, String> {
+fn header(file: &File, tag: &str, cancel: &AtomicBool) -> Result<(Header, &'static str), String> {
     let driver = match tag {
         "gdal-hfa" => "HFA",
         "gdal-gsag" => "GSAG",
@@ -94,6 +89,25 @@ pub(super) fn read(
         .max_output_bytes(2 << 20);
     let header: Header =
         serde_json::from_slice(&sandbox::output(info, cancel)?).map_err(|e| e.to_string())?;
+    Ok((header, driver))
+}
+
+pub(super) fn dimensions(
+    file: &File,
+    tag: &str,
+    cancel: &AtomicBool,
+) -> Result<([u32; 2], usize), String> {
+    let (header, _) = header(file, tag, cancel)?;
+    Ok((header.size, header.bands.len()))
+}
+
+pub(super) fn read(
+    file: &mut File,
+    tag: &str,
+    edge: usize,
+    cancel: &AtomicBool,
+) -> Result<Raster, String> {
+    let (header, driver) = header(file, tag, cancel)?;
     let (edge, [w, h]) = header.preview(edge)?;
     // Appending no-data metadata to a non-seekable GTiff can relocate its
     // strip directory over the samples. Use per-band values from gdalinfo.

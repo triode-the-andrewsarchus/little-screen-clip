@@ -10,6 +10,31 @@ fn arrays(preview: Inspection) -> Box<Arrays> {
 }
 
 #[test]
+fn catalogs_preserve_the_first_dataset_without_loading_a_plane() {
+    let token = AtomicBool::new(false);
+    for name in [
+        "surface.npy",
+        "surface.npz",
+        "breeze.grib",
+        "breeze.grib2",
+        "tide.mat",
+        "tide.nc",
+        "tide.zarr",
+    ] {
+        let file = fixture(name);
+        let ext = name.rsplit_once('.').unwrap().1;
+        let reader = Reader::open(&file, ext, None).unwrap();
+        let tags = reader.run(None, &token).unwrap();
+        assert!(tags.plane.is_none() && tags.plan.is_none(), "{name}");
+        let display = reader.run(Some((0, &[])), &token).unwrap();
+        assert_eq!(tags.items.len(), display.items.len(), "{name}");
+        assert_eq!(tags.items[0].shape, display.items[0].shape, "{name}");
+        assert_eq!(tags.items[0].weather, display.items[0].weather, "{name}");
+        assert!(catalog(&file, ext, None, &AtomicBool::new(true)).is_err());
+    }
+}
+
+#[test]
 fn native_dense_slices_come_from_the_selected_field_and_leave_the_handle_position_unchanged() {
     use std::io::{Seek, SeekFrom};
     let token = AtomicBool::new(false);

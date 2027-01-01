@@ -11,10 +11,10 @@ use std::{collections::BTreeMap, path::Path};
 const MAX_MEMBERS: usize = 1024;
 const MAX_SERIES: usize = 12;
 
-struct Member {
+pub(super) struct Member {
     name: String,
     source: FileSource,
-    image: Image,
+    pub(super) image: Image,
 }
 
 impl Member {
@@ -116,11 +116,10 @@ pub(super) fn including(
     })
 }
 
-pub(in crate::inspection::medical) fn directory(
+pub(super) fn groups(
     root: &DocumentResources,
-    strip: bool,
     cancel: &AtomicBool,
-) -> Result<Study, String> {
+) -> Result<(Vec<Vec<Member>>, bool), String> {
     let (names, mut partial) = names(root)?;
     let mut groups = BTreeMap::new();
     for name in names {
@@ -147,6 +146,15 @@ pub(in crate::inspection::medical) fn directory(
     }
     let mut groups = groups.into_values().collect::<Vec<_>>();
     groups.sort_by_key(|g| std::cmp::Reverse(g.len()));
+    Ok((groups, partial))
+}
+
+pub(in crate::inspection::medical) fn directory(
+    root: &DocumentResources,
+    strip: bool,
+    cancel: &AtomicBool,
+) -> Result<Study, String> {
+    let (groups, mut partial) = groups(root, cancel)?;
     let max = if strip { 1 } else { MAX_SERIES };
     let per_series = if strip {
         768 << 10
@@ -257,7 +265,7 @@ fn compatible(a: &Image, b: &Image) -> bool {
         && b.frames == 1
 }
 
-fn order(group: &mut [Member]) -> Result<Space, String> {
+pub(super) fn order(group: &mut [Member]) -> Result<Space, String> {
     let first = &group[0].image;
     if !group.iter().all(|m| compatible(first, &m.image)) {
         return Err("Inconsistent DICOM series".into());

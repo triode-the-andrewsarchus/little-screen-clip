@@ -250,7 +250,16 @@ pub(super) fn read(
             ..Default::default()
         });
     }
-    let (mut packet, array, slice) = select(catalog.arrays, row, fixed)?;
+    let (mut packet, selected) =
+        select(catalog.arrays, (mode != "catalog").then_some((row, fixed)))?;
+    let Some(super::Selection {
+        source: array,
+        slice,
+        ..
+    }) = selected
+    else {
+        return Some(packet);
+    };
     packet.info = catalog.info;
     packet.title = title;
     let keys = array.encoding.plan(&slice, cancel)?;

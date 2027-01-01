@@ -13,6 +13,10 @@ fn geo_keys_channels_and_cell_centers_survive_the_preview() {
         recognize(&f, Path::new("scene.TIFF"), token),
         Some("geotiff")
     );
+    assert_eq!(
+        dimensions(&f, Path::new("ridge.tif"), token).unwrap(),
+        ([96, 64], 4)
+    );
     assert_eq!(f.stream_position().unwrap(), 0);
     let result = super::super::read(&mut f, "geotiff", token).unwrap();
     let Visual::Raster(r) = result.report.visual else {
@@ -141,4 +145,39 @@ fn gdal_decodes_only_the_pinned_raster_with_the_requested_driver() {
         assert_eq!(r.size, [20, 20]);
         assert_eq!(r.sample([0.5; 2]).values, [Some(115.)]);
     }
+}
+
+#[test]
+fn binary_grid_dimensions_skip_tiles_and_reject_imagine_sibling_loops() {
+    let mut input = tempfile::tempfile().unwrap();
+    input
+        .write_all(b"binterr1.3\x80\x01\0\0\x14\0\0\0")
+        .unwrap();
+    let read = |file: &File, name: &str| dimensions(file, Path::new(name), &false.into());
+    assert_eq!(read(&input, "tile.bt").unwrap(), ([384, 20], 1));
+    let mut data = vec![0u8; 520];
+    data[..16].copy_from_slice(b"EHFA_HEADER_TAG\0");
+    for (at, n) in [
+        (16, 20u32),
+        (28, 64),
+        (76, 200),
+        (200, 350),
+        (216, 512),
+        (220, 8),
+        (366, 512),
+        (370, 8),
+        (512, 192),
+        (516, 48),
+    ] {
+        data[at..at + 4].copy_from_slice(&n.to_le_bytes());
+    }
+    for at in [200, 350] {
+        data[at + 88..at + 98].copy_from_slice(b"Eimg_Layer")
+    }
+    input.rewind().unwrap();
+    input.write_all(&data).unwrap();
+    assert_eq!(read(&input, "tile.img").unwrap(), ([192, 48], 2));
+    input.seek(std::io::SeekFrom::Start(350)).unwrap();
+    input.write_all(&200u32.to_le_bytes()).unwrap();
+    assert!(read(&input, "tile.img").is_err());
 }

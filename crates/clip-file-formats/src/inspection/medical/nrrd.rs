@@ -236,6 +236,10 @@ fn kind(text: &str) -> Result<Kind, String> {
     })
 }
 
+pub(super) fn layout(file: &mut File) -> Result<Layout, String> {
+    Header::parse(&mut BufReader::new(file))?.layout()
+}
+
 pub(super) fn read(file: &mut File, strip: bool, cancel: &AtomicBool) -> Result<Volume, String> {
     let mut input = BufReader::with_capacity(64 << 10, file);
     let header = Header::parse(&mut input)?;

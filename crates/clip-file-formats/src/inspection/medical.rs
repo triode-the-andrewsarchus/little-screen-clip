@@ -17,6 +17,42 @@ use little_clip_core::kernel_interface::DocumentResources;
 pub use render::{Display, Plane, Projection, Window};
 use std::{io::Read, sync::Arc};
 
+/// Calibrated source dimensions in the viewer's spatial axis order. No
+/// pixel frames, segmentation data or descriptive patient tags are loaded.
+pub struct Geometry {
+    pub size: [usize; 3],
+    pub frames: usize,
+    pub spacing_mm: Option<[f32; 3]>,
+}
+
+impl Geometry {
+    fn new(dimensions: [usize; 3], frames: usize, space: Space) -> Result<Self, String> {
+        let plan = Plan::new(dimensions, frames, true, 768 << 10)?;
+        let grid = space.orient(&plan);
+        Ok(Self {
+            size: grid.original,
+            frames,
+            spacing_mm: grid.mm.then_some(grid.spacing),
+        })
+    }
+}
+
+pub fn geometry(
+    file: &mut File,
+    ext: &str,
+    root: Option<&DocumentResources>,
+    token: &AtomicBool,
+) -> Result<Geometry, String> {
+    check(token)?;
+    let layout = match ext {
+        "dcm" => return dicom::geometry(file, root, token),
+        "nrrd" => nrrd::layout(file)?,
+        "nii" | "nii.gz" => nifti::layout(file)?,
+        _ => return Err("Unsupported volume".into()),
+    };
+    Geometry::new(layout.dimensions, layout.frames, layout.space)
+}
+
 pub struct Study {
     pub volumes: Vec<Volume>,
     pub partial: bool,

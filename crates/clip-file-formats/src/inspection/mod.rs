@@ -33,7 +33,7 @@ mod virtual_disk;
 pub mod visual;
 pub mod voxel;
 pub use software::LIBARCHIVE_READER;
-mod astronomy;
+pub mod astronomy;
 mod correspondence;
 mod design;
 pub use design::{layers as design_layers, pixelmator_previews, read_layered_design};

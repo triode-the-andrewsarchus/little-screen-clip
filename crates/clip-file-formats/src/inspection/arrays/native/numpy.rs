@@ -148,8 +148,7 @@ fn catalog(archive: &mut ZipArchive<File>, cancel: &AtomicBool) -> Result<Vec<En
 pub(in crate::inspection::arrays) fn read(
     file: &File,
     ext: &str,
-    row: usize,
-    fixed: &[usize],
+    selection: Option<(usize, &[usize])>,
     cancel: &AtomicBool,
 ) -> Result<Packet, String> {
     let mut cursor = open_pinned_content(file).map_err(|e| e.to_string())?;
@@ -165,12 +164,13 @@ pub(in crate::inspection::arrays) fn read(
             vec![Entry::new("Array".into(), h, Source::Direct(0), size)?],
         )
     };
-    let selected = entries.get(row).ok_or("Missing NumPy array")?;
-    let plane = if selected.dataset.numeric {
-        Some(selected.sample(file, archive.as_mut(), fixed, cancel)?)
-    } else {
-        None
-    };
+    let mut plane = None;
+    if let Some((row, fixed)) = selection {
+        let selected = entries.get(row).ok_or("Missing NumPy array")?;
+        if selected.dataset.numeric {
+            plane = Some(selected.sample(file, archive.as_mut(), fixed, cancel)?);
+        }
+    }
     Ok(Packet {
         title: title.into(),
         items: entries.into_iter().map(|e| e.dataset).collect(),

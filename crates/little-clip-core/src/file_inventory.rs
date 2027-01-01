@@ -36,6 +36,8 @@ pub enum FormatHint {
 pub enum PackageKind {
     Ros2,
     Dicom,
+    /// A named directory format with an index file, such as a Zarr store.
+    Indexed,
 }
 
 /// One enumeration snapshot, including metadata failures and source revision.
@@ -144,6 +146,27 @@ impl Entry {
             }) => Some(marker_revision),
             _ => None,
         }
+    }
+    /// Pins the enumerated directory and checks its observed index before use.
+    /// Readers may resolve package members only through the returned root.
+    pub fn open_package(
+        &self,
+    ) -> Result<(crate::kernel_interface::DocumentResources, std::fs::File), String> {
+        let Some(FormatHint::Package {
+            kind,
+            marker_revision,
+        }) = self.recognized_format
+        else {
+            return Err("No observed package index".into());
+        };
+        check_revision(&self.path, self.revision)?;
+        let root = crate::kernel_interface::DocumentResources::in_directory(&self.path)
+            .map_err(|e| e.to_string())?;
+        let (actual, marker) = package_marker(&self.path, &root).ok_or("Missing package index")?;
+        if kind != actual || Some(marker_revision) != index_revision(&marker) {
+            return Err("Package index changed since enumeration".into());
+        }
+        Ok((root, marker))
     }
     pub fn is_minecraft(&self) -> bool {
         self.minecraft_world.is_some()
@@ -492,16 +515,30 @@ fn directory_read_error(path: &Path, error: std::io::Error) -> String {
     }
 }
 
+fn package_marker(
+    path: &Path,
+    root: &crate::kernel_interface::DocumentResources,
+) -> Option<(PackageKind, std::fs::File)> {
+    file_format::package_markers(path)
+        .iter()
+        .find_map(|name| root.open_reference_no_links(name).ok())
+        .map(|file| (PackageKind::Indexed, file))
+        .or_else(|| file_format::ros2_metadata(root).map(|file| (PackageKind::Ros2, file)))
+        .or_else(|| file_format::dicom_marker(root).map(|file| (PackageKind::Dicom, file)))
+}
+
+fn index_revision(file: &std::fs::File) -> Option<u64> {
+    let mut revision = std::collections::hash_map::DefaultHasher::new();
+    identity(&file.metadata().ok()?).hash(&mut revision);
+    Some(revision.finish())
+}
+
 fn directory_hint(path: &Path) -> Option<FormatHint> {
     let root = crate::kernel_interface::DocumentResources::in_directory(path).ok()?;
-    let (kind, marker) = file_format::ros2_metadata(&root)
-        .map(|file| (PackageKind::Ros2, file))
-        .or_else(|| file_format::dicom_marker(&root).map(|file| (PackageKind::Dicom, file)))?;
-    let mut revision = std::collections::hash_map::DefaultHasher::new();
-    identity(&marker.metadata().ok()?).hash(&mut revision);
+    let (kind, marker) = package_marker(path, &root)?;
     Some(FormatHint::Package {
         kind,
-        marker_revision: revision.finish(),
+        marker_revision: index_revision(&marker)?,
     })
 }
 

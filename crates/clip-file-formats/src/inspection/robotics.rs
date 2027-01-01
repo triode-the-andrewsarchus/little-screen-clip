@@ -16,6 +16,63 @@ use little_clip_core::kernel_interface::DocumentResources;
 use std::sync::Arc;
 use stream::Collector;
 
+/// Declared indexes, or exact counts from a complete bounded scan of a
+/// small unindexed recording. Never decode a sensor payload for sorting.
+#[derive(Debug, Default)]
+pub struct Inventory {
+    pub topics: Option<usize>,
+    pub messages: Option<u64>,
+    pub start_ns: Option<u64>,
+    pub duration_ns: Option<u64>,
+}
+
+impl Inventory {
+    fn from_times(topics: usize, messages: u64, [start, end]: [u64; 2]) -> Self {
+        Self {
+            topics: Some(topics),
+            messages: Some(messages),
+            start_ns: (messages > 0).then_some(start),
+            duration_ns: end.checked_sub(start).filter(|_| messages > 0),
+        }
+    }
+}
+
+pub fn inventory(file: &mut File, tag: &str, token: &AtomicBool) -> Result<Inventory, String> {
+    use std::io::Seek;
+    if token.load(Ordering::Relaxed) {
+        return Err("Cancelled sensor inventory".into());
+    }
+    let size = file.metadata().map_err(|e| e.to_string())?.len();
+    let indexed = match tag {
+        "ros2-directory" => return package::inventory(file),
+        "mcap" => capture::inventory(file, size, token)?,
+        "bag" => bag::inventory(file, size, token)?,
+        _ => return Err("Unknown recording format".into()),
+    };
+    if let Some(tags) = indexed {
+        return Ok(tags);
+    }
+    if size > 4 << 20 {
+        return Ok(Inventory::default());
+    }
+    file.rewind().map_err(|e| e.to_string())?;
+    let mut c = Collector::counts(token);
+    if tag == "mcap" {
+        capture::read(file, &mut c)?
+    } else {
+        bag::read(file, &mut c)?
+    }
+    let r = c.finish()?;
+    if r.partial {
+        return Ok(Inventory::default());
+    }
+    Ok(Inventory::from_times(
+        r.topics.len(),
+        r.messages,
+        r.interval,
+    ))
+}
+
 pub struct Recording {
     pub topics: Vec<Topic>,
     pub interval: [u64; 2],

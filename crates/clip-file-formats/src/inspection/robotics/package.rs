@@ -17,6 +17,9 @@ struct Metadata {
 #[derive(Deserialize)]
 struct Bag {
     storage_identifier: String,
+    duration: Option<Duration>,
+    starting_time: Option<Start>,
+    message_count: Option<u64>,
     relative_file_paths: Vec<String>,
     #[serde(default)]
     compression_format: String,
@@ -24,6 +27,34 @@ struct Bag {
     compression_mode: String,
     #[serde(default)]
     topics_with_message_count: Vec<DeclaredTopic>,
+}
+
+#[derive(Deserialize)]
+struct Duration {
+    nanoseconds: u64,
+}
+#[derive(Deserialize)]
+struct Start {
+    nanoseconds_since_epoch: u64,
+}
+
+pub(super) fn inventory(file: &mut File) -> Result<super::Inventory, String> {
+    let bag = metadata(file)?;
+    let topics = &bag.topics_with_message_count;
+    let listed = (!topics.is_empty()).then_some(topics.len());
+    Ok(super::Inventory {
+        topics: listed,
+        messages: bag.message_count.or_else(|| {
+            listed.and_then(|_| {
+                topics
+                    .iter()
+                    .map(|t| t.message_count)
+                    .try_fold(0u64, u64::checked_add)
+            })
+        }),
+        start_ns: bag.starting_time.map(|v| v.nanoseconds_since_epoch),
+        duration_ns: bag.duration.map(|v| v.nanoseconds),
+    })
 }
 
 #[derive(Deserialize)]

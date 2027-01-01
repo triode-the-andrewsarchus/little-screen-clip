@@ -43,11 +43,12 @@ pub(super) fn read(
         }
         file.read_exact_at(block, (i as u64) << 20).ok()?;
     }
+    let selection = (mode != "catalog").then_some((row, fixed));
     match ext {
-        "grib" | "grb" | "grib2" | "grb2" => grib::read(&bytes, row, fixed, cancel),
-        "mat" => matlab::read(&bytes, row, fixed, cancel),
+        "grib" | "grb" | "grib2" | "grb2" => grib::read(&bytes, selection, cancel),
+        "mat" => matlab::read(&bytes, selection, cancel),
         "zarr" => zarr::read(&bytes, row, fixed, mode, cancel),
-        _ => netcdf::read(&bytes, row, fixed, cancel),
+        _ => netcdf::read(&bytes, selection, cancel),
     }
 }
 
@@ -160,23 +161,35 @@ fn flat_index(
 }
 
 // Match the helper's stable ordering, preferring plottable fields over axes.
+// A catalog request needs neither a numeric field nor a valid slice.
+struct Selection<T> {
+    source: T,
+    slice: Slice,
+    row: usize,
+}
+
 fn select<T>(
     mut entries: Vec<(Dataset, T)>,
-    row: usize,
-    fixed: &[usize],
-) -> Option<(Packet, T, Slice)> {
+    selection: Option<(usize, &[usize])>,
+) -> Option<(Packet, Option<Selection<T>>)> {
     entries.sort_by_key(|(d, _)| (!d.numeric, d.shape.len() < 2));
     let (items, sources): (Vec<_>, Vec<_>) = entries.into_iter().unzip();
-    let dataset = items.get(row).filter(|d| d.numeric)?;
-    let slice = Slice::new(&dataset.shape, fixed)?;
-    let source = sources.into_iter().nth(row)?;
+    let selected = if let Some((row, fixed)) = selection {
+        let dataset = items.get(row).filter(|d| d.numeric)?;
+        Some(Selection {
+            row,
+            source: sources.into_iter().nth(row)?,
+            slice: Slice::new(&dataset.shape, fixed)?,
+        })
+    } else {
+        None
+    };
     Some((
         Packet {
             items,
             ..Default::default()
         },
-        source,
-        slice,
+        selected,
     ))
 }
 

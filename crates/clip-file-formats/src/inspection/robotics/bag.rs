@@ -58,7 +58,7 @@ fn segment(input: &mut impl Read, max: usize) -> Result<Vec<u8>, String> {
 pub(super) fn read(file: &mut File, c: &mut Collector<'_>) -> Result<(), String> {
     let len = file.metadata().map_err(|e| e.to_string())?.len();
     let mut input = BufReader::new(file);
-    let (end, count) = bag_header(&mut input)?;
+    let (end, count, _) = bag_header(&mut input)?;
     let start = input.stream_position().map_err(|e| e.to_string())?;
     let mut channels = Connections::new();
     let end = if end == 0 {
@@ -76,7 +76,7 @@ pub(super) fn read(file: &mut File, c: &mut Collector<'_>) -> Result<(), String>
     read_records(input, end, &mut channels, c)
 }
 
-fn bag_header(mut input: impl Read) -> Result<(u64, u32), String> {
+fn bag_header(mut input: impl Read) -> Result<(u64, u32, Option<u32>), String> {
     let mut magic = [0; 13];
     input.read_exact(&mut magic).map_err(|e| e.to_string())?;
     if magic != MAGIC {
@@ -91,7 +91,7 @@ fn bag_header(mut input: impl Read) -> Result<(u64, u32), String> {
         .u64()
         .ok_or("Invalid bag index")?;
     segment(&mut input, 1 << 16)?;
-    Ok((end, h.number("conn_count")?))
+    Ok((end, h.number("conn_count")?, h.number("chunk_count").ok()))
 }
 fn read_index(
     mut input: impl Read + Seek,
@@ -202,4 +202,71 @@ fn connection(
     let topic = c.topic(h.text("topic")?, Header(info).text("type")?, "ros1")?;
     channels.insert(id, topic);
     Ok(())
+}
+
+// v2 stores connection headers and per-chunk time ranges/counts at the
+// end of the file. Seek straight there even for compressed recordings.
+pub(super) fn inventory(
+    file: &mut File,
+    size: u64,
+    token: &super::AtomicBool,
+) -> Result<Option<super::Inventory>, String> {
+    let mut input = BufReader::new(file);
+    let (index, connections, Some(chunks)) = bag_header(&mut input)? else {
+        return Ok(None);
+    };
+    if index == 0
+        || connections > 1024
+        || chunks == 0
+        || chunks > 16384
+        || size.checked_sub(index).is_none_or(|n| n > 4 << 20)
+    {
+        return Ok(None);
+    }
+    let mut c = Collector::counts(token);
+    let mut channels = Connections::new();
+    read_index(&mut input, index, connections, &mut channels, &mut c)?;
+    let (mut start, mut end, mut messages) = (u64::MAX, 0, 0u64);
+    for _ in 0..chunks {
+        if !c.admit(1)? {
+            return Ok(None);
+        }
+        let ([first, last], count) = chunk_info(&mut input, &channels)?;
+        start = start.min(first);
+        end = end.max(last);
+        messages += count;
+    }
+    let topics = c.finish()?.topics.len();
+    Ok(Some(super::Inventory::from_times(
+        topics,
+        messages,
+        [start, end],
+    )))
+}
+
+// CHUNK_INFO pairs are (connection ID, message count). Each header and
+// table must describe the same number of complete entries.
+fn chunk_info(input: &mut impl Read, channels: &Connections) -> Result<([u64; 2], u64), String> {
+    let head = segment(input, 65536)?;
+    let h = Header(&head);
+    let data = segment(input, 65536)?;
+    let (rows, tail) = data.as_chunks::<8>();
+    if h.op()? != 6 || !tail.is_empty() || rows.len() != h.number("count")? as usize {
+        return Err("Invalid ROS chunk index".into());
+    }
+    let stamp = |name| {
+        Wire::plain(h.field(name)?)
+            .timestamp()
+            .ok_or_else(|| "Invalid ROS chunk time".to_string())
+    };
+    let range = [stamp("start_time")?, stamp("end_time")?];
+    let mut messages = 0u64;
+    for row in rows {
+        let (id, count) = row.split_first_chunk::<4>().unwrap();
+        if !channels.contains_key(&u32::from_le_bytes(*id)) {
+            return Err("Missing ROS connection ID".into());
+        }
+        messages += u64::from(u32::from_le_bytes(count.try_into().unwrap()));
+    }
+    Ok((range, messages))
 }

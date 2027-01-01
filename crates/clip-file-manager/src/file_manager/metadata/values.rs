@@ -21,6 +21,7 @@ pub(super) enum Value {
     Text(String),
     Number(u64),
     Signed(i64),
+    Dimensions(Vec<usize>),
 }
 
 impl Summary {
@@ -82,6 +83,22 @@ impl Summary {
             _ => value.to_string(),
         };
         self.put(field, Value::Number(value), display);
+    }
+
+    pub fn shape(&mut self, shape: &[usize]) {
+        let text = if shape.is_empty() {
+            "Scalar".into()
+        } else {
+            shape
+                .iter()
+                .map(usize::to_string)
+                .collect::<Vec<_>>()
+                .join(" × ")
+        };
+        self.put(Field::Shape, Value::Dimensions(shape.to_vec()), text);
+        if let Some(n) = shape.iter().copied().try_fold(1usize, usize::checked_mul) {
+            self.number(Field::Elements, n);
+        }
     }
 
     pub fn dimensions(&mut self, width: u32, height: u32) {

@@ -224,3 +224,27 @@ fn oversized_sqlite_shows_declared_counts_without_faking_playback() {
     assert_eq!(doc.report.rows[0].value, "42000 messages");
     assert!(matches!(doc.report.visual, Visual::List));
 }
+
+#[test]
+fn indexes_match_full_recordings_and_headers_only_scans_skip_payloads() {
+    let token = AtomicBool::new(false);
+    for (name, tag) in [("rover.mcap", "mcap"), ("rover.bag", "bag")] {
+        let inv = inventory(&mut fixture(name), tag, &token).unwrap();
+        let mut c = Collector::counts(&token);
+        if tag == "mcap" {
+            capture::read(fixture(name), &mut c).unwrap()
+        } else {
+            bag::read(&mut fixture(name), &mut c).unwrap()
+        }
+        let recording = c.finish().unwrap();
+        assert!(recording.topics.iter().all(|t| t.samples.is_empty()));
+        assert_eq!(inv.messages, Some(recording.messages));
+        assert_eq!(inv.topics, Some(recording.topics.len()));
+        assert_eq!(inv.start_ns, Some(recording.interval[0]));
+        assert_eq!(
+            inv.duration_ns,
+            Some(recording.interval[1] - recording.interval[0])
+        );
+        assert!(inventory(&mut fixture(name), tag, &true.into()).is_err());
+    }
+}

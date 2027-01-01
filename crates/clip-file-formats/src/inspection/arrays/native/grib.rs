@@ -148,8 +148,7 @@ impl Grid {
 
 pub(super) fn read(
     mut bytes: &[u8],
-    row: usize,
-    fixed: &[usize],
+    selection: Option<(usize, &[usize])>,
     cancel: &AtomicBool,
 ) -> Option<Packet> {
     let mut fields = Vec::new();
@@ -163,7 +162,15 @@ pub(super) fn read(
         editions |= 1 << edition;
         fields.push((info.dataset(&grid, edition)?, (grid, packed)));
     }
-    let (mut packet, (grid, packed), slice) = select(fields, row, fixed)?;
+    let (mut packet, selected) = select(fields, selection)?;
+    let Some(super::Selection {
+        source: (grid, packed),
+        slice,
+        ..
+    }) = selected
+    else {
+        return Some(packet);
+    };
     packet.title = match editions {
         2 => "GRIB 1",
         4 => "GRIB 2",

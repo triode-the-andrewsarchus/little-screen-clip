@@ -53,6 +53,8 @@ fn grid_header(head: &[u8]) -> bool {
 #[derive(Default)]
 pub(super) struct Directory {
     geo: bool,
+    pub size: [u32; 2],
+    pub bands: Option<usize>,
     pub photo: Option<(u64, u16)>,
 }
 
@@ -99,7 +101,22 @@ fn entries_info(entries: &[u8], start: u64, stride: usize, little: bool) -> Dire
     let mut result = Directory::default();
     for (index, v) in entries.chunks_exact(stride).enumerate() {
         let at = stride / 2 + 2;
-        match number(&v[..2]) {
+        let tag = number(&v[..2]);
+        match tag {
+            256 | 257 | 277 if number(&v[4..at]) == 1 => {
+                let n = match number(&v[2..4]) {
+                    3 => number(&v[at..at + 2]),
+                    4 => number(&v[at..at + 4]),
+                    16 if stride == 20 => number(&v[at..at + 8]),
+                    _ => continue,
+                };
+                let Ok(n) = u32::try_from(n) else { continue };
+                if tag == 277 {
+                    result.bands = Some(n as usize);
+                } else {
+                    result.size[(tag - 256) as usize] = n;
+                }
+            }
             33550 | 33922 | 34264 | 34735 | 42113 => result.geo = true,
             262 if number(&v[2..4]) == 3 && number(&v[4..at]) == 1 => {
                 let byte = start + (index * stride + at + usize::from(!little)) as u64;
@@ -109,4 +126,54 @@ fn entries_info(entries: &[u8], start: u64, stride: usize, little: bool) -> Dire
         }
     }
     result
+}
+
+// ERDAS Imagine's standard EHFA entries contain a sibling, child and
+// data offset. Only follow the root's own Eimg_Layer entries. Never open
+// a referenced spill file or traverse overviews. See GDAL frmts/hfa/
+// hfaentry.cpp (entry layout) and hfaopen.cpp (layer dictionary).
+pub(super) fn imagine(file: &File) -> Option<([u32; 2], usize)> {
+    let at = |position: u64| {
+        let mut b = [0; 4];
+        file.read_exact_at(&mut b, position).ok()?;
+        Some(u64::from(u32::from_le_bytes(b)))
+    };
+    let header = at(16)?;
+    let root = at(header + 8)?;
+    let mut next = at(root + 12)?;
+    let mut size = None;
+    let mut bands = 0;
+    let mut visited = std::collections::HashSet::new();
+    while next != 0 {
+        if visited.len() >= 256 || !visited.insert(next) {
+            return None;
+        }
+        let mut entry = [0; 120];
+        file.read_exact_at(&mut entry, next).ok()?;
+        next = integer(&entry[..4], true);
+        if !entry[88..].starts_with(b"Eimg_Layer\0") {
+            continue;
+        }
+        if integer(&entry[20..24], true) < 8 {
+            return None;
+        }
+        let dims = grid_size(file, integer(&entry[16..20], true))?;
+        if size.is_some_and(|prev| prev != dims) {
+            return None;
+        }
+        size = Some(dims);
+        bands += 1;
+    }
+    Some((size?, bands))
+}
+
+pub(super) fn grid_size(file: &File, offset: u64) -> Option<[u32; 2]> {
+    if offset == 0 {
+        return None;
+    }
+    let mut b = [0; 8];
+    file.read_exact_at(&mut b, offset).ok()?;
+    let w = integer(&b[..4], true) as u32;
+    let h = integer(&b[4..], true) as u32;
+    (w > 0 && h > 0 && w <= i32::MAX as u32 && h <= i32::MAX as u32).then_some([w, h])
 }

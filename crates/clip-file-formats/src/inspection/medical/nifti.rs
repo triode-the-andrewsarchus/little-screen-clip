@@ -8,7 +8,7 @@ use flate2::read::GzDecoder;
 use glam::{Quat, Vec3};
 use std::io::BufReader;
 
-pub(super) fn read(file: &mut File, strip: bool, cancel: &AtomicBool) -> Result<Volume, String> {
+fn stream(file: &mut File) -> Result<Box<dyn Read + '_>, String> {
     use std::os::unix::fs::FileExt;
     let mut prefix = [0; 2];
     file.read_exact_at(&mut prefix, 0)
@@ -19,7 +19,15 @@ pub(super) fn read(file: &mut File, strip: bool, cancel: &AtomicBool) -> Result<
     } else {
         Box::new(source)
     };
-    let mut input = BufReader::with_capacity(64 << 10, bytes);
+    Ok(bytes)
+}
+
+pub(super) fn layout(file: &mut File) -> Result<Layout, String> {
+    Header::parse(&mut stream(file)?.take(540))?.layout()
+}
+
+pub(super) fn read(file: &mut File, strip: bool, cancel: &AtomicBool) -> Result<Volume, String> {
+    let mut input = BufReader::with_capacity(64 << 10, stream(file)?);
     let header = Header::parse(&mut input)?;
     let layout = header.layout()?;
     data::skip(&mut input, header.skip()?, cancel)?;

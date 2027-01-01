@@ -670,14 +670,44 @@ fn xisf_header(file: &File) -> Result<Vec<u8>, String> {
     Ok(xml)
 }
 
-fn xisf(file: &File, report: &mut Report, cancel: &AtomicBool) -> Result<Option<Plane>, String> {
-    let xml = xisf_header(file)?;
-    let doc = crate::xml(&xml)?;
+fn xisf_image<'a>(doc: &'a roxmltree::Document<'a>) -> Result<Option<Node<'a, 'a>>, String> {
     let root = doc.root_element();
     if !root.has_tag_name((NS, "xisf")) || root.attribute("version") != Some("1.0") {
         return Err("Expected XISF 1.0".into());
     }
-    let Some(image) = root.children().find(|n| n.has_tag_name((NS, "Image"))) else {
+    Ok(root.children().find(|n| n.has_tag_name((NS, "Image"))))
+}
+
+/// Collect observational keywords and image dimensions. Never read pixel
+/// attachments, decode inline XISF blocks or sample FITS rows.
+pub fn headers(
+    file: &File,
+    ext: &str,
+    cancel: &AtomicBool,
+) -> Result<(Report, Option<[usize; 2]>), String> {
+    check(cancel)?;
+    let mut report = Report::new(ext.to_ascii_uppercase());
+    let size = match ext {
+        "fits" => fits(file, &mut report, cancel)?.map(|plane| [plane.width, plane.height]),
+        "xisf" => {
+            let xml = xisf_header(file)?;
+            let doc = crate::xml(&xml)?;
+            let Some(image) = xisf_image(&doc)? else {
+                return Ok((report, None));
+            };
+            xisf_metadata(image, &mut report);
+            let (w, h, _) = geometry(image)?;
+            Some([w, h])
+        }
+        _ => return Err("Unsupported astronomy image".into()),
+    };
+    Ok((report, size))
+}
+
+fn xisf(file: &File, report: &mut Report, cancel: &AtomicBool) -> Result<Option<Plane>, String> {
+    let xml = xisf_header(file)?;
+    let doc = crate::xml(&xml)?;
+    let Some(image) = xisf_image(&doc)? else {
         return Ok(None);
     };
     xisf_metadata(image, report);

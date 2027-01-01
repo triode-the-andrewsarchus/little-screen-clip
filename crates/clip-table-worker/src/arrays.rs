@@ -21,7 +21,7 @@ pub(crate) struct Packet {
     title: &'static str,
     info: String,
     items: Vec<Field>,
-    plane: Plane,
+    plane: Option<Plane>,
     limited: bool,
 }
 
@@ -54,7 +54,11 @@ pub(crate) fn read(file: File, ext: &str, args: &[String]) -> crate::Result<Opti
     let row: usize = row.parse()?;
     let fixed: Vec<u64> = serde_json::from_str(fixed)?;
     let edge: u64 = edge.parse()?;
-    if mode != "read" || row >= 512 || fixed.len() > 30 || !(1..=192).contains(&edge) {
+    if !matches!(mode.as_str(), "read" | "catalog")
+        || row >= 512
+        || fixed.len() > 30
+        || !(1..=192).contains(&edge)
+    {
         return Err("Invalid array slice".into());
     }
     let mut bytes = Vec::new();
@@ -62,10 +66,11 @@ pub(crate) fn read(file: File, ext: &str, args: &[String]) -> crate::Result<Opti
     if bytes.len() as u64 > MAX_INPUT {
         return Ok(None);
     }
-    Ok(packet(bytes.into(), ext, row, &fixed, edge))
+    let selection = (mode == "read").then_some((row, fixed.as_slice(), edge));
+    Ok(packet(bytes.into(), ext, selection))
 }
 
-fn packet(bytes: Arc<[u8]>, ext: &str, row: usize, fixed: &[u64], edge: u64) -> Option<Packet> {
+fn packet(bytes: Arc<[u8]>, ext: &str, selection: Option<(usize, &[u64], u64)>) -> Option<Packet> {
     let options = OpenOptions::default()
         .with_max_chunk_bytes(MAX_CHUNK)
         .with_max_read_bytes(MAX_READ)
@@ -85,7 +90,10 @@ fn packet(bytes: Arc<[u8]>, ext: &str, row: usize, fixed: &[u64], edge: u64) -> 
     if serde_json::to_vec(&items).ok()?.len() > 100_000 {
         return None;
     }
-    let plane = items.get(row)?.slice(fixed, edge, matlab)?;
+    let plane = match selection {
+        Some((row, fixed, edge)) => Some(items.get(row)?.slice(fixed, edge, matlab)?),
+        None => None,
+    };
     Some(Packet {
         title,
         info,

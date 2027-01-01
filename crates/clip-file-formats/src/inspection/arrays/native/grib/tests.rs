@@ -14,7 +14,7 @@ fn pressure_catalog_and_coordinates_match_across_editions() {
     let second = sample("breeze.grib2");
     let token = AtomicBool::new(false);
     for bytes in [&first, &second] {
-        let packet = read(bytes, 0, &[], &token).unwrap();
+        let packet = read(bytes, Some((0, &[])), &token).unwrap();
         assert_eq!(packet.items.len(), 12);
         assert_eq!(
             packet.items[0].name,
@@ -31,11 +31,11 @@ fn pressure_catalog_and_coordinates_match_across_editions() {
         assert_eq!(plane.lat.last(), Some(&Some(26.)));
     }
     let all = [first, second.clone()].concat();
-    let joined = read(&all, 23, &[], &token).unwrap();
+    let joined = read(&all, Some((23, &[])), &token).unwrap();
     assert_eq!(joined.title, "GRIB 1/2");
     assert_eq!(
         joined.plane.unwrap().values,
-        read(&second, 11, &[], &token)
+        read(&second, Some((11, &[])), &token)
             .unwrap()
             .plane
             .unwrap()
@@ -53,12 +53,12 @@ fn decline_partial_records_unknown_fields_bitmaps_and_nonstandard_scans() {
         bytes.truncate(end);
         for n in 0..end {
             assert!(
-                read(&bytes[..n], 0, &[], &false.into()).is_none(),
+                read(&bytes[..n], Some((0, &[])), &false.into()).is_none(),
                 "{name} {n}"
             );
         }
-        assert!(read(&bytes, 0, &[], &true.into()).is_none());
-        assert!(read(&bytes, 0, &[2], &false.into()).is_none());
+        assert!(read(&bytes, Some((0, &[])), &true.into()).is_none());
+        assert!(read(&bytes, Some((0, &[2])), &false.into()).is_none());
         let offsets = if bytes[7] == 1 {
             [15, 16, 87, 102]
         } else {
@@ -68,7 +68,10 @@ fn decline_partial_records_unknown_fields_bitmaps_and_nonstandard_scans() {
             let mut other = bytes.clone();
             other[i] ^= 0x20;
             let mixed = [bytes.as_slice(), other.as_slice()].concat();
-            assert!(read(&mixed, 0, &[], &false.into()).is_none(), "{name} {i}");
+            assert!(
+                read(&mixed, Some((0, &[])), &false.into()).is_none(),
+                "{name} {i}"
+            );
         }
     }
 }
@@ -86,7 +89,7 @@ fn next_year_forecast_with_northward_rows_preserves_order_and_rejects_local_tabl
     bytes[83..87].copy_from_slice(&26_000_000u32.to_be_bytes());
     bytes[92..96].copy_from_slice(&60_000_000u32.to_be_bytes());
     bytes[108] = 0x40;
-    let packet = read(&bytes, 0, &[], &token).unwrap();
+    let packet = read(&bytes, Some((0, &[])), &token).unwrap();
     assert_eq!(
         packet.items[0].name,
         "t · isobaricInhPa 500 · 20270101 0130 UTC"
@@ -97,7 +100,7 @@ fn next_year_forecast_with_northward_rows_preserves_order_and_rejects_local_tabl
     for (i, value) in [(25, 255), (26, 1), (27, 3), (31, 32), (34, 1)] {
         let mut joined = bytes.repeat(2);
         joined[bytes.len() + i] = value;
-        assert!(read(&joined, 0, &[], &token).is_none());
+        assert!(read(&joined, Some((0, &[])), &token).is_none());
     }
 }
 
@@ -135,7 +138,7 @@ fn native_grids_match_eccodes_for_every_fixture_plane() {
         let file = fixture(&name);
         let bytes = sample(&name);
         for row in 0..12 {
-            let mut native = read(&bytes, row, &[], &token).unwrap();
+            let mut native = read(&bytes, Some((row, &[])), &token).unwrap();
             let mut reference = sandboxed(&file, ext, row, &[], "read", &token).unwrap();
             assert_eq!(native.title, reference.title);
             assert_eq!(native.items.len(), reference.items.len());

@@ -37,6 +37,41 @@ pub(super) fn read(
     })
 }
 
+pub(super) fn geometry(
+    file: &File,
+    root: Option<&DocumentResources>,
+    cancel: &AtomicBool,
+) -> Result<super::Geometry, String> {
+    let image;
+    let mut groups;
+    let info = if let Some(root) = root {
+        groups = series::groups(root, cancel)?.0;
+        let group = groups.first_mut().ok_or("No readable DICOM series")?;
+        if group.len() > 1
+            && let Ok(space) = series::order(group)
+        {
+            let f = group[0].image.format;
+            return super::Geometry::new([f.width, f.height, group.len()], 1, space);
+        }
+        &group[0].image
+    } else {
+        image = Image::read(file)?;
+        &image
+    };
+    let (size, time, stack) = dimensions(info);
+    super::Geometry::new(size, time, stack.unwrap_or(info.space))
+}
+
+fn dimensions(info: &Image) -> ([usize; 3], usize, Option<super::Space>) {
+    let stack = info.stack_space();
+    let (depth, time) = if stack.is_some() {
+        (info.frames, 1)
+    } else {
+        (1, info.frames)
+    };
+    ([info.format.width, info.format.height, depth], time, stack)
+}
+
 fn single(
     info: &Image,
     file: &File,
@@ -45,14 +80,9 @@ fn single(
     cancel: &AtomicBool,
 ) -> Result<Volume, String> {
     let f = info.format;
-    let stack = info.stack_space();
+    let (size, time, stack) = dimensions(info);
     let spatial = stack.is_some();
-    let (depth, time) = if spatial {
-        (info.frames, 1)
-    } else {
-        (1, info.frames)
-    };
-    let plan = Plan::new([f.width, f.height, depth], time, strip, limit)?;
+    let plan = Plan::new(size, time, strip, limit)?;
     let frames = Frames::read(file, info)?;
     let mut pixels = Buffer::new(&plan, f.rgb());
     let mut budget = Budget::new(strip);

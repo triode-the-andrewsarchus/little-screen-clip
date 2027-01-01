@@ -1,8 +1,10 @@
 //! Reuses each format's bounded header/package reader, never rendered previews.
+mod science;
 use super::{
     Entry, Field, ResultSummary, Summary,
     sorting::{self, Category},
 };
+use little_clip_core::file_format::lowercase_extension;
 use std::{
     fs::File,
     os::unix::fs::FileExt,
@@ -19,6 +21,33 @@ pub(super) fn load(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
         return Err("Metadata read cancelled".into());
     }
     check_revision(&entry.path, entry.revision)?;
+    let out = if entry.directory {
+        package(entry, cancel)?
+    } else {
+        regular(entry, cancel)?
+    };
+    check_revision(&entry.path, entry.revision)?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Metadata read cancelled".into());
+    }
+    Ok(out)
+}
+
+fn package(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
+    let (root, mut file) = entry.open_package()?;
+    let source = crate::file_source::FileSource::capture_file(&file)?;
+    let mut out = Summary::default();
+    match sorting::family(entry) {
+        Category::Array => science::datasets(&file, "zarr", Some(&root), cancel, &mut out)?,
+        Category::Medical => science::volume(&mut file, "dcm", Some(&root), cancel, &mut out)?,
+        Category::Sensor => science::recording(&mut file, "ros2-directory", cancel, &mut out)?,
+        _ => {}
+    }
+    source.check_file(&file)?;
+    Ok(out)
+}
+
+fn regular(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
     let (mut file, source) =
         crate::file_source::ReadCheck::default().open(&entry.path, None, cancel)?;
     let initial = sorting::family(entry);
@@ -36,10 +65,6 @@ pub(super) fn load(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
     }
     out.family = (initial != family).then_some(family);
     source.check_file(&file)?;
-    check_revision(&entry.path, entry.revision)?;
-    if cancel.load(Ordering::Relaxed) {
-        return Err("Metadata read cancelled".into());
-    }
     Ok(out)
 }
 
@@ -63,6 +88,18 @@ fn read_tags(
     out: &mut Summary,
 ) -> Result<(), String> {
     match family {
+        Category::Array
+        | Category::Weather
+        | Category::Astronomy
+        | Category::Optical
+        | Category::Medical
+        | Category::Sensor => science::read(family, entry, file, cancel, out)?,
+        Category::RasterMap => {
+            let ([width, height], bands) =
+                clip_file_formats::inspection::raster_gis::dimensions(file, &entry.path, cancel)?;
+            out.dimensions(width, height);
+            out.number(Field::Bands, bands);
+        }
         Category::Audio => audio(entry, cancel, out),
         Category::VcvRack => vcv_patch(entry, file, cancel, out)?,
         Category::Image | Category::Layered if entry.is_photo() => photo(entry, file, cancel, out)?,
@@ -240,6 +277,66 @@ mod tests {
         .find(|entry| entry.path == path)
         .unwrap()
     }
+    fn fixture_summary(name: &str) -> Summary {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../clip-file-formats/tests/fixtures")
+            .join(name);
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join(name);
+        std::fs::copy(path, &copy).unwrap();
+        load(&entry(&copy), &false.into()).unwrap()
+    }
+
+    #[test]
+    fn scientific_fields_are_source_sizes_and_typed_keys() {
+        let matrix = fixture_summary("tide.mat");
+        assert_eq!(
+            matrix.value(Field::Shape),
+            Some(&Value::Dimensions(vec![3, 18, 32]))
+        );
+        assert_eq!(matrix.cell(Field::Elements), "1728");
+        for name in ["breeze.grib", "breeze.grib2"] {
+            let forecast = fixture_summary(name);
+            assert_eq!(forecast.cell(Field::Forecast), "2026-03-15 06:00:00 UTC");
+            assert_eq!(
+                forecast.value(Field::Level),
+                Some(&Value::Signed(500_000_000))
+            );
+        }
+        let scan = fixture_summary("phantom.nii.gz");
+        assert_eq!(scan.cell(Field::Slices), "24");
+        assert_eq!(scan.cell(Field::Frames), "2");
+        assert_eq!(fixture_summary("ridge.tif").cell(Field::Bands), "4");
+        assert_eq!(fixture_summary("rover.mcap").cell(Field::Messages), "42");
+        assert_eq!(
+            fixture_summary("rover.bag").value(Field::Duration),
+            Some(&Value::Number(9750))
+        );
+    }
+
+    #[test]
+    fn zarr_directory_uses_only_the_enumerated_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sensor.zarr");
+        std::fs::create_dir(&path).unwrap();
+        let index = path.join(".zarray");
+        let header = r#"{"zarr_format":2,"shape":[2,32],"chunks":[2,32],"dtype":"<i4","compressor":null,"fill_value":0,"filters":null,"order":"C"}"#;
+        std::fs::write(&index, header).unwrap();
+        std::os::unix::fs::symlink("/dev/null", path.join("0.0")).unwrap();
+        let store = entry(&path);
+        assert!(super::super::eligible(&store));
+        let summary = load(&store, &false.into()).unwrap();
+        assert_eq!(summary.cell(Field::Elements), "64");
+        std::fs::write(&index, header.replace("32", "16")).unwrap();
+        assert!(load(&store, &false.into()).is_err());
+        let changed = entry(&path);
+        assert_ne!(super::super::key(&store), super::super::key(&changed));
+        assert_eq!(
+            load(&changed, &false.into()).unwrap().cell(Field::Elements),
+            "32"
+        );
+    }
+
     #[test]
     fn geography_columns_show_source_dates_and_counts() {
         let folder = tempfile::tempdir().unwrap();

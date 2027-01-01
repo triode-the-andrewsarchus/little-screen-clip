@@ -36,6 +36,14 @@ impl<'a> Collector<'a> {
         }
     }
 
+    pub(super) fn counts(token: &'a AtomicBool) -> Self {
+        Self {
+            limit: 0,
+            bytes_left: 8 << 20,
+            ..Self::new(true, token)
+        }
+    }
+
     // Budget unpacked data as well as input bytes. A highly compressed
     // recording is allowed no more work than its uncompressed counterpart.
     pub(super) fn admit(&mut self, bytes: usize) -> Result<bool, String> {
@@ -99,7 +107,7 @@ impl<'a> Collector<'a> {
         t.bytes += data.len() as u64;
         t.range = [t.range[0].min(time), t.range[1].max(time)];
         self.count += 1;
-        if !(t.count - 1).is_multiple_of(channel.stride) {
+        if self.limit == 0 || !(t.count - 1).is_multiple_of(channel.stride) {
             return Ok(());
         }
         let edge = if self.strip { 240 } else { 640 };

@@ -295,8 +295,7 @@ impl Variable {
 
 pub(super) fn read(
     bytes: &[u8],
-    row: usize,
-    fixed: &[usize],
+    selection: Option<(usize, &[usize])>,
     cancel: &AtomicBool,
 ) -> Option<Packet> {
     let (magic, data) = bytes.split_at_checked(4)?;
@@ -316,7 +315,15 @@ pub(super) fn read(
         bytes.len(),
         records,
     )?;
-    let (mut packet, var, slice) = select(fields, row, fixed)?;
+    let (mut packet, selected) = select(fields, selection)?;
+    let Some(super::Selection {
+        source: var,
+        slice,
+        row,
+    }) = selected
+    else {
+        return Some(packet);
+    };
     let dimensions = dims
         .iter()
         .map(|&(label, n)| format!("{label} [{}]", if n == 0 { records } else { n }))
@@ -375,7 +382,7 @@ mod tests {
             bytes.extend(n.to_be_bytes());
         }
         let token = AtomicBool::new(false);
-        let packet = read(&bytes, 0, &[], &token).unwrap();
+        let packet = read(&bytes, Some((0, &[])), &token).unwrap();
         assert_eq!(packet.items[0].axes, ["t", "x"]);
         let plane = packet.plane.unwrap();
         assert_eq!(
@@ -383,10 +390,10 @@ mod tests {
             [Some(-10.), Some(1.), Some(2.), Some(3.), None, Some(5.)]
         );
         for end in 0..bytes.len() {
-            assert!(read(&bytes[..end], 0, &[], &token).is_none());
+            assert!(read(&bytes[..end], Some((0, &[])), &token).is_none());
         }
         bytes[99] = 96;
-        assert!(read(&bytes, 0, &[], &token).is_none());
+        assert!(read(&bytes, Some((0, &[])), &token).is_none());
     }
 
     #[test]

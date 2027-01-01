@@ -296,7 +296,7 @@ def main():
     catalog.sort(key=lambda entry: (not entry[0]["numeric"], len(entry[0]["shape"]) < 2))
     response = dict(title=title, info=clean(info, 8192), limited=limited,
                     items=[entry[0] for entry in catalog])
-    if catalog and catalog[row][0]["numeric"]:
+    if mode != "catalog" and catalog and catalog[row][0]["numeric"]:
         try:
             response["plan" if mode == "plan" else "plane"] = sample(*catalog[row])
         except (ValueError, IndexError, TypeError, RuntimeError, OSError) as e:

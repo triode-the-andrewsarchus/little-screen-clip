@@ -20,7 +20,7 @@ pub(super) use identify::candidate as can_refine;
 mod read;
 
 const CAPACITY: usize = 8192;
-type Key = (PathBuf, u64);
+type Key = (PathBuf, u64, Option<u64>);
 type ResultSummary = Result<Summary, String>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -66,6 +66,27 @@ pub(super) enum Field {
     Body,
     Layers,
     Language,
+    Datasets,
+    Shape,
+    Elements,
+    Dtype,
+    Forecast,
+    Variable,
+    Level,
+    Target,
+    Exposure,
+    Filter,
+    Telescope,
+    Pitch,
+    Wavelength,
+    Exposures,
+    OpticKind,
+    Slices,
+    Frames,
+    Spacing,
+    Topics,
+    Messages,
+    Bands,
     Filename,
 }
 impl Field {
@@ -78,6 +99,18 @@ impl Field {
             Self::Camera => 138.0,
             Self::Captured => 168.0,
             Self::Language => 104.0,
+            Self::Pitch => 106.0,
+            Self::Wavelength => 113.0,
+            Self::Elements => 116.0,
+            Self::Dtype => 125.0,
+            Self::Telescope => 128.0,
+            Self::Level => 130.0,
+            Self::Variable => 136.0,
+            Self::Target => 139.0,
+            Self::Shape => 152.0,
+            Self::Forecast => 174.0,
+            Self::OpticKind => 128.0,
+            Self::Spacing => 184.0,
             _ => (self.label().len() as f32 * 7.0 + 32.0).max(70.0),
         }
     }
@@ -125,6 +158,27 @@ impl Field {
             Self::Body => "Body",
             Self::Layers => "Layers",
             Self::Language => "Language",
+            Self::Datasets => "Datasets",
+            Self::Shape => "Dimensions",
+            Self::Elements => "Elements",
+            Self::Dtype => "Data type",
+            Self::Forecast => "Forecast time",
+            Self::Variable => "Variable",
+            Self::Level => "Level",
+            Self::Target => "Target",
+            Self::Exposure => "Exposure",
+            Self::Filter => "Filter",
+            Self::Telescope => "Telescope",
+            Self::Pitch => "Pixel pitch",
+            Self::Wavelength => "Wavelength",
+            Self::Exposures => "Exposures",
+            Self::OpticKind => "Optical format",
+            Self::Slices => "Slices",
+            Self::Frames => "Frames",
+            Self::Spacing => "Voxel spacing",
+            Self::Topics => "Topics",
+            Self::Messages => "Messages",
+            Self::Bands => "Bands",
             Self::Filename => "Filename",
         }
     }
@@ -159,10 +213,17 @@ fn eligible(entry: &Entry) -> bool {
     can_read(entry) && read::supported(entry)
 }
 fn can_read(entry: &Entry) -> bool {
-    entry.regular_file && entry.system.is_none() && !entry.symlink && entry.identity.is_some()
+    (entry.regular_file || (entry.directory && entry.package_revision().is_some()))
+        && entry.system.is_none()
+        && !entry.symlink
+        && entry.identity.is_some()
 }
 fn key(entry: &Entry) -> Key {
-    (entry.path.clone(), entry.revision)
+    (
+        entry.path.clone(),
+        entry.revision,
+        entry.package_revision().or(entry.minecraft_world),
+    )
 }
 fn jobs() -> &'static little_clip_core::BackgroundJobs {
     static JOBS: OnceLock<little_clip_core::BackgroundJobs> = OnceLock::new();

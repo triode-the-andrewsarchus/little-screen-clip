@@ -16,6 +16,40 @@ pub use probe::identify;
 pub use render::{Display, Mode};
 use std::sync::Arc;
 
+/// Source dimensions and channel count, without sampling any tiles.
+pub fn dimensions(
+    file: &File,
+    path: &std::path::Path,
+    cancel: &AtomicBool,
+) -> Result<([u32; 2], usize), String> {
+    use std::os::unix::fs::FileExt;
+    let len = file.metadata().map_err(|e| e.to_string())?.len() as usize;
+    let tag = identify(file, path, len).ok_or("Not a recognized raster map")?;
+    match tag {
+        "geotiff" => {
+            let dir = probe::directory(len, |buf, offset| file.read_exact_at(buf, offset))
+                .ok_or("Missing TIFF directory")?;
+            if dir.size.contains(&0) {
+                return Err("Invalid raster dimensions".into());
+            }
+            Ok((dir.size, dir.bands.unwrap_or(1)))
+        }
+        "srtm" => Ok(([(len as u32 / 2).isqrt(); 2], 1)),
+        "arcgrid" => Ok((grids::header_size(file)?, 1)),
+        "gdal-hfa" => probe::imagine(file)
+            .ok_or_else(|| "Unsupported or invalid ERDAS layer directory".into()),
+        "gdal-bt" => {
+            // The 10-byte BT version string precedes the two little-endian
+            // grid dimensions (GDAL frmts/raw/btdataset.cpp).
+            Ok((
+                probe::grid_size(file, 10).ok_or("Invalid terrain dimensions")?,
+                1,
+            ))
+        }
+        _ => gdal::dimensions(file, tag, cancel),
+    }
+}
+
 pub struct Band {
     pub name: String,
     pub range: Option<[f32; 2]>,
