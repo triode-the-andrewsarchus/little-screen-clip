@@ -12,7 +12,7 @@ from sync_strip_timings import BUDGET, TRACKER, read_csv, refresh, timings
 
 
 class FormatTracker(unittest.TestCase):
-    def test_capabilities_are_independent_booleans_per_format(self):
+    def test_capabilities_are_independent_per_format(self):
         flags = ['File strip', 'Big viewer', 'Canvas', 'Little screen', 'Big viewer editing']
         rows = read_csv(TRACKER)
         self.assertEqual(list(rows[0]), ['Category', 'Extension', *flags,
@@ -24,13 +24,24 @@ class FormatTracker(unittest.TestCase):
                 self.assertTrue(all(s.strip() for s in key))
                 self.assertNotIn(key, keys)
                 keys.add(key)
-                self.assertTrue(all(row[name] in {'TRUE', 'FALSE'} for name in flags))
+                for name in flags:
+                    self.assertIn(row[name], {'TRUE', 'FALSE', 'N/A'}, name)
+                if row['Big viewer'] == 'N/A':
+                    self.assertEqual(row['Big viewer editing'], 'N/A')
                 if row['Big viewer editing'] == 'TRUE':
                     self.assertEqual(row['Big viewer'], 'TRUE')
                 if row['first_ms'] or row['settled_ms']:
                     self.assertEqual(row['File strip'], 'TRUE')
                     self.assertGreaterEqual(float(row['first_ms']), 0)
                     self.assertGreaterEqual(float(row['settled_ms']), float(row['first_ms']))
+
+    def test_inapplicable_features_are_distinct_from_missing_ones(self):
+        by_type = {(r['Category'], r['Extension']): r for r in read_csv(TRACKER)}
+        self.assertEqual(by_type['Folder', 'Folder/']['Big viewer'], 'N/A')
+        self.assertEqual(by_type['Binary', '.exe']['Big viewer editing'], 'N/A')
+        self.assertEqual(by_type['Linux interface', '/proc/']['Little screen'], 'N/A')
+        self.assertEqual(by_type['Configuration', '.env']['Canvas'], 'N/A')
+        self.assertEqual(by_type['Configuration', '.env']['Little screen'], 'TRUE')
 
     def test_reject_malformed_tables_before_refresh(self):
         with tempfile.TemporaryDirectory() as directory:

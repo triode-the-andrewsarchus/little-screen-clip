@@ -6,7 +6,13 @@ This audit covers loading files in Files, the shared readers used by Canvas, and
 
 Use **Category** and **Extension** together. Each alias has its own row. A suffix such as `.csv` can identify a spreadsheet, waveform, radio channel list or trajectory depending on its contents. Named files and patterns keep their spelling. A trailing slash identifies a directory. Brackets describe a format with no fixed filename.
 
-Each flag describes an implemented route for matching input. Check **Notes** for limits, required helpers and partial support. **TODOs** can remain open on a supported row. A generic text or byte fallback alone does not qualify a new format.
+Read each capability independently. Filter for `FALSE` to find gaps and leave `N/A` out of coverage totals.
+
+- `TRUE` means matching content has a working route. Check **Notes** for required helpers and limits. A generic text or byte fallback alone does not qualify a new format.
+- `FALSE` means the feature would make sense and is missing. Keep it here even if the reader or editor would be difficult to build.
+- `N/A` means there is no useful or appropriate action for this format in that view. Opening a folder navigates into it. Compiled programs, firmware and captured traces are inspection targets. Private keys, account records and live kernel interfaces stay off passive displays.
+
+A copied path counts for the little screen. A rarely copied file can still have a useful card. A companion file without a meaningful standalone preview can be `N/A` there while the full viewer reads the complete set. These values track intended coverage. Runtime access checks live in the readers.
 
 - **File strip** covers content shown in the [Files list](File%20Manager/file-strips-user.md), including a recognized source excerpt, saved thumbnail or decoded metadata.
 - **Big viewer** means opening the file brings up a built-in reader or studio. External handoff and ordinary folder navigation are excluded.
@@ -14,7 +20,7 @@ Each flag describes an implemented route for matching input. Check **Notes** for
 - **Little screen** means a single file on the clipboard can display content, including a source excerpt or still frame. A filename or count alone is insufficient.
 - **Big viewer editing** means the opened session can change content. Raster edits to a composite or developed RAW image count even when the result must be saved separately. Changing playback, visibility or preview settings, renaming and exporting an unchanged selection do not count.
 
-The [timing guide](strip-performance-dev.md#format-tracker-timings) explains the two millisecond columns and how to refresh them. Update the five flags independently when a reader changes.
+The [timing guide](strip-performance-dev.md#format-tracker-timings) explains the two millisecond columns and how to refresh them. Update the affected capabilities when a reader changes.
 
 To compare formats, select two to eight ordinary files in Files and choose **File → Compare selected files**. **Decoded fields** compares available properties and **Compare bytes** opens an aligned diff at the chosen offset. Waveforms share an elapsed time axis and channels with the same unit share a scale. Preliminary properties are labeled until the full recording has been scanned.
 
