@@ -244,7 +244,14 @@ fn signature(rest: &str) -> String {
 }
 
 impl Script {
-    pub(super) fn parse(text: &str) -> Result<Self, String> {
+    /// Inspect literal controls and symbols without loading includes or evaluating code.
+    ///
+    /// # Errors
+    /// Returns an error for a script exceeding the source or token limit.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        if text.len() > super::LIMIT {
+            return Err("OpenSCAD source exceeds the read limit".into());
+        }
         let mut script = Self {
             source: text.to_owned(),
             symbols: vec![],

@@ -36,6 +36,8 @@ mod obj;
 mod ply;
 mod printing;
 mod step;
+pub use dxf::{DxfInventory, dxf_inventory};
+pub use step::{Building, Part21, Topology, part21};
 mod vrm;
 
 use std::collections::HashMap;

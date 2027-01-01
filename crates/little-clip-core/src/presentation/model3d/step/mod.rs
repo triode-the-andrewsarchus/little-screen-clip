@@ -5,6 +5,8 @@ mod index;
 mod placement;
 mod planar;
 mod spline;
+mod summary;
+pub use summary::{Building, Part21, Topology, part21};
 #[cfg(test)]
 mod tests;
 

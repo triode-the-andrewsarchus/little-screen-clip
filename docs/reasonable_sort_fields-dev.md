@@ -500,32 +500,32 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Color distribution / Mean RGB Mean decoded base RGB on the 0–255 scale, without view-dependent lighting.
     - [x] Spatial point density (splats per unit volume) Count divided by the box volume of the centers. Flat or coincident centers have no 3D density.
   - [ ] CAD, Parametric & Solid Modeling (STEP, IGES, Parasolid, JT, DWF, DXF, DWG, FreeCAD, OpenSCAD, SolidWorks, Inventor)
-    - [ ] Solid / Body count
+    - [x] Solid / Body count STEP/IFC entity definitions before instancing. Counts need one complete DATA section up to 16 MiB.
     - [ ] Feature tree step count (FreeCAD, SolidWorks, Inventor)
-    - [ ] OpenSCAD parameter / customizer variable count
-    - [ ] Surface / Face count
-    - [ ] Edge count
-    - [ ] Assembly component count
-    - [ ] Part / Component hierarchy depth
+    - [x] OpenSCAD parameter / customizer variable count Counts the viewer’s editable top-level controls (up to 128).
+    - [x] Surface / Face count
+    - [x] Edge count
+    - [x] Assembly component count
+    - [x] Part / Component hierarchy depth STEP occurrence links from a root to the deepest component. A cycle leaves this blank.
     - [ ] Physical mass / Volume / Surface area (mass properties)
-    - [ ] Material assignment (Steel, Aluminum 6061, Brass, Delrin, ABS, PLA)
+    - [x] Material assignment (Steel, Aluminum 6061, Brass, Delrin, ABS, PLA)
     - [ ] Material density (g/cm³)
     - [ ] Computed mass / Weight (kg, grams, lbs)
     - [ ] Center of gravity (CG coordinates)
     - [ ] Principal moments of inertia (Ixx, Iyy, Izz)
-    - [ ] Threaded hole / Fastener count (M3, M4, M5, 1/4"-20)
+    - [x] Threaded hole / Fastener count (M3, M4, M5, 1/4"-20) IFC fastener entities.
     - [ ] Surface roughness finish specification (Ra µm)
-    - [ ] Geometric Dimensioning and Tolerancing (GD&T) datum count
-    - [ ] Design units (millimeters, inches)
-    - [ ] Drawing sheet count (for 2D CAD DWG/DXF/DWF)
-    - [ ] Layer / Level count
-    - [ ] Authoring CAD system / Kernel (FreeCAD, OpenSCAD, Siemens NX, SolidWorks, CATIA, AutoCAD, Inventor)
-  - [ ] Open BIM & Architectural Models (IFC)
-    - [ ] Building storey count
-    - [ ] Structural space / Room count
-    - [ ] IFC entity count (IfcWall, IfcSlab, IfcDoor, IfcWindow)
-    - [ ] Schema version (IFC2X3, IFC4, IFC4X3)
-    - [ ] Project name and site geographic coordinates
+    - [x] Geometric Dimensioning and Tolerancing (GD&T) datum count
+    - [x] Design units (millimeters, inches)
+    - [x] Drawing sheet count (for 2D CAD DWG/DXF/DWF) DXF paper layouts exclude model space.
+    - [x] Layer / Level count
+    - [x] Authoring CAD system / Kernel (FreeCAD, OpenSCAD, Siemens NX, SolidWorks, CATIA, AutoCAD, Inventor)
+  - [x] Open BIM & Architectural Models (IFC)
+    - [x] Building storey count
+    - [x] Structural space / Room count
+    - [x] IFC entity count (IfcWall, IfcSlab, IfcDoor, IfcWindow)
+    - [x] Schema version (IFC2X3, IFC4, IFC4X3)
+    - [x] Project name and site geographic coordinates IFC site reference, when supplied, in decimal degrees.
   - [x] Point Clouds & LiDAR Surveys (LAS, LAZ, E57)
     - [x] Point count (e.g. 15.2M points)
     - [x] Coordinate Reference System (CRS / EPSG code) LAS and LAZ projection records or E57 coordinate metadata.

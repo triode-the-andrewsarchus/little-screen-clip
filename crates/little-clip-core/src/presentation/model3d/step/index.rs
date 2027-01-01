@@ -133,9 +133,26 @@ fn statement<'a>(rest: &mut &'a str, header: bool) -> Option<&'a str> {
     }
 }
 
+/// Only report totals for a complete, single physical DATA section.
+pub(super) fn visit<'a>(
+    bytes: &'a [u8],
+    mut record: impl FnMut(Id, &'a str) -> Option<()>,
+) -> Option<()> {
+    let mut rest = data_section(bytes)?;
+    loop {
+        let text = statement(&mut rest, false)?;
+        if text == "ENDSEC" {
+            return (statement(&mut rest, false)? == "END-ISO-10303-21"
+                && rest.trim_ascii().is_empty())
+            .then_some(());
+        }
+        let (id, value) = text.strip_prefix('#')?.split_once('=')?;
+        record(id.trim_ascii().parse().ok()?, value.trim_ascii_start())?;
+    }
+}
+
 impl<'a> Index<'a> {
     pub fn read(bytes: &'a [u8], cancel: &'a AtomicBool) -> Option<Self> {
-        let mut rest = data_section(bytes)?;
         let max_id = (bytes.len() / 4).clamp(4096, 800_000);
         let mut db = Self {
             records: Vec::with_capacity((bytes.len() / 40).min(max_id)),
@@ -144,21 +161,8 @@ impl<'a> Index<'a> {
             remaining: Cell::new(64 << 20),
             cancel,
         };
-        loop {
-            let text = statement(&mut rest, false)?;
-            if text == "ENDSEC" {
-                break;
-            }
-            let text = text.strip_prefix('#')?;
-            let i = memchr::memchr(b'=', text.as_bytes())?;
-            let (key, record) = (&text[..i], &text[i + 1..]);
-            let id = key.trim_ascii().parse::<Id>().ok()?;
-            db.add(id, record.trim_ascii_start(), max_id)?;
-        }
-        (statement(&mut rest, false)? == "END-ISO-10303-21"
-            && !db.shapes.is_empty()
-            && rest.trim_ascii().is_empty())
-        .then_some(db)
+        visit(bytes, |id, record| db.add(id, record, max_id))?;
+        (!db.shapes.is_empty()).then_some(db)
     }
 
     fn add(&mut self, id: Id, record: &'a str, limit: usize) -> Option<()> {

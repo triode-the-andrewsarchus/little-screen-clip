@@ -16,15 +16,7 @@ const MAX_EDGES: usize = 250_000;
 type Entity<'a> = [(i16, &'a str)];
 
 pub(super) fn parse(bytes: &[u8]) -> Result<Geometry, String> {
-    if bytes.len() > MAX_INPUT {
-        return Err("Expected a DXF under 32 MiB".into());
-    }
-    let text = if bytes.starts_with(b"AutoCAD Binary DXF") {
-        std::borrow::Cow::Owned(binary::decode(bytes)?)
-    } else {
-        String::from_utf8_lossy(bytes)
-    };
-    let mut lines = text.trim_start_matches('\u{feff}').lines().map(str::trim);
+    let text = decode(bytes)?;
     let mut drawing = Drawing {
         model: Geometry::default(),
         layers: BTreeSet::new(),
@@ -35,15 +27,35 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Geometry, String> {
         work: 0,
     };
     let mut blocks = blocks::Library::default();
+    visit(&text, |record| blocks.push(record, &mut drawing))?;
+    drawing.finish()
+}
+
+fn decode(bytes: &[u8]) -> Result<std::borrow::Cow<'_, str>, String> {
+    if bytes.len() > MAX_INPUT {
+        return Err("Expected a DXF under 32 MiB".into());
+    }
+    if bytes.starts_with(b"AutoCAD Binary DXF") {
+        binary::decode(bytes).map(std::borrow::Cow::Owned)
+    } else {
+        Ok(String::from_utf8_lossy(bytes))
+    }
+}
+
+fn visit<'a>(
+    text: &'a str,
+    mut entity: impl FnMut(&mut Vec<(i16, &'a str)>) -> Result<(), String>,
+) -> Result<bool, String> {
+    let mut lines = text.trim_start_matches('\u{feff}').lines().map(str::trim);
     let mut record = Vec::new();
     while let Some(code) = lines.next() {
         let code = code.parse::<i16>().map_err(|_| "Invalid DXF group code")?;
         let value = lines.next().ok_or("Incomplete DXF record")?;
         if code == 0 {
-            blocks.push(&mut record, &mut drawing)?;
+            entity(&mut record)?;
             record.clear();
             if value == "EOF" {
-                break;
+                return Ok(true);
             }
         }
         if record.len() >= 100_000 {
@@ -51,7 +63,96 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Geometry, String> {
         }
         record.push((code, value));
     }
-    drawing.finish()
+    Ok(false)
+}
+
+/// Drawing tables and paper-space layouts, without expanding blocks.
+#[derive(Default)]
+pub struct DxfInventory {
+    pub layers: usize,
+    pub sheets: usize,
+    pub version: String,
+    pub units: Option<&'static str>,
+}
+
+// Autodesk DXF HEADER, group 70 of $INSUNITS.
+const UNITS: [&str; 25] = [
+    "Unitless",
+    "in",
+    "ft",
+    "mi",
+    "mm",
+    "cm",
+    "m",
+    "km",
+    "µin",
+    "mil",
+    "yd",
+    "Å",
+    "nm",
+    "µm",
+    "dm",
+    "dam",
+    "hm",
+    "Gm",
+    "au",
+    "ly",
+    "pc",
+    "US survey ft",
+    "US survey in",
+    "US survey yd",
+    "US survey mi",
+];
+
+/// Read a text or binary drawing. No geometry or external assets are loaded.
+///
+/// # Errors
+/// Returns an error for malformed, incomplete, oversized or cancelled input.
+pub fn dxf_inventory(
+    bytes: &[u8],
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<DxfInventory, String> {
+    let mut info = DxfInventory::default();
+    let mut layers = BTreeSet::new();
+    let text = decode(bytes)?;
+    let complete = visit(&text, |row| {
+        crate::preview_cache::check_cancelled(cancel)?;
+        if let Some((0, kind)) = row.first().copied() {
+            match kind {
+                "SECTION" if value(row, 2) == Some("HEADER") => info.header(row),
+                "LAYOUT" if value(row, 1).is_some_and(|s| !s.eq_ignore_ascii_case("Model")) => {
+                    info.sheets += 1
+                }
+                _ => (),
+            }
+            if let Some(layer) = value(row, if kind == "LAYER" { 2 } else { 8 }) {
+                if layers.len() >= 65536 {
+                    return Err("Too many DXF layers".into());
+                }
+                layers.insert(layer);
+            }
+        }
+        Ok(())
+    })?;
+    if !complete {
+        return Err("Missing DXF end of file".into());
+    }
+    info.layers = layers.len();
+    Ok(info)
+}
+
+impl DxfInventory {
+    fn header(&mut self, row: &Entity<'_>) {
+        for pair in row.windows(2) {
+            match pair {
+                [(9, "$INSUNITS"), (70, id)] => {
+                    self.units = id.parse::<usize>().ok().and_then(|i| UNITS.get(i).copied())
+                }
+                [(9, "$ACADVER"), (1, code)] => self.version = code.chars().take(40).collect(),
+                _ => (),
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy)]

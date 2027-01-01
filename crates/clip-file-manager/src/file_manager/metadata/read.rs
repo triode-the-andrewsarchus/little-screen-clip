@@ -207,6 +207,7 @@ fn read_tags(
         | Category::Circuit
         | Category::Chip => electronics::read(input, out)?,
         Category::Scene
+        | Category::Cad
         | Category::Material
         | Category::Motion
         | Category::Fabrication
@@ -614,6 +615,65 @@ def Shader "Paint" {
         let path = dir.path().join(name);
         std::fs::write(&path, content).unwrap();
         load(&entry(&path), &false.into()).unwrap()
+    }
+
+    #[test]
+    fn cad_indexes_headers_assemblies_and_building_records_without_rendering() {
+        let body = "ISO-10303-21;\nHEADER;FILE_NAME('a','2024-12-28',('Kim'),(),'tool','Designer','');FILE_SCHEMA(('AP214'));ENDSEC;DATA;
+        #7=NEXT_ASSEMBLY_USAGE_OCCURRENCE('#8','part','',#10,#11,$);
+        #9=NEXT_ASSEMBLY_USAGE_OCCURRENCE('','','',#11,#12,$);
+        #10=PRODUCT_DEFINITION('','','','');
+        #11=PRODUCT_DEFINITION('','','','');
+        #12=PRODUCT_DEFINITION('','','','');
+        #14=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
+        #15=DATUM('A',#3);#16=MANIFOLD_SOLID_BREP('b',#4);
+        #17=DESCRIPTIVE_REPRESENTATION_ITEM('Material','Steel');
+        ENDSEC;END-ISO-10303-21;";
+        let step = packed("test.stpz", &[("part.stp", body)]);
+        assert_eq!(step.count(Field::Components), Some(2));
+        assert_eq!(step.count(Field::StructDepth), Some(2));
+        assert_eq!(step.count(Field::Solids), Some(1));
+        assert_eq!(step.count(Field::Datums), Some(1));
+        assert_eq!(step.cell(Field::FirstMaterial), "Steel");
+        assert_eq!(step.cell(Field::CadSystem), "Designer");
+        assert_eq!(step.cell(Field::Units), "mm");
+        let truncated = record("bad.p21", body.split("#17").next().unwrap());
+        assert_eq!(truncated.cell(Field::CadSchema), "AP214");
+        assert_eq!(truncated.count(Field::Solids), None);
+        let ifc = include_str!("../../../../little-clip-core/tests/fixtures/models/tower.ifc")
+            .replace(
+                ".ELEMENT.,$,$,$,$,$",
+                ".ELEMENT.,(37,30,0),(-122,-15,0),$,$,$",
+            )
+            .replace("Lookout", "Lookout, A''s");
+        for b in [
+            record("tower.ifc", &ifc),
+            packed("tower.ifczip", &[("building.ifc", &ifc)]),
+        ] {
+            assert_eq!(b.cell(Field::Project), "Lookout, A's");
+            assert_eq!(b.count(Field::Storeys), Some(2));
+            assert_eq!(b.cell(Field::Latitude), "37.50000°");
+            assert_eq!(b.cell(Field::Longitude), "-122.25000°");
+            assert_eq!(b.cell(Field::Units), "m");
+            assert_eq!(b.cell(Field::CadSchema), "IFC2X3");
+            assert_eq!(b.count(Field::Walls), Some(1));
+        }
+    }
+
+    #[test]
+    fn cad_uses_saved_paper_layouts_and_top_level_script_controls() {
+        let dxf = record(
+            "plate.dxf",
+            "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nLAYER\n2\nUnused\n0\nLAYOUT\n1\nModel\n0\nLAYOUT\n1\nSheet1\n0\nCIRCLE\n8\nDrill\n0\nEOF\n",
+        );
+        assert_eq!(dxf.cell(Field::Units), "mm");
+        assert_eq!(dxf.count(Field::Sheets), Some(1));
+        assert_eq!(dxf.count(Field::Layers), Some(2));
+        let scad = record(
+            "plate.scad",
+            "width=3;\ninclude <unread.scad>\nmodule section(){n=1;}\ncube(width);",
+        );
+        assert_eq!(scad.count(Field::Parameters), Some(1));
     }
 
     #[test]

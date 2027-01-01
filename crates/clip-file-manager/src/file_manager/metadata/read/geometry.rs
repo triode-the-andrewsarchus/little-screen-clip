@@ -1,4 +1,5 @@
 //! Summary reads do not evaluate toolpaths, read textures or sample motion.
+mod cad;
 use super::*;
 use clip_file_formats::{gcode, inspection};
 use little_clip_core::model3d;
@@ -6,6 +7,7 @@ use little_clip_core::model3d;
 pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     match input.family {
         Category::Scene => scene(input, out)?,
+        Category::Cad => cad::read(input, out)?,
         Category::Material => {
             let library = model3d::materials::inventory(input.file)?;
             out.number(Field::Materials, library.materials);
