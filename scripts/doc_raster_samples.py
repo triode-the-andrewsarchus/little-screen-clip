@@ -1,6 +1,7 @@
 """Small local samples for legacy images, instruments and desktop configuration."""
-from struct import pack_into
+from io import BytesIO
 from math import sin
+from struct import pack, pack_into
 
 
 def _sgi(offset):
@@ -41,6 +42,17 @@ def _pads():
 
 
 def _images(sample):
+    from PIL import Image, ImageDraw
+
+    arrow = Image.new('RGBA', (64, 64))
+    ImageDraw.Draw(arrow).polygon(
+        [(8, 4), (8, 52), (21, 40), (32, 60), (41, 55), (30, 35), (49, 35)],
+        fill='#6cd9ce', outline='#123247', width=3)
+    png = BytesIO()
+    arrow.save(png, format='PNG')
+    pixel_data = png.getvalue()
+    sample('cursor', 'Arrow.cur').write_bytes(
+        pack('<HHHBBBBHHII', 0, 2, 1, 64, 64, 0, 0, 8, 4, len(pixel_data), 22) + pixel_data)
     sample('sgi', 'Sunset.sgi').write_bytes(_sgi(0))
     sample('sgi-rgb', 'Lagoon.rgb').write_bytes(_sgi(3))
     sample('graymap', 'Ripples.pgm').write_bytes(

@@ -6,6 +6,51 @@ use little_clip_core::item::{
 use std::{io::Cursor, path::Path};
 
 #[test]
+fn cursor_uses_largest_size_even_when_a_smaller_image_has_a_higher_hotspot() {
+    let mut bytes = vec![0, 0, 2, 0, 2, 0];
+    let mut pixels = Vec::new();
+    for (edge, hotspot) in [(16u8, 12u8), (32, 2)] {
+        let mut png = Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(edge.into(), edge.into(), image::Rgba([80, 90, 255, 255]))
+            .write_to(&mut png, ImageFormat::Png)
+            .unwrap();
+        bytes.extend([edge, edge, 0, 0, 1, 0, hotspot, 0]);
+        bytes.extend((png.get_ref().len() as u32).to_le_bytes());
+        bytes.extend((38 + pixels.len() as u32).to_le_bytes());
+        pixels.extend(png.into_inner());
+    }
+    bytes.extend(pixels);
+    let path = Path::new("Arrow.CUR");
+    assert!(is_image_path(path));
+    let mime = guess_image_mime(path);
+    assert_eq!(image_extension_for_mime(&mime), Some("cur"));
+    assert_eq!(read_image_dimensions(&bytes), Some((32, 32)));
+    let thumb = ImageThumbnail::generate_with_mime(&bytes, Some(&mime), 18, 18).unwrap();
+    assert_eq!((thumb.width, thumb.height), (18, 18));
+    let item = ClipItem::from_image_bytes(bytes.clone(), mime.as_str()).unwrap();
+    assert!(matches!(
+        item.payload,
+        ClipPayload::Image {
+            width: 32,
+            height: 32,
+            ..
+        }
+    ));
+    bytes[10] = 16;
+    assert!(ClipItem::from_image_bytes(bytes, mime).is_none());
+}
+
+#[test]
+fn cursor_does_not_admit_truncated_or_overlapping_image_ranges() {
+    let mut bytes = [
+        0, 0, 2, 0, 1, 0, 16, 16, 0, 0, 1, 0, 2, 0, 64, 0, 0, 0, 22, 0, 0, 0,
+    ];
+    assert!(ImageThumbnail::generate(&bytes, 32, 32).is_none());
+    bytes[18] = 6;
+    assert!(little_clip_core::gallery_image::cursor::variants(&bytes).is_none());
+}
+
+#[test]
 fn all_enabled_formats_are_classified_case_insensitively() {
     for format in ImageFormat::all() {
         if format.reading_enabled() || format == ImageFormat::Avif {

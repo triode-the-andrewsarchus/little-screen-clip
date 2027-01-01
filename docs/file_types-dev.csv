@@ -1146,7 +1146,7 @@ Image,.bmp,TRUE,TRUE,TRUE,TRUE,TRUE,1.409,1.409,Windows bitmap. Raster editing i
 Image,.bpg,TRUE,TRUE,TRUE,FALSE,FALSE,9.33,9.33,"BPG metadata, extension sizes, alpha, animation timing and first-frame preview via isolated FFmpeg HEVC. Pixel decoding is limited to 64 MiB inputs and 32 MP.",Animation playback.
 Image,.cdr,TRUE,TRUE,TRUE,FALSE,FALSE,46.211,46.211,"CorelDRAW package thumbnail or isolated import, plus saved drawing records.",
 Image,.cgm,TRUE,TRUE,TRUE,FALSE,FALSE,2.555,2.555,"Computer Graphics Metafile. Binary encoding only, with record inspection and a rendered import.",
-Image,.cur,FALSE,FALSE,FALSE,FALSE,FALSE,,,Windows cursor,"Show available sizes, hotspots and frame timing where applicable."
+Image,.cur,TRUE,TRUE,TRUE,TRUE,TRUE,,,Windows cursor. The largest embedded image opens in Image Studio. Metadata lists sizes and hotspots. Raster edits can be exported separately.,Select individual cursor sizes.
 Image,.dpx,TRUE,TRUE,TRUE,FALSE,FALSE,45.33,45.33,"Digital Picture Exchange. An 8-bit display copy of the first image element, SMPTE timecode, edge code, colorimetry and film metadata when present. A signature-confirmed .dupx alias is accepted.",
 Image,.drawio.png,TRUE,TRUE,TRUE,TRUE,TRUE,1.492,1.492,Draw.io export. Opens as an image. Raster edits do not update the embedded diagram.,
 Image,.drawio.svg,TRUE,TRUE,TRUE,TRUE,TRUE,9.225,9.225,Draw.io export. Opens as an image. Raster edits do not update the embedded diagram.,

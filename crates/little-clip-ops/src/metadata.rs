@@ -121,6 +121,24 @@ impl ImageMetadataSummary {
 
 /// Extract EXIF metadata from raw image bytes (JPEG, PNG, WebP, TIFF).
 pub fn extract_image_metadata(bytes: &[u8]) -> ImageMetadataSummary {
+    if let Some(variants) = little_clip_core::gallery_image::cursor::variants(bytes) {
+        let fields = variants
+            .iter()
+            .map(|variant| {
+                let [w, h] = variant.size;
+                let [x, y] = variant.hotspot;
+                ("Size and hotspot", format!("{w} × {h} px · ({x}, {y})"))
+            })
+            .collect();
+        return ImageMetadataSummary {
+            groups: [MetadataGroup {
+                title: "Windows cursor".into(),
+                fields,
+            }]
+            .into(),
+            ..Default::default()
+        };
+    }
     let mut cursor = Cursor::new(bytes);
     let exif_reader = exif::Reader::new();
 
@@ -316,6 +334,15 @@ pub fn strip_metadata(img: &RgbaImage, format_hint: &str) -> Result<Vec<u8>, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cursor_directory_reports_each_hotspot_without_requiring_pixel_data() {
+        let header = [
+            0, 0, 2, 0, 1, 0, 0, 24, 0, 0, 11, 0, 8, 0, 70, 0, 0, 0, 22, 0, 0, 0,
+        ];
+        let metadata = extract_image_metadata(&header);
+        assert_eq!(metadata.groups[0].fields[0].1, "256 × 24 px · (11, 8)");
+    }
 
     #[test]
     fn test_empty_metadata() {

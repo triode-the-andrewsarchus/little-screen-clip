@@ -148,6 +148,7 @@ pub fn image_extension_for_mime(mime: &str) -> Option<&'static str> {
         "image/sgi" | "image/x-sgi" => Some("sgi"),
         "image/x-xpixmap" => Some("xpm"),
         "image/x-xbitmap" => Some("xbm"),
+        "image/x-win-bitmap" => Some("cur"),
         "image/x-portable-graymap" => Some("pgm"),
         "image/x-xcf" | "image/x-gimp" => Some("xcf"),
         "image/vnd.adobe.photoshop" | "image/x-photoshop" => Some("psd"),
@@ -198,7 +199,11 @@ pub fn image_reader<'a>(
         crate::xcf_image::register_decoding_hook();
     });
     check_jpeg2000_composition(bytes)?;
-    let source = if bytes.starts_with(b"PK\x03\x04") {
+    let source = if matches!(mime, None | Some("image/x-win-bitmap"))
+        && let Some(icon) = crate::gallery_image::cursor::largest_icon(bytes)
+    {
+        std::borrow::Cow::Owned(icon)
+    } else if bytes.starts_with(b"PK\x03\x04") {
         std::borrow::Cow::Owned(crate::kra_image::composite(bytes).map_err(|error| {
             image::ImageError::Decoding(image::error::DecodingError::new(
                 image::error::ImageFormatHint::Name("Layered image".into()),
@@ -295,6 +300,7 @@ fn image_mime_matches_bytes(mime: &str, bytes: &[u8]) -> bool {
         | "image/x-portable-graymap" => image_extension_for_mime(mime)
             .map(|ext| crate::gallery_image::classic::recognizes(ext, bytes)),
         "image/x-pcx" | "image/pcx" => Some(bytes.first() == Some(&0x0a)),
+        "image/x-win-bitmap" => Some(crate::gallery_image::cursor::variants(bytes).is_some()),
         "image/x-xcf" | "image/x-gimp" => Some(bytes.starts_with(b"gimp xcf ")),
         "application/x-krita" | "image/openraster" => Some(bytes.starts_with(b"PK\x03\x04")),
         "image/vnd.adobe.photoshop" | "image/x-photoshop" => Some(bytes.starts_with(b"8BPS\0\x01")),
@@ -1489,6 +1495,7 @@ pub fn is_image_path(p: &Path) -> bool {
                 | "rgb"
                 | "xpm"
                 | "xbm"
+                | "cur"
                 | "jpf"
                 | "j2k"
                 | "j2c"
@@ -1521,6 +1528,7 @@ pub fn guess_image_mime(p: &Path) -> String {
         "sgi" | "rgb" => "image/sgi".to_string(),
         "xpm" => "image/x-xpixmap".to_string(),
         "xbm" => "image/x-xbitmap".to_string(),
+        "cur" => "image/x-win-bitmap".to_string(),
         "pgm" => "image/x-portable-graymap".to_string(),
         "jp2" | "jpg2" => "image/jp2".to_string(),
         "jpf" => "image/jpx".to_string(),

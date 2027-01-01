@@ -71,6 +71,7 @@ For an **AI character card**, hover over the small portrait and move the pointer
 | [Portable graymap](strip:graymap) | .pgm | P2 text and P5 binary graymaps show a grayscale thumbnail. |
 | [X pixmap](strip:xpm) | .xpm | Inspect the colors and transparent pixels of a palette image. |
 | [X bitmap](strip:xbm) | .xbm | Zoom into the one-bit pattern in the image viewer. |
+| [Windows cursor](strip:cursor) | .cur | The largest cursor is shown. Open image metadata to see the available sizes and the hotspot where a click takes effect. |
 | [AI character cards](strip:character-card) | .png .webp | Embedded profile, artwork, tags and greeting counts. Hover over the portrait. |
 | [HEIF, JPEG XL and JPEG 2000](strip:codecs) | .heif .heic .avif .jxl .jp2 .jpg2 .jpf .j2k .j2c .jpc | Decoded image when the installed codecs support it. |
 | [Scalable graphics](strip:svg) | .svg .svgz | Vector artwork fitted to the preview. |
