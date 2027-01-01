@@ -91,7 +91,7 @@ categories! {
     EdaProject => "EDA projects" [Boards, Sheets, PackageCount, Layers, Components, Vias, NetClasses, Symbols, Footprints, Title, Version, MediaFormat, TraceRule, Clearance],
     Array => "Scientific arrays" [Datasets, Shape, Elements, Dtype, Variables, ArrayBytes],
     Weather => "Weather data" [Forecast, Variable, Level, Width, Height],
-    Astronomy => "Astronomical images" [Target, Exposure, Filter, Telescope, Captured, Width, Height, Resolution],
+    Astronomy => "Astronomical images" [Target, Exposure, Filter, Telescope, Captured, Width, Height, Resolution, RightAscension, Declination, Integration, StackCount, Focal, FNumber, Instrument, SensorTemp, CameraGain, CameraOffset, ElectronGain, Binning, PixelScale, Wcs],
     Optical => "Optical data" [OpticKind, Width, Height, Wavelength, Pitch, Exposures, Resolution],
     Sensor => "Sensor recordings" [Duration, TrackStart, Topics, Messages],
     Medical => "Medical imaging" [Width, Height, Slices, Spacing, Frames],

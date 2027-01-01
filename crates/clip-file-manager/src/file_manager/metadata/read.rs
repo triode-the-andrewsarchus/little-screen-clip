@@ -1528,6 +1528,31 @@ fn should_work() {
     }
 
     #[test]
+    fn xisf_properties_share_units_with_fits_without_reading_pixel_data() {
+        let xml=br#"<xisf xmlns="http://www.pixinsight.com/xisf" version="1.0">
+        <Image geometry="100:80:1" sampleFormat="UInt16" colorSpace="Gray" location="attachment:4096:16000">
+        <Property id="Observation:Center:RA" type="Float64" value="187.5"/>
+        <Property id="Instrument:Telescope:FocalLength" type="Float32" value="0.8"/>
+        <Property id="Instrument:Telescope:Aperture" type="Float32" value="0.16"/>
+        <Property id="Instrument:ExposureTime" type="Float32" value="30"/>
+        <Property id="Instrument:Camera:Gain" type="Float32" value="1.2"/>
+        </Image></xisf>"#;
+        let mut bytes = b"XISF0100".to_vec();
+        bytes.extend((xml.len() as u32).to_le_bytes());
+        bytes.extend([0; 4]);
+        bytes.extend(xml);
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("observatory.xisf");
+        std::fs::write(&path, bytes).unwrap();
+        let image = load(&entry(&path), &false.into()).unwrap();
+        assert_eq!(image.cell(Field::RightAscension), "187.500000°");
+        assert_eq!(image.cell(Field::Focal), "800.0 mm");
+        assert_eq!(image.cell(Field::FNumber), "f/5.00");
+        assert_eq!(image.cell(Field::ElectronGain), "1.2 e⁻/ADU");
+        assert_eq!(image.cell(Field::Wcs), "No");
+    }
+
+    #[test]
     fn fits_observation_preserves_instrument_names_and_numeric_exposure() {
         let header = [
             "SIMPLE  = T",
@@ -1538,12 +1563,37 @@ fn should_work() {
             "TELESCOP= 'West / 2' / Optical tube",
             "FILTER  = 'O-III   '",
             "EXPTIME = 0.125",
+            "OBJCTRA = '12:30:00'",
+            "OBJCTDEC= '-00 30 00'",
+            "INSTRUME= 'Sensor A'",
+            "TOTEXP  = 600",
+            "F-RATIO = 5",
+            "CCD-TEMP= -14.6",
+            "XBINNING= 2",
+            "YBINNING= 3",
+            "GAIN    = 100",
+            "OFFSET  = 20",
+            "CTYPE1  = 'RA---TAN'",
+            "CTYPE2  = 'DEC--TAN'",
+            "CRVAL1  = 187.5",
+            "CRVAL2  = -0.5",
+            "CRPIX1  = 0.5",
+            "CRPIX2  = 0.5",
+            "CD1_2   = -1D-3",
+            "CD2_1   = 1D-3",
             "END",
         ]
         .map(|card| format!("{card:<80}"))
         .concat();
         let image = record("night.fits", &format!("{header:<2880}{:2880}", " "));
         assert_eq!(image.cell(Field::Telescope), "West / 2");
+        assert_eq!(image.cell(Field::RightAscension), "187.500000°");
+        assert_eq!(image.cell(Field::Declination), "-0.500000°");
+        assert_eq!(image.cell(Field::SensorTemp), "-14.6 °C");
+        assert_eq!(image.cell(Field::Integration), "600 s");
+        assert_eq!(image.cell(Field::Binning), "2 × 3");
+        assert_eq!(image.cell(Field::PixelScale), "3.6000″/px");
+        assert_eq!(image.cell(Field::Wcs), "Yes");
         assert_eq!(image.cell(Field::Filter), "O-III");
         assert_eq!(image.value(Field::Exposure), Some(&Value::Signed(125_000)));
     }

@@ -682,22 +682,22 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
   - [x] Coordinate Reference System (CRS / EPSG code e.g. EPSG:4326) Uses source EPSG codes where available, including before conversion to map coordinates. Geographic interchange formats show WGS 84.
 
 - [ ] Astronomy and Scientific Imaging
-  - [ ] Astronomical Images (FITS, XISF)
+  - [x] Astronomical Images (FITS, XISF)
     - [x] Target object name / Catalog identifier (Messier, NGC, IC)
-    - [ ] Right Ascension (RA) coordinates
-    - [ ] Declination (Dec) coordinates
+    - [x] Right Ascension (RA) coordinates Decimal degrees and sexagesimal coordinates normalize to degrees. See [Siril FITS keywords](https://siril.readthedocs.io/en/latest/file-formats/FITS.html) and [XISF image properties](https://pixinsight.com/doc/docs/XISF-1.0-spec/XISF-1.0-spec.html).
+    - [x] Declination (Dec) coordinates
     - [x] Exposure time / Integration time (seconds)
-    - [ ] Total stacked exposure duration
+    - [x] Total stacked exposure duration Explicit integration totals only. No multiplication by a guessed stack length.
     - [x] Observation timestamp
     - [x] Telescope / Optical tube assembly
-    - [ ] Focal length (mm) and Focal ratio (f-number)
-    - [ ] Camera sensor / Instrument name
+    - [x] Focal length (mm) and Focal ratio (f-number)
+    - [x] Camera sensor / Instrument name
     - [x] Optical filter (Luminance, Red, Green, Blue, H-alpha, O-III, S-II)
-    - [ ] Sensor temperature (°C)
-    - [ ] Gain and offset settings
-    - [ ] Binning mode (1×1, 2×2, 3×3)
-    - [ ] Pixel scale (arcseconds per pixel)
-    - [ ] World Coordinate System (WCS) calibration status
+    - [x] Sensor temperature (°C)
+    - [x] Gain and offset settings Separate camera gain setting and e⁻/ADU gain.
+    - [x] Binning mode (1×1, 2×2, 3×3)
+    - [x] Pixel scale (arcseconds per pixel) Uses saved scale or the area-equivalent angular scale of a celestial CD or PC/CDELT matrix at its reference point.
+    - [x] World Coordinate System (WCS) calibration status Tests for celestial reference coordinates, pixel reference and usable scale in the [WCS header](https://learn.astropy.org/tutorials/wcs-celestial-coordinates.html). No plate solving.
   - [ ] Scientific arrays (NumPy, HDF, NetCDF, MATLAB, Zarr)
     - [x] Dataset / Variable count
     - [ ] Array dimensionality / Rank (1D, 2D, 3D, 4D spatial/temporal grids)

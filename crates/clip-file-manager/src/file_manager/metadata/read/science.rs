@@ -1,4 +1,5 @@
 //! Use source sizes and the viewer's default dataset, never a reduced preview.
+mod sky;
 use super::*;
 use clip_file_formats::inspection::{arrays, astronomy};
 use little_clip_core::kernel_interface::DocumentResources;
@@ -108,29 +109,7 @@ fn observation(
         out.number(Field::Width, w);
         out.number(Field::Height, h);
     }
-    let find = |keys: &[&str]| {
-        report
-            .rows
-            .iter()
-            .find(|r| keys.contains(&r.name.as_str()))
-            .map(|r| r.value.trim().trim_matches('\'').trim())
-            .filter(|v| !v.is_empty() && *v != "Binary data")
-    };
-    for (field, keys) in [
-        (Field::Target, ["OBJECT", "Observation:Object:Name"]),
-        (Field::Filter, ["FILTER", "Instrument:Filter:Name"]),
-        (Field::Telescope, ["TELESCOP", "Instrument:Telescope:Name"]),
-        (Field::Captured, ["DATE-OBS", "Observation:Time:Start"]),
-    ] {
-        if let Some(value) = find(&keys) {
-            out.text(field, value);
-        }
-    }
-    if let Some(t) = find(&["EXPTIME", "EXPOSURE", "Instrument:ExposureTime"])
-        .and_then(|s| s.parse::<f64>().ok())
-    {
-        out.measurement(Field::Exposure, t, format!("{t} s"));
-    }
+    sky::fields(&report, out);
     Ok(())
 }
 

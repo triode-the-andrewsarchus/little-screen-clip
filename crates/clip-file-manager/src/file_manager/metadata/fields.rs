@@ -682,6 +682,18 @@ fields! {
     North => "North",
     StartPlace => "Start place" [159.0],
     EndPlace => "End place" [159.0],
+    RightAscension => "Right ascension" [144.0],
+    Declination => "Declination" [128.0],
+    Integration => "Total exposure" [146.0],
+    SensorTemp => "Sensor temp." [130.0],
+    CameraGain => "Gain setting",
+    CameraOffset => "Offset",
+    Binning => "Binning",
+    PixelScale => "Pixel scale",
+    Wcs => "WCS header" [130.0],
+    FNumber => "Focal ratio",
+    StackCount => "Stack frames" [134.0],
+    ElectronGain => "Gain (e⁻/ADU)" [132.0],
     Filename => "Filename",
 }
 
