@@ -543,6 +543,32 @@ fn load_page(path: &Path, office: bool) -> Option<Page> {
 mod tests {
     use super::*;
 
+    // Exercise the same reader ordering as a copied file. This also
+    // catches a more general format accidentally claiming a fixture.
+    fn copied(path: &Path) -> Option<Preview> {
+        let mut candidates = readers(path).peekable();
+        assert!(
+            candidates.peek().is_some(),
+            "No reader for {}",
+            path.display()
+        );
+        candidates.find_map(|read| read(path, &false.into()))
+    }
+
+    pub(super) fn preview(name: &str, bytes: &[u8]) -> Option<Preview> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        copied(&path)
+    }
+
+    pub(super) fn summary(path: &Path) -> Summary {
+        let Some(Preview::Summary(card)) = copied(path) else {
+            panic!("No summary for {}", path.display())
+        };
+        card
+    }
+
     #[test]
     fn minecraft_cards_put_terrain_in_the_little_screen_jpeg() {
         let renderer = crate::ScreenRenderer::new(Default::default()).unwrap();

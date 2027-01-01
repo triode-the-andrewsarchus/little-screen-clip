@@ -1,13 +1,7 @@
 use super::*;
 use std::fs;
 
-fn summary(path: &Path) -> Summary {
-    assert!(candidate(path), "{}", path.display());
-    let Some(Preview::Summary(summary)) = load(path, &false.into()) else {
-        panic!("No summary for {}", path.display());
-    };
-    summary
-}
+use super::super::tests::summary;
 
 #[test]
 fn calendar_lists_event_times_and_names() {

@@ -149,25 +149,8 @@ pub(super) fn read(data: &[u8], token: &AtomicBool) -> Result<Atlas> {
 
 #[test]
 fn compressed_metrics_and_lsb_pixels() {
-    let mut bytes = vec![0; 56];
-    bytes[..4].copy_from_slice(b"\x01fcp");
-    bytes[4] = 3;
-    let metrics = vec![0, 1, 0, 0, 1, 0, 128, 131, 132, 129, 128];
-    let mut bitmap = vec![0; 28];
-    bitmap[4] = 1;
-    bitmap[12] = 1;
-    bitmap.push(5);
-    let encoding = vec![0, 0, 0, 0, 65, 0, 65, 0, 0, 0, 0, 0, 65, 0, 0, 0];
-    for (i, (kind, table)) in [(4, metrics), (8, bitmap), (32, encoding)]
-        .into_iter()
-        .enumerate()
-    {
-        let off = 8 + i * 16;
-        bytes[off] = kind;
-        bytes[off + 8] = table.len() as u8;
-        bytes[off + 12] = bytes.len() as u8;
-        bytes.extend(table);
-    }
+    // One glyph for A. Three pixels, LSB first, with an advance of four.
+    let mut bytes = include_bytes!("../../../../tests/fixtures/tiny.pcf").to_vec();
     let parsed = read(&bytes, &AtomicBool::new(false)).unwrap();
     assert_eq!(parsed.glyphs[&65].advance, 4);
     assert_eq!(&parsed.mask[..3], &[255, 0, 255]);

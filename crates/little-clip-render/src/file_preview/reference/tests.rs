@@ -1,13 +1,5 @@
+use super::super::tests::preview;
 use super::*;
-use std::fs;
-
-fn preview(name: &str, bytes: &[u8]) -> Option<Preview> {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join(name);
-    fs::write(&path, bytes).unwrap();
-    assert!(candidate(&path), "{name}");
-    load(&path, &AtomicBool::new(false))
-}
 
 fn summary(name: &str, bytes: &[u8]) -> Summary {
     let Some(Preview::Summary(summary)) = preview(name, bytes) else {

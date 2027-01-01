@@ -1,19 +1,11 @@
+use super::super::tests::preview;
 use super::*;
-use std::fs;
 
 const TTF: &[u8] = little_clip_core::font_assets::GRAPHVIZ_FONT_BYTES[5];
 const OTF: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../vendor/tikra/src/fonts/texgyretermes-regular-subset.otf"
 ));
-
-fn preview(name: &str, bytes: &[u8]) -> Option<Preview> {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join(name);
-    fs::write(&path, bytes).unwrap();
-    assert!(candidate(&path), "{name}");
-    load(&path, &AtomicBool::new(false))
-}
 
 fn image(name: &str, bytes: &[u8]) -> ImageThumbnail {
     let Some(Preview::Page(page)) = preview(name, bytes) else {
@@ -133,26 +125,7 @@ fn bitmap_specimen_preserves_aspect_and_uses_mapped_or_raw_codes() {
 
 #[test]
 fn draws_pcf_and_compressed_bitmap_fonts() {
-    let mut pcf = vec![0; 56];
-    pcf[..4].copy_from_slice(b"\x01fcp");
-    pcf[4] = 3;
-    let metrics = vec![0, 1, 0, 0, 1, 0, 128, 131, 132, 129, 128];
-    let mut bitmap = vec![0; 28];
-    bitmap[4] = 1;
-    bitmap[12] = 1;
-    bitmap.push(5);
-    let encoding = vec![0, 0, 0, 0, 65, 0, 65, 0, 0, 0, 0, 0, 65, 0, 0, 0];
-    for (offset, (kind, table)) in [(4, metrics), (8, bitmap), (32, encoding)]
-        .into_iter()
-        .enumerate()
-    {
-        let at = 8 + offset * 16;
-        pcf[at] = kind;
-        pcf[at + 8] = table.len() as u8;
-        pcf[at + 12] = pcf.len() as u8;
-        pcf.extend(table);
-    }
-
+    let pcf = include_bytes!("../../../../clip-file-formats/tests/fixtures/tiny.pcf");
     // The miniature PCF above and the PSF2 in the preceding test, with gzip envelopes.
     const PCF_GZ: &[u8] = &[
         0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0x63, 0x4c, 0x4b, 0x2e, 0x60,
@@ -166,7 +139,7 @@ fn draws_pcf_and_compressed_bitmap_fonts() {
         0x00, 0x04, 0x0a, 0x0c, 0x10, 0xc0, 0x08, 0xc4, 0xcc, 0x48, 0xd8, 0x61, 0xc1, 0x03, 0x00,
         0x40, 0x80, 0x12, 0x88, 0x23, 0x00, 0x00, 0x00,
     ];
-    assert_eq!(image("small.pcf", &pcf), image("small.PCF.GZ", PCF_GZ));
+    assert_eq!(image("small.pcf", pcf), image("small.PCF.GZ", PCF_GZ));
     assert_eq!(
         image("console.psf.gz", PSF_GZ),
         image("console.psfu.gz", PSF_GZ)
