@@ -804,7 +804,7 @@ Disk image,.vdi,TRUE,TRUE,TRUE,FALSE,FALSE,0.773,0.773,"VirtualBox 1.1 dynamic, 
 Disk image,.vmdk,TRUE,TRUE,TRUE,FALSE,FALSE,0.868,0.868,"VMware sparse and legacy COWD allocation, compression and descriptor extents. External extents and parent hints remain references.",
 Disk image,.wim,FALSE,FALSE,FALSE,FALSE,FALSE,,,Windows recovery or installation image.,"Image indexes, split parts and file inventories. Wimlib (https://github.com/ebiggers/wimlib)."
 Document,.123,FALSE,FALSE,FALSE,FALSE,FALSE,,,Lotus 1-2-3,"Pages, sheets, text, formulas and embedded objects."
-Document,.abw,FALSE,FALSE,FALSE,FALSE,FALSE,,,AbiWord,"Pages, sheets, text, formulas and embedded objects."
+Document,.abw,TRUE,TRUE,TRUE,TRUE,FALSE,,,AbiWord XML. Text excerpt and paginated PDF using isolated system LibreOffice and bubblewrap. External resource references are rejected.,
 Document,.chm,FALSE,FALSE,FALSE,FALSE,FALSE,,,Compiled HTML Help,Browse topics and the table of contents offline.
 Document,.doc,TRUE,TRUE,TRUE,TRUE,FALSE,0.642,1257.677,Microsoft Word document.,
 Document,.docm,TRUE,TRUE,TRUE,TRUE,FALSE,0.483,1274.898,Paginated previews of Word macro-enabled documents and templates. The native Word fallback can render a simplified document.,Word VBA project inventory.
@@ -817,7 +817,7 @@ Document,.fdx,FALSE,FALSE,FALSE,FALSE,FALSE,,,Final Draft,Display screenplay sce
 Document,.hwp,FALSE,FALSE,FALSE,FALSE,FALSE,,,Hangul HWP,"Pages, sheets, text, formulas and embedded objects."
 Document,.nsf,FALSE,FALSE,FALSE,FALSE,FALSE,,,Lotus Notes database,"Hierarchy, searchable records and local links."
 Document,.odg,TRUE,TRUE,TRUE,TRUE,FALSE,3.849,1341.521,OpenDocument drawings and drawing templates through LibreOffice.,
-Document,.odm,FALSE,FALSE,FALSE,FALSE,FALSE,,,OpenDocument master documents and linked chapters.,Show the document and its chapter references.
+Document,.odm,TRUE,TRUE,TRUE,TRUE,FALSE,,,Self-contained OpenDocument master documents. Text or saved thumbnail and paginated PDF using isolated system LibreOffice and bubblewrap.,Linked chapters and other external or embedded assets.
 Document,.odt,TRUE,TRUE,TRUE,TRUE,FALSE,2.307,1314.323,OpenDocument text.,"OpenDocument meta properties (meta.xml — title, creator, creation date, statistics)."
 Document,.one,FALSE,FALSE,FALSE,FALSE,FALSE,,,Microsoft OneNote notebook / package.,List sections and show saved pages.
 Document,.onepkg,FALSE,FALSE,FALSE,FALSE,FALSE,,,Microsoft OneNote notebook / package.,List sections and show saved pages.

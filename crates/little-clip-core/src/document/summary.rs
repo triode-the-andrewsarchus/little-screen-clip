@@ -34,11 +34,7 @@ pub fn office_summary(path: &Path, cancel: &AtomicBool) -> Option<OfficeSummary>
     let format = super::formats::identify(path)?;
     let (mut input, source) = ReadCheck::default().open(path, None, cancel).ok()?;
     let summary = match format.extension {
-        "rtf" => OfficeSummary {
-            thumbnail: None,
-            excerpt: flat_rtf(&read_held_snapshot(&mut input, 64 << 10).ok()?.0)?,
-            label: "Document excerpt",
-        },
+        "abw" | "rtf" => flat_document(&mut input, format.extension == "abw")?,
         "doc" | "ppt" | "pps" => {
             let (bytes, _) = read_held_snapshot(&mut input, 16 << 20).ok()?;
             legacy(&bytes, format.extension == "doc")?
@@ -51,17 +47,39 @@ pub fn office_summary(path: &Path, cancel: &AtomicBool) -> Option<OfficeSummary>
     .then_some(summary)
 }
 
+fn flat_document(input: &mut File, abiword: bool) -> Option<OfficeSummary> {
+    let limit = if abiword { 512 << 10 } else { 64 << 10 };
+    let (bytes, _) = read_held_snapshot(input, limit).ok()?;
+    let excerpt = if abiword {
+        let xml = super::isolated::abiword_xml(&bytes).ok()?;
+        excerpt(xml.root_element(), &["c", "p"])
+    } else {
+        flat_rtf(&bytes)?
+    };
+    Some(OfficeSummary {
+        thumbnail: None,
+        excerpt,
+        label: "Document excerpt",
+    })
+}
+
 fn package(
     input: File,
     format: super::formats::Format,
     cancel: &AtomicBool,
 ) -> Option<OfficeSummary> {
     let mut archive = zip_content::archive_file(input, 64 << 20).ok()?;
-    if !matches!(format.package, super::formats::Package::Existing) {
-        format.check_archive(&mut archive).ok()?;
+    match format.package {
+        super::formats::Package::Existing => (),
+        super::formats::Package::MasterDocument => {
+            super::isolated::check_master_archive(format, &mut archive, 512 << 10).ok()?;
+        }
+        _ => format.check_archive(&mut archive).ok()?,
     }
     let (body, label) = match format.extension {
-        "odt" | "ott" | "odg" | "otg" | "odp" | "otp" => ("content.xml", "Document excerpt"),
+        "odt" | "odm" | "ott" | "odg" | "otg" | "odp" | "otp" => {
+            ("content.xml", "Document excerpt")
+        }
         "docx" | "docm" | "dotx" | "dotm" => ("word/document.xml", "Document excerpt"),
         _ => ("ppt/slides/slide1.xml", "Slide excerpt"),
     };
@@ -121,19 +139,28 @@ fn xml(bytes: &[u8]) -> Option<roxmltree::Document<'_>> {
 
 fn xml_excerpt(bytes: &[u8]) -> Option<String> {
     let doc = xml(bytes)?;
+    Some(excerpt(doc.root_element(), &["t", "p", "h", "span"]))
+}
+
+fn excerpt(root: roxmltree::Node<'_, '_>, run_elements: &[&str]) -> String {
     let mut text = String::new();
-    for node in doc.descendants() {
+    for node in root.descendants() {
         if matches!(node.tag_name().name(), "p" | "h" | "br" | "tab" | "s") {
             text.push(' ');
         }
-        if node.is_text() && matches!(node.parent()?.tag_name().name(), "t" | "p" | "h" | "span") {
-            text.push_str(node.text()?);
+        if node.is_text()
+            && node
+                .parent()
+                .is_some_and(|parent| run_elements.contains(&parent.tag_name().name()))
+            && let Some(run) = node.text()
+        {
+            text.push_str(run);
         }
         if text.len() > 2048 {
             break;
         }
     }
-    Some(compact(&text))
+    compact(&text)
 }
 
 fn compact(text: &str) -> String {

@@ -129,7 +129,7 @@ The header tells you what the row counts. A document can have more pages, cells 
 | [WordPerfect](strip:wordperfect) | .wpd | Read the document, then inspect version, styles and metadata. |
 | [Apple Pages](strip:pages) | .pages | Saved preview and extracted text from a packaged document. |
 | [Apple Keynote](strip:keynote) | .key | Browse saved slide images and select slide text. Private keys are excluded. |
-| [Office documents](strip:office) | .doc .docx .odt .rtf .ppt .pptx .odp .docm .dotx .dotm .ott .odg .otg .pptm .potx .potm .ppsx .ppsm .pps .otp | Page previews after conversion. Drawings, slides and some templates need LibreOffice. Macros stay disabled. |
+| [Office documents](strip:office) | .doc .docx .odt .abw .odm .rtf .ppt .pptx .odp .docm .dotx .dotm .ott .odg .otg .pptm .potx .potm .ppsx .ppsm .pps .otp | Page previews after conversion. Drawings, slides and some templates need LibreOffice. AbiWord and self-contained OpenDocument master documents need both LibreOffice and bubblewrap. Master documents with linked chapters are unsupported. Macros stay disabled. |
 | [Spreadsheets and delimited text](strip:sheet) | .csv .tsv .xlsx .xls .xlsb .ods .xlsm .xltx .xltm .xlam .ots | Worksheet cells. Measurements, radio channels and trajectories can take priority over a CSV grid. |
 | [Handwritten notebooks](strip:handwriting) | .note .xopp .xoj .rm .rmdoc .rmn | Supernote, Xournal and reMarkable pages, subject to header and version checks. |
 | [Jupyter](strip:notebook) | .ipynb | Notebook cells and saved content. |

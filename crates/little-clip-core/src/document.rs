@@ -4,7 +4,8 @@
 //! for DOCX, DOC, ODT, RTF, and related document formats.
 
 use crate::process::CommandRequest;
-use crate::staging::ArtifactStore;
+use crate::staging::{ArtifactStore, TemporaryWorkspace};
+use std::fs::File;
 use std::path::Path;
 #[cfg(any(test, feature = "office-preview"))]
 use std::path::PathBuf;
@@ -12,6 +13,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 mod formats;
+mod isolated;
 mod summary;
 pub use summary::{OfficeSummary, office_summary};
 
@@ -104,6 +106,9 @@ fn convert_to_pdf(
     if let Some(cancel) = preview {
         crate::preview_cache::check_cancelled(cancel)?;
     }
+    if formats::identify(input).is_some_and(formats::Format::isolated) {
+        return Err(error);
+    }
     render_with_rdocx(input, output_pdf).map_err(|native_error| format!("{error}. {native_error}"))
 }
 
@@ -117,25 +122,57 @@ fn render_with_libreoffice(
     let workspace = store
         .create_temporary_workspace("document_preview", "libreoffice_out")
         .map_err(|e| e.to_string())?;
-    let out_dir = workspace.path();
-
-    let binary = if crate::process::command_available("libreoffice").is_some() {
-        "libreoffice"
-    } else if crate::process::command_available("soffice").is_some() {
-        "soffice"
-    } else {
-        return Err("Neither libreoffice nor soffice found on system".to_string());
-    };
-
     let format = formats::identify(input).ok_or("Unsupported office document format")?;
     let source = crate::kernel_interface::open_content(input, true)
         .map_err(|error| format!("Cannot open office input: {error}"))?;
-    format.check_file(&source)?;
+    let request = office_command(&workspace, format, source)?;
+
+    let output = match preview {
+        Some(cancel) => request.preview_worker().run_cancellable(cancel),
+        None => request.run(),
+    }
+    .map_err(|e| format!("Failed to run LibreOffice: {e}"))?;
+
+    if !output.status.success() {
+        return Err(format!(
+            "LibreOffice failed with exit code {:?}: {}",
+            output.status.code(),
+            output.stderr_lossy()
+        ));
+    }
+
+    copy_converted_pdf(workspace.path(), output_pdf)
+}
+
+fn office_command(
+    workspace: &TemporaryWorkspace,
+    format: formats::Format,
+    source: File,
+) -> Result<CommandRequest, String> {
+    let out_dir = workspace.path();
     let profile_uri = preview_profile(out_dir)?;
+
+    let (request, input, output, profile) = if format.isolated() {
+        let (request, input) = isolated::command(format, source, out_dir)?;
+        (request, input, Path::new("/job"), "file:///job/profile")
+    } else {
+        let binary = ["libreoffice", "soffice"]
+            .into_iter()
+            .find(|binary| crate::process::command_available(binary).is_some())
+            .ok_or("Neither libreoffice nor soffice found on system")?;
+        format.check_file(&source)?;
+        (
+            CommandRequest::new(binary),
+            isolated::Input::Pinned(source),
+            out_dir,
+            profile_uri.as_str(),
+        )
+    };
+
     let mut request = workspace
-        .guard_command(CommandRequest::new(binary))
+        .guard_command(request)
         .map_err(|error| error.to_string())?
-        .arg(format!("-env:UserInstallation={profile_uri}"))
+        .arg(format!("-env:UserInstallation={profile}"))
         .arg("--headless")
         .timeout(Duration::from_secs(30))
         .resource_limit(rustix::process::Resource::Fsize, 128 * 1024 * 1024)
@@ -143,29 +180,8 @@ fn render_with_libreoffice(
     if matches!(format.package, formats::Package::LegacySlideshow) {
         request = request.arg("--infilter=MS PowerPoint 97");
     }
-    let request = request
-        .arg("--convert-to")
-        .arg("pdf")
-        .arg_owned_content_file(source)
-        .map_err(|error| format!("Cannot open office input: {error}"))?
-        .arg("--outdir")
-        .arg(out_dir);
-
-    let output = match preview {
-        Some(cancel) => request.preview_worker().run_cancellable(cancel),
-        None => request.run(),
-    }
-    .map_err(|e| format!("Failed to run {binary}: {e}"))?;
-
-    if !output.status.success() {
-        return Err(format!(
-            "{binary} failed with exit code {:?}: {}",
-            output.status.code(),
-            output.stderr_lossy()
-        ));
-    }
-
-    copy_converted_pdf(out_dir, output_pdf)
+    let request = request.arg("--convert-to").arg("pdf");
+    Ok(input.append(request)?.arg("--outdir").arg(output))
 }
 
 fn preview_profile(out_dir: &Path) -> Result<url::Url, String> {
@@ -275,6 +291,9 @@ pub fn render_to_markdown(input: &Path) -> Result<String, String> {
             }
             formats::Package::LegacySlideshow if format != Some(anydoc::Format::Ppt) => {
                 return Err("Expected a binary PowerPoint slideshow".into());
+            }
+            formats::Package::AbiWord | formats::Package::MasterDocument => {
+                return Err("This document requires a guarded LibreOffice PDF preview".into());
             }
             formats::Package::Existing | formats::Package::LegacySlideshow => (),
         }

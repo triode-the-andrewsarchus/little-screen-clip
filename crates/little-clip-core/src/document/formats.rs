@@ -12,6 +12,8 @@ pub(super) enum Package {
     Opc(&'static str),
     OpenDocument,
     LegacySlideshow,
+    AbiWord,
+    MasterDocument,
 }
 
 #[derive(Clone, Copy)]
@@ -53,6 +55,16 @@ const FORMATS: &[Format] = &[
         extension: "odt",
         mime: "application/vnd.oasis.opendocument.text",
         package: Package::Existing,
+    },
+    Format {
+        extension: "abw",
+        mime: "application/x-abiword",
+        package: Package::AbiWord,
+    },
+    Format {
+        extension: "odm",
+        mime: "application/vnd.oasis.opendocument.text-master",
+        package: Package::MasterDocument,
     },
     Format {
         extension: "ott",
@@ -145,12 +157,19 @@ pub(super) fn has_mime(mime: &str) -> bool {
 }
 
 impl Format {
+    pub(super) fn isolated(self) -> bool {
+        matches!(self.package, Package::AbiWord | Package::MasterDocument)
+    }
+
     pub(super) fn check_file(self, file: &File) -> Result<(), String> {
         match self.package {
             Package::Existing | Package::LegacySlideshow => Ok(()),
             Package::Opc(_) | Package::OpenDocument => {
                 let file = file.try_clone().map_err(|error| error.to_string())?;
                 self.check_archive(&mut zip_content::archive_file(file, 64 * 1024 * 1024)?)
+            }
+            Package::AbiWord | Package::MasterDocument => {
+                Err("This document requires an isolated input check".into())
             }
         }
     }
@@ -178,13 +197,13 @@ impl Format {
                             })
                 })
             }
-            Package::OpenDocument => {
+            Package::OpenDocument | Package::MasterDocument => {
                 zip_content::entry(archive, "mimetype", 128)? == self.mime.as_bytes()
                     && archive
                         .by_name("content.xml")
                         .is_ok_and(|part| part.is_file())
             }
-            Package::Existing | Package::LegacySlideshow => unreachable!(),
+            Package::Existing | Package::LegacySlideshow | Package::AbiWord => false,
         };
         if valid {
             Ok(())
