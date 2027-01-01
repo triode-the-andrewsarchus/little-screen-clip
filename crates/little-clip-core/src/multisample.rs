@@ -1,9 +1,18 @@
 //! Read-only sample mappings, shared by folder strips and the multisample inspector.
+pub mod archive;
+pub mod nki;
 pub mod sf2;
 pub mod sfz;
+mod sfz_source;
 pub mod xml;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::{
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 /// Encoded PCM location in a retained SoundFont snapshot; never a filesystem reference.
 #[derive(Clone, Debug)]
 pub struct Pcm16Sample {
@@ -129,4 +138,108 @@ fn metadata_bytes(region: &Region) -> usize {
             .iter()
             .map(|(key, value)| key.len() + value.len())
             .sum::<usize>()
+}
+
+/// Resolves a virtual sample/include name without allowing it to leave the resource root.
+///
+/// # Errors
+/// Returns an error for invalid, absolute or escaping references.
+pub fn local_reference(manifest: &str, reference: &str) -> Result<String, String> {
+    let normalized = reference.replace('\\', "/");
+    if normalized.starts_with('/') || normalized.contains('\0') || normalized.len() > 4096 {
+        return Err("Invalid instrument resource path".into());
+    }
+    let mut parts: Vec<&str> = manifest
+        .rsplit_once('/')
+        .map(|(p, _)| p.split('/').collect())
+        .unwrap_or_default();
+    for part in normalized.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts
+                    .pop()
+                    .ok_or("Resource path leaves the instrument directory")?;
+            }
+            part if part.contains(':') => {
+                return Err("Instrument resource paths must be relative".into());
+            }
+            part => parts.push(part),
+        }
+    }
+    if parts.is_empty() {
+        return Err("Empty instrument resource path".into());
+    }
+    Ok(parts.join("/"))
+}
+
+/// Parsed instruments and the retained sample archive, when present.
+pub struct Mapping {
+    /// Instruments and key/velocity regions.
+    pub document: Document,
+    /// Archive members are read on explicit request.
+    pub archive: Option<archive::Archive>,
+    /// Relative names and held identities of text included by this mapping.
+    pub includes: Vec<(String, crate::file_source::FileSource)>,
+}
+/// Reads a bounded sample mapping without resolving or opening any samples.
+///
+/// # Errors
+/// Rejects unsupported, malformed, oversized, changed or cancelled inputs.
+pub fn read(path: &Path, token: &AtomicBool) -> Result<Mapping, String> {
+    if token.load(Ordering::Relaxed) {
+        return Err("Multisample opening cancelled".into());
+    }
+    let ext =
+        crate::file_format::lowercase_extension(path).ok_or("Missing multisample extension")?;
+    let mapping = match ext.as_ref() {
+        "multisample" | "dslibrary" | "xrni" => {
+            let (document, archive) = archive::read(path, token)?;
+            Mapping {
+                document,
+                archive: Some(archive),
+                includes: Vec::new(),
+            }
+        }
+        "sfz" => {
+            let text = sfz_source::read(path, token)?;
+            Mapping {
+                document: sfz::parse(text.output.as_bytes())?,
+                archive: None,
+                includes: text.includes,
+            }
+        }
+        _ => Mapping {
+            document: read_external(path, &ext, token)?,
+            archive: None,
+            includes: Vec::new(),
+        },
+    };
+    Ok(mapping)
+}
+
+fn read_external(path: &Path, ext: &str, token: &AtomicBool) -> Result<Document, String> {
+    if matches!(ext, "nki" | "exs") {
+        nki::read(path, token)
+    } else {
+        let limit = match ext {
+            "sf2" => 256 * 1024 * 1024,
+            "dspreset" | "xml" => 4 * 1024 * 1024,
+            _ => 64 * 1024 * 1024,
+        };
+        let bytes = crate::file_source::read_file_snapshot(path, limit)?;
+        if token.load(Ordering::Relaxed) {
+            return Err("Multisample opening cancelled".into());
+        }
+        match ext {
+            "sf2" => sf2::parse(bytes.into()),
+            "dspreset" | "xml" => xml::parse(
+                &bytes,
+                path.file_stem()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("Preset"),
+            ),
+            _ => Err("Unsupported multisample format".into()),
+        }
+    }
 }

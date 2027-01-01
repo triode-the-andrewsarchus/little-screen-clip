@@ -7,7 +7,13 @@ use crate::{file_source::FileSource, ui_appearance::WorkbenchColors};
 use egui::{Context, FontId, Rect, Ui, pos2};
 use little_clip_core::{
     BackgroundJobs, JobError,
-    engineering::{analysis::Clock, waveforms::display_value},
+    engineering::{
+        analysis::{
+            Clock,
+            session_timeline::{MAX_BYTES, VERSION, saved_clock, valid_span},
+        },
+        waveforms::display_value,
+    },
     file_source::{create_file_in, read_file_snapshot_with_source},
     kernel_interface::{DocumentResources, pin_content_directory},
     path_address::{decode_file_name, decode_path, display_path},
@@ -25,8 +31,6 @@ use std::{
     time::Duration,
 };
 
-const VERSION: u32 = 2;
-
 #[cfg(feature = "docs")]
 pub(in crate::file_manager) fn example_recipe(path: &Path) -> Result<Vec<u8>, String> {
     let viewer = Viewer::load(path, super::Format::LogicCapture, &AtomicBool::new(false))?;
@@ -35,7 +39,6 @@ pub(in crate::file_manager) fn example_recipe(path: &Path) -> Result<Vec<u8>, St
     recipe.sources[0].path = "/Examples/clock.vcd".into();
     serde_json::to_vec(&recipe).map_err(|e| e.to_string())
 }
-const MAX_BYTES: usize = 2 * 1024 * 1024;
 pub(super) const EXTENSION: &str = "clip-analysis";
 
 pub(in crate::file_manager) fn preview(
@@ -48,7 +51,7 @@ pub(in crate::file_manager) fn preview(
         crate::icons::Icon::Waves,
     );
     if !cancel.load(Ordering::Relaxed) {
-        match Timeline::read(path) {
+        match Timeline::read(path, cancel) {
             Ok(timeline) => {
                 data.detail = format!(
                     "Recordings {} · Equations {} · Window {} … {}",
@@ -66,79 +69,48 @@ pub(in crate::file_manager) fn preview(
     data
 }
 
-/// Saved intervals only. List rows and Canvas tiles never open a recording.
-pub(in crate::file_manager) struct Timeline {
-    span: Range<f64>,
-    equations: usize,
-    recordings: Vec<(String, Range<f64>)>,
-}
+pub(in crate::file_manager) use little_clip_core::engineering::analysis::session_timeline::Timeline;
 
-impl Timeline {
-    pub(in crate::file_manager) fn paint(&self, ui: &Ui, rect: Rect, c: WorkbenchColors) {
-        let domain = self.recordings.iter().fold(self.span.clone(), |d, (_, r)| {
+pub(in crate::file_manager) fn paint(timeline: &Timeline, ui: &Ui, rect: Rect, c: WorkbenchColors) {
+    let domain = timeline
+        .recordings
+        .iter()
+        .fold(timeline.span.clone(), |d, (_, r)| {
             d.start.min(r.start)..d.end.max(r.end)
         });
-        let width = domain.end - domain.start;
-        if !rect.is_positive() || !width.is_finite() || width <= 0. {
-            return;
-        }
-        let painter = ui.painter_at(rect);
-        let x = |t: f64| rect.left() + ((t - domain.start) / width) as f32 * rect.width();
-        let row = (rect.height() / self.recordings.len().max(1) as f32).min(32.);
-        let height = row * self.recordings.len() as f32;
-        let top = rect.center().y - height * 0.5;
-        let area = Rect::from_min_max(
-            pos2(x(self.span.start), top),
-            pos2(x(self.span.end), top + height),
-        );
-        painter.rect_filled(area, 1., c.accent.gamma_multiply(0.18));
-        for (i, (label, range)) in self.recordings.iter().enumerate() {
-            let y = top + row * (i + 1) as f32;
-            painter.rect_filled(
-                Rect::from_min_max(
-                    pos2(x(range.start), y - (row * 0.4).min(6.)),
-                    pos2(x(range.end), y),
-                ),
-                1.,
-                c.accent,
-            );
-            if row >= 22. {
-                painter.text(
-                    pos2(rect.left(), y - row),
-                    egui::Align2::LEFT_TOP,
-                    label,
-                    FontId::proportional(11.),
-                    c.text_secondary,
-                );
-            }
-        }
+    let width = domain.end - domain.start;
+    if !rect.is_positive() || !width.is_finite() || width <= 0. {
+        return;
     }
-
-    fn read(path: &Path) -> Result<Self, String> {
-        let (recipe, _) = Recipe::read(path)?;
-        let recordings = recipe
-            .sources
-            .iter()
-            .map(|source| {
-                let filename = source
-                    .path
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or("")
-                    .chars()
-                    .take(64)
-                    .collect::<String>();
-                (
-                    format!("{filename} · {} channels", source.channels.len()),
-                    source.clock().workspace_range(&source.native_domain),
-                )
-            })
-            .collect();
-        Ok(Self {
-            span: recipe.span,
-            equations: recipe.derived.equation_count(),
-            recordings,
-        })
+    let painter = ui.painter_at(rect);
+    let x = |t: f64| rect.left() + ((t - domain.start) / width) as f32 * rect.width();
+    let row = (rect.height() / timeline.recordings.len().max(1) as f32).min(32.);
+    let height = row * timeline.recordings.len() as f32;
+    let top = rect.center().y - height * 0.5;
+    let area = Rect::from_min_max(
+        pos2(x(timeline.span.start), top),
+        pos2(x(timeline.span.end), top + height),
+    );
+    painter.rect_filled(area, 1., c.accent.gamma_multiply(0.18));
+    for (i, (label, range)) in timeline.recordings.iter().enumerate() {
+        let y = top + row * (i + 1) as f32;
+        painter.rect_filled(
+            Rect::from_min_max(
+                pos2(x(range.start), y - (row * 0.4).min(6.)),
+                pos2(x(range.end), y),
+            ),
+            1.,
+            c.accent,
+        );
+        if row >= 22. {
+            painter.text(
+                pos2(rect.left(), y - row),
+                egui::Align2::LEFT_TOP,
+                label,
+                FontId::proportional(11.),
+                c.text_secondary,
+            );
+        }
     }
 }
 
@@ -388,10 +360,6 @@ impl Recipe {
     }
 }
 
-fn valid_span(span: &Range<f64>) -> bool {
-    span.start.is_finite() && span.end.is_finite() && !span.is_empty()
-}
-
 impl SavedSource {
     fn clock(&self) -> Clock {
         self.clock
@@ -404,11 +372,7 @@ impl SavedSource {
         self.id > 0
             && self.id < u64::MAX / 2
             && valid_span(&self.native_domain)
-            && match version {
-                1 => self.offset.is_some() && self.clock.is_none(),
-                VERSION => self.clock.is_some() && self.offset.is_none(),
-                _ => false,
-            }
+            && saved_clock(version, self.clock, self.offset).is_some()
             && clock.maps_range(&self.native_domain)
             && self.revision.len() == 56
             && self.channels.len() <= 1024

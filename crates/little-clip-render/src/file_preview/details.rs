@@ -1,7 +1,7 @@
 //! Reduce a decoded document to the small amount of data that fits on a card.
 use super::{Format, Preview};
 use clip_file_formats::{cartridge, inspection::binary};
-use little_clip_core::file_source::ReadCheck;
+use little_clip_core::file_source::{FileSource, ReadCheck};
 use std::{fs::File, os::unix::fs::FileExt, path::Path, sync::atomic::AtomicBool};
 
 pub(crate) struct Summary {
@@ -9,6 +9,8 @@ pub(crate) struct Summary {
     pub subtitle: String,
     pub rows: Vec<(String, String)>,
     pub bars: Vec<f32>,
+    /// Named inputs, including absent siblings that could change the preview.
+    pub(super) companions: Vec<(std::path::PathBuf, Option<FileSource>)>,
 }
 
 // Preview strings can come from untrusted, arbitrarily large archive fields.
@@ -31,6 +33,7 @@ impl Summary {
             subtitle: line(subtitle),
             rows: Vec::new(),
             bars: Vec::new(),
+            companions: Vec::new(),
         }
     }
 

@@ -1,10 +1,7 @@
 //! Shared key/velocity maps and explicit raw-sample audition for multisample formats.
-mod archive;
 mod audition;
 mod explorer;
 mod midi;
-mod nki;
-mod sfz_source;
 mod strip;
 mod surface;
 use super::{media::PreviewData, preview_job::Task};
@@ -15,7 +12,8 @@ use crate::{
 };
 use little_clip_core::{
     BackgroundJobs,
-    multisample::{Document, Region},
+    file_format::lowercase_extension,
+    multisample::{Document, Mapping, Region, archive, local_reference, nki, read},
     palette::AppPalette,
 };
 use std::{
@@ -28,92 +26,14 @@ use std::{
 };
 pub(super) use strip::Preview;
 
-fn extension(path: &Path) -> Option<String> {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase)
-}
-fn local_reference(manifest: &str, reference: &str) -> Result<String, String> {
-    let normalized = reference.replace('\\', "/");
-    if normalized.starts_with('/') || normalized.contains('\0') || normalized.len() > 4096 {
-        return Err("Invalid instrument resource path".into());
-    }
-    let mut parts: Vec<&str> = manifest
-        .rsplit_once('/')
-        .map(|(p, _)| p.split('/').collect())
-        .unwrap_or_default();
-    for part in normalized.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts
-                    .pop()
-                    .ok_or("Resource path leaves the instrument directory")?;
-            }
-            part if part.contains(':') => {
-                return Err("Instrument resource paths must be relative".into());
-            }
-            part => parts.push(part),
-        }
-    }
-    if parts.is_empty() {
-        return Err("Empty instrument resource path".into());
-    }
-    Ok(parts.join("/"))
-}
-struct Mapping {
-    document: Document,
-    archive: Option<archive::Archive>,
-}
-fn read(path: &Path, token: &AtomicBool) -> Result<Mapping, String> {
-    let ext = extension(path).ok_or("Missing multisample extension")?;
-    if matches!(ext.as_str(), "multisample" | "dslibrary" | "xrni") {
-        let (document, archive) = archive::read(path, token)?;
-        return Ok(Mapping {
-            document,
-            archive: Some(archive),
-        });
-    }
-    Ok(Mapping {
-        document: read_external(path, &ext, token)?,
-        archive: None,
-    })
-}
-fn read_external(path: &Path, ext: &str, token: &AtomicBool) -> Result<Document, String> {
-    if ext == "sfz" {
-        little_clip_core::multisample::sfz::parse(sfz_source::read(path, token)?.as_bytes())
-    } else if matches!(ext, "nki" | "exs") {
-        nki::read(path, token)
-    } else {
-        let limit = match ext {
-            "sf2" => 256 * 1024 * 1024,
-            "dspreset" | "xml" => 4 * 1024 * 1024,
-            _ => 64 * 1024 * 1024,
-        };
-        let bytes = crate::file_source::read_file_snapshot(path, limit)?;
-        if token.load(Ordering::Relaxed) {
-            return Err("Multisample opening cancelled".into());
-        }
-        match ext {
-            "sf2" => little_clip_core::multisample::sf2::parse(bytes.into()),
-            "dspreset" | "xml" => little_clip_core::multisample::xml::parse(
-                &bytes,
-                path.file_stem()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("Preset"),
-            ),
-            _ => Err("Unsupported multisample format".into()),
-        }
-    }
-}
 /// Ambiguous names retain their usual viewer unless sampler contents are identified.
 pub(super) fn read_if_identified(path: &Path, token: &AtomicBool) -> Option<Document> {
-    let ext = extension(path)?;
-    match ext.as_str() {
+    let ext = lowercase_extension(path)?;
+    match ext.as_ref() {
         "xml" => {}
         "exs" => {
             let prefix = crate::file_source::read_file_bytes(path, 84, false, true).ok()?;
-            if !matches!(prefix.get(..3), Some([0, 1, 0] | [1, 1, 0])) {
+            if !nki::is_exs_header(&prefix) {
                 return None;
             }
         }
@@ -210,6 +130,7 @@ impl Viewer {
             Mapping {
                 document,
                 archive: None,
+                includes: Vec::new(),
             },
         )
     }

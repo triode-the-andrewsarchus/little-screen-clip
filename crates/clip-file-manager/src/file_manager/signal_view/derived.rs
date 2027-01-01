@@ -63,12 +63,6 @@ pub(super) struct AnalysisEdits {
     marks: Vec<super::lane_range::Mark<RangeLane>>,
 }
 
-impl SessionSettings {
-    pub(super) fn equation_count(&self) -> usize {
-        self.equations.len()
-    }
-}
-
 #[derive(Clone, PartialEq)]
 struct Key {
     revision: u64,

@@ -1,16 +1,27 @@
 //! Separately licensed native reader, isolated from application content and networking.
-use little_clip_core::{
+use crate::{
     file_source::{FileSource, ReadCheck, read_held_snapshot},
     multisample::{Document, Instrument},
     preview_cache::Cache,
     process::CommandRequest,
 };
 use std::{
+    os::unix::fs::FileExt,
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
     time::Duration,
 };
-pub(super) fn read(path: &Path, token: &AtomicBool) -> Result<Document, String> {
+
+/// Checks the Logic EXS binary prefix before handing it to the helper.
+pub fn is_exs_header(bytes: &[u8]) -> bool {
+    matches!(bytes.get(..3), Some([0, 1, 0] | [1, 1, 0]))
+}
+
+/// Reads Kontakt or Logic sample-map metadata with the isolated native helper.
+///
+/// # Errors
+/// Returns errors for unavailable helpers and invalid or unsupported input.
+pub fn read(path: &Path, token: &AtomicBool) -> Result<Document, String> {
     let helper = std::env::var_os("LITTLE_CLIP_NKI_HELPER")
         .map(PathBuf::from)
         .or_else(|| {
@@ -21,11 +32,12 @@ pub(super) fn read(path: &Path, token: &AtomicBool) -> Result<Document, String> 
         .ok_or("Cannot locate native sample-map helper")?;
     read_with(&helper, path, token)
 }
-pub(super) fn read_with(
-    helper: &Path,
-    path: &Path,
-    token: &AtomicBool,
-) -> Result<Document, String> {
+
+/// Reads the sample mapping using a specific helper installation directory.
+///
+/// # Errors
+/// Returns errors for unavailable helpers and invalid or unsupported input.
+pub fn read_with(helper: &Path, path: &Path, token: &AtomicBool) -> Result<Document, String> {
     // Only the validated mapping reply is reusable. Sample paths remain
     // unresolved until an explicit audition under the viewer's current guard.
     static MAPS: Cache<(PathBuf, Vec<u8>), Vec<u8>> = Cache::new(4 << 20);
@@ -33,6 +45,17 @@ pub(super) fn read_with(
         "Native sample-map reader is not installed. Build it with: python3 scripts/build_multisample_helper.py."
     })?;
     let (mut file, source) = ReadCheck::default().open(path, None, token)?;
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exs"))
+    {
+        let mut prefix = [0; 3];
+        file.read_exact_at(&mut prefix, 0)
+            .map_err(|error| error.to_string())?;
+        if !is_exs_header(&prefix) {
+            return Err("Expected a Logic EXS binary header".into());
+        }
+    }
     let key = (reader.path().to_owned(), reader.revision_key());
     let mut fresh = None;
     let reply = MAPS.load(&source, key, token, || {

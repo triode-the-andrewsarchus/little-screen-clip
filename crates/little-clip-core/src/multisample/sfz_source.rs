@@ -1,21 +1,24 @@
 //! Bounded textual SFZ includes and defines, through guarded immutable snapshots.
-use little_clip_core::kernel_interface::DocumentResources;
+use crate::{
+    file_source::{FileSource, read_held_snapshot},
+    kernel_interface::DocumentResources,
+};
 use std::{
     collections::BTreeMap,
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
 #[derive(Default)]
-struct Preprocessor {
-    files: usize,
+pub(super) struct Preprocessor {
+    pub(super) includes: Vec<(String, FileSource)>,
     bytes: usize,
-    output: String,
+    pub(super) output: String,
     defines: BTreeMap<String, String>,
 }
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_FILES: usize = 32;
 
-pub(super) fn read(path: &Path, token: &AtomicBool) -> Result<String, String> {
+pub(super) fn read(path: &Path, token: &AtomicBool) -> Result<Preprocessor, String> {
     let base = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -24,7 +27,7 @@ pub(super) fn read(path: &Path, token: &AtomicBool) -> Result<String, String> {
     let initial = crate::file_source::read_file_snapshot(path, MAX_BYTES)?;
     let mut reader = Preprocessor::default();
     reader.file("", &initial, &resources, token)?;
-    Ok(reader.output)
+    Ok(reader)
 }
 impl Preprocessor {
     fn file(
@@ -34,17 +37,42 @@ impl Preprocessor {
         resources: &DocumentResources,
         token: &AtomicBool,
     ) -> Result<(), String> {
-        self.files += 1;
         if token.load(Ordering::Relaxed) {
             return Err("SFZ opening cancelled".into());
         }
         self.bytes += bytes.len();
         let text = std::str::from_utf8(bytes).map_err(|_| "SFZ must be UTF-8 text")?;
-        let text = little_clip_core::multisample::sfz::strip_comments(text)?;
+        let text = crate::multisample::sfz::strip_comments(text)?;
         for line in text.lines() {
             self.line(line.trim(), path, resources, token)?;
         }
         Ok(())
+    }
+    fn include(
+        &mut self,
+        include: &str,
+        path: &str,
+        resources: &DocumentResources,
+        token: &AtomicBool,
+    ) -> Result<(), String> {
+        if token.load(Ordering::Relaxed) {
+            return Err("SFZ opening cancelled".into());
+        }
+        if self.includes.len() + 1 >= MAX_FILES {
+            return Err("SFZ exceeds the 32-file include limit (or has an include cycle)".into());
+        }
+        let include = self.expand(include.trim())?;
+        let include = include
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .ok_or("Expected a quoted SFZ include path")?;
+        let relative = super::local_reference(path, include)?;
+        let (bytes, source) = resources
+            .open_reference(&relative)
+            .and_then(|mut f| read_held_snapshot(&mut f, MAX_BYTES - self.bytes))
+            .map_err(|error| format!("Cannot read SFZ include {relative}: {error}"))?;
+        self.includes.push((relative.clone(), source));
+        self.file(&relative, &bytes, resources, token)
     }
     fn line(
         &mut self,
@@ -54,24 +82,7 @@ impl Preprocessor {
         token: &AtomicBool,
     ) -> Result<(), String> {
         if let Some(include) = line.strip_prefix("#include") {
-            if token.load(Ordering::Relaxed) {
-                return Err("SFZ opening cancelled".into());
-            }
-            if self.files == MAX_FILES {
-                return Err(
-                    "SFZ exceeds the 32-file include limit (or has an include cycle)".into(),
-                );
-            }
-            let include = self.expand(include.trim())?;
-            let include = include
-                .strip_prefix('"')
-                .and_then(|s| s.strip_suffix('"'))
-                .ok_or("Expected a quoted SFZ include path")?;
-            let relative = super::local_reference(path, include)?;
-            let bytes = resources
-                .read_reference_bounded(&relative, MAX_BYTES - self.bytes)
-                .map_err(|error| format!("Cannot read SFZ include {relative}: {error}"))?;
-            self.file(&relative, &bytes, resources, token)?;
+            self.include(include, path, resources, token)?;
         } else if let Some(define) = line.strip_prefix("#define") {
             let (name, value) = define
                 .trim()

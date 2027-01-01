@@ -31,7 +31,7 @@ use std::{
 };
 use timeline::{Interaction, Link};
 
-pub(super) const MAX_SOURCES: usize = 8;
+pub(super) use little_clip_core::engineering::analysis::session_timeline::MAX_SOURCES;
 
 pub(super) struct Viewer {
     sources: Vec<Source>,

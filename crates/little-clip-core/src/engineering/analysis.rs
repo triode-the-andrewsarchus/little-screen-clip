@@ -6,6 +6,7 @@ mod expression;
 mod filter;
 mod graph;
 mod measurements;
+pub mod session_timeline;
 mod spectrum;
 mod survey;
 mod threshold;

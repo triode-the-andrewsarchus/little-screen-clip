@@ -773,7 +773,7 @@ impl EntryPreviews {
                 let body =
                     super::ui::information_strip(ui, row, entry, detail, Some(columns), colors);
                 if let Some(session) = ready.and_then(|ready| ready.data.analysis_session()) {
-                    session.paint(ui, body, colors);
+                    super::signal_view::session::paint(session, ui, body, colors);
                 }
                 return (None, false);
             }

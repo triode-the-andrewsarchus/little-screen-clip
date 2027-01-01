@@ -106,7 +106,7 @@ fn external_audition_and_sfz_includes_cannot_leave_the_instrument_directory() {
     let preset = bank.join("preset.sfz");
     for include in ["../external.inc", "alias.inc"] {
         std::fs::write(&preset, format!("#include \"{include}\"")).unwrap();
-        assert!(sfz_source::read(&preset, &token).is_err());
+        assert!(read(&preset, &token).is_err());
     }
 }
 
@@ -463,4 +463,31 @@ fn crossing_velocity_boundary_cancels_pending_recording_and_selects_new_sample()
     });
     assert!(bright_request.load(Ordering::Relaxed));
     assert!(viewer.current().unwrap().sample.ends_with("soft.wav"));
+}
+
+#[test]
+fn selected_archive_member_survives_authorized_rename_and_rejects_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("instrument.multisample");
+    std::fs::copy(fixture("harbor.multisample"), &path).unwrap();
+    let mut archive = read(&path, &AtomicBool::new(false))
+        .unwrap()
+        .archive
+        .unwrap();
+    let source = crate::file_source::FileSource::capture(&path).unwrap();
+    let (destination, source) =
+        super::super::edits::rename_file(&path, "renamed.multisample", &source).unwrap();
+    archive.relocate(source);
+    assert!(
+        archive
+            .member("Samples/soft.wav", &AtomicBool::new(false))
+            .is_ok()
+    );
+    std::fs::write(&destination, b"replaced").unwrap();
+    assert!(
+        archive
+            .member("Samples/soft.wav", &AtomicBool::new(false))
+            .is_err()
+    );
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 }

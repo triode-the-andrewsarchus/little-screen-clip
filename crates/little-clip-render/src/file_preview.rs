@@ -4,7 +4,9 @@ mod details;
 mod electronics;
 mod engineering;
 mod fonts;
+mod music;
 mod packages;
+mod records;
 pub(crate) use details::Summary;
 use little_clip_core::{
     ClipItem, ClipPayload, ImageThumbnail,
@@ -81,6 +83,9 @@ impl Preview {
 
     fn companion_sources_current(&self) -> bool {
         match self {
+            Self::Summary(card) => card.companions.iter().all(|(path, expected)| {
+                FileSource::capture(path).ok().as_ref() == expected.as_ref()
+            }),
             Self::Page(page) => page.symbol_sources.is_current(),
             Self::Iq(iq) => iq.peer.as_ref().is_none_or(|peer| peer.check().is_ok()),
             _ => true,
@@ -362,7 +367,9 @@ fn readers(path: &Path) -> impl Iterator<Item = ReadPreview> + '_ {
     const READERS: &[(Candidate, ReadPreview)] = &[
         (electronics::candidate, electronics::load),
         (fonts::candidate, fonts::load),
+        (music::candidate, music::load),
         (packages::candidate, packages::load),
+        (records::candidate, records::load),
         (details::candidate, details::load),
         (containers::candidate, containers::load),
     ];

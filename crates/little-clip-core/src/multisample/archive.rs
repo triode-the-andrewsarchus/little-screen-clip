@@ -1,7 +1,7 @@
 //! Retained sampler archives: read mappings first, decode only a chosen member.
 use super::local_reference;
 use crate::file_source::{FileSource, open_regular_file};
-use little_clip_core::{
+use crate::{
     multisample::{Document, EmbeddedSample},
     zip_content,
 };
@@ -14,16 +14,22 @@ use std::{
     },
 };
 
+/// The guarded archive retained by an instrument viewer for explicit audition.
 #[derive(Clone)]
-pub(super) struct Archive {
+pub struct Archive {
     zip: Arc<Mutex<zip::ZipArchive<File>>>,
     held: Arc<File>,
     expected: FileSource,
 }
 impl Archive {
+    /// Updates the expected source after a verified rename.
     pub fn relocate(&mut self, source: FileSource) {
         self.expected = source;
     }
+    /// Reads one explicitly requested sample.
+    ///
+    /// # Errors
+    /// Returns errors for invalid or oversized entries, source changes and cancellation.
     pub fn member(&self, name: &str, token: &AtomicBool) -> Result<Vec<u8>, String> {
         cancelled(token)?;
         let mut zip = self
@@ -43,6 +49,10 @@ impl Archive {
         self.expected.check()
     }
 }
+/// Parses the mapping manifests and retains the sample archive unopened for audition.
+///
+/// # Errors
+/// Rejects malformed, unsupported, oversized, changed or cancelled inputs.
 pub(super) fn read(path: &Path, token: &AtomicBool) -> Result<(Document, Archive), String> {
     cancelled(token)?;
     let file = open_regular_file(path, true).map_err(|e| e.to_string())?;
@@ -85,9 +95,9 @@ fn parse_manifest(
     name: &str,
 ) -> Result<Document, String> {
     if manifest == "Instrument.xml" {
-        little_clip_core::multisample::xml::parse_renoise(bytes, name, &renoise_members(zip)?)
+        crate::multisample::xml::parse_renoise(bytes, name, &renoise_members(zip)?)
     } else {
-        little_clip_core::multisample::xml::parse(bytes, name)
+        crate::multisample::xml::parse(bytes, name)
     }
 }
 fn merge(
@@ -178,7 +188,7 @@ mod tests {
     use super::*;
     fn fixture(name: &str) -> std::path::PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../little-clip-core/tests/fixtures/multisample")
+            .join("tests/fixtures/multisample")
             .join(name)
     }
     #[test]
@@ -196,29 +206,6 @@ mod tests {
             assert_eq!(&bytes[..4], b"RIFF");
             assert!(archive.member(path, &AtomicBool::new(true)).is_err());
         }
-    }
-    #[test]
-    fn selected_archive_member_survives_authorized_rename_and_rejects_replacement() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("instrument.multisample");
-        std::fs::copy(fixture("harbor.multisample"), &path).unwrap();
-        let (_, mut archive) = read(&path, &AtomicBool::new(false)).unwrap();
-        let source = FileSource::capture(&path).unwrap();
-        let (destination, source) =
-            super::super::super::edits::rename_file(&path, "renamed.multisample", &source).unwrap();
-        archive.relocate(source);
-        assert!(
-            archive
-                .member("Samples/soft.wav", &AtomicBool::new(false))
-                .is_ok()
-        );
-        std::fs::write(&destination, b"replaced").unwrap();
-        assert!(
-            archive
-                .member("Samples/soft.wav", &AtomicBool::new(false))
-                .is_err()
-        );
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
     #[test]
     fn archive_paths_remain_local_and_plain_xml_is_not_a_library() {
