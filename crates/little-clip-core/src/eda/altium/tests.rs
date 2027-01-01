@@ -149,12 +149,10 @@ fn provisional_board_recovers_tracks_and_plated_pads_only_for_current_sources() 
     let preview = || routing_preview(&path, revision, [240, 96], &cancel);
     let strip = preview().unwrap();
     let image = strip.image.unwrap();
-    assert!(
-        image
-            .premultiplied_rgba
-            .chunks_exact(4)
-            .any(|pixel| pixel[0] > 160)
-    );
+    let (pixels, tail) = image.premultiplied_rgba.as_chunks::<4>();
+    assert!(tail.is_empty());
+    assert_eq!(pixels.len(), (image.width * image.height) as usize);
+    assert!(pixels.iter().any(|pixel| pixel[0] > 160));
     assert!(strip.summary.specs.contains("Loading"));
     assert!(routing_preview(&path, revision, [240, 96], &AtomicBool::new(true)).is_none());
     let replacement = folder.path().join("replacement.PcbDoc");

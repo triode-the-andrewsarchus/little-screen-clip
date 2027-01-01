@@ -362,14 +362,15 @@ mod tests {
         assert_eq!(chart.width, WIDTH * 2);
         assert_eq!(chart.height, PHOTO_HEIGHT + RAMP_HEIGHT);
         let mut distinct = std::collections::BTreeSet::new();
-        for (y, row) in chart
-            .premultiplied_rgba
-            .chunks_exact(8 * WIDTH as usize)
-            .enumerate()
-        {
-            let (input, output) = row.split_at(4 * WIDTH as usize);
-            for (before, after) in input.chunks_exact(4).zip(output.chunks_exact(4)) {
-                assert_eq!(after, [255 - before[0], before[1], before[2], 255]);
+        let (pixels, tail) = chart.premultiplied_rgba.as_chunks::<4>();
+        assert!(tail.is_empty());
+        let (rows, tail) = pixels.as_chunks::<{ 2 * WIDTH as usize }>();
+        assert!(tail.is_empty());
+        assert_eq!(rows.len(), chart.height as usize);
+        for (y, row) in rows.iter().enumerate() {
+            let (input, output) = row.split_at(WIDTH as usize);
+            for (before, after) in input.iter().zip(output) {
+                assert_eq!(*after, [255 - before[0], before[1], before[2], 255]);
                 if y < PHOTO_HEIGHT as usize && distinct.len() < 512 {
                     distinct.insert(before);
                 }

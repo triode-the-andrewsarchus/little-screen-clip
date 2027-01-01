@@ -55,7 +55,7 @@ fn placed_edges_are_provisional_and_never_cached_as_a_surface() {
     let rings = &mesh.details.marks;
     assert_eq!(rings[0].start, Vec3::new(25.4, 0., 0.));
     assert_eq!(rings[32].start, Vec3::new(100., 45.4, 0.));
-    for path in rings.chunks_exact(32) {
+    for path in rings.as_chunks::<32>().0 {
         assert!(
             path.windows(2)
                 .all(|pair| pair[0].end == Some(pair[1].start))
