@@ -16,6 +16,7 @@ mod attributes;
 mod columns;
 pub(super) use columns::{Choices, ColumnEdit};
 mod identify;
+mod instruments;
 #[cfg(test)]
 pub(super) use identify::candidate as can_refine;
 mod read;

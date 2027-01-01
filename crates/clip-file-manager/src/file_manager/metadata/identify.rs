@@ -1,7 +1,7 @@
 //! Refine ambiguous type groups in the same bounded jobs as sortable tags.
 //! A negative probe must leave the ordinary image, code or spreadsheet intact.
 use super::{Category, Entry, Field, Summary};
-use crate::file_manager::{multisample, reference};
+use crate::file_manager::reference;
 use clip_file_formats::{cartridge, character_card::ImageMetadata, inspection, workflow::Graph};
 use little_clip_core::{diagram, file_format, geography::trajectory::Trajectory};
 use std::{fs::File, io::BufReader, os::unix::fs::FileExt, sync::atomic::AtomicBool};
@@ -11,7 +11,6 @@ enum Probe {
     Image,
     Electronics,
     Cartridge,
-    Sampler,
     Trajectory,
     Drawing,
     Header,
@@ -44,11 +43,6 @@ fn kind(entry: &Entry) -> Option<Probe> {
         "tif" | "tiff" | "geotiff" | "geotif" | "cog" | "hgt" | "asc" | "grd" | "bt" | "scala"
         | "ase" | "img" | "nc" | "mat" | "key" | "mpd" | "pfm" | "exs" | "hex" | "dts" | "bit"
         | "sof" | "svf" | "map" => Probe::Header,
-        "sfz" | "dspreset" | "sf2" | "multisample" | "dslibrary" | "xrni"
-            if entry.size_bytes <= 4 << 20 =>
-        {
-            Probe::Sampler
-        }
         _ if cartridge::Platform::for_path(path).is_some() => Probe::Cartridge,
         _ if Trajectory::is_candidate(path) => Probe::Trajectory,
         _ => return None,
@@ -67,30 +61,21 @@ pub(super) fn probe(
     let Some(kind) = kind(entry) else {
         return Ok(None);
     };
-    match kind {
-        Probe::Cartridge => {
-            let rom = cartridge::Document::read(&entry.path, cancel)?;
-            let mut out = Summary::default();
-            out.text(Field::Title, rom.title);
-            out.text(Field::Console, cartridge::platform_name(rom.platform));
-            for (name, value) in &rom.facts {
-                match *name {
-                    "Destination" | "Region" | "Region flags" | "Market hint"
-                        if value != "Unknown" =>
-                    {
-                        out.text(Field::Market, value)
-                    }
-                    "Maker code" => out.text(Field::Maker, value),
-                    _ => {}
+    if matches!(kind, Probe::Cartridge) {
+        let rom = cartridge::Document::read(&entry.path, cancel)?;
+        let mut out = Summary::default();
+        out.text(Field::Title, rom.title);
+        out.text(Field::Console, cartridge::platform_name(rom.platform));
+        for (name, value) in &rom.facts {
+            match *name {
+                "Destination" | "Region" | "Region flags" | "Market hint" if value != "Unknown" => {
+                    out.text(Field::Market, value)
                 }
+                "Maker code" => out.text(Field::Maker, value),
+                _ => {}
             }
-            return Ok(Some(out));
         }
-        Probe::Sampler => {
-            return multisample::inventory(&entry.path, cancel)
-                .map(|(instruments, regions)| Some(mapping(instruments, regions)));
-        }
-        _ => {}
+        return Ok(Some(out));
     }
     let summary = match kind {
         Probe::Image => image(file, cancel),
@@ -123,13 +108,6 @@ pub(super) fn probe(
         _ => None,
     };
     Ok(summary)
-}
-
-fn mapping(instruments: usize, regions: usize) -> Summary {
-    let mut out = Summary::group(Category::Multisample);
-    out.number(Field::Instruments, instruments);
-    out.number(Field::Regions, regions);
-    out
 }
 
 fn workflow(graph: &Graph) -> Summary {
@@ -218,8 +196,8 @@ fn drawing(entry: &Entry, file: &mut File, cancel: &AtomicBool) -> Option<Summar
     let ext = path.extension()?;
     if ext.eq_ignore_ascii_case("xml") {
         if text.contains("<DecentSampler") || text.contains("<multisample") {
-            let (instruments, regions) = multisample::inventory(path, cancel).ok()?;
-            return (regions > 0).then(|| mapping(instruments, regions));
+            let out = super::instruments::xml(file).ok()?;
+            return (out.count(Field::Regions)? > 0).then_some(out);
         }
         return text
             .contains("<block")

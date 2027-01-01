@@ -13,48 +13,19 @@ pub(super) fn root(n: u32, out: &mut Summary) {
 }
 
 pub(super) fn read(file: &File, cancel: &AtomicBool, out: &mut Summary) {
-    let mut header = [0; 12];
-    if file.read_exact_at(&mut header, 0).is_err()
-        || &header[..4] != b"RIFF"
-        || &header[8..] != b"WAVE"
-    {
-        return;
-    }
-    let end = 8 + u64::from(le(&header, 4));
-    if !file.metadata().is_ok_and(|m| m.len() >= end) {
-        return;
-    }
-    if scan(file, end, cancel, out).is_some() && out.value(Field::HasLoop).is_none() {
-        out.flag(Field::HasLoop, false);
-    }
-}
-
-fn scan(file: &File, end: u64, cancel: &AtomicBool, out: &mut Summary) -> Option<()> {
-    let mut pos = 12;
-    for _ in 0..4096 {
-        if pos == end {
-            return Some(());
-        }
-        if pos + 8 > end || cancel.load(Ordering::Relaxed) {
-            break;
-        }
-        let mut h = [0; 8];
-        file.read_exact_at(&mut h, pos).ok()?;
-        let size = u64::from(le(&h, 4));
-        pos += 8;
-        if pos + size > end {
-            break;
-        }
-        let key = &h[..4];
+    let result = little_clip_core::audio::riff::visit(file, b"WAVE", cancel, |key, range| {
         if matches!(key, b"smpl" | b"inst" | b"acid" | b"cue ") {
             let mut buf = [0; 60];
-            let part = &mut buf[..size.min(60) as usize];
-            file.read_exact_at(part, pos).ok()?;
+            let part = &mut buf[..(range.end - range.start).min(60) as usize];
+            file.read_exact_at(part, range.start)
+                .map_err(|e| e.to_string())?;
             chunk(key, part, out);
         }
-        pos += size + size % 2;
+        Ok(())
+    });
+    if result.is_ok() && out.value(Field::HasLoop).is_none() {
+        out.flag(Field::HasLoop, false);
     }
-    None
 }
 
 fn le(data: &[u8], i: usize) -> u32 {

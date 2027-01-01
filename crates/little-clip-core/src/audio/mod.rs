@@ -13,6 +13,7 @@ pub mod dadaspec;
 pub use cover::{AudioHeader, read_audio_cover};
 pub mod decode;
 mod render;
+pub mod riff;
 pub use render::{WavEncoding, WavRenderOptions, render_wav};
 pub(crate) mod sampled_wave;
 mod source;

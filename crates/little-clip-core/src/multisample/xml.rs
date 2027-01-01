@@ -7,8 +7,29 @@ use roxmltree::Node;
 /// # Errors
 /// Rejects generic XML, custom entities, malformed mappings and excessive metadata.
 pub fn parse(bytes: &[u8], fallback_name: &str) -> Result<Document, String> {
+    mapping(document(bytes)?.root_element(), fallback_name)
+}
+mod controls;
+pub use controls::Controls;
+
+/// Parse metadata together with a sample map. Does not load plug-ins, presets
+/// or referenced audio.
+///
+/// # Errors
+/// Rejects the same unsupported and malformed documents as [parse].
+pub fn inventory(
+    bytes: &[u8],
+    fallback_name: &str,
+) -> Result<(Document, Option<Controls>), String> {
     let xml = document(bytes)?;
     let root = xml.root_element();
+    Ok((
+        mapping(root, fallback_name)?,
+        root.has_tag_name("DecentSampler")
+            .then(|| Controls::read(root)),
+    ))
+}
+fn mapping(root: Node<'_, '_>, fallback_name: &str) -> Result<Document, String> {
     let (regions, format) = match root.tag_name().name() {
         "DecentSampler" => (decent(root)?, "DecentSampler"),
         "multisample" => (bitwig(root)?, "Bitwig/PreSonus multisample"),

@@ -13,6 +13,8 @@ pub(super) fn read(data: &[u8], ext: &str, report: &mut Report, token: &AtomicBo
 #[derive(Default)]
 pub struct PresetInfo {
     pub instrument: String,
+    pub category: String,
+    pub style: String,
     pub class_id: String,
     pub vendor: String,
     pub author: String,
@@ -30,6 +32,8 @@ pub fn preset_info(data: &[u8], ext: &str, token: &AtomicBool) -> Result<PresetI
             let rack = rack_data(data)?;
             Ok(PresetInfo {
                 instrument: rack["model"].as_str().ok_or("Missing Rack model")?.into(),
+                category: rack["category"].as_str().unwrap_or_default().into(),
+                style: rack["style"].as_str().unwrap_or_default().into(),
                 vendor: rack["plugin"].as_str().ok_or("Missing Rack plugin")?.into(),
                 parameters: rack["params"].as_array().map(Vec::len),
                 author: rack["author"].as_str().unwrap_or_default().into(),
@@ -213,6 +217,8 @@ fn chunk(
                 match key {
                     "PlugInName" | "PluginName" => info.instrument = value.to_owned(),
                     "PlugInVendor" | "PluginVendor" | "Vendor" => info.vendor = value.to_owned(),
+                    "MusicalInstrument" => info.category = value.to_owned(),
+                    "MusicalStyle" => info.style = value.to_owned(),
                     "Author" | "PresetAuthor" => info.author = value.to_owned(),
                     "PresetName" | "Name" => info.title = value.to_owned(),
                     _ => {}

@@ -243,23 +243,23 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Narrator / Reader
     - [x] Series name and book number
     - [x] Bookmark / Last played position Only explicit playback position tags in seconds are read. No player history is accessed.
-  - [ ] Synthesizer Presets, Instruments & SoundFonts
+  - [x] Synthesizer Presets, Instruments & SoundFonts
     - [x] Instrument name from a saved preset
     - [x] Multisample instrument count, mapped regions and assigned pads
     - [x] Preset vendor, author, parameter count and MIDI message count
-    - [ ] Sample count (number of multisample PCM recordings)
-    - [ ] Preset / Patch count
-    - [ ] Bank number and program change index
-    - [ ] Category / Sound type (Bass, Lead, Pad, Strings, Pluck, FX)
+    - [x] Sample count (number of multisample PCM recordings) Counts distinct recording references in maps, or declared sample headers in SoundFont banks.
+    - [x] Preset / Patch count
+    - [x] Bank number and program change index Bank and program refer to the first preset and keep their stored numbering.
+    - [x] Category / Sound type (Bass, Lead, Pad, Strings, Pluck, FX) Includes the saved [VST3 musical instrument classification](https://steinbergmedia.github.io/vst3_doc/vstinterfaces/namespaceSteinberg_1_1Vst_1_1PresetAttributes.html).
     - [x] Target plug-in ID
-    - [ ] Polyphony (Monophonic vs Polyphonic voice count)
-    - [ ] Primary oscillator waveforms (Saw, Square/Pulse, Triangle, Sine, Wavetable, Noise)
-    - [ ] Filter type (Lowpass 12/24dB, Highpass, Bandpass, Comb, Ladder)
-    - [ ] Filter cutoff frequency (Hz) and resonance (Q)
-    - [ ] Envelope count (ADSR)
-    - [ ] LFO count and modulation routings
-    - [ ] Arpeggiator / Step sequencer presence
-    - [ ] Effect processor count (Reverb, Delay, Chorus, Distortion, Compressor)
+    - [x] Polyphony (Monophonic vs Polyphonic voice count)
+    - [x] Primary oscillator waveforms (Saw, Square/Pulse, Triangle, Sine, Wavetable, Noise)
+    - [x] Filter type (Lowpass 12/24dB, Highpass, Bandpass, Comb, Ladder)
+    - [x] Filter cutoff frequency (Hz) and resonance (Q) The [DecentSampler filter](https://decentsampler-developers-guide.readthedocs.io/en/latest/the-effects-element.html) uses Q. [SFZ resonance](https://sfzformat.com/opcodes/resonance/) has a separate dB column. Files shows the first configured DecentSampler filter or the first SFZ region.
+    - [x] Envelope count (ADSR)
+    - [x] LFO count and modulation routings [DecentSampler modulation](https://decentsampler-developers-guide.readthedocs.io/en/latest/the-modulators-element.html) counts explicit sources and their bindings. UI controls are excluded.
+    - [x] Arpeggiator / Step sequencer presence
+    - [x] Effect processor count (Reverb, Delay, Chorus, Distortion, Compressor)
   - [x] Audio patch nodes, connections and sheets
   - [x] VCV Rack modules, cables and rows
   - [x] Wavetable cycles, samples per cycle and sample depth

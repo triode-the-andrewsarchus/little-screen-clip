@@ -20,29 +20,34 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
         ..
     } = input;
     match family {
-        Category::Notation => notation(file, ext, cancel, out)?,
-        Category::VcvRack => vcv_patch(entry, file, cancel, out)?,
-        Category::Preset | Category::Multisample if ext == "pgm" => program(file, cancel, out)?,
-        Category::Multisample if entry.size_bytes <= 4 << 20 => {
-            sampler(entry, file, ext, cancel, out)?
+        Category::Notation => notation(file, ext, cancel, out),
+        Category::VcvRack => vcv_patch(entry, file, cancel, out),
+        Category::Preset | Category::Multisample if ext == "pgm" => program(file, cancel, out),
+        Category::Multisample if ext == "sf2" => soundfont(file, cancel, out),
+        Category::Multisample
+            if entry.size_bytes <= 4 << 20
+                || matches!(ext, "multisample" | "dslibrary" | "xrni") =>
+        {
+            super::super::instruments::read(&entry.path, file, ext, cancel, out)
         }
-        Category::Daw => project(file, ext, cancel, out)?,
+        Category::Daw => project(file, ext, cancel, out),
         Category::AudioPatch => {
             let [nodes, links, sheets] = graph::patch_counts(file, ext, cancel)?;
             out.number(Field::Nodes, nodes);
             out.number(Field::Links, links);
             out.number(Field::Sheets, sheets);
+            Ok(())
         }
-        Category::Preset => preset(file, ext, cancel, out)?,
+        Category::Preset => preset(file, ext, cancel, out),
         Category::Wavetable => {
             let h = visual::WaveHeader::parse(&prefix(file, 12)?, entry.size_bytes)?;
             out.number(Field::Cycles, h.count);
             out.number(Field::CycleLength, h.width);
             out.number(Field::SampleDepth, h.size * 8);
+            Ok(())
         }
-        _ => {}
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 fn program(file: &mut File, cancel: &AtomicBool, out: &mut Summary) -> Result<(), String> {
@@ -90,6 +95,8 @@ fn preset(
 ) -> Result<(), String> {
     let preset = visual::preset_info(&snapshot(file, 4 << 20)?, ext, cancel)?;
     out.text(Field::Instrument, preset.instrument);
+    out.text(Field::SoundType, preset.category);
+    out.text(Field::Genre, preset.style);
     out.text(Field::Vendor, preset.vendor);
     out.text(Field::PluginId, preset.class_id);
     out.text(Field::Author, preset.author);
@@ -100,30 +107,6 @@ fn preset(
     if let Some(n) = preset.messages {
         out.number(Field::Messages, n)
     }
-    Ok(())
-}
-
-fn sampler(
-    entry: &Entry,
-    file: &mut File,
-    ext: &str,
-    cancel: &AtomicBool,
-    out: &mut Summary,
-) -> Result<(), String> {
-    if !matches!(ext, "exs" | "nki" | "sfzi") {
-        return Ok(());
-    }
-    let (instruments, regions) = if ext == "sfzi" {
-        let doc = little_clip_core::multisample::sfz::parse(&snapshot(file, 4 << 20)?)?;
-        (
-            doc.instruments.len(),
-            doc.instruments.iter().map(|i| i.regions.len()).sum(),
-        )
-    } else {
-        crate::file_manager::multisample::inventory(&entry.path, cancel)?
-    };
-    out.number(Field::Instruments, instruments);
-    out.number(Field::Regions, regions);
     Ok(())
 }
 
@@ -148,13 +131,8 @@ fn notation(
             out.number(field, n)
         }
     }
-    if let Some((min, max)) = score.range {
-        use little_clip_core::midi::midi_note_name;
-        out.amount(
-            Field::PitchRange,
-            (max - min).into(),
-            format!("{}–{}", midi_note_name(min), midi_note_name(max)),
-        );
+    if let Some(bounds) = score.range {
+        out.pitch_range(bounds)
     }
     if let Some(bpm) = score.tempo {
         out.measurement(Field::Tempo, bpm, format!("{bpm:.1}"));
@@ -162,6 +140,22 @@ fn notation(
     if let Some((degrees, cents)) = score.scale {
         out.number(Field::Degrees, degrees);
         out.measurement(Field::ScaleSpan, cents, format!("{cents:.2} cents"));
+    }
+    Ok(())
+}
+
+fn soundfont(file: &File, cancel: &AtomicBool, out: &mut Summary) -> Result<(), String> {
+    let bank = little_clip_core::multisample::sf2::inventory(file, cancel)?;
+    out.number(Field::Samples, bank.samples);
+    out.number(Field::Instruments, bank.instruments);
+    out.number(Field::Patches, bank.presets);
+    if let Some(n) = bank.regions {
+        out.number(Field::Regions, n)
+    }
+    if let Some((title, bank, program)) = bank.first {
+        out.text(Field::Instrument, title);
+        out.number(Field::BankNumber, bank);
+        out.number(Field::MidiProgram, program);
     }
     Ok(())
 }

@@ -425,6 +425,67 @@ mod tests {
     }
 
     #[test]
+    fn sampler_controls_keep_routes_filters_and_recordings_distinct() {
+        let source = r#"<DecentSampler name="Keys"><groups><group><sample path="never-open.wav"/><sample path="never-open.wav"/><oscillator waveform="sine" polyphony="8"/><oscillator waveform="saw"/></group></groups>
+        <effects><effect type="lowpass" resonance="0.7" frequency="1800"/><effect type="delay"/></effects>
+        <ui><binding/></ui><modulators><lfo><binding type="amp"/></lfo><envelope/></modulators><arpeggiator enabled="false"/></DecentSampler>"#;
+        for name in ["example.dspreset", "mapping.xml"] {
+            let summary = record(name, source);
+            for (field, v) in [
+                (Field::Regions, 2),
+                (Field::Samples, 1),
+                (Field::Lfos, 1),
+                (Field::ModRoutes, 1),
+                (Field::Polyphony, 8),
+                (Field::Envelopes, 1),
+                (Field::Effects, 2),
+            ] {
+                assert_eq!(
+                    summary.count(field),
+                    Some(v),
+                    "{field:?} {name} {summary:?}"
+                );
+            }
+            assert_eq!(summary.cell(Field::Arpeggiator), "Yes");
+            assert_eq!(summary.cell(Field::Waveform), "saw, sine");
+            assert_eq!(summary.cell(Field::Cutoff), "1800 Hz");
+            assert_eq!(summary.cell(Field::Resonance), "0.7");
+        }
+        let preset = record(
+            "lead.sfz",
+            "<global> fil_type=lpf_2p cutoff=1200 resonance=4 <region> sample=*sine",
+        );
+        assert_eq!(preset.cell(Field::ResonanceDb), "4 dB");
+        assert!(preset.value(Field::Resonance).is_none());
+        assert_eq!(preset.count(Field::Samples), Some(0));
+    }
+
+    #[test]
+    fn soundfont_has_distinct_samples_and_patch_headers() {
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../little-clip-core/tests/fixtures/multisample/harbor.sf2");
+        // Insert a sparse, padded chunk larger than the small-mapping limit.
+        let bank = std::fs::read(fixture).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("large.sf2");
+        let file = File::create(&path).unwrap();
+        let padding = 8u32 << 20;
+        file.write_all_at(b"RIFF", 0).unwrap();
+        file.write_all_at(&(bank.len() as u32 + padding).to_le_bytes(), 4)
+            .unwrap();
+        file.write_all_at(b"sfbkJUNK", 8).unwrap();
+        file.write_all_at(&padding.to_le_bytes(), 16).unwrap();
+        file.write_all_at(&bank[12..], 20 + u64::from(padding))
+            .unwrap();
+        drop(file);
+        let summary = load(&entry(&path), &false.into()).unwrap();
+        assert_eq!(summary.count(Field::Patches), Some(2));
+        assert_eq!(summary.cell(Field::Instrument), "Harbor Keys");
+        assert!(summary.count(Field::Samples).is_some_and(|n| n > 0));
+        assert!(summary.count(Field::MidiProgram).is_some());
+    }
+
+    #[test]
     fn notation_uses_score_totals_and_tuning_intervals() {
         let score = record(
             "t.musicxml",

@@ -156,6 +156,15 @@ impl Summary {
         );
     }
 
+    pub fn pitch_range(&mut self, (min, max): (u8, u8)) {
+        use little_clip_core::midi::midi_note_name;
+        self.amount(
+            Field::PitchRange,
+            (max - min).into(),
+            format!("{}–{}", midi_note_name(min), midi_note_name(max)),
+        );
+    }
+
     pub fn dimensions(&mut self, width: u32, height: u32) {
         if width > 0 && height > 0 {
             self.number(Field::Width, width);

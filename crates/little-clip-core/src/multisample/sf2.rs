@@ -1,6 +1,8 @@
 //! Bounded SoundFont 2 RIFF tables. Embedded samples remain borrowed byte ranges.
 use super::{Document, EmbeddedSample, Instrument, Pcm16Sample, Region};
 use std::{cell::Cell, collections::BTreeMap, sync::Arc};
+mod inventory;
+pub use inventory::{Inventory, inventory};
 type Generators = BTreeMap<u16, i32>;
 /// Reads SoundFont presets and key/velocity zones without synthesizing their modulators.
 ///
