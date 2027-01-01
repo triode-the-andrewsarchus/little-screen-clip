@@ -1,5 +1,6 @@
 //! Summary reads do not evaluate toolpaths, read textures or sample motion.
 mod cad;
+mod printing;
 use super::*;
 use clip_file_formats::{gcode, inspection};
 use little_clip_core::model3d;
@@ -35,47 +36,8 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
             out.number(Field::Vectors, info.paths);
             out.number(Field::Bitmaps, info.images);
         }
-        Category::Fabrication => print_job(input, out)?,
+        Category::Fabrication => printing::read(input, out)?,
         _ => {}
-    }
-    Ok(())
-}
-
-fn print_job(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
-    let (layers, height, seconds) = if matches!(input.ext, "gco" | "gcode") {
-        let job = gcode::inventory(input.file)?;
-        out.text(Field::Slicer, job.slicer);
-        out.text(Field::Printer, job.printer);
-        out.text(Field::Filament, job.material);
-        (job.layers, job.height_mm, job.seconds)
-    } else {
-        let h = inspection::resin_inventory(input.file, input.ext)?;
-        out.dimensions(h.width, h.height);
-        if h.exposure > 0. {
-            out.measurement(
-                Field::Exposure,
-                h.exposure.into(),
-                format!("{} s", h.exposure),
-            );
-        }
-        (
-            Some(h.layers),
-            Some(h.height_mm),
-            Some(u64::from(h.seconds)),
-        )
-    };
-    if let Some(n) = layers {
-        out.number(Field::Layers, n)
-    }
-    if let Some(h) = height {
-        out.measurement(Field::LayerHeight, h.into(), format!("{h} mm"))
-    }
-    if let Some(s) = seconds.filter(|s| *s > 0) {
-        out.amount(
-            Field::PrintTime,
-            s,
-            format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60),
-        );
     }
     Ok(())
 }
@@ -110,6 +72,18 @@ fn scene(mut input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     if matches!(input.ext, "las" | "laz") {
         sample_survey(&mut input, out);
     }
+    if !h.print_settings.is_empty() {
+        let job =
+            gcode::SlicerJob::from_annotations(h.print_settings.iter().map(|(key, value)| {
+                let key = if key == "Filament" {
+                    "Filament profile type"
+                } else {
+                    key
+                };
+                (key, value.as_str())
+            }));
+        printing::settings(job, out);
+    }
     scene_fields(h, out);
     Ok(())
 }
@@ -143,6 +117,7 @@ fn scene_fields(h: model3d::Inventory, out: &mut Summary) {
         appearance(&m, out);
     }
     for (key, value) in [
+        (Field::BuildItems, h.build_items),
         (Field::Vertices, h.vertices),
         (Field::Faces, h.faces),
         (Field::Triangles, h.triangles),

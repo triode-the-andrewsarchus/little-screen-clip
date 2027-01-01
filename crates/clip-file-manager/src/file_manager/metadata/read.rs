@@ -352,6 +352,71 @@ mod tests {
     }
 
     #[test]
+    fn printing_compares_slicer_annotations_and_keeps_distinct_units() {
+        let job = record(
+            "frame.gcode",
+            ";MINX:-1\n;MAXX:14.5\n;MINZ:0.25\n;MAXZ:4\n;filament_colour = #224466;#123456\n; filament used [mm] = 500, 750\n; filament used [g] = 1, 2\n; total filament used [g] = 3.1\n; filament used [cm3] = 2.5\n; fill_density = 20%\n;temperature = 190,210\n;bed_temperature=55\nM98 invalid\n",
+        );
+        for (key, want) in [
+            (Field::SpanX, "15.5 mm"),
+            (Field::SpanZ, "3.75 mm"),
+            (Field::FilamentLength, "1.25 m"),
+            (Field::MassG, "3.1 g"),
+            (Field::MaterialVolume, "2.5 cm³"),
+            (Field::Infill, "20 %"),
+            (Field::NozzleC, "210 °C"),
+            (Field::BedC, "55 °C"),
+        ] {
+            assert_eq!(job.cell(key), want, "{key:?}")
+        }
+        assert_eq!(job.count(Field::Spools), Some(2));
+        assert!(job.value(Field::SpanY).is_none());
+        let built = packed(
+            "test.3mf",
+            &[
+                (
+                    "3D/3dmodel.model",
+                    r#"<model><resources><object id="1"/></resources><build><item objectid="1"/><item objectid="1"/><item objectid="1" printable="false"/></build></model>"#,
+                ),
+                (
+                    "Metadata/project_settings.config",
+                    r#"{"printer_model":"Unit","layer_height":"0.1","filament_type":["PETG","PLA"],"nozzle_temperature":["205","220"],"sparse_infill_density":"15%"}"#,
+                ),
+                (
+                    "Metadata/slice_info.config",
+                    r#"<config><plate><metadata key="prediction" value="532"/><filament type="PLA" used_g="2.3"/><filament type="PETG" used_g="1.4"/></plate></config>"#,
+                ),
+            ],
+        );
+        let large = packed(
+            "large.3mf",
+            &[
+                ("3D/3dmodel.model", &" ".repeat((4 << 20) + 1)),
+                (
+                    "Metadata/project_settings.config",
+                    r#"{"printer_model":"Unit"}"#,
+                ),
+            ],
+        );
+        assert_eq!(large.cell(Field::Printer), "Unit");
+        assert_eq!(large.count(Field::BuildItems), None);
+        assert_eq!(built.count(Field::BuildItems), Some(2));
+        assert_eq!(built.count(Field::Spools), Some(2));
+        assert_eq!(built.cell(Field::Printer), "Unit");
+        assert_eq!(built.cell(Field::PrintTime), "0:08:52");
+        assert_eq!(built.cell(Field::NozzleC), "220 °C");
+        assert_eq!(built.cell(Field::MassG), "3.7 g");
+        assert_eq!(built.cell(Field::Infill), "15 %");
+        for ext in ["ctb", "photon", "pws", "pwma"] {
+            let resin = fixture_summary(&format!("reef.{ext}"));
+            assert_eq!(resin.cell(Field::BottomExposure), "20 s");
+            assert_eq!(resin.cell(Field::LiftSpeed), "120 mm/min");
+            assert_eq!(resin.cell(Field::RetractSpeed), "240 mm/min");
+            assert_eq!(resin.cell(Field::MaterialVolume), "1.1 cm³");
+        }
+    }
+
+    #[test]
     fn fabrication_inventory_shares_units_and_never_needs_toolpath_or_raster_data() {
         let job = record(
             "demo.gcode",

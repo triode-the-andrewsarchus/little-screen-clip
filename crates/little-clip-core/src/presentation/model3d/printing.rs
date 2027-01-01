@@ -355,6 +355,14 @@ fn object_mesh(
 }
 
 pub(super) fn slicer(archive: &mut Archive<'_>, details: &mut Details) {
+    settings(archive, details);
+    plate_previews(archive, details);
+}
+
+pub(super) fn settings<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    details: &mut Details,
+) {
     for entry in [
         "Metadata/slice_info.config",
         "Metadata/model_settings.config",
@@ -395,7 +403,6 @@ pub(super) fn slicer(archive: &mut Archive<'_>, details: &mut Details) {
             }
         }
     }
-    plate_previews(archive, details);
 }
 
 // Only surface explicitly recognised properties. Slicer profiles can also

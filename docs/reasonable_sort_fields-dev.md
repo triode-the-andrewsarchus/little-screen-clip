@@ -536,20 +536,20 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Intensity range (min / max / mean)
   - [x] Motion capture frames, joints, channels, duration and frame rate
   - [x] Laser fabrication layers, output layers, engraving layers, vector shapes and bitmaps
-  - [ ] 3D Printing & Additive Fabrication (3MF, AMF, G-code, Resin CTB/Photon)
-    - [ ] Print bounding box (X × Y × Z mm)
+  - [x] 3D Printing & Additive Fabrication (3MF, AMF, G-code, Resin CTB/Photon)
+    - [x] Print bounding box (X × Y × Z mm) Saved G-code MIN/MAX spans in millimetres. No movement is simulated.
     - [x] Layer count (G-code slice count)
     - [x] Estimated print time
-    - [ ] Plate / Bed model count
+    - [x] Plate / Bed model count Printable 3MF build items, including multiple placements of one definition.
     - [x] Filament material type (PLA, PETG, ABS, TPU, PC, PA-CF)
-    - [ ] Filament color / Spool slot count (multi-color / AMS / MMU)
-    - [ ] Filament length / Material volume required (meters, cm³)
-    - [ ] Total filament weight (grams)
+    - [x] Filament color / Spool slot count (multi-color / AMS / MMU) Declared colors and profile slots, not a count of physical spools.
+    - [x] Filament length / Material volume required (meters, cm³)
+    - [x] Total filament weight (grams)
     - [x] Layer height in mm
-    - [ ] Infill density percentage
-    - [ ] Nozzle temperature / Bed temperature settings (°C)
-    - [ ] Resin normal exposure time and bottom exposure time (seconds)
-    - [ ] Resin lift speed and retract speed (mm/min)
+    - [x] Infill density percentage
+    - [x] Nozzle temperature / Bed temperature settings (°C) Maximum saved value across extruders or beds. Falls back to the first-layer setting if necessary.
+    - [x] Resin normal exposure time and bottom exposure time (seconds)
+    - [x] Resin lift speed and retract speed (mm/min) Photon Workshop mm/s and Chitu mm/min normalized to mm/min.
     - [x] Slicer name and version when saved
     - [x] Printer model and resin print exposure time
   - [ ] Electronic Design Automation (EDA), PCB Design & Circuit Simulation (KiCad, EAGLE, Altium, SPICE, Gerber, Drill)

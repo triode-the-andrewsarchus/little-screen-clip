@@ -18,6 +18,18 @@ const FIELDS: &[(&str, &str)] = &[
     ("total filament used [g]", "Total filament (g)"),
     ("filament used [cm3]", "Filament (cm³)"),
     ("filament_type", "Material"),
+    ("filament_colour", "Filament colors"),
+    ("filament_color", "Filament colors"),
+    ("filament used [m]", "Length (m)"),
+    ("filament used [cm³]", "Filament (cm³)"),
+    ("fill_density", "Infill"),
+    ("sparse_infill_density", "Infill"),
+    ("minx", "Min X"),
+    ("maxx", "Max X"),
+    ("miny", "Min Y"),
+    ("maxy", "Max Y"),
+    ("minz", "Min Z"),
+    ("maxz", "Max Z"),
     ("printer_model", "Printer"),
     ("nozzle_diameter", "Nozzle (mm)"),
     ("temperature", "Nozzle (°C)"),
@@ -57,6 +69,19 @@ pub(super) fn read(source: &str) -> Vec<(&'static str, String)> {
         if comment.len() > 512 {
             continue;
         }
+        // A semicolon separates extruders in a profile but separates annotations
+        // in an estimate. Keep multi-spool lists intact.
+        if comment.contains(';')
+            && let Some((key @ ("Filament colors" | "Material" | "Nozzle (°C)" | "Bed (°C)"), v)) =
+                annotation(comment.trim())
+            && !v.is_empty()
+            && !v.contains('=')
+        {
+            if !fields.iter().any(|(name, _)| *name == key) {
+                fields.push((key, v))
+            }
+            continue;
+        }
         for text in comment.split(';').take(4) {
             if let Some((k, v)) = annotation(text.trim())
                 && !v.is_empty()
@@ -77,6 +102,15 @@ pub struct Job {
     pub slicer: String,
     pub printer: String,
     pub material: String,
+    pub colors: String,
+    pub slots: Option<usize>,
+    pub length_m: Option<f64>,
+    pub volume_ml: Option<f64>,
+    pub grams: Option<f64>,
+    pub infill: Option<f64>,
+    pub nozzle_c: Option<f64>,
+    pub bed_c: Option<f64>,
+    pub bounds: [Option<f64>; 3],
 }
 
 fn duration(text: &str) -> Option<u64> {
@@ -117,27 +151,127 @@ pub fn inventory(file: &std::fs::File) -> Result<Job, String> {
         file.read_exact_at(&mut bytes, 0)
             .map_err(|e| e.to_string())?;
     }
-    let mut info = Job::default();
-    for (key, text) in read(&String::from_utf8_lossy(&bytes)) {
-        match key {
-            "Layers" => info.layers = text.parse().ok().filter(|n| *n > 0),
-            "Layer height (mm)" => {
-                info.height_mm = text
-                    .trim_end_matches("mm")
-                    .trim()
-                    .parse::<f32>()
-                    .ok()
-                    .filter(|h| h.is_finite() && *h > 0.)
-            }
-            "Estimate" => info.seconds = duration(&text),
-            "Model time" if info.seconds.is_none() => info.seconds = duration(&text),
-            "Slicer" => info.slicer = text,
-            "Printer" => info.printer = text,
-            "Material" => info.material = text,
-            _ => {}
-        }
+    let rows = read(&String::from_utf8_lossy(&bytes));
+    Ok(Job::from_annotations(
+        rows.iter().map(|(k, v)| (*k, v.as_str())),
+    ))
+}
+
+impl Job {
+    /// Merge recognized settings from slicer annotations or embedded 3MF
+    /// profiles. Prefer explicit totals over the per-filament breakdown.
+    pub fn from_annotations<'a>(rows: impl Iterator<Item = (&'a str, &'a str)>) -> Self {
+        let fields: Vec<_> = rows.collect();
+        let get = |name: &str| {
+            fields
+                .iter()
+                .find(|(k, _)| *k == name)
+                .map_or("", |(_, v)| *v)
+        };
+        let first = |names: &[&str]| {
+            names
+                .iter()
+                .map(|&k| get(k))
+                .find(|s| !s.is_empty())
+                .unwrap_or("")
+        };
+        let material = first(&["Material", "Filament profile type", "Filament type"]);
+        let colors = first(&["Filament colors", "Filament color"]);
+        let slots = [colors, material]
+            .map(|s| values(s).count())
+            .into_iter()
+            .max()
+            .filter(|n| *n > 0);
+        let height_mm = get("Layer height (mm)")
+            .trim_end_matches("mm")
+            .trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|x| x.is_finite() && *x > 0.);
+        let mut info = Self {
+            layers: get("Layers").parse().ok().filter(|n| *n > 0),
+            height_mm,
+            seconds: duration(first(&["Estimate", "Model time"]))
+                .or_else(|| sum(&fields, "Saved estimate (s)").map(|s| s as u64)),
+            printer: first(&["Printer", "Printer model"]).into(),
+            slicer: get("Slicer").into(),
+            material: material.into(),
+            colors: colors.into(),
+            slots,
+            infill: percent(get("Infill")),
+            nozzle_c: maximum(first(&["Nozzle (°C)", "Initial nozzle (°C)"])),
+            bed_c: maximum(first(&["Bed (°C)", "Initial bed (°C)"])),
+            ..Default::default()
+        };
+        info.length_m = sum(&fields, "Filament (mm)")
+            .map(|mm| mm / 1000.)
+            .or_else(|| sum(&fields, "Length (m)"))
+            .or_else(|| length_m(get("Filament")));
+        info.grams = [
+            "Total filament (g)",
+            "Material (g)",
+            "Filament (g)",
+            "Mass (g)",
+        ]
+        .into_iter()
+        .find_map(|tag| sum(&fields, tag));
+        info.volume_ml = sum(&fields, "Filament (cm³)");
+        info.bounds =
+            [("Min X", "Max X"), ("Min Y", "Max Y"), ("Min Z", "Max Z")].map(|(lo, hi)| {
+                let length = number(get(hi))? - number(get(lo))?;
+                (length.is_finite() && length >= 0.).then_some(length)
+            });
+        info
     }
-    Ok(info)
+}
+
+fn values(text: &str) -> impl Iterator<Item = &str> {
+    text.split([',', ';'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn number(text: &str) -> Option<f64> {
+    text.trim().parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+fn percent(text: &str) -> Option<f64> {
+    number(text.trim_end_matches('%')).filter(|v| (0.0..=100.).contains(v))
+}
+
+fn maximum(text: &str) -> Option<f64> {
+    values(text)
+        .filter_map(number)
+        .filter(|n| *n >= 0.)
+        .max_by(f64::total_cmp)
+}
+
+fn sum(rows: &[(&str, &str)], key: &str) -> Option<f64> {
+    let mut total = 0.;
+    for item in rows
+        .iter()
+        .filter(|(k, _)| *k == key)
+        .flat_map(|(_, s)| values(s))
+    {
+        total += number(item).filter(|v| *v >= 0.)?;
+    }
+    (total.is_finite() && total > 0.).then_some(total)
+}
+
+fn length_m(text: &str) -> Option<f64> {
+    let mut total = 0.;
+    for item in values(text) {
+        let value = if let Some(mm) = item.strip_suffix("mm") {
+            number(mm)? / 1000.
+        } else {
+            number(item.strip_suffix('m')?)?
+        };
+        if value < 0. {
+            return None;
+        }
+        total += value;
+    }
+    (total.is_finite() && total > 0.).then_some(total)
 }
 
 #[cfg(test)]

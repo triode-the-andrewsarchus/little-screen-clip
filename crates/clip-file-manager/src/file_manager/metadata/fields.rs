@@ -596,6 +596,18 @@ fields! {
     ExtentX => "Extent X",
     ExtentY => "Extent Y",
     ExtentZ => "Extent Z",
+    Infill => "Infill",
+    NozzleC => "Max nozzle" [114.0],
+    BedC => "Max bed",
+    FilamentLength => "Filament length" [139.0],
+    MaterialVolume => "Material volume" [148.0],
+    Spools => "Spool slots" [113.0],
+    FilamentColors => "Filament colors" [158.0],
+    LiftSpeed => "Lift speed",
+    RetractSpeed => "Retract speed" [131.0],
+    BottomExposure => "Bottom exposure" [146.0],
+    BottomLayers => "Bottom layers" [131.0],
+    BuildItems => "Build items" [121.0],
     Filename => "Filename",
 }
 

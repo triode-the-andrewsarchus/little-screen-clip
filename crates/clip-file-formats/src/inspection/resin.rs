@@ -53,8 +53,9 @@ pub struct Job {
     encoding: Encoding,
     pub height_mm: f32,
     pub exposure: f32,
-    bottom: f32,
-    bottom_count: u32,
+    pub bottom: f32,
+    pub bottom_count: u32,
+    pub settings: Option<Settings>,
     pub seconds: u32,
 }
 
@@ -74,6 +75,13 @@ fn header(file: &File, ext: &str, report: &mut Report) -> Result<Job, String> {
     Ok(job)
 }
 
+/// Job-wide resin estimates with both printer speed conventions normalized.
+pub struct Settings {
+    pub lift_mm_min: f32,
+    pub retract_mm_min: f32,
+    pub volume_ml: f32,
+    pub grams: f32,
+}
 fn settings(
     report: &mut Report,
     lift: f32,
@@ -81,8 +89,9 @@ fn settings(
     retract: f32,
     volume: f32,
     grams: f32,
-    unit: &str,
-) {
+    per_second: bool,
+) -> Settings {
+    let unit = if per_second { "mm/s" } else { "mm/min" };
     if lift.is_finite() && speed.is_finite() && retract.is_finite() {
         report.row(
             "Lift",
@@ -92,6 +101,13 @@ fn settings(
     }
     if volume.is_finite() && grams.is_finite() && (volume > 0. || grams > 0.) {
         report.row("Resin", format!("{volume:.2} mL · {grams:.2} g"), "");
+    }
+    let scale = if per_second { 60. } else { 1. };
+    Settings {
+        lift_mm_min: speed * scale,
+        retract_mm_min: retract * scale,
+        volume_ml: volume,
+        grams,
     }
 }
 
@@ -103,18 +119,20 @@ fn chitu(file: &File, report: &mut Report) -> Result<Job, String> {
         0x12fd0086 => Encoding::Protected,
         _ => return Err("Unsupported Chitu header".into()),
     };
-    if h.address(84) > 0 && h.word(88) >= 28 {
+    let settings = if h.address(84) > 0 && h.word(88) >= 28 {
         let p = Record::<28>::load(file, h.address(84))?;
-        settings(
+        Some(settings(
             report,
             p.number(8),
             p.number(12),
             p.number(16),
             p.number(20),
             p.number(24),
-            "mm/min",
-        );
-    }
+            false,
+        ))
+    } else {
+        None
+    };
     report.row(
         "Chitu",
         format!(
@@ -135,6 +153,7 @@ fn chitu(file: &File, report: &mut Report) -> Result<Job, String> {
         exposure: h.number(36),
         bottom: h.number(40),
         bottom_count: h.word(48),
+        settings,
         seconds: h.word(76),
     })
 }
@@ -144,14 +163,14 @@ fn workshop(file: &File, ext: &str, report: &mut Report) -> Result<Job, String> 
     let h = Record::<88>::named(file, index.address(20), b"HEADER\0")?;
     let table = index.address(36);
     let layers = Record::<20>::named(file, table, b"LAYERDEF\0")?.word(16);
-    settings(
+    let settings = settings(
         report,
         h.number(40),
         h.number(44),
         h.number(48),
         h.number(52),
         h.number(68),
-        "mm/s",
+        true,
     );
     report.row(
         "Photon Workshop",
@@ -174,6 +193,7 @@ fn workshop(file: &File, ext: &str, report: &mut Report) -> Result<Job, String> 
         exposure: h.number(24),
         bottom: h.number(32),
         bottom_count: h.number(36) as u32,
+        settings: Some(settings),
         seconds: if h.word(12) >= 72 { h.word(84) } else { 0 },
     })
 }

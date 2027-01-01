@@ -53,7 +53,7 @@ pub use packages::cad::{FreeCadInventory, freecad_inventory};
 pub mod paging;
 pub mod projects;
 mod resin;
-pub use resin::{Job as ResinJob, inventory as resin_inventory};
+pub use resin::{Job as ResinJob, Settings as ResinSettings, inventory as resin_inventory};
 mod sandbox;
 pub(crate) use sandbox::outlook_text;
 pub mod tables;

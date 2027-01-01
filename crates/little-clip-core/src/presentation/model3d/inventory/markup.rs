@@ -2,11 +2,15 @@ use super::*;
 use roxmltree::Node;
 use std::collections::{HashMap, HashSet};
 
-fn source(kind: Format, file: &mut File, size: u64) -> Result<Vec<u8>> {
+fn source(kind: Format, file: &mut File, size: u64, info: &mut Inventory) -> Result<Vec<u8>> {
     if kind == Format::ThreeMf || (kind == Format::Amf && range(file, 0, 2)? == b"PK") {
         let mut archive = zip_content::archive_file(file.try_clone().map_err(err)?, 1 << 30)?;
         let path = if kind == Format::ThreeMf {
-            printing::model_path(&mut archive)?
+            let path = printing::model_path(&mut archive)?;
+            let mut details = super::super::Details::default();
+            printing::settings(&mut archive, &mut details);
+            info.print_settings = details.properties;
+            path
         } else {
             printing::amf_path(&archive)?
         };
@@ -19,7 +23,7 @@ fn source(kind: Format, file: &mut File, size: u64) -> Result<Vec<u8>> {
 }
 
 pub(super) fn read(kind: Format, file: &mut File, size: u64, info: &mut Inventory) -> Result<()> {
-    let bytes = source(kind, file, size)?;
+    let bytes = source(kind, file, size, info)?;
     // Sorting needs far fewer nodes than an interactive model load.
     crate::xml_content::validate(&bytes, 100_000, 64)?;
     let doc = roxmltree::Document::parse(std::str::from_utf8(&bytes).map_err(|e| e.to_string())?)
@@ -34,24 +38,7 @@ pub(super) fn read(kind: Format, file: &mut File, size: u64, info: &mut Inventor
             info.cameras = Some(count("camera")).filter(|n| *n > 0);
         }
         (Format::ThreeMf, "model") | (Format::Amf, "amf") => {
-            if root
-                .descendants()
-                .any(|n| n.has_tag_name("component") && n.attributes().any(|a| a.name() == "path"))
-            {
-                return Ok(());
-            }
-            info.objects = Some(count("object"));
-            info.vertices = Some(count("vertex"));
-            info.faces = Some(count("triangle"));
-            info.triangles = info.faces;
-            info.topology = "Triangles";
-            info.units = root.attribute("unit").unwrap_or("millimeter").to_owned();
-            info.textures = Some(count("texture2d") + count("texture"));
-            info.materials = Some(if kind == Format::Amf {
-                count("material")
-            } else {
-                count("base")
-            });
+            print_model(kind, root, info);
         }
         (Format::Scene(Scene::X3d), "X3D") => {
             info.objects = Some(count("Shape"));
@@ -121,4 +108,37 @@ fn polygons(root: Node<'_, '_>) -> Option<u64> {
         }
     }
     (count > 0).then_some(count)
+}
+
+fn print_model(kind: Format, root: Node<'_, '_>, info: &mut Inventory) {
+    let count = |tag: &str| root.descendants().filter(|n| n.has_tag_name(tag)).count() as u64;
+    if let Some(build) = root.children().find(|n| n.has_tag_name("build")) {
+        info.build_items = Some(
+            build
+                .children()
+                .filter(|n| {
+                    n.has_tag_name("item")
+                        && !matches!(n.attribute("printable"), Some("false" | "0"))
+                })
+                .count() as u64,
+        );
+    }
+    if root
+        .descendants()
+        .any(|n| n.has_tag_name("component") && n.attributes().any(|a| a.name() == "path"))
+    {
+        return;
+    }
+    info.objects = Some(count("object"));
+    info.vertices = Some(count("vertex"));
+    info.faces = Some(count("triangle"));
+    info.triangles = info.faces;
+    info.topology = "Triangles";
+    info.units = root.attribute("unit").unwrap_or("millimeter").to_owned();
+    info.textures = Some(count("texture2d") + count("texture"));
+    info.materials = Some(if kind == Format::Amf {
+        count("material")
+    } else {
+        count("base")
+    });
 }

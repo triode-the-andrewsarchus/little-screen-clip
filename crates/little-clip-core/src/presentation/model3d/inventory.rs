@@ -27,6 +27,8 @@ pub struct Inventory {
     pub format: &'static str,
     pub version: String,
     pub objects: Option<u64>,
+    pub build_items: Option<u64>,
+    pub print_settings: Vec<(String, String)>,
     pub vertices: Option<u64>,
     pub faces: Option<u64>,
     pub triangles: Option<u64>,
@@ -84,7 +86,15 @@ pub fn inventory(path: &Path, file: &mut File, cancel: &AtomicBool) -> Result<In
         | Format::Amf
         | Format::Urdf
         | Format::Sdf
-        | Format::Scene(Scene::Collada | Scene::X3d) => markup::read(kind, file, size, &mut info)?,
+        | Format::Scene(Scene::Collada | Scene::X3d) => {
+            // A 3MF mesh can exceed the XML inventory budget while the separately
+            // stored slicer profile is small and complete.
+            if let Err(error) = markup::read(kind, file, size, &mut info)
+                && info.print_settings.is_empty()
+            {
+                return Err(error);
+            }
+        }
         _ => containers::read(kind, file, size, cancel, &mut info)?,
     }
     Ok(info)
