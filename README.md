@@ -111,6 +111,13 @@ The following external readers run in bubblewrap.
 
 - DjVu uses DjVuLibre (`ddjvu` and `djvused`). XPS and OpenXPS use `xpstopng`.
   DPX uses FFmpeg. HEIF sequences also need ffprobe.
+- Visio drawings use LibreOffice Draw and Poppler for paginated previews.
+- For ERDAS Imagine, Binary Terrain and Surfer grids, install `gdalinfo`
+  and `gdal_translate` under `/usr/bin`. GeoTIFF uses the native reader
+  first and can fall back to GDAL. SRTM and Arc ASCII grids work without it.
+- Outlook bodies stored only as compressed RTF use `clip-design-worker`.
+  The launcher builds it. For a manual build, run
+  `cargo build -p clip-file-formats --bin clip-design-worker`.
 - WordPerfect, Pages and Keynote use `wpd2raw`, `pages2raw` and `key2raw`.
   On Arch install `libwpd libetonyek`. Offline page layout uses Chromium.
 - Python 3 and libarchive handle RAR, 7z, Cabinet, DEB and RPM.

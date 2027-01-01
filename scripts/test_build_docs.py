@@ -46,9 +46,11 @@ class UserGuideTests(unittest.TestCase):
         cls.sections = {f'strips-{slug(line[3:])}.html' for line in INDEX.read_text().splitlines()
                         if line.startswith('## ')}
 
-    def test_xournal_keeps_its_attached_background(self):
+    def test_paired_strip_fixtures_have_local_companions(self):
         attached = self.fixtures['handwriting'].with_suffix('.xopp.bg_1.png')
         self.assertTrue(attached.read_bytes().startswith(b'\x89PNG'))
+        original = self.fixtures['sidecar'].with_suffix('.jpg')
+        self.assertEqual(original.read_bytes(), (self.root / 'Coast/Coast-05.jpg').read_bytes())
 
     def test_publication(self):
         sources = list(DOCS.rglob('*-user.md'))

@@ -708,6 +708,8 @@ def sample_collection(folder):
 def screen_inputs(root, paths, keys):
     photos, sounds = root / 'Coast', root / 'Samples'
     photo_collection(photos)
+    # Pair the XMP example with its own copy of a generated original.
+    shutil.copyfile(photos / 'Coast-05.jpg', paths['sidecar'].with_suffix('.jpg'))
     sample_collection(sounds)
     # Synthetic east-west path with a north-south ridge just east of the site.
     terrain = root / 'Radio'
