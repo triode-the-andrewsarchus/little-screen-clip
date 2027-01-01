@@ -38,6 +38,7 @@ pub mod voxel;
 pub use software::LIBARCHIVE_READER;
 pub mod astronomy;
 mod correspondence;
+pub use correspondence::{HttpStats, http_stats};
 mod design;
 pub use design::{
     AffinityHeader, affinity_inventory, layer_inventory, layers as design_layers,

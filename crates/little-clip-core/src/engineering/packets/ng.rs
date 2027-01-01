@@ -17,6 +17,7 @@ pub(super) struct Ng {
     pub section: Section,
     completed: Vec<Section>,
     interface_count: usize,
+    pub drops: Option<std::collections::HashMap<InterfaceId, Drops>>,
 }
 
 impl Ng {
@@ -25,6 +26,7 @@ impl Ng {
             section: section(source, 0)?,
             completed: Vec::new(),
             interface_count: 0,
+            drops: None,
         })
     }
 
@@ -35,6 +37,7 @@ impl Ng {
             section,
             completed: Vec::new(),
             interface_count,
+            drops: None,
         }
     }
 
@@ -74,6 +77,7 @@ impl Ng {
             let block = block(offset, order.u32(source.read()?), 12)?;
             match order.u32(kind) {
                 1 => self.add_interface(source, block, cancel)?,
+                5 if self.drops.is_some() => self.statistics(source, block, cancel)?,
                 2 | 3 | 6 => {
                     let header = self.packet_header(source, block, order.u32(kind), row)?;
                     read_payload(source, header.captured_len, take, scratch, cancel)?;
@@ -83,6 +87,32 @@ impl Ng {
                 _ => block.finish(source, order, cancel)?,
             }
         }
+    }
+
+    fn statistics(
+        &mut self,
+        source: &mut Source<impl BufRead + Seek>,
+        block: Block,
+        cancel: &AtomicBool,
+    ) -> Result<(), Error> {
+        block.require(source, 12)?;
+        let order = self.section.order;
+        let id = self.interface(order.u32(source.read()?))?.id;
+        source.skip(8, cancel)?; // timestamp
+        let Some(counts) = &mut self.drops else {
+            return block.finish(source, order, cancel);
+        };
+        let item = counts.entry(id).or_default();
+        // ISB values are cumulative per interface. Repeated snapshots replace
+        // earlier observations instead of counting the same losses twice.
+        options(source, block, order, cancel, |source, code, size| {
+            match (code, size) {
+                (5, 8) => item.interface = Some(order.u64(source.read()?)),
+                (7, 8) => item.system = Some(order.u64(source.read()?)),
+                _ => {}
+            }
+            Ok(())
+        })
     }
 
     fn add_interface(
@@ -110,7 +140,9 @@ impl Ng {
             name: None,
             fcs_bits: None,
         };
-        interface_options(source, block, order, &mut interface, cancel)?;
+        options(source, block, order, cancel, |source, code, size| {
+            apply_option(source, order, &mut interface, code, size)
+        })?;
         self.section.interfaces.push(interface);
         self.interface_count += 1;
         Ok(())
@@ -292,12 +324,18 @@ fn align4(amount: u32) -> u64 {
     (u64::from(amount) + 3) & !3
 }
 
-fn interface_options(
-    source: &mut Source<impl BufRead + Seek>,
+#[derive(Default)]
+pub(super) struct Drops {
+    pub interface: Option<u64>,
+    pub system: Option<u64>,
+}
+
+fn options<R: BufRead + Seek>(
+    source: &mut Source<R>,
     block: Block,
     order: Order,
-    interface: &mut Interface,
     cancel: &AtomicBool,
+    mut apply: impl FnMut(&mut Source<R>, u16, u16) -> Result<(), Error>,
 ) -> Result<(), Error> {
     if block.body_end - source.position > MAX_INTERFACE_OPTIONS {
         return Err(Error::Limit("PCAPNG interface options"));
@@ -316,7 +354,7 @@ fn interface_options(
             }
             break;
         }
-        apply_option(source, order, interface, code, size)?;
+        apply(source, code, size)?;
         source.skip(end - source.position, cancel)?;
     }
     block.finish(source, order, cancel)

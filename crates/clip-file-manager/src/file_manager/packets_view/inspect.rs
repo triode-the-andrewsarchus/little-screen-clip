@@ -1,7 +1,7 @@
 use super::activity;
 use egui::{Align2, FontId, Rect, ScrollArea, Sense, Ui, pos2, vec2};
 use little_clip_core::engineering::packets::{
-    Endpoint, Interface, Layer, Packet, Resolution, Timestamp,
+    Endpoint, Interface, Layer, Packet, Resolution, Timestamp, link_name,
 };
 use std::ops::Range;
 
@@ -386,23 +386,6 @@ fn absolute(time: Timestamp) -> String {
             || format!("{ns} ns since 1970-01-01 UTC"),
             |time| time.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
         )
-}
-
-fn link_name(link: u16) -> Option<&'static str> {
-    match link {
-        0 | 108 => Some("Loopback"),
-        1 => Some("Ethernet"),
-        12 | 101 => Some("Raw IP"),
-        105 => Some("IEEE 802.11"),
-        113 => Some("Linux cooked"),
-        127 => Some("Radiotap"),
-        147..=162 => Some("User-defined"),
-        227 => Some("CAN SocketCAN"),
-        228 => Some("Raw IPv4"),
-        229 => Some("Raw IPv6"),
-        276 => Some("Linux cooked v2"),
-        _ => None,
-    }
 }
 
 pub(super) fn endpoint(endpoint: Option<Endpoint>, port: Option<u16>) -> String {

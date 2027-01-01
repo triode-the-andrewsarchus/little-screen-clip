@@ -61,7 +61,7 @@ categories! {
     PowerRecording => "Power recordings" [Duration, Rate, Channels, Samples, Hardware, Units, ChannelNames],
     RfSweep => "RF measurements" [LowHz, HighHz, Bandwidth, Points, Ports, MediaFormat, Version],
     LogicCapture => "Logic captures" [Duration, Rate, Channels, MediaFormat, ChannelNames],
-    PacketCapture => "Packet captures" [],
+    PacketCapture => "Packet captures" [Packets, Duration, TrackStart, TrackEnd, PacketRate, DataRate, TcpShare, UdpShare, IcmpShare, DnsShare, HttpShare, TlsShare, Endpoints, Flows, Dropped, OsDrops, Interface, LinkType, MediaFormat, PrefixFrames, Requests, HttpErrors, BodyBytes],
     CanCapture => "CAN logs" [Messages, Duration, CanIds, Channels, Errors, Baud, Signals, MediaFormat, PrefixFrames],
     PulseSignals => "Infrared and Sub-GHz captures" [Frequency, Protocol, Signals, Duration, Pulses, Hardware, MediaFormat],
     TagCapture => "NFC and RFID" [Protocol, MediaFormat, Version, Rows, KnownBytes, Frames, Samples],

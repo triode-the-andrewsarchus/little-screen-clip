@@ -4,6 +4,8 @@ mod conversations;
 mod details;
 mod export;
 mod index;
+mod inventory;
+pub use inventory::{Inventory, inventory};
 mod legacy;
 mod ng;
 mod protocol;
@@ -177,6 +179,24 @@ impl Summary {
     /// Returns timestamp activity for the packet rows present in this prefix.
     pub fn activity(&self) -> Vec<ActivityBin> {
         index::activity(self.packets.iter().map(|row| row.header))
+    }
+}
+
+/// Short display label shared by packet details and sort columns.
+pub fn link_name(link: u16) -> Option<&'static str> {
+    match link {
+        0 | 108 => Some("Loopback"),
+        1 => Some("Ethernet"),
+        12 | 101 => Some("Raw IP"),
+        105 => Some("IEEE 802.11"),
+        113 => Some("Linux cooked"),
+        127 => Some("Radiotap"),
+        147..=162 => Some("User-defined"),
+        227 => Some("CAN SocketCAN"),
+        228 => Some("Raw IPv4"),
+        229 => Some("Raw IPv6"),
+        276 => Some("Linux cooked v2"),
+        _ => None,
     }
 }
 

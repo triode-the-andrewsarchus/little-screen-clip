@@ -122,6 +122,47 @@ struct Response {
     status: u16,
     body_size: Option<i64>,
 }
+/// HTTP archive metadata without retaining URLs, page content or credentials.
+pub struct HttpStats {
+    pub requests: usize,
+    pub errors: usize,
+    pub response_bytes: Option<u64>,
+    pub start: Option<chrono::DateTime<chrono::Utc>>,
+    pub end: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// Returns response body size and the end time only when every entry has those facts.
+pub fn http_stats(input: &[u8]) -> Result<HttpStats, String> {
+    let entries = serde_json::from_slice::<Archive>(input)
+        .map_err(|e| e.to_string())?
+        .log
+        .entries;
+    let mut end = None;
+    for e in &entries {
+        if !(0.0..i64::MAX as f64 / 1e3).contains(&e.time) {
+            end = None;
+            break;
+        }
+        let start = e.started_date_time.to_utc();
+        let Some(t) = start.checked_add_signed(chrono::TimeDelta::microseconds(
+            (e.time * 1e3).round() as i64,
+        )) else {
+            end = None;
+            break;
+        };
+        end = Some(end.map_or(t, |prev: chrono::DateTime<chrono::Utc>| prev.max(t)));
+    }
+    Ok(HttpStats {
+        requests: entries.len(),
+        errors: entries.iter().filter(|e| e.response.status >= 400).count(),
+        response_bytes: entries.iter().try_fold(0u64, |n, e| {
+            n.checked_add(u64::try_from(e.response.body_size?).ok()?)
+        }),
+        start: entries.iter().map(|e| e.started_date_time.to_utc()).min(),
+        end,
+    })
+}
+
 fn waterfall(input: &[u8]) -> Result<Report, String> {
     let mut entries = serde_json::from_slice::<Archive>(input)
         .map_err(|e| e.to_string())?

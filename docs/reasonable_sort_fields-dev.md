@@ -591,18 +591,18 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
   - [x] CAN bus baud rate (kbps: 125, 250, 500, 1000) A single explicit BS_ speed from a DBC database. Inter-frame spacing does not establish the bus rate.
 
 - [ ] Networking and Messages
-  - [ ] Packet Captures (PCAP, PCAPNG)
-    - [ ] Total packet count
-    - [ ] Capture duration
-    - [ ] First packet timestamp
-    - [ ] Last packet timestamp
-    - [ ] Average packet rate (packets/sec)
-    - [ ] Average data rate (kbps / Mbps)
-    - [ ] Protocol distribution (TCP %, UDP %, ICMP %, DNS %, HTTP %, TLS %)
-    - [ ] Unique IP addresses count (Source and Destination endpoints)
-    - [ ] Unique conversation / Flow count
-    - [ ] Dropped packet count / Capture error count
-    - [ ] Capture interface name and link-layer type (Ethernet, 802.11 Wi-Fi, Loopback)
+  - [x] Packet Captures (PCAP, PCAPNG)
+    - [x] Total packet count PCAP totals require a complete scan within 16 MiB decoded and 100,000 packets. HTTP archives count requests separately.
+    - [x] Capture duration
+    - [x] First packet timestamp
+    - [x] Last packet timestamp
+    - [x] Average packet rate (packets/sec) Rates require a positive span and timestamps on every packet. Data rate uses captured length.
+    - [x] Average data rate (kbps / Mbps)
+    - [x] Protocol distribution (TCP %, UDP %, ICMP %, DNS %, HTTP %, TLS %) Protocol percentages overlap. HTTP and TLS count recognizable message or record starts in packet prefixes, without reassembly or decryption.
+    - [x] Unique IP addresses count (Source and Destination endpoints)
+    - [x] Unique conversation / Flow count Bidirectional TCP and UDP pairs, including port numbers and the outer VLAN.
+    - [x] Dropped packet count / Capture error count Latest cumulative interface and OS counters per interface from [PCAPNG statistics blocks](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06). A missing counter leaves its total blank.
+    - [x] Capture interface name and link-layer type (Ethernet, 802.11 Wi-Fi, Loopback)
   - [ ] Email & Mailbox Archives (EML, MSG, MBOX)
     - [x] Sender
     - [x] Recipient from the To header

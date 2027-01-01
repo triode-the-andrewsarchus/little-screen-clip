@@ -162,6 +162,7 @@ fn read_tags(
         | Category::RfSweep
         | Category::IqCapture
         | Category::CanCapture
+        | Category::PacketCapture
         | Category::LogicCapture
         | Category::Flowgraph
         | Category::PulseSignals
@@ -702,6 +703,36 @@ def Shader "Paint" {
         let path = dir.path().join(name);
         std::fs::write(&path, content).unwrap();
         load(&entry(&path), &false.into()).unwrap()
+    }
+
+    #[test]
+    fn network_columns_distinguish_http_transactions_and_recorded_packets() {
+        let har = record(
+            "request.har",
+            r#"{"log":{"entries":[{"startedDateTime":"2025-01-01T00:00:00Z","time":20,"request":{"method":"GET","url":"https://example.invalid/"},"response":{"status":404,"bodySize":42}}]}}"#,
+        );
+        assert_eq!(har.count(Field::Requests), Some(1));
+        assert_eq!(har.count(Field::Packets), None);
+        assert_eq!(har.count(Field::HttpErrors), Some(1));
+        assert_eq!(har.count(Field::BodyBytes), Some(42));
+        let mut bytes = vec![
+            0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 1, 0, 0,
+            0,
+        ];
+        for sec in [100u32, 102] {
+            for word in [sec, 0, 14, 14] {
+                bytes.extend(word.to_le_bytes());
+            }
+            bytes.extend([0; 14]);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.pcap");
+        std::fs::write(&path, bytes).unwrap();
+        let p = load(&entry(&path), &false.into()).unwrap();
+        assert_eq!(p.cell(Field::LinkType), "Ethernet");
+        assert_eq!(p.count(Field::Packets), Some(2));
+        assert_eq!(p.cell(Field::PacketRate), "1.0");
+        assert!(p.value(Field::TrackStart) < p.value(Field::TrackEnd));
     }
 
     #[test]

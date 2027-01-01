@@ -291,3 +291,47 @@ fn truncated_final_payload_is_rejected_in_index_and_cap_needs_a_real_header() {
     let mut reader = Reader::open(Cursor::new(source)).unwrap();
     assert!(matches!(reader.build_index(&STOP), Err(Error::Truncated)));
 }
+
+#[test]
+fn inventory_keeps_the_last_interface_statistics_and_combines_sections() {
+    let mut capture = Vec::new();
+    for big in [false, true] {
+        ng_section(&mut capture, big);
+        ng_interface(&mut capture, big, 1, 6, 0);
+        ng_packet(&mut capture, big, 0, 1_000_000, &eth_udp());
+        ng_packet(&mut capture, big, 0, 1_005_000, &eth_udp());
+        for drops in [3u64, 5] {
+            let mut body = vec![0; 12];
+            body.extend(word16(5, big));
+            body.extend(word16(8, big));
+            body.extend(if big {
+                drops.to_be_bytes()
+            } else {
+                drops.to_le_bytes()
+            });
+            body.extend([0; 4]);
+            ng_block(&mut capture, big, 5, &body);
+        }
+    }
+    let stats = inventory(Cursor::new(capture), &false.into()).unwrap();
+    assert!(stats.complete);
+    assert_eq!(stats.packets, 4);
+    assert_eq!(stats.protocols.udp, 4);
+    assert_eq!(stats.flows, 1);
+    assert_eq!(stats.addresses, 2);
+    assert_eq!(stats.time_ns, Some([1_000_000_000, 1_005_000_000]));
+    assert_eq!(stats.interface_drops, Some(10));
+    assert_eq!(stats.system_drops, None);
+}
+
+#[test]
+fn inventory_distinguishes_short_captures_from_an_exhausted_scan() {
+    let token = false.into();
+    let short = inventory(Cursor::new(pcap(3, false, false)), &token).unwrap();
+    assert!(short.complete);
+    assert_eq!(short.packets, 3);
+    assert_eq!(short.interface_drops, None);
+    let long = inventory(Cursor::new(pcap(100_001, false, false)), &token).unwrap();
+    assert!(!long.complete);
+    assert_eq!(long.packets, 100_000);
+}

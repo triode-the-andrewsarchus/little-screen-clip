@@ -1,5 +1,6 @@
 //! Extract measurements from the same bounded, passive inputs as the signal viewers.
 mod bus;
+mod network;
 mod sdr;
 use super::*;
 use little_clip_core::engineering::{
@@ -13,6 +14,7 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
 
     match input.family {
         Category::CanCapture => return bus::read(input, out),
+        Category::PacketCapture => return network::read(input, out),
         Category::IqCapture => return sdr::read(input, out),
         Category::Flowgraph => graph(
             out,
