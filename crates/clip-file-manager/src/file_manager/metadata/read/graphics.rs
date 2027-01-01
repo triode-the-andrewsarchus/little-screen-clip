@@ -1,6 +1,8 @@
 //! Source properties only. Sorting doesn't create specimens or grade a sample.
 use super::*;
+mod animation;
 mod photo;
+mod raster;
 use clip_file_formats::{
     inspection::{self, visual},
     reference,
@@ -14,7 +16,7 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
             out.dimensions(info.width, info.height);
             out.number(Field::Frames, info.frames);
             if let Some(n) = info.duration_ms {
-                out.number(Field::Duration, n)
+                animation::timing(out, info.frames as u64, n as f64 / 1000.)
             }
             if let Some(n) = info.layers {
                 out.number(Field::Layers, n)
@@ -27,8 +29,11 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
         ),
         Category::Font => font(input, out)?,
         Category::ColorProfile => {
-            let profile = visual::ProfileHeader::read(&prefix(input.file, 128)?)
-                .ok_or("Invalid ICC header")?;
+            let bytes = prefix(input.file, 2 << 20)?;
+            if let Some(name) = visual::ProfileHeader::description(&bytes) {
+                out.text(Field::Icc, name);
+            }
+            let profile = visual::ProfileHeader::read(&bytes).ok_or("Invalid ICC header")?;
             out.text(Field::ColorSpace, profile.space);
             out.text(Field::DeviceClass, profile.class);
             out.text(Field::Pcs, profile.pcs);
@@ -36,13 +41,7 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
         }
         Category::Lut => {
             let bytes = prefix(input.file, 64 << 10)?;
-            let grid = reference::CubeHeader::read(&String::from_utf8_lossy(&bytes))
-                .ok_or("No 3D LUT header")?;
-            out.amount(Field::Grid, grid.n as u64, format!("{}³", grid.n));
-            out.text(Field::Title, grid.title);
-            out.number(Field::Colors, grid.n.pow(3));
-            out.channels(Field::DomainMin, grid.min);
-            out.channels(Field::DomainMax, grid.max);
+            lut(&String::from_utf8_lossy(&bytes), out)?;
         }
         Category::Palette => palette(input, out)?,
         _ => {}
@@ -53,17 +52,96 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
 fn image(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     let (w, h) = match input.ext {
         "ktx" | "ktx2" | "vtf" | "dds" => {
-            visual::Texture::dimensions(&prefix(input.file, 148)?, input.ext)?
+            let info = visual::Texture::inventory(&prefix(input.file, 148)?, input.ext)?;
+            photo::texture(&Default::default(), &input.entry.path, out);
+            out.number(Field::Mipmaps, info.levels);
+            out.text(Field::TextureFormat, info.encoding);
+            out.text(Field::TextureTarget, info.target);
+            out.number(
+                if info.frames {
+                    Field::Frames
+                } else {
+                    Field::Layers
+                },
+                info.layers,
+            );
+            info.dimensions
         }
         "bpg" | "jxr" | "wdp" | "dpx" | "dupx" => {
             inspection::raster_dimensions(input.file, input.ext)?
         }
-        "lottie" => little_clip_core::animation::lottie::dimensions(input.file)?,
-        "heics" | "heifs" => inspection::paging::sequence_dimensions(input.file, input.cancel)?,
+        "lottie" => animation::lottie(input.file, out)?,
+        "heics" | "heifs" => {
+            let seq = inspection::paging::sequence_info(input.file, input.cancel)?;
+            out.flag(Field::Alpha, seq.alpha);
+            if let Some((n, sec)) = seq.timing {
+                animation::timing(out, n, sec)
+            }
+            seq.dimensions
+        }
+        "svg" | "svgz" => svg(input, out)?,
         _ if input.entry.is_photo() => return photo::read(input, out),
         _ => return Ok(()),
     };
     out.dimensions(w, h);
+    Ok(())
+}
+
+fn svg(input: Input<'_>, out: &mut Summary) -> Result<(u32, u32), String> {
+    use little_clip_core::svg_image;
+    let data = prefix(input.file, 4 << 20)?;
+    if input.entry.size_bytes == data.len() as u64
+        && let Some(info) = svg_image::inventory(&data)
+    {
+        if let Some(b) = info.view_box {
+            out.text(Field::ViewBox, b)
+        }
+        out.number(Field::Objects, info.objects);
+        out.number(Field::Paths, info.paths);
+        out.number(Field::Fonts, info.fonts);
+        out.number(Field::RasterImages, info.images);
+        out.flag(Field::Stylesheet, info.css);
+    }
+    Ok(svg_image::dimensions(&data).unwrap_or_default())
+}
+
+fn lut(text: &str, out: &mut Summary) -> Result<(), String> {
+    for line in text.lines().take(100) {
+        let Some((name, value)) = line
+            .trim()
+            .strip_prefix('#')
+            .and_then(|s| s.split_once([':', '=']))
+        else {
+            continue;
+        };
+        let field = match name.trim().to_ascii_lowercase().as_str() {
+            "input" | "input space" | "input color space" | "input colorspace" | "input gamma" => {
+                Field::LutInput
+            }
+            "output" | "output space" | "output color space" | "output colorspace"
+            | "output gamma" => Field::LutOutput,
+            _ => continue,
+        };
+        out.text(field, value);
+    }
+    if let Some(grid) = reference::CubeHeader::read(text) {
+        out.text(Field::LutType, "3D");
+        out.amount(Field::Grid, grid.n as u64, format!("{}³", grid.n));
+        out.text(Field::Title, grid.title);
+        out.number(Field::Colors, grid.n.pow(3));
+        out.channels(Field::DomainMin, grid.min);
+        out.channels(Field::DomainMax, grid.max);
+    } else {
+        let n = text
+            .lines()
+            .flat_map(|s| s.trim().strip_prefix("LUT_1D_SIZE "))
+            .find_map(|s| s.trim().parse::<u32>().ok())
+            .filter(|n| (2..=65536).contains(n))
+            .ok_or("Missing LUT header")?;
+        out.text(Field::LutType, "1D");
+        out.number(Field::Grid, n);
+        out.number(Field::Colors, n);
+    }
     Ok(())
 }
 

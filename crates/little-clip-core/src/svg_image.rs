@@ -53,6 +53,78 @@ fn root(bytes: &[u8]) -> Option<quick_xml::events::BytesStart<'_>> {
     let element = crate::xml_content::root(&bytes[..bytes.len().min(MAX_DOCUMENT_BYTES)])?;
     (element.local_name().as_ref() == b"svg").then_some(element)
 }
+/// Saved SVG structure. No style, link, font or image is loaded.
+#[derive(Default)]
+pub struct Inventory {
+    pub view_box: Option<String>,
+    pub paths: usize,
+    pub objects: usize,
+    pub fonts: usize,
+    pub images: usize,
+    pub css: bool,
+}
+
+/// Count complete, small documents only. A partial count can misorder large drawings.
+pub fn inventory(bytes: &[u8]) -> Option<Inventory> {
+    const MAX: usize = 4 << 20;
+    if bytes.len() > MAX {
+        return None;
+    }
+    let xml = source(bytes, MAX, true).ok()?;
+    let doc = roxmltree::Document::parse_with_options(
+        std::str::from_utf8(&xml).ok()?,
+        roxmltree::ParsingOptions {
+            nodes_limit: 100_000,
+            ..Default::default()
+        },
+    )
+    .ok()?;
+    let root = doc.root_element();
+    if root.tag_name().name() != "svg" {
+        return None;
+    }
+    let mut out = Inventory {
+        view_box: root
+            .attribute("viewBox")
+            .filter(|s| s.len() <= 128 && viewbox(s).is_some())
+            .map(str::to_owned),
+        ..Inventory::default()
+    };
+    for node in doc.descendants().filter(roxmltree::Node::is_element) {
+        match node.tag_name().name() {
+            "path" => out.paths += 1,
+            "rect" | "circle" | "ellipse" | "polygon" | "polyline" | "line" | "text" | "use" => {
+                out.objects += 1
+            }
+            "style" => {
+                out.css = true;
+                // Only embedded fonts: exclude external and installed font references.
+                let css = node.text().unwrap_or_default();
+                out.fonts += css
+                    .split("@font-face")
+                    .skip(1)
+                    .filter(|s| {
+                        s.split('}')
+                            .next()
+                            .is_some_and(|rule| rule.contains("data:"))
+                    })
+                    .count();
+            }
+            "font" => out.fonts += 1,
+            "image" => {
+                out.images += usize::from(node.attributes().any(|a| {
+                    a.name() == "href"
+                        && a.value().starts_with("data:image/")
+                        && !a.value().starts_with("data:image/svg")
+                }))
+            }
+            _ => {}
+        }
+    }
+    out.objects += out.paths;
+    Some(out)
+}
+
 /// Reads declared SVG/SVGZ dimensions from at most 64 KiB of expanded XML.
 ///
 /// Physical lengths use 96 pixels per inch. Relative lengths fall back to

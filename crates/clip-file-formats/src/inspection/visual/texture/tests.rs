@@ -9,7 +9,10 @@ fn cubemap_mips_keep_faces_in_wire_order() {
         "/tests/fixtures/survey.ktx"
     ));
     assert_eq!(Texture::dimensions(&bytes[..64], "ktx").unwrap(), (32, 32));
+    let info = Texture::inventory(&bytes[..64], "ktx").unwrap();
+    assert_eq!((info.target, info.levels), ("Cube map", 6));
     let t = parse("ktx", bytes).unwrap();
+    assert_eq!(info.encoding, t.format);
     assert_eq!((t.faces, t.mips.len(), t.mips[5].width), (6, 6, 1));
     assert_eq!(t.mips[0].surfaces[0].get_pixel(0, 0).0, [28, 160, 221, 255]);
     assert_ne!(t.mips[0].surfaces[0], t.mips[0].surfaces[1]);
@@ -113,6 +116,11 @@ fn dx10(format: u32, cubes: u32, alpha: u32) -> Vec<u8> {
 fn dds_dx10_cube_arrays_keep_each_faces_mips_together() {
     let mut data = dx10(28, 2, 1);
     assert_eq!(Texture::dimensions(&data[..128], "dds").unwrap(), (2, 2));
+    let info = Texture::inventory(&data, "dds").unwrap();
+    assert_eq!(
+        (info.target, info.layers, info.levels),
+        ("Cube array", 2, 2)
+    );
     for surface in 0..12 {
         data.extend([surface, 22, 88, 255].repeat(4));
         data.extend([100 + surface, 66, 99, 255]);

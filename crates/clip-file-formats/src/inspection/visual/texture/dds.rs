@@ -170,7 +170,7 @@ pub(super) fn base_header(data: &[u8]) -> Result<Header> {
     })
 }
 
-fn header(data: &[u8]) -> Result<(Header, Alpha, &[u8])> {
+pub(super) fn header(data: &[u8]) -> Result<(Header, Alpha, &[u8])> {
     let mut h = base_header(data)?;
     let flags = dword(data, 80)?;
     let code = at::<4>(data, 84)?;

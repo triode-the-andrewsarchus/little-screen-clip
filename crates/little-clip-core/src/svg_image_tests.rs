@@ -127,3 +127,18 @@ fn svg_render_sizes_fit_the_shared_raster_allocation_and_preserve_aspect() {
     assert!(u64::from(width) * u64::from(height) * 4 <= limits.max_alloc.unwrap());
     assert_eq!(render_size(SVG, Some((16, 4))).unwrap(), (8, 4));
 }
+
+#[test]
+fn metadata_counts_embedded_assets_and_paths_without_following_links() {
+    let xml =
+        br#"<svg viewBox="0 0 32 16"><style>@font-face{src:url(data:font/woff;base64,AA)}</style>
+        <rect/><path/><image href="data:image/png;base64,AA"/><image href="a.png"/></svg>"#;
+    let info = super::inventory(xml).unwrap();
+    assert_eq!(info.view_box.as_deref(), Some("0 0 32 16"));
+    assert!(info.css);
+    assert_eq!(
+        (info.paths, info.objects, info.fonts, info.images),
+        (1, 2, 1, 1)
+    );
+    assert!(super::inventory(&xml[..xml.len() - 2]).is_none());
+}

@@ -5,7 +5,7 @@ mod documents;
 pub use documents::page_count;
 #[path = "heif.rs"]
 mod heif;
-pub use heif::sequence_dimensions;
+pub use heif::{SequenceInfo, sequence_dimensions, sequence_info};
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub struct Location {
     pub page: usize,

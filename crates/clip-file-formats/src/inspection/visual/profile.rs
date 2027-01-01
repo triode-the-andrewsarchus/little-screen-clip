@@ -9,6 +9,17 @@ pub struct ProfileHeader {
 }
 
 impl ProfileHeader {
+    /// Read the saved name without computing gamut or color samples.
+    pub fn description(bytes: &[u8]) -> Option<String> {
+        if bytes.len() > 2 << 20 {
+            return None;
+        }
+        let profile = ColorProfile::new_from_slice(bytes).ok()?;
+        let name = label(profile.description.as_ref()?)
+            .trim_end_matches('\0')
+            .trim();
+        (!name.is_empty()).then(|| name.chars().take(256).collect())
+    }
     /// The fixed ICC header identifies both color spaces without loading LUT tags.
     pub fn read(data: &[u8]) -> Option<Self> {
         use moxcms::{DataColorSpace, ProfileClass};

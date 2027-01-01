@@ -37,6 +37,13 @@ impl Summary {
         self.cells.iter().find(|c| c.field == field).map(|c| &c.key)
     }
 
+    pub fn count(&self, field: Field) -> Option<u64> {
+        match self.value(field) {
+            Some(Value::Number(n)) => Some(*n),
+            _ => None,
+        }
+    }
+
     pub fn cell(&self, field: Field) -> &str {
         self.cells
             .iter()

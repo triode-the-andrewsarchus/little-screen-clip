@@ -145,9 +145,11 @@ impl Capture {
             "Rating" | "Label" | "City" | "State" | "Country" | "Copyright" | "Artist"
             | "LensModel" | "Make" | "Model" | "DateTimeOriginal" | "ExposureTime" | "FNumber"
             | "FocalLength" | "WhiteBalance" | "ISO" | "ColorTemperature" | "ColorSpace"
-            | "ProjectionType" | "SourceExposure" | "Luminance" | "LightDirection"
-            | "LightAzimuth" | "LightElevation" | "NormalMapFormat" | "Tileable"
-            | "TextureType" | "ChannelPacking" => self.store(key, value),
+            | "ProjectionType" | "SourceExposure" | "Luminance" | "Illuminance"
+            | "DynamicRange" | "LightDirection" | "LightAzimuth" | "LightElevation"
+            | "NormalMapFormat" | "Tileable" | "TextureType" | "ChannelPacking" => {
+                self.store(key, value)
+            }
             "Temperature" => self.store("ColorTemperature", value),
             "ExposureBiasValue" => self.store("ExposureCompensation", value),
             "FocalLengthIn35mmFilm" => self.store("FocalLengthIn35mmFormat", value),

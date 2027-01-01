@@ -13,6 +13,7 @@ type Result<T> = std::result::Result<T, String>;
 pub(super) struct Tracks {
     pub pictures: Vec<u32>,
     pub dimensions: Option<(u32, u32)>,
+    pub timing: Option<(u64, f64)>,
     pub alpha: HashMap<u32, u32>,
 }
 
@@ -127,6 +128,38 @@ fn display_size(header: &[u8]) -> Result<(u32, u32)> {
     Ok(if turn { (h, w) } else { (w, h) })
 }
 
+// Decode-time runs count actual samples. A corrupt or fragmented time table
+// leaves the timeline unknown without affecting a usable picture header.
+fn timing(media: &[Child<'_>]) -> Result<(u64, f64)> {
+    let mdhd = find(media, b"mdhd")?;
+    let offset = match mdhd.first() {
+        Some(0) => 12,
+        Some(1) => 20,
+        _ => return Err("Invalid movie time version".into()),
+    };
+    let scale = u32::from_be_bytes(field(mdhd, offset)?);
+    let minf = children(find(media, b"minf")?)?;
+    let table = children(find(&minf, b"stbl")?)?;
+    sample_times(find(&table, b"stts")?, scale)
+}
+
+fn sample_times(runs: &[u8], scale: u32) -> Result<(u64, f64)> {
+    let n = u32::from_be_bytes(field(runs, 4)?) as usize;
+    if scale == 0 || n > 100_000 || runs.len() != 8 + n * 8 {
+        return Err("Invalid time table".into());
+    }
+    let (mut frames, mut ticks) = (0u64, 0u64);
+    for run in runs[8..].chunks_exact(8) {
+        let count = u64::from(u32::from_be_bytes(field(run, 0)?));
+        let duration = u64::from(u32::from_be_bytes(field(run, 4)?));
+        frames += count;
+        ticks = ticks
+            .checked_add(count * duration)
+            .ok_or("Invalid sequence duration")?;
+    }
+    Ok((frames, ticks as f64 / f64::from(scale)))
+}
+
 impl Tracks {
     fn add(&mut self, track: &[u8]) -> Result<()> {
         let items = children(track)?;
@@ -138,6 +171,7 @@ impl Tracks {
         if &handler == b"pict" {
             if self.pictures.is_empty() {
                 self.dimensions = display_size(tkhd).ok();
+                self.timing = timing(&media).ok();
             }
             self.pictures.push(id);
         } else if &handler == b"auxv"
@@ -198,6 +232,28 @@ mod tests {
             assert_eq!(display_size(&h).unwrap(), (100, 240));
             assert!(display_size(&h[..at + 43]).is_err());
         }
+    }
+
+    #[test]
+    fn variable_sample_durations_do_not_count_runs_as_frames() {
+        let mdhd = [0, 0, 0, 1000u32].map(u32::to_be_bytes).concat();
+        let mut minf = b"\0\0\0\x28stbl\0\0\0\x20stts".to_vec();
+        minf.extend([0, 2, 10, 50, 2, 250u32].map(u32::to_be_bytes).concat());
+        let media = |bytes: &[u8]| {
+            timing(&[
+                Child {
+                    kind: *b"mdhd",
+                    body: &mdhd,
+                },
+                Child {
+                    kind: *b"minf",
+                    body: bytes,
+                },
+            ])
+        };
+        assert_eq!(media(&minf).unwrap(), (12, 1.));
+        minf[23] = 3;
+        assert!(media(&minf).is_err());
     }
 
     #[test]

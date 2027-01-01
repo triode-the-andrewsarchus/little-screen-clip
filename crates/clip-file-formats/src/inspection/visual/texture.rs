@@ -25,11 +25,30 @@ pub struct Mip {
     pub surfaces: Vec<RgbaImage>,
 }
 
+/// Storage properties from the fixed header only. No surface data is decoded.
+pub struct TextureInfo {
+    pub dimensions: (u32, u32),
+    pub levels: usize,
+    pub target: &'static str,
+    pub encoding: String,
+    pub layers: usize,
+    pub frames: bool,
+}
+
 impl Texture {
     /// The largest saved surface. No mip payload is required.
     pub fn dimensions(header: &[u8], ext: &str) -> Result<(u32, u32)> {
+        if ext == "dds" {
+            let h = dds::base_header(header)?;
+            h.validate()?;
+            return Ok((h.width as u32, h.height as u32));
+        }
+        Self::inventory(header, ext).map(|v| v.dimensions)
+    }
+
+    pub fn inventory(header: &[u8], ext: &str) -> Result<TextureInfo> {
         let h = match ext {
-            "dds" => dds::base_header(header)?,
+            "dds" => dds::header(header)?.0,
             "ktx" => headers::ktx_header(header)?.0,
             "ktx2" => {
                 let raw =
@@ -41,7 +60,24 @@ impl Texture {
             _ => return Err("Unknown texture format".into()),
         };
         h.validate()?;
-        Ok((h.width as u32, h.height as u32))
+        let target = match (h.faces >= 6, !h.frames && h.layers > 1) {
+            (true, true) => "Cube array",
+            (true, false) => "Cube map",
+            (false, true) => "2D array",
+            (false, false) => "2D",
+        };
+        Ok(TextureInfo {
+            dimensions: (h.width as u32, h.height as u32),
+            levels: h.levels,
+            target,
+            encoding: if matches!(h.format, Format::Other) {
+                h.encoding
+            } else {
+                h.format.name()
+            },
+            layers: h.layers,
+            frames: h.frames,
+        })
     }
 
     pub(super) fn thumbnail(&self) -> Option<ImageThumbnail> {

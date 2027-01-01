@@ -37,6 +37,7 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
             capture.number("YResolution").unwrap_or(x) * scale,
         );
     }
+    super::raster::read(&input, &data, out);
     Ok(())
 }
 
@@ -62,12 +63,24 @@ fn exposure(tags: &Capture, out: &mut Summary) {
         (Field::Kelvin, "ColorTemperature", " K"),
         (Field::Iso, "ISO", ""),
         (Field::FocusDistance, "SubjectDistance", " m"),
-        (Field::Channels, "SamplesPerPixel", ""),
-        (Field::ColorDepth, "BitsPerSample", ""),
+        (Field::DynamicRange, "DynamicRange", " EV"),
+        (Field::Lux, "Illuminance", " lx"),
         (Field::PeakLight, "Luminance", " cd/m²"),
     ] {
         if let Some(v) = tags.number(name).filter(|v| *v > 0.) {
             out.measurement(field, v, format!("{v}{unit}"))
+        }
+    }
+    for (field, key) in [
+        (Field::ColorDepth, "BitsPerSample"),
+        (Field::Channels, "SamplesPerPixel"),
+    ] {
+        if let Some(n) = tags
+            .get(key)
+            .and_then(|s| s.parse::<u32>().ok())
+            .filter(|v| *v > 0)
+        {
+            out.number(field, n)
         }
     }
     if let Some(v) = tags.number("ExposureTime").filter(|v| *v > 0.) {
@@ -185,7 +198,7 @@ fn place(tags: &Capture, location: Option<[f64; 2]>, out: &mut Summary) {
     }
 }
 
-fn texture(tags: &Capture, path: &std::path::Path, out: &mut Summary) {
+pub(super) fn texture(tags: &Capture, path: &std::path::Path, out: &mut Summary) {
     use std::sync::LazyLock;
     static ROLES: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(

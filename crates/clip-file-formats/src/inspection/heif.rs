@@ -31,6 +31,21 @@ pub fn sequence_dimensions(file: &File, token: &AtomicBool) -> Result<(u32, u32)
         .ok_or_else(|| "Missing HEIF picture dimensions".into())
 }
 
+/// The first timed picture stream, excluding poster items and auxiliary tracks.
+pub struct SequenceInfo {
+    pub dimensions: (u32, u32),
+    pub timing: Option<(u64, f64)>,
+    pub alpha: bool,
+}
+pub fn sequence_info(file: &File, token: &AtomicBool) -> Result<SequenceInfo, String> {
+    let tracks = Tracks::read(file, token)?;
+    Ok(SequenceInfo {
+        dimensions: tracks.dimensions.ok_or("Missing HEIF picture dimensions")?,
+        timing: tracks.timing,
+        alpha: tracks.alpha.contains_key(&tracks.pictures[0]),
+    })
+}
+
 fn frame_filter(
     stream: &Stream,
     alpha: Option<u32>,
@@ -256,6 +271,7 @@ mod tests {
         let tracks = Tracks {
             pictures: vec![2, 7],
             dimensions: None,
+            timing: None,
             alpha: [(7, 8)].into(),
         };
         let at = Location {

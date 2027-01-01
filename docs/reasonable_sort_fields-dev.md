@@ -26,20 +26,20 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
   - [x] Cryptographic checksum / Hash (BLAKE3, SHA-256, MD5) Files offers SHA-256 on request for regular files up to 256 MiB.
 
 - [ ] Images
-  - [ ] General Image Attributes (all raster and vector images)
+  - [x] General Image Attributes (all raster and vector images)
     - [x] Resolution / Dimensions (pixel width × height)
     - [x] Width (pixels)
     - [x] Height (pixels)
     - [x] Total Megapixels (MP)
     - [x] Aspect ratio (numeric ratio and standard fractions: 16:9, 4:3, 1:1, 3:2)
     - [x] Orientation (portrait, landscape, square)
-    - [ ] Color space (sRGB, Display P3, Adobe RGB, ProPhoto, Rec.2020, Grayscale, CMYK)
-    - [ ] Color bit depth (8-bit, 10-bit, 12-bit, 16-bit, 32-bit float per channel)
-    - [ ] Channel count (1-channel gray, 3-channel RGB, 4-channel RGBA, CMYK)
-    - [ ] Alpha / Transparency presence (binary boolean)
-    - [ ] Compression type (Lossless, Lossy, Uncompressed)
+    - [x] Color space (sRGB, Display P3, Adobe RGB, ProPhoto, Rec.2020, Grayscale, CMYK)
+    - [x] Color bit depth (8-bit, 10-bit, 12-bit, 16-bit, 32-bit float per channel)
+    - [x] Channel count (1-channel gray, 3-channel RGB, 4-channel RGBA, CMYK)
+    - [x] Alpha / Transparency presence (binary boolean)
+    - [x] Compression type (Lossless, Lossy, Uncompressed)
     - [x] Bits per pixel (bpp) / Compression density (bytes per pixel)
-    - [ ] Embedded color profile presence (ICC / ICM profile name)
+    - [x] Embedded color profile presence (ICC / ICM profile name) Profile labels are read without calculating a gamut.
   - [x] Camera RAW & Photography (EXIF / Capture Metadata)
     - [x] Capture date / Date taken (original exposure timestamp)
     - [x] Camera manufacturer / Make (Sony, Canon, Nikon, Fujifilm, Leica, Apple)
@@ -71,18 +71,18 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [ ] Multi-page / Sub-image count (multi-page TIFF, PDF layers)
     - [ ] Canvas physical dimensions and print resolution (DPI / PPI)
     - [ ] Has clipping path / Embedded vector mask
-  - [ ] Vector Images (SVG, AI, CDR, EPS, CGM)
-    - [ ] ViewBox / Canvas dimensions
+  - [x] Vector Images (SVG, AI, CDR, EPS, CGM)
+    - [x] ViewBox / Canvas dimensions
     - [x] Vector object / Path count
     - [x] Drawing record count and page dimensions for vector designs
-    - [ ] Embedded font count
-    - [ ] Embedded raster image count
-    - [ ] CSS stylesheet presence
-  - [ ] Animated Images (GIF, APNG, animated WebP, animated AVIF)
-    - [ ] Animation frame count
-    - [ ] Total duration (seconds / milliseconds)
-    - [ ] Frame rate / Average FPS
-    - [ ] Loop count (Infinite vs fixed repeat count)
+    - [x] Embedded font count
+    - [x] Embedded raster image count
+    - [x] CSS stylesheet presence
+  - [x] Animated Images (GIF, APNG, animated WebP, animated AVIF)
+    - [x] Animation frame count
+    - [x] Total duration (seconds / milliseconds)
+    - [x] Frame rate / Average FPS
+    - [x] Loop count (Infinite vs fixed repeat count) The Plays column includes the first pass. Zero-duration frames use the saved delays, without a player-specific minimum.
   - [ ] Digital Painting, Manga & Motion Packages (Clip Studio Paint, Krita, Procreate, Affinity, dotLottie)
     - [x] Canvas width and height in pixels
     - [ ] Print resolution / DPI
@@ -93,32 +93,32 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [ ] Embedded profile name
     - [x] Canvas orientation (Portrait, Landscape, Square)
     - [ ] Brush engine / Tool type
-    - [ ] Animation duration (Lottie)
-    - [ ] Vector keyframe count
+    - [x] Animation duration (Lottie)
+    - [x] Vector keyframe count Counts timed property keys in the first dotLottie composition up to 2 MiB.
   - [x] Sprite projects and brushes
     - [x] Frame count, duration, dimensions and layers in sprite projects
     - [x] Brush count
-  - [ ] Texture Maps & GPU Game Textures (KTX, KTX2, DDS, TGA, PNG)
+  - [x] Texture Maps & GPU Game Textures (KTX, KTX2, DDS, TGA, PNG)
     - [x] Texture semantic role (Albedo / Diffuse, Normal, Roughness, Metallic, Height / Displacement, Ambient Occlusion, ORM packed, Emissive, Lightmap) Uses declared tags or a labeled filename convention, such as `_normalgl` and `_orm`.
-    - [ ] Mipmap levels count / Has mipmaps
-    - [ ] GPU block compression format (BC1/DXT1, BC3/DXT5, BC4, BC5, BC7, ASTC, ETC2, Basis Universal ETC1S, UASTC)
-    - [ ] Texture target dimensionality (2D, 3D volume, Cube map, 2D Array)
+    - [x] Mipmap levels count / Has mipmaps
+    - [x] GPU block compression format (BC1/DXT1, BC3/DXT5, BC4, BC5, BC7, ASTC, ETC2, Basis Universal ETC1S, UASTC)
+    - [x] Texture target dimensionality (2D, 3D volume, Cube map, 2D Array) Reads the supported 2D, array and cube headers without decompressing a surface.
     - [x] Texture channel packing layout (e.g. R=AO, G=Roughness, B=Metallic)
     - [x] Seamless / Tileable status Only explicit tileability metadata is used.
     - [x] Normal map tangent space (OpenGL Y+ vs DirectX Y-)
-  - [ ] Environment Lighting & HDRI Panoramas (HDR, EXR)
-    - [ ] Dynamic range (exposure stops EV)
-    - [ ] Peak luminance (nits / cd/m²)
-    - [ ] Sun / Key light elevation angle (degrees above horizon)
-    - [ ] Sun / Key light azimuth angle (degrees compass heading)
-    - [ ] Dominant color temperature (Kelvin)
-    - [ ] Average scene illuminance (lux)
-    - [ ] Projection type (Equirectangular / LatLong, Angular probe, Cube map, Mirrored ball)
-  - [ ] Color Grading & Look-Up Tables (Cube, 3DL, Look)
-    - [ ] LUT dimensionality (1D LUT vs 3D LUT)
+  - [x] Environment Lighting & HDRI Panoramas (HDR, EXR)
+    - [x] Dynamic range (exposure stops EV) Lighting measurements use explicit embedded metadata. Files does not estimate photometric values from display pixels.
+    - [x] Peak luminance (nits / cd/m²)
+    - [x] Sun / Key light elevation angle (degrees above horizon)
+    - [x] Sun / Key light azimuth angle (degrees compass heading)
+    - [x] Dominant color temperature (Kelvin)
+    - [x] Average scene illuminance (lux)
+    - [x] Projection type (Equirectangular / LatLong, Angular probe, Cube map, Mirrored ball)
+  - [x] Color Grading & Look-Up Tables (Cube, 3DL, Look)
+    - [x] LUT dimensionality (1D LUT vs 3D LUT)
     - [x] Grid resolution for 3D LUTs
-    - [ ] Input color space / Log curve (Arri LogC, Sony S-Log3, Canon C-Log, REDWideGamut)
-    - [ ] Target / Output color space (Rec.709, Rec.2020, DCI-P3)
+    - [x] Input color space / Log curve (Arri LogC, Sony S-Log3, Canon C-Log, REDWideGamut)
+    - [x] Target / Output color space (Rec.709, Rec.2020, DCI-P3) Input and output labels come from explicit header comments, with no guess based on the title.
     - [x] LUT title, color count and minimum and maximum input values
     - [x] Palette name, color count and format
     - [x] ICC color space, device class, profile connection space and version

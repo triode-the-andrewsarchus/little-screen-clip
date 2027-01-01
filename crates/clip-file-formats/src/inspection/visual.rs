@@ -19,7 +19,7 @@ use std::{
 
 pub use font::{BitmapFont, FontInfo, Glyph, font_info};
 pub use profile::{ColorDiagram, Profile, ProfileHeader};
-pub use texture::{Mip, Texture};
+pub use texture::{Mip, Texture, TextureInfo};
 
 type Result<T> = std::result::Result<T, String>;
 
