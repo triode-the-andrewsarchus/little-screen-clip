@@ -1,6 +1,7 @@
 //! Analyzer frames are instrument readings. Show them before registration
 //! with a common display transfer so exposure differences stay visible.
-use super::{Target, Thumb, raster::SampleGrid};
+use super::{Target, Thumb};
+use clip_optics::archive::preview::{SampleGrid, exposure_rgb};
 use clip_optics::polarimetry::capture::{self, Encoding, Exposure, Manifest};
 use egui::{Color32, ColorImage, Rect, Sense, Ui, vec2};
 use std::{
@@ -15,19 +16,7 @@ pub(super) fn validate_copy(mut bytes: &[u8], cancel: &AtomicBool) -> Result<(),
 }
 
 fn pixel(encoding: Encoding, linear: bool, raw: &[u8]) -> Result<Color32, String> {
-    let rgb: [f32; 3] = std::array::from_fn(|i| match encoding {
-        Encoding::Rgb8 => f32::from(raw[i]) / 255.,
-        Encoding::Rgb16 => f32::from(u16::from_le_bytes([raw[i * 2], raw[i * 2 + 1]])) / 65535.,
-        Encoding::Rgb32F => f32::from_le_bytes(raw.as_chunks::<4>().0[i]),
-    });
-    if !rgb.iter().all(|v| v.is_finite()) {
-        return Err("Non-finite analyzer sample.".into());
-    }
-    let [r, g, b] = if linear || encoding == Encoding::Rgb32F {
-        rgb.map(egui::ecolor::gamma_u8_from_linear_f32)
-    } else {
-        rgb.map(|v| (v * 255.).round() as u8)
-    };
+    let [r, g, b] = exposure_rgb(encoding, linear, raw)?;
     Ok(Color32::from_rgb(r, g, b))
 }
 

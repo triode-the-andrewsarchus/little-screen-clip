@@ -2215,6 +2215,7 @@ name = "clip-optics"
 version = "0.1.0"
 dependencies = [
  "cudarc",
+ "ecolor",
  "image 0.25.10",
  "nalgebra 0.34.2",
  "num-complex",
@@ -8069,6 +8070,7 @@ dependencies = [
  "clip-diagrams",
  "clip-file-formats",
  "clip-kernels",
+ "clip-optics",
  "clip-orbit",
  "fontdue",
  "image 0.25.10",

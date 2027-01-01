@@ -5,6 +5,8 @@ pub mod bundle;
 pub(crate) mod checked;
 mod mask_file;
 mod media;
+#[cfg(feature = "image-plates")]
+pub mod preview;
 use crate::{
     C,
     field::{Field, Grid, jones::Jones},

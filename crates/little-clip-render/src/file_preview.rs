@@ -5,6 +5,7 @@ mod electronics;
 mod engineering;
 mod fonts;
 mod music;
+mod optical;
 mod packages;
 mod records;
 mod spatial;
@@ -369,6 +370,7 @@ fn readers(path: &Path) -> impl Iterator<Item = ReadPreview> + '_ {
         (electronics::candidate, electronics::load),
         (fonts::candidate, fonts::load),
         (music::candidate, music::load),
+        (optical::candidate, optical::load),
         (packages::candidate, packages::load),
         (records::candidate, records::load),
         (spatial::candidate, spatial::load),
