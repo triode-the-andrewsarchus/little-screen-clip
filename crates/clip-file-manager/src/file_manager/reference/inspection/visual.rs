@@ -72,7 +72,7 @@ impl State {
     }
 }
 
-pub(super) fn strip(ui: &Ui, rect: Rect, asset: &Asset, c: WorkbenchColors) {
+pub(super) fn strip(ui: &Ui, rect: Rect, asset: &Asset, doc: &super::Report, c: WorkbenchColors) {
     match &asset.kind {
         Kind::Texture(t) => texture::strip(ui, rect, t, c),
         Kind::Font(f) => {
@@ -88,7 +88,7 @@ pub(super) fn strip(ui: &Ui, rect: Rect, asset: &Asset, c: WorkbenchColors) {
         }
         Kind::Metrics(widths) => font::bars(ui, rect, widths, c, None),
         Kind::Waves(frames) => wave::strip(ui, rect, frames, c),
-        Kind::Profile(p) => profile::graphs(ui, rect, p, 0, c),
+        Kind::Profile(p) => profile::strip(ui, rect, p, doc, c),
     }
 }
 

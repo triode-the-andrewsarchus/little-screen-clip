@@ -1,6 +1,7 @@
 //! The same passive content is used in a row, on a board and in the reader.
 //! Active actions live only in the reader and selected attachment controls.
 mod engraving;
+mod grading;
 pub(super) mod probe;
 pub(super) fn package_metadata(dir: &Path) -> Result<std::path::PathBuf, String> {
     let root = DocumentResources::in_directory(dir).map_err(|e| e.to_string())?;
@@ -532,7 +533,13 @@ pub(super) fn paint(ui: &Ui, mut rect: Rect, ready: &Ready, c: WorkbenchColors) 
         );
         return;
     }
-    if matches!(content.as_ref(), Content::Swatches(_) | Content::Chart) {
+    if let Content::Chart = content.as_ref() {
+        if let Some(tex) = &ready.texture {
+            grading::strip(ui, rect, tex, c);
+        }
+        return;
+    }
+    if matches!(content.as_ref(), Content::Swatches(_)) {
         artwork(ui, rect, ready, content, None);
         return;
     }
@@ -549,6 +556,14 @@ pub(super) fn paint(ui: &Ui, mut rect: Rect, ready: &Ready, c: WorkbenchColors) 
         );
         rect.min.x += scaled.x + 10.;
     }
+    match content.as_ref() {
+        Content::Inspection(report) => inspection::strip(ui, rect, report, c),
+        Content::Score(notes) => staff(ui, rect, notes, c.text_primary),
+        other => text_strip(&p, rect, other, c),
+    }
+}
+
+fn text_strip(p: &egui::Painter, mut rect: Rect, content: &Content, c: WorkbenchColors) {
     let mut row = |key: &str, value: &str| {
         let mut line = rect.left_top();
         let heading = key == "#";
@@ -562,10 +577,7 @@ pub(super) fn paint(ui: &Ui, mut rect: Rect, ready: &Ready, c: WorkbenchColors) 
         p.galley(line, text, c.text_primary);
         rect.top() < rect.bottom()
     };
-    match content.as_ref() {
-        Content::Swatches(_) | Content::Chart | Content::Sprite(_) => {}
-        Content::Inspection(report) => inspection::strip(ui, rect, report, c),
-        Content::Score(notes) => staff(ui, rect, notes, c.text_primary),
+    match content {
         Content::Lines(rows) | Content::Html(rows, _) => {
             for (key, value) in rows {
                 if !row(key, value) {
@@ -583,8 +595,10 @@ pub(super) fn paint(ui: &Ui, mut rect: Rect, ready: &Ready, c: WorkbenchColors) 
                 }
             }
         }
+        _ => {}
     }
 }
+
 #[derive(Default)]
 pub(super) struct Player {
     playback: Option<(usize, Playback)>,
@@ -682,6 +696,7 @@ pub(super) struct Viewer {
     offline: Offline,
     link: super::canvas::Shortcut,
     sprite: AnimationControls,
+    grading: grading::Comparison,
     engraving: Option<engraving::Engraving>,
 }
 impl Viewer {
@@ -720,6 +735,7 @@ impl Viewer {
             offline: Offline::default(),
             link: Default::default(),
             sprite: Default::default(),
+            grading: Default::default(),
         }
     }
     pub fn ui(&mut self, ui: &mut Ui, close: &mut bool, palette: &AppPalette) {
@@ -751,7 +767,12 @@ impl Viewer {
         match content.as_ref() {
             Content::Inspection(report) => self.inspector.show(ui, &self.ready, report, palette),
             Content::Sprite(_) => self.sprite.show(ui, &self.ready, content),
-            Content::Swatches(_) | Content::Chart => {
+            Content::Chart => {
+                if let Some(tex) = &self.ready.texture {
+                    self.grading.show(ui, tex);
+                }
+            }
+            Content::Swatches(_) => {
                 let rect = ui.available_rect_before_wrap().shrink(8.0);
                 artwork(ui, rect, &self.ready, content, None);
             }

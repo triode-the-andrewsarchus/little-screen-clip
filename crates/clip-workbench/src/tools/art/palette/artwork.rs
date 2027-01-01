@@ -13,7 +13,7 @@ pub enum Reference {
 impl Reference {
     pub fn image(self) -> Result<RgbaImage, String> {
         let bytes: &[u8] = match self {
-            Self::Synth => include_bytes!("../../../../assets/palette/synth.jpg"),
+            Self::Synth => little_clip_core::color::SYNTH_PHOTO_JPEG,
             Self::Cat => include_bytes!("../../../../assets/palette/cat.jpg"),
             Self::Pedals => include_bytes!("../../../../assets/palette/pedals.jpg"),
         };

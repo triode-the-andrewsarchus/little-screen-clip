@@ -226,31 +226,66 @@ impl Cube {
         result
     }
 }
+// A single texture carries both versions of the same photograph and chart.
+// Build the source only once, off the UI thread. The LUT never changes the
+// cached pixels, even when several files are being previewed concurrently.
+const WIDTH: u32 = 384;
+const PHOTO_HEIGHT: u32 = WIDTH * 3 / 4;
+const RAMP_HEIGHT: u32 = PHOTO_HEIGHT / 2;
+pub const PHOTO_FRACTION: f32 = PHOTO_HEIGHT as f32 / (PHOTO_HEIGHT + RAMP_HEIGHT) as f32;
+
+fn reference_chart() -> Result<image::RgbImage, String> {
+    let photo = image::load_from_memory_with_format(
+        little_clip_core::color::SYNTH_PHOTO_JPEG,
+        image::ImageFormat::Jpeg,
+    )
+    .map_err(|e| e.to_string())?
+    .thumbnail_exact(WIDTH, PHOTO_HEIGHT)
+    .into_rgb8();
+    Ok(image::RgbImage::from_fn(
+        WIDTH,
+        PHOTO_HEIGHT + RAMP_HEIGHT,
+        |x, y| {
+            if y < PHOTO_HEIGHT {
+                return *photo.get_pixel(x, y);
+            }
+            let y = y - PHOTO_HEIGHT;
+            let u = x as f32 / (WIDTH - 1) as f32;
+            let v = y as f32 / (RAMP_HEIGHT - 1) as f32;
+            let rgb = if y < 96 {
+                [0., 4., 2.].map(|shift| {
+                    let hue = ((u * 6. + shift) % 6. - 3.).abs();
+                    ((hue - 1.).clamp(0., 1.) * (1. - v) + v) * 0.94
+                })
+            } else if y < 120 {
+                [u; 3]
+            } else {
+                [u * 0.8 + 0.2, u * 0.74 + 0.11, u * 0.69 + 0.07]
+            };
+            image::Rgb(rgb.map(channel))
+        },
+    ))
+}
+
 pub(super) fn cube(text: &str) -> Result<Preview, String> {
+    static REFERENCE: std::sync::LazyLock<Result<image::RgbImage, String>> =
+        std::sync::LazyLock::new(reference_chart);
     let lut = Cube::parse(text).ok_or("Expected a complete 3D .cube table")?;
-    // Both halves use the same reference: a full hue ramp, neutral steps and skin tones.
-    let chart = image::RgbaImage::from_fn(768, 144, |x, y| {
-        let u = (x % 384) as f32 / 383.;
-        let v = y as f32 / 143.;
-        let rgb = if y < 96 {
-            [0., 4., 2.].map(|shift| {
-                let hue = ((u * 6. + shift) % 6. - 3.).abs();
-                ((hue - 1.).clamp(0., 1.) * (1. - v) + v) * 0.94
-            })
-        } else if y < 120 {
-            [u; 3]
-        } else {
-            [u * 0.8 + 0.2, u * 0.74 + 0.11, u * 0.69 + 0.07]
-        };
-        let [r, g, b] = if x >= 384 { lut.apply(rgb) } else { rgb }.map(channel);
-        image::Rgba([r, g, b, 255])
-    });
+    let source = REFERENCE.as_ref().map_err(Clone::clone)?;
+    let mut chart = image::RgbaImage::new(WIDTH * 2, source.height());
+    for (x, y, &image::Rgb(rgb)) in source.enumerate_pixels() {
+        let [r, g, b] = rgb;
+        chart.put_pixel(x, y, image::Rgba([r, g, b, 255]));
+        let [r, g, b] = lut.apply(rgb.map(|v| f32::from(v) / 255.)).map(channel);
+        chart.put_pixel(x + WIDTH, y, image::Rgba([r, g, b, 255]));
+    }
     Ok(Preview {
         title: format!("3D LUT · {}³ · Original / graded", lut.n),
         content: Content::Chart,
         image: Some(ImageThumbnail::from_rgba(chart)),
     })
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,6 +297,29 @@ mod tests {
         assert_eq!(c.apply([0.125, 0.75, 1.]), [0.125, 0.75, 1.]);
         assert!(Cube::parse("LUT_3D_SIZE 2\n1 1 1").is_none());
     }
+    #[test]
+    fn photograph_and_ramps_each_have_a_graded_copy() {
+        let lut = "LUT_3D_SIZE 2\n1 0 0\n0 0 0\n1 1 0\n0 1 0\n1 0 1\n0 0 1\n1 1 1\n0 1 1";
+        let chart = cube(lut).unwrap().image.unwrap();
+        assert_eq!(chart.width, WIDTH * 2);
+        assert_eq!(chart.height, PHOTO_HEIGHT + RAMP_HEIGHT);
+        let mut distinct = std::collections::BTreeSet::new();
+        for (y, row) in chart
+            .premultiplied_rgba
+            .chunks_exact(8 * WIDTH as usize)
+            .enumerate()
+        {
+            let (input, output) = row.split_at(4 * WIDTH as usize);
+            for (before, after) in input.chunks_exact(4).zip(output.chunks_exact(4)) {
+                assert_eq!(after, [255 - before[0], before[1], before[2], 255]);
+                if y < PHOTO_HEIGHT as usize && distinct.len() < 512 {
+                    distinct.insert(before);
+                }
+            }
+        }
+        assert_eq!(distinct.len(), 512);
+    }
+
     #[test]
     fn names_and_binary_limits() {
         assert_eq!(

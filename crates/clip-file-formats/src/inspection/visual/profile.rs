@@ -10,19 +10,28 @@ pub struct Profile {
 /// Keep reference gamuts in that space so overlays compare like with like.
 pub struct ColorDiagram {
     pub primaries: Option<[[f32; 2]; 3]>,
+    pub white: Option<[f32; 2]>,
     pub curves: [Option<[f32; 65]>; 4],
 }
 
 impl ColorDiagram {
+    /// Ratio of the two RGB primary triangles in xy, not their intersection
+    /// or a percentage of perceptual color volume.
+    pub fn area_ratio(&self, other: &Self) -> Option<f32> {
+        let area =
+            |[[x, y], [u, v], [s, t]]: [[f32; 2]; 3]| ((u - x) * (t - y) - (s - x) * (v - y)).abs();
+        let ratio = area(self.primaries?) / area(other.primaries?);
+        (ratio.is_finite() && ratio > 0.).then_some(ratio)
+    }
+
     fn sample(p: &ColorProfile) -> Self {
-        let triangle = [p.red_colorant, p.green_colorant, p.blue_colorant].map(|xyz| {
+        let xy = |xyz: moxcms::Xyzd| {
             let sum = xyz.x + xyz.y + xyz.z;
             [(xyz.x / sum) as f32, (xyz.y / sum) as f32]
-        });
-        let valid = triangle
-            .iter()
-            .flatten()
-            .all(|n| n.is_finite() && n.abs() < 4.);
+        };
+        let valid = |pair: &[f32; 2]| pair.iter().all(|n| n.is_finite() && n.abs() < 4.);
+        let triangle = [p.red_colorant, p.green_colorant, p.blue_colorant].map(xy);
+        let white = xy(p.media_white_point.unwrap_or(p.white_point));
         let curves = [&p.red_trc, &p.green_trc, &p.blue_trc, &p.gray_trc].map(|curve| {
             let evaluator = curve.as_ref()?.make_linear_evaluator().ok()?;
             let samples: [f32; 65] =
@@ -30,7 +39,8 @@ impl ColorDiagram {
             samples.iter().all(|v| v.is_finite()).then_some(samples)
         });
         Self {
-            primaries: valid.then_some(triangle),
+            primaries: triangle.iter().all(valid).then_some(triangle),
+            white: valid(&white).then_some(white),
             curves,
         }
     }
@@ -62,8 +72,11 @@ pub(super) fn read(data: &[u8], report: &mut Report) -> Result<Profile> {
     let p = ColorProfile::new_from_slice(data).map_err(|e| e.to_string())?;
     report.title = "ICC profile".into();
     report.summary = format!(
-        "{:?} · {:?} to {:?} · {:?} intent",
-        p.profile_class, p.color_space, p.pcs, p.rendering_intent
+        "{} · {} → {} · {} intent",
+        format!("{:?}", p.profile_class).trim_end_matches("Device"),
+        format!("{:?}", p.color_space).to_ascii_uppercase(),
+        format!("{:?}", p.pcs).to_ascii_uppercase(),
+        format!("{:?}", p.rendering_intent).replace("Colorimetric", " colorimetric")
     );
     for (name, text) in [
         ("Description", &p.description),
@@ -117,6 +130,10 @@ fn display_profile_preserves_distinct_primaries_and_sampled_response() {
         result.source.primaries.unwrap(),
         result.references[0].primaries.unwrap()
     );
+    let ratio = result.source.area_ratio(result.references[0]).unwrap();
+    assert!((1.25..1.5).contains(&ratio));
+    assert!((result.source.area_ratio(result.references[1]).unwrap() - 1.).abs() < 0.002);
+    assert!(result.source.white.is_some());
     let curve = result.source.curves[0].unwrap();
     assert!((curve[32] - 0.214).abs() < 0.002);
     assert!(read(&input[..90], &mut Report::default()).is_err());

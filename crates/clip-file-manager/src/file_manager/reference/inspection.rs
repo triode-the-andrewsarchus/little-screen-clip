@@ -651,8 +651,8 @@ fn with_summary(ui: &Ui, rect: Rect, doc: &Report, c: WorkbenchColors) -> Rect {
 // the source records and navigation, which a narrow card would clip.
 pub(in crate::file_manager) fn canvas_image(ui: &Ui, rect: Rect, ready: &Ready) -> bool {
     let content = ready.data.reference().map(AsRef::as_ref);
-    if let Some(sprite @ super::Content::Sprite(_)) = content {
-        super::artwork(ui, rect, ready, sprite, None);
+    if let Some(art @ (super::Content::Sprite(_) | super::Content::Chart)) = content {
+        super::artwork(ui, rect, ready, art, None);
         return true;
     }
     let Some(super::Content::Inspection(report)) = content else {
@@ -719,7 +719,7 @@ pub(super) fn strip(ui: &Ui, rect: Rect, doc: &Report, c: WorkbenchColors) {
             super::animation_caption(ui, details, &doc.summary, c);
             return;
         }
-        Visual::Asset(asset) => return visual::strip(ui, rect, asset, c),
+        Visual::Asset(asset) => return visual::strip(ui, rect, asset, doc, c),
         Visual::Board(_) => doc.rows.len().saturating_sub(1),
         Visual::Score(_) | Visual::Family(_) | Visual::Bits(_) | Visual::Timeline { .. } => 0,
         _ => return facts(ui, rect, "", doc.rows.iter(), c),

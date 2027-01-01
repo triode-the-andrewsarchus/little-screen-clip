@@ -95,11 +95,11 @@ For an **AI character card**, hover over the small portrait and move the pointer
 | [Brushes and presets](strip:brushes) | .abr .brush .brushset .kpp .bundle .sut .gbr .gih .vbr .mpyb .myb .afbrushes | Open a library to try up to 256 presets with different colors or overlapping strokes. Gerber artwork can also use .gbr. |
 | [Aseprite animation](strip:sprite) | .aseprite .ase | The first 64 frames use the saved timing. Open the animation to loop an available tag. |
 | [Color palettes](strip:swatches) | .gpl .ase .act .pal | Swatches in file order. Enlarge the preview to see color names. |
-| [Color grading](strip:grading) | .cube | Compare the original reference chart on the left with the graded colors on the right. |
+| [Color grading](strip:grading) | .cube | Compare the same photo, hue ramp, grays and warm tones before and after the 3D lookup table. Open **Split view** and drag the divider across the photo to check a particular highlight or shadow. |
 | [ComfyUI workflow](strip:workflow) | .json | Pan and zoom the saved graph. **Original file** returns to the JSON. Files never runs the workflow. |
 | [Image with workflow](strip:workflow-png) | .png | Open the graph and choose **Original file** to see the image. |
 | [Bitmap fonts](strip:bitmap-font) | .bdf .pcf .psf .psfu .pcf.gz .psf.gz .psfu.gz .fon .fnt | Read bitmap glyphs at their pixel resolution. Select a size in a Windows font library and type a sample. |
-| [Display profiles](strip:color-profile) | .icc .icm | Compare the saved primaries and response curves with reference colors where available. |
+| [Display profiles](strip:color-profile) | .icc .icm | The colored plot locates the saved RGB primaries and white point. The curves show how the profile maps input values to linear light. Open a profile to compare it with sRGB, Display P3 or Adobe RGB. The xy area ratio compares triangle sizes. Two triangles with the same area can cover different colors. Profiles without matrix or curve data retain their available metadata. |
 | [GPU textures](strip:textures) | .dds .ktx .ktx2 .vtf | Inspect individual color channels, mip levels, faces and layers. |
 | [dotLottie animations](strip:animation) | .lottie | Watch the start of the animation. Open the file to choose an animation, scrub frames, set the speed or loop it. |
 | [Fonts](strip:fonts) | .ttf .ttc .otf .otc .woff .woff2 .eot .pfa .pfb .sfd | Type a sample, choose a face and check names, license and OpenType features. |

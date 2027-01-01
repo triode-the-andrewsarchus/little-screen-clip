@@ -5,7 +5,7 @@ mod cue;
 pub mod score;
 pub mod sprite;
 use base64::{Engine, engine::general_purpose::STANDARD};
-pub use colors::Swatch;
+pub use colors::{PHOTO_FRACTION as LUT_PHOTO_FRACTION, Swatch};
 use little_clip_core::ImageThumbnail;
 use std::{io::Cursor, path::Path};
 
@@ -31,6 +31,7 @@ pub enum Content {
     Html(Vec<(String, String)>, Option<std::sync::Arc<str>>),
     Link(String),
     Swatches(Vec<Swatch>),
+    /// Original and graded halves, each with a photo above the color ramps.
     Chart,
     Score(Vec<score::Mark>),
     Sprite(sprite::Animation),
