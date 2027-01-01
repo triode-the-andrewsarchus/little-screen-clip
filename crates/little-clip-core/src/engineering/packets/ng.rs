@@ -64,13 +64,7 @@ impl Ng {
                 return Ok(None);
             };
             if kind == NG_MAGIC {
-                let id = self.section.id + 1;
-                if id as usize >= MAX_SECTIONS {
-                    return Err(Error::Limit("PCAPNG sections"));
-                }
-                let next = section(source, id)?;
-                self.completed
-                    .push(std::mem::replace(&mut self.section, next));
+                self.begin_section(source)?;
                 continue;
             }
             let order = self.section.order;
@@ -87,6 +81,17 @@ impl Ng {
                 _ => block.finish(source, order, cancel)?,
             }
         }
+    }
+
+    fn begin_section(&mut self, source: &mut Source<impl BufRead + Seek>) -> Result<(), Error> {
+        let id = self.section.id + 1;
+        if id as usize >= MAX_SECTIONS {
+            return Err(Error::Limit("PCAPNG sections"));
+        }
+        let next = section(source, id)?;
+        self.completed
+            .push(std::mem::replace(&mut self.section, next));
+        Ok(())
     }
 
     fn statistics(
