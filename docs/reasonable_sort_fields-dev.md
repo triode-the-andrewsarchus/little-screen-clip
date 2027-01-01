@@ -1,12 +1,14 @@
 # Reasonable Sort Fields and File Columns
 
-`[x]` indicates columns currently implemented and available for file sorting in the file manager. Unchecked (`[ ]`) entries are candidate columns for future metadata extraction, media probing, and custom table column configuration.
+A checked field appears in Files for at least one relevant format. Availability depends on the file and the limits of its metadata reader. Unchecked fields are candidates. The headings group related ideas and may span several Files categories.
 
-See the [format tracker](file_types-dev.csv) for preview and editing support. The list below groups shared sort fields by domain and nests format-specific properties under them.
+See [List controls](File%20Manager/browsing-user.md#list) for sorting, paging and column preferences. The [category declarations](../crates/clip-file-manager/src/file_manager/sorting/category.rs) define the available fields in display order. The [field labels](../crates/clip-file-manager/src/file_manager/metadata/fields.rs) give their names in Files.
+
+The [format tracker](file_types-dev.csv) uses the Files group name in `Category` and keeps the format identifier in `Format`. For example, a PNG containing a character card can sort by greeting count. A plain PNG sorts with images. Rows without viewer support use the intended category for future work.
 
 - [ ] Universal File Attributes (All Files)
   - [x] Name (natural / alphanumeric sort)
-  - [x] Type (file extension and high-level mime/content classification)
+  - [x] Type (group by category, then sort extensions within a group)
   - [x] Size (file size on disk in bytes / formatted units)
   - [x] Modification date (mtime / timestamp of last file write)
   - [ ] Creation / Birth date (btime / birthtime where supported by filesystem)
@@ -26,9 +28,9 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
 - [ ] Images
   - [ ] General Image Attributes (all raster and vector images)
     - [ ] Resolution / Dimensions (pixel width × height)
-    - [ ] Width (pixels)
-    - [ ] Height (pixels)
-    - [ ] Total Megapixels (MP)
+    - [x] Width (pixels)
+    - [x] Height (pixels)
+    - [x] Total Megapixels (MP)
     - [ ] Aspect ratio (numeric ratio and standard fractions: 16:9, 4:3, 1:1, 3:2)
     - [ ] Orientation (portrait, landscape, square)
     - [ ] Color space (sRGB, Display P3, Adobe RGB, ProPhoto, Rec.2020, Grayscale, CMYK)
@@ -39,11 +41,11 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
     - [ ] Bits per pixel (bpp) / Compression density (bytes per pixel)
     - [ ] Embedded color profile presence (ICC / ICM profile name)
   - [ ] Camera RAW & Photography (EXIF / Capture Metadata)
-    - [ ] Capture date / Date taken (original exposure timestamp)
+    - [x] Capture date / Date taken (original exposure timestamp)
     - [ ] Camera manufacturer / Make (Sony, Canon, Nikon, Fujifilm, Leica, Apple)
-    - [ ] Camera model
+    - [x] Camera model or make
     - [ ] Lens model / Lens specification
-    - [ ] Focal length (actual mm)
+    - [x] Focal length (actual mm)
     - [ ] 35mm equivalent focal length (full-frame equivalent mm)
     - [ ] Aperture / F-number (e.g. f/1.4, f/2.8, f/8)
     - [ ] Shutter speed / Exposure time (fractions of a second e.g. 1/250s, or seconds)
@@ -64,14 +66,15 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
     - [ ] GPS City / Region / Country (reverse-geocoded place names)
     - [ ] Sidecar XMP status (linked `.xmp` file exists)
   - [ ] Multi-layer & Deep Raster Images (PSD, TIFF, EXR, AI)
-    - [ ] Layer count
+    - [x] Layer count
     - [ ] Channel count (beauty, cryptomatte, depth/Z, normals, emission)
     - [ ] Multi-page / Sub-image count (multi-page TIFF, PDF layers)
     - [ ] Canvas physical dimensions and print resolution (DPI / PPI)
     - [ ] Has clipping path / Embedded vector mask
   - [ ] Vector Images (SVG, AI, CDR, EPS, CGM)
     - [ ] ViewBox / Canvas dimensions
-    - [ ] Vector object / Path count
+    - [x] Vector object / Path count
+    - [x] Drawing record count and page dimensions for vector designs
     - [ ] Embedded font count
     - [ ] Embedded raster image count
     - [ ] CSS stylesheet presence
@@ -81,15 +84,20 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
     - [ ] Frame rate / Average FPS
     - [ ] Loop count (Infinite vs fixed repeat count)
   - [ ] Digital Painting, Manga & Motion Packages (Clip Studio Paint, Krita, Procreate, Affinity, dotLottie)
-    - [ ] Canvas dimensions (Width × Height px)
+    - [x] Canvas width and height in pixels
     - [ ] Print resolution / DPI
-    - [ ] Layer count
+    - [x] Layer count
     - [ ] Layer blend modes present
-    - [ ] Color profile / Color space (sRGB, Display P3, Adobe RGB, CMYK)
+    - [x] Saved color space for layered images
+    - [x] Bit depth and saved document revision
+    - [ ] Embedded profile name
     - [ ] Canvas orientation (Portrait, Landscape, Square)
     - [ ] Brush engine / Tool type
     - [ ] Animation duration (Lottie)
     - [ ] Vector keyframe count
+  - [ ] Sprite projects and brushes
+    - [x] Frame count, duration, dimensions and layers in sprite projects
+    - [x] Brush count
   - [ ] Texture Maps & GPU Game Textures (KTX, KTX2, DDS, TGA, PNG)
     - [ ] Texture semantic role (Albedo / Diffuse, Normal, Roughness, Metallic, Height / Displacement, Ambient Occlusion, ORM packed, Emissive, Lightmap)
     - [ ] Mipmap levels count / Has mipmaps
@@ -108,18 +116,22 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
     - [ ] Projection type (Equirectangular / LatLong, Angular probe, Cube map, Mirrored ball)
   - [ ] Color Grading & Look-Up Tables (Cube, 3DL, Look)
     - [ ] LUT dimensionality (1D LUT vs 3D LUT)
-    - [ ] Grid resolution / Size (e.g. 17×17×17, 33×33×33, 65×65×65)
+    - [x] Grid resolution for 3D LUTs
     - [ ] Input color space / Log curve (Arri LogC, Sony S-Log3, Canon C-Log, REDWideGamut)
     - [ ] Target / Output color space (Rec.709, Rec.2020, DCI-P3)
+    - [x] LUT title, color count and minimum and maximum input values
+    - [x] Palette name, color count and format
+    - [x] ICC color space, device class, profile connection space and version
 
 - [ ] Fonts
-  - [ ] Font family name
-  - [ ] Subfamily / Style (Regular, Italic, Bold, Bold Italic, Light, Medium, Black)
+  - [x] Font family name
+  - [x] Subfamily / Style (Regular, Italic, Bold, Bold Italic, Light, Medium, Black)
   - [ ] PostScript font name
-  - [ ] Typographic weight class (numeric 100–900: Thin to Black)
+  - [x] Typographic weight class (numeric 100–900: Thin to Black)
   - [ ] Typographic width class (Ultra-condensed to Ultra-expanded)
   - [ ] Font format (TrueType outline, OpenType CFF, WOFF, WOFF2, Bitmap, Type 1)
-  - [ ] Glyph count (total character glyphs defined)
+  - [x] Glyph count (total character glyphs defined)
+  - [x] Face count and bitmap height
   - [ ] Variable font status (boolean: is variable font)
   - [ ] Variable font axes count and names (Weight `wght`, Width `wdth`, Slant `slnt`, Italic `ital`)
   - [ ] OpenType layout features count (ligatures, kerning, small caps, tabular figures)
@@ -131,17 +143,17 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
 
 - [ ] Video
   - [ ] General Video Attributes
-    - [ ] Duration (hours:minutes:seconds or total seconds)
+    - [x] Duration
     - [ ] Resolution / Dimensions (pixel width × height: 4K, 1080p, 720p)
-    - [ ] Video width (pixels)
-    - [ ] Video height (pixels)
+    - [x] Video width (pixels)
+    - [x] Video height (pixels)
     - [ ] Aspect ratio (16:9, 21:9 anamorphic, 4:3, 9:16 vertical)
     - [ ] Display aspect ratio (DAR) vs Storage aspect ratio (SAR / pixel aspect ratio)
-    - [ ] Video codec (H.264 / AVC, H.265 / HEVC, AV1, VP9, ProRes, DNxHD)
+    - [x] Video codec (H.264 / AVC, H.265 / HEVC, AV1, VP9, ProRes, DNxHD)
     - [ ] Container format (MP4, MKV, QuickTime MOV, WebM, AVI, MXF, TS)
     - [ ] Video stream bitrate (kbps / Mbps)
     - [ ] Overall file bitrate (kbps / Mbps)
-    - [ ] Frame rate / FPS (23.976, 24, 25, 29.97, 30, 50, 60, 120 fps)
+    - [x] Frame rate / FPS (23.976, 24, 25, 29.97, 30, 50, 60, 120 fps)
     - [ ] Variable frame rate (VFR) vs Constant frame rate (CFR)
     - [ ] Total video frame count
     - [ ] Color bit depth (8-bit, 10-bit HDR, 12-bit)
@@ -178,10 +190,10 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
 
 - [ ] Audio
   - [ ] General Audio Attributes
-    - [ ] Duration (minutes:seconds or total seconds)
-    - [ ] Audio channels (1 Mono, 2 Stereo, 4 Quad, 6 5.1 Surround, 8 7.1)
+    - [x] Duration
+    - [x] Audio channels (1 Mono, 2 Stereo, 4 Quad, 6 5.1 Surround, 8 7.1)
     - [ ] Channel configuration / Layout name
-    - [ ] Sample rate (kHz: 44.1, 48, 88.2, 96, 176.4, 192 kHz)
+    - [x] Sample rate in Hz
     - [ ] Bit depth (16-bit CD, 24-bit Hi-Res, 32-bit float)
     - [ ] Audio bitrate (kbps: 128, 192, 256, 320 kbps, or average VBR bitrate)
     - [ ] Bitrate mode (Constant Bitrate CBR vs Variable Bitrate VBR)
@@ -189,14 +201,14 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
     - [ ] Compression class (Lossless vs Lossy vs Uncompressed)
   - [ ] Musical Metadata (ID3, Vorbis Comments, MP4 iTunes Atoms, RIFF INFO)
     - [ ] Track title
-    - [ ] Artist / Performer
-    - [ ] Album name
+    - [x] Artist / Performer
+    - [x] Album name
     - [ ] Album artist
     - [ ] Track number (track index within album / total tracks)
     - [ ] Disc number (disc index within set / total discs)
     - [ ] Release year / Date (YYYY or YYYY-MM-DD)
     - [ ] Original release year
-    - [ ] Genre
+    - [x] Genre
     - [ ] Composer
     - [ ] Lyricist / Songwriter
     - [ ] Producer
@@ -232,12 +244,14 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
     - [ ] Series name and book number
     - [ ] Bookmark / Last played position
   - [ ] Synthesizer Presets, Instruments & SoundFonts
-    - [ ] Instrument / SoundFont name
+    - [x] Instrument name from a saved preset
+    - [x] Multisample instrument count, mapped regions and assigned pads
+    - [x] Preset vendor, author, parameter count and MIDI message count
     - [ ] Sample count (number of multisample PCM recordings)
     - [ ] Preset / Patch count
     - [ ] Bank number and program change index
     - [ ] Category / Sound type (Bass, Lead, Pad, Strings, Pluck, FX)
-    - [ ] Target synthesizer engine / plugin
+    - [x] Target plug-in ID
     - [ ] Polyphony (Monophonic vs Polyphonic voice count)
     - [ ] Primary oscillator waveforms (Saw, Square/Pulse, Triangle, Sine, Wavetable, Noise)
     - [ ] Filter type (Lowpass 12/24dB, Highpass, Bandpass, Comb, Ladder)
@@ -246,6 +260,9 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
     - [ ] LFO count and modulation routings
     - [ ] Arpeggiator / Step sequencer presence
     - [ ] Effect processor count (Reverb, Delay, Chorus, Distortion, Compressor)
+  - [x] Audio patch nodes, connections and sheets
+  - [x] VCV Rack modules, cables and rows
+  - [x] Wavetable cycles, samples per cycle and sample depth
   - [ ] Tracker Modules (MOD, S3M, XM, IT)
     - [ ] Song title
     - [ ] Channel count (4-channel Amiga, 8-channel, 16, 32, 64)
@@ -264,13 +281,14 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
     - [ ] Initial key signature (e.g. 2 sharps, 3 flats)
     - [ ] Pitch range (Lowest pitch to highest pitch e.g. C2 to G5)
   - [ ] Digital Audio Workstation (DAW) Projects (Ableton Live, FL Studio, REAPER, Logic Pro, Bitwig)
-    - [ ] Project title
-    - [ ] Authoring DAW and version (Ableton 12, FL Studio 24, REAPER 7, Logic Pro 11, Bitwig 5)
-    - [ ] Master tempo / BPM
+    - [x] Project title
+    - [x] Application that saved the project, including its version when available
+    - [x] Master tempo / BPM
     - [ ] Project time signature
     - [ ] Project sample rate and bit depth (44.1 kHz, 48 kHz, 96 kHz; 24-bit, 32-bit float)
-    - [ ] Track count (Audio, MIDI, Bus, Group tracks)
-    - [ ] Audio clip and sample reference count
+    - [x] Track count
+    - [x] Clip count
+    - [ ] Sample reference count
     - [ ] Virtual instrument and plugin FX count (VST2, VST3, AU, CLAP)
     - [ ] Missing media / Unresolved sample reference count
     - [ ] Marker and cue point count
@@ -286,22 +304,27 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
 
 - [ ] Documents and Text
   - [ ] General Document Attributes
-    - [ ] Page count
-    - [ ] Word count
+    - [x] Page count
+    - [x] Word count
     - [ ] Character count (with spaces and without spaces)
     - [ ] Reading time estimate (minutes)
-    - [ ] Document title
-    - [ ] Author / Creator
+    - [x] Document title
+    - [x] Author / Creator
     - [ ] Subject / Description
     - [ ] Keywords / Tags
-    - [ ] Primary language (ISO language code)
-    - [ ] Creation application / Generating tool
+    - [x] Saved document language
+    - [x] Application that saved the document
+    - [x] WordPerfect format version
+    - [x] Google document shortcut host, from the local link
     - [ ] Document creation date
     - [ ] Document modification / Last saved date
     - [ ] Revision / Version number
     - [ ] Editing time / Total editing duration
     - [ ] Security / Encryption status (password protected, permissions flags)
     - [ ] Digital signature status (signed vs unsigned, certificate validity)
+  - [x] Web page title, language, links, host and scheme
+  - [x] Bibliography references, DOI count and first and last publication years
+  - [x] Genealogy records for people, families and sources
   - [ ] Plain Text, Logs & Source Code
     - [ ] Total line count
     - [ ] Non-empty line count
@@ -335,41 +358,50 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
     - [ ] Front matter format (YAML, TOML, JSON, None)
     - [ ] Front matter field count
   - [ ] Data Science Notebooks & Computational Workspaces (Jupyter, Mathematica, MATLAB)
-    - [ ] Total cell count
-    - [ ] Code cell count
+    - [x] Total cell count
+    - [x] Code cell count
     - [ ] Markdown cell count
     - [ ] Raw cell count
     - [ ] Execution state (All executed, Partially executed, Unexecuted)
-    - [ ] Kernel / Language specification (Python 3, R, Julia, Wolfram, MATLAB)
+    - [x] Kernel / Language specification (Python 3, R, Julia, Wolfram, MATLAB)
     - [ ] Total output figure / image count
     - [ ] Workspace variable count (for `.mat`)
     - [ ] Total array footprint / Memory size (for `.mat`)
   - [ ] UI/UX Design, Publishing & Visual Canvases (Figma, Sketch, InDesign, Obsidian Canvas)
-    - [ ] Artboard / Frame / Spread count
-    - [ ] Page count (InDesign, Sketch)
-    - [ ] Canvas node count (cards, notes, files)
-    - [ ] Edge / Connection count
+    - [x] Artboard count
+    - [ ] Frame and spread counts
+    - [x] Page count (IDML, Sketch)
+    - [x] Canvas node count (cards, notes, files)
+    - [x] Edge / Connection count
+    - [x] Dangling canvas connections
+    - [x] Views, properties and formulas in knowledge bases
+    - [x] Workflow nodes and links, including connected Scratch and Blockly blocks
+    - [x] Page width, page height and layers for page layouts
     - [ ] Component / Symbol definition count
     - [ ] Referenced font family count
     - [ ] Color swatch / Style count
   - [ ] Presentations & Slides (PPTX, Keynote, ODP)
-    - [ ] Slide count
+    - [x] Slide count
     - [ ] Hidden slide count
     - [ ] Slide aspect ratio (16:9 widescreen vs 4:3 standard)
     - [ ] Master slide / Theme name
     - [ ] Presentation notes presence (slide speaker notes count)
     - [ ] Embedded video / audio count
   - [ ] Spreadsheets (XLSX, ODS, Numbers, CSV, TSV)
-    - [ ] Sheet / Tab count
+    - [x] Sheet / Tab count
     - [ ] Sheet names
-    - [ ] Total row count
-    - [ ] Total column count
+    - [x] Used rows on the first visible sheet
+    - [x] Used columns on the first visible sheet
     - [ ] Total non-empty cell count
-    - [ ] Formula count
+    - [x] Formula count on the first visible sheet
     - [ ] Embedded chart count
     - [ ] Delimiter character (CSV, TSV, semicolon, pipe)
     - [ ] Has header row
+  - [x] Tabular dataset rows, columns and batch or row group counts
+  - [x] Database tables, indexes, views and row counts where available
   - [ ] eBooks & Scanned Documents (EPUB, MOBI, PDF, DjVu)
+    - [x] Title, author and language where saved
+    - [x] Page count for PDF, DjVu and XPS documents
     - [ ] Chapter count
     - [ ] Publisher
     - [ ] ISBN / Identifier
@@ -391,18 +423,21 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
     - [ ] Whiteboard element / Freehand stroke count (for Excalidraw)
     - [ ] Stencil / Master names
   - [ ] Calendars & Contact Cards (ICS, VCF)
-    - [ ] Event count (VCALENDAR VEVENT count)
+    - [x] Event count (VCALENDAR VEVENT count)
     - [ ] To-Do / Task count (VTODO count)
-    - [ ] Date range (Earliest event to latest event)
+    - [x] First and last event start times
+    - [x] Calendar name
+    - [x] Contact name, organization, email and phone
     - [ ] Contact count (vCard card count)
 
 - [ ] 3D and CAD
   - [ ] General 3D Models & Meshes (glTF, OBJ, STL, FBX, USD, Blend)
-    - [ ] Vertex count
-    - [ ] Polygon / Face count
+    - [x] Vertex count
+    - [x] Polygon / Face count
     - [ ] Triangle count
     - [ ] Submesh / Node count
-    - [ ] Material count
+    - [x] Material count
+    - [x] Object, camera, photo and scan counts
     - [ ] Texture / Image map count
     - [ ] Total texture memory / VRAM footprint
     - [ ] Bounding box dimensions (Width X × Height Y × Depth Z in scene units)
@@ -411,7 +446,7 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
     - [ ] Up-axis (Y-up vs Z-up)
     - [ ] Coordinate handedness (Right-handed vs Left-handed)
     - [ ] Rigged / Skeletal hierarchy presence
-    - [ ] Bone / Joint count
+    - [x] Bone / Joint count
     - [ ] Animation clip count
     - [ ] Total animation duration
     - [ ] Morph target / Blend shape count
@@ -420,9 +455,10 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
     - [ ] Normal map presence / Tangent space availability
     - [ ] Level of Detail (LOD) count
   - [ ] 3D Materials, Shaders & Surface Appearances (.mtl, .mtlx, Material Bindings)
-    - [ ] Material name
+    - [x] Name of the first material
     - [ ] Shading model (Principled BSDF, Metallic-Roughness, Specular-Glossiness, Blinn-Phong, Lambert)
-    - [ ] Roughness (numeric 0.0 to 1.0: mirror smooth to fully rough / diffuse)
+    - [x] Roughness of the first material
+    - [x] Shininess of the first material
     - [ ] Metallic / Metallicity (numeric 0.0 to 1.0: dielectric to pure metal)
     - [ ] Emissive luminance / Intensity (candelas/m² or scalar multiplier)
     - [ ] Emissive color (hex code, dominant hue, or RGB vector)
@@ -439,7 +475,7 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
     - [ ] Height / Displacement map presence and scale
     - [ ] Ambient Occlusion (AO) strength
     - [ ] Two-sided / Double-sided lighting flag
-    - [ ] Referenced texture map count
+    - [x] Referenced texture map count
   - [ ] 3D Geometry & Mesh Diagnostics
     - [ ] Watertight / Manifold status (boolean: 3D printable without holes)
     - [ ] Non-manifold edge count
@@ -454,7 +490,7 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
     - [ ] Topology type (Triangles-only, Quads-only, N-gons, Mixed topology)
     - [ ] Subdivision surface modifier level
   - [ ] Gaussian Splats (PLY, Splat, SPZ, SOG)
-    - [ ] Splat count / Gaussian point count
+    - [x] Splat count / Gaussian point count
     - [ ] Spherical Harmonics (SH) degree (0, 1, 2, or 3)
     - [ ] Compressed format status (SPZ, SOG, quantized)
     - [ ] Bounding sphere radius
@@ -491,41 +527,50 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
     - [ ] Schema version (IFC2X3, IFC4, IFC4X3)
     - [ ] Project name and site geographic coordinates
   - [ ] Point Clouds & LiDAR Surveys (LAS, LAZ, E57)
-    - [ ] Point count (e.g. 15.2M points)
+    - [x] Point count (e.g. 15.2M points)
     - [ ] Coordinate Reference System (CRS / EPSG code)
     - [ ] GPS time range
     - [ ] Bounding box dimensions (X × Y × Z meters)
     - [ ] Return pulse breakdown (First return, Last return)
     - [ ] Classification breakdown (Ground, High Vegetation, Buildings)
     - [ ] Intensity range (min / max / mean)
+  - [x] Motion capture frames, joints, channels, duration and frame rate
+  - [x] Laser fabrication layers, output layers, engraving layers, vector shapes and bitmaps
   - [ ] 3D Printing & Additive Fabrication (3MF, AMF, G-code, Resin CTB/Photon)
     - [ ] Print bounding box (X × Y × Z mm)
-    - [ ] Layer count (G-code slice count)
-    - [ ] Estimated print time (hours:minutes)
+    - [x] Layer count (G-code slice count)
+    - [x] Estimated print time
     - [ ] Plate / Bed model count
-    - [ ] Filament material type (PLA, PETG, ABS, TPU, PC, PA-CF)
+    - [x] Filament material type (PLA, PETG, ABS, TPU, PC, PA-CF)
     - [ ] Filament color / Spool slot count (multi-color / AMS / MMU)
     - [ ] Filament length / Material volume required (meters, cm³)
     - [ ] Total filament weight (grams)
-    - [ ] Layer height (mm: 0.12, 0.16, 0.20, 0.28)
+    - [x] Layer height in mm
     - [ ] Infill density percentage
     - [ ] Nozzle temperature / Bed temperature settings (°C)
     - [ ] Resin normal exposure time and bottom exposure time (seconds)
     - [ ] Resin lift speed and retract speed (mm/min)
-    - [ ] Slicer application name and version (PrusaSlicer, OrcaSlicer, Bambu Studio, Cura, ChituBox)
+    - [x] Slicer name and version when saved
+    - [x] Printer model and resin print exposure time
   - [ ] Electronic Design Automation (EDA), PCB Design & Circuit Simulation (KiCad, EAGLE, Altium, SPICE, Gerber, Drill)
-    - [ ] Board outline dimensions (Width × Height mm)
+    - [x] Board width and height in mm
     - [ ] Board surface area (cm²)
-    - [ ] Copper layer count (1, 2, 4, 6, 8+ layers)
-    - [ ] Footprint / Component count (SMD vs Through-hole)
+    - [x] Copper layer count (1, 2, 4, 6, 8+ layers)
+    - [x] Footprint or component count
+    - [ ] Count by mounting type (surface mount or through-hole)
     - [ ] Unique component count (BOM line items)
-    - [ ] Electrical net count
+    - [x] Electrical net count
     - [ ] Total copper trace length (mm / meters)
-    - [ ] Drill hole / Via count
+    - [x] Drill hole / Via count
     - [ ] Blind / Buried via count
-    - [ ] Schematic sheet count
+    - [x] Schematic sheet count
     - [ ] Schematic symbol count
-    - [ ] SPICE subcircuit / component / node count
+    - [x] SPICE subcircuit / component / node count
+    - [x] Component library footprints, symbols, pins and pads
+    - [x] Circuit analysis type, parameter use, models, variables and traces
+    - [x] Manufacturing layer, apertures, tools, drill hits and units
+    - [x] IC layout cells, layers, pins, components and nets
+    - [x] Project boards, sheets, files and net classes
     - [ ] Minimum trace width (mils / mm)
     - [ ] Minimum trace clearance (mils / mm)
     - [ ] Surface finish specification (ENIG, HASL, OSP)
@@ -559,11 +604,12 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
     - [ ] Dropped packet count / Capture error count
     - [ ] Capture interface name and link-layer type (Ethernet, 802.11 Wi-Fi, Loopback)
   - [ ] Email & Mailbox Archives (EML, MSG, MBOX)
-    - [ ] Message sender (From address and display name)
-    - [ ] Primary recipients (To addresses count and list)
+    - [x] Sender
+    - [x] Recipient from the To header
+    - [ ] Recipient count
     - [ ] Carbon copy recipients (Cc addresses count)
-    - [ ] Message subject
-    - [ ] Date sent
+    - [x] Message subject
+    - [x] Date sent
     - [ ] Date received
     - [ ] Has attachments flag
     - [ ] Attachment count
@@ -608,8 +654,8 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
     - [ ] Last database modification / backup date
 
 - [ ] Geographic Data and GPS Tracks
-  - [ ] Distance / Track length (km, miles)
-  - [ ] Total elapsed time
+  - [x] Track distance
+  - [x] Total elapsed time
   - [ ] Total moving time
   - [ ] Average speed / Pace (km/h, mph, min/km)
   - [ ] Maximum speed
@@ -617,49 +663,56 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
   - [ ] Elevation loss / Total descent (meters, feet)
   - [ ] Minimum elevation
   - [ ] Maximum elevation
-  - [ ] Track start time
-  - [ ] Track end time
+  - [x] Track start time
+  - [x] Track end time
   - [ ] Activity type / Sport (Cycling, Running, Hiking, Walking, Skiing)
   - [ ] Average heart rate (bpm)
   - [ ] Maximum heart rate (bpm)
   - [ ] Average cadence (rpm / spm)
   - [ ] Average power / Normalized power (Watts)
   - [ ] Total energy expenditure (calories / kJ)
-  - [ ] Trackpoint / Waypoint count
+  - [x] Recorded positions
   - [ ] Geographic bounding box (Southwest and Northeast latitude/longitude bounds)
   - [ ] Start location (reverse-geocoded place name)
   - [ ] End location (reverse-geocoded place name)
-  - [ ] Feature / Geometry count (for GeoJSON, Shapefiles, KML)
+  - [x] Feature count in vector maps
+  - [x] Vector map layer count
+  - [x] Raster map width, height and bands
+  - [x] Orbital body, start and end times and position count
   - [ ] Coordinate Reference System (CRS / EPSG code e.g. EPSG:4326)
 
 - [ ] Astronomy and Scientific Imaging
   - [ ] Astronomical Images (FITS, XISF)
-    - [ ] Target object name / Catalog identifier (Messier, NGC, IC)
+    - [x] Target object name / Catalog identifier (Messier, NGC, IC)
     - [ ] Right Ascension (RA) coordinates
     - [ ] Declination (Dec) coordinates
-    - [ ] Exposure time / Integration time (seconds)
+    - [x] Exposure time / Integration time (seconds)
     - [ ] Total stacked exposure duration
-    - [ ] Observation date and UTC time
-    - [ ] Telescope / Optical tube assembly
+    - [x] Observation timestamp
+    - [x] Telescope / Optical tube assembly
     - [ ] Focal length (mm) and Focal ratio (f-number)
     - [ ] Camera sensor / Instrument name
-    - [ ] Optical filter (Luminance, Red, Green, Blue, H-alpha, O-III, S-II)
+    - [x] Optical filter (Luminance, Red, Green, Blue, H-alpha, O-III, S-II)
     - [ ] Sensor temperature (°C)
     - [ ] Gain and offset settings
     - [ ] Binning mode (1×1, 2×2, 3×3)
     - [ ] Pixel scale (arcseconds per pixel)
     - [ ] World Coordinate System (WCS) calibration status
-  - [ ] Multidimensional Scientific Datasets (HDF5, NetCDF, Parquet)
-    - [ ] Dataset / Variable count
+  - [ ] Scientific arrays (NumPy, HDF, NetCDF, MATLAB, Zarr)
+    - [x] Dataset / Variable count
     - [ ] Array dimensionality / Rank (1D, 2D, 3D, 4D spatial/temporal grids)
-    - [ ] Array shape (e.g. `[12, 360, 720]` time × lat × lon)
-    - [ ] Total record / Row count
+    - [x] Dimensions of the first listed dataset
+    - [x] Element count of the first listed dataset
+    - [x] Data type of the first listed dataset
     - [ ] Primary variable names
     - [ ] Physical measurement units (e.g. Kelvin, Pascal, m/s)
     - [ ] Time step count and temporal range
     - [ ] Spatial coverage bounds
     - [ ] Compression algorithm (GZIP, LZF, Blosc, Snappy, Zstandard)
-  - [ ] Medical Imaging (DICOM)
+  - [x] Weather forecast time, variable, atmospheric level and grid dimensions for the first field
+  - [x] Optical format, resolution, wavelength, pixel pitch and exposure count
+  - [x] Sensor recording start time, duration, topic count and message count
+  - [ ] Medical imaging (DICOM, NIfTI, NRRD)
     - [ ] Modality (CT, MRI, Ultrasound, X-Ray, PET, Mammography)
     - [ ] Patient identifier / Anonymized ID
     - [ ] Patient sex and age
@@ -667,31 +720,36 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
     - [ ] Study description / Reason for exam
     - [ ] Series description
     - [ ] Body part examined (Head, Chest, Abdomen, Pelvis, Spine, Extremity)
-    - [ ] Image slice count (total slices in series)
+    - [x] Slice count in the volume
     - [ ] Slice thickness (mm)
-    - [ ] Pixel spacing (in-plane mm resolution)
+    - [x] Voxel spacing in mm, sorted by voxel volume
+    - [x] Width, height and frames
     - [ ] Scanner manufacturer and model (Siemens, GE, Philips, Canon)
     - [ ] Magnetic field strength (Tesla e.g. 1.5T, 3.0T for MRI)
     - [ ] KVP and X-ray tube current (for CT / X-Ray)
     - [ ] Contrast agent used (boolean)
   - [ ] Machine Learning & AI Weights (GGUF, Safetensors, ONNX, Checkpoints)
-    - [ ] Total parameter count (Billions: 1B, 7B, 13B, 70B)
-    - [ ] Quantization precision (FP32, FP16, BF16, INT8, Q4_K_M, Q8_0)
+    - [x] Parameter count
+    - [x] Stored tensor types, including quantized weights
     - [ ] Context window token limit (4k, 8k, 32k, 128k)
-    - [ ] Model architecture family (Llama, Mistral, Gemma, BERT, Whisper, Stable Diffusion)
+    - [x] Model architecture
     - [ ] Attention head count
     - [ ] Transformer layer count
     - [ ] Embedding dimension / Hidden size
     - [ ] Vocabulary size
-    - [ ] Tensor / Weight count
+    - [x] Tensor / Weight count
+    - [x] Graph node count
 
 - [ ] Game Engines, Interactive Fiction, and Game Assets
+  - [x] Game ROM console, title, region and publisher code
+  - [x] Character card title, creator, greetings and lore entries
   - [ ] Minecraft Worlds, Regions & Schematics (NBT, MCA, Schematic, Litematic, MCWorld, MCPack)
-    - [ ] World / Level name (`levelname.txt`, `level.dat`)
+    - [x] World / Level name (`levelname.txt`, `level.dat`)
+    - [x] Saved version, region count, chunks and spawn coordinates
     - [ ] Game mode (Survival, Creative, Adventure, Spectator)
     - [ ] Dimension / Generator type (Overworld, Nether, The End, Flat, Custom)
     - [ ] World seed
-    - [ ] Bounding box dimensions (X × Y × Z blocks)
+    - [x] Structure dimensions in blocks
     - [ ] Structure block volume (X × Y × Z)
     - [ ] Block palette count
     - [ ] Tile entity / Entity count
@@ -700,12 +758,13 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
   - [ ] Valve Source / GoldSrc Assets (VPK, VTF, VMT, VMF, MDL, DEM, BSP)
     - [ ] Map / Level title (BSP, DEM)
     - [ ] Target game / Engine version (Source Engine, GoldSrc)
-    - [ ] Archive contained item count (VPK)
-    - [ ] Texture dimensions (Width × Height) and pixel format (VTF)
+    - [x] Archive contained item count (VPK)
+    - [x] Texture width and height for VTF
+    - [ ] VTF pixel format
     - [ ] Texture frame count (animated VTF)
     - [ ] Shader name and surface property (VMT)
     - [ ] World brush / Geometry count (VMF, BSP)
-    - [ ] Entity count (lights, triggers, spawns) (VMF, BSP)
+    - [x] Entity count in level data
     - [ ] Bone / Skeleton count (MDL)
     - [ ] Hitbox / Bodypart count (MDL)
     - [ ] Gameplay duration / Recorded tick count (DEM)
@@ -722,8 +781,8 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
     - [ ] Enabled plugin count
     - [ ] Package chunk count / Compression method (IoStore, Pak)
   - [ ] id Tech and Retro FPS Mod Packages (WAD, PK3, PK4)
-    - [ ] Wad / Package type (IWAD vs PWAD)
-    - [ ] Map count / Level lump count
+    - [x] Wad / Package type (IWAD vs PWAD)
+    - [x] Map count / Level lump count
     - [ ] Texture / Graphic lump count
     - [ ] Sound effect / Music lump count
   - [ ] Interactive Fiction & Text Adventures (Z-Machine, Glulx, TADS)
@@ -756,24 +815,26 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
     - [ ] Direct dependency count
     - [ ] Minimum OS / SDK version required (e.g. min Android SDK)
   - [ ] Disk Images & Optical Media (ISO, DMG, IMG)
-    - [ ] Volume label / Disc title
-    - [ ] Filesystem type (ISO 9660, UDF, Apple HFS+, APFS, FAT32, ext4)
+    - [x] Volume label / Disc title
+    - [x] Detected filesystem
     - [ ] Bootable flag (is bootable installer image)
-    - [ ] Partition count and partition table scheme (GPT vs MBR)
+    - [x] Partition count
+    - [ ] Partition table scheme (GPT or MBR)
     - [ ] El Torito boot specification / EFI boot partition presence
-    - [ ] Sector size (bytes: 512, 2048, 4096)
+    - [x] Block size in bytes
   - [ ] Virtual Machine Disks & Appliances (VDI, VMDK, VHD, OVA, OVF)
-    - [ ] Virtual disk capacity / Maximum provisioned size
+    - [x] Virtual disk capacity / Maximum provisioned size
     - [ ] Actual allocated file size
     - [ ] Allocation type (Dynamic / Thin provisioned vs Fixed / Pre-allocated)
     - [ ] Virtual disk format version
-    - [ ] Guest operating system identifier
+    - [x] Guest operating system identifier
+    - [x] Virtual CPU count, memory and number of systems
     - [ ] Virtual hardware revision
     - [ ] Snapshot count / Parent snapshot chain depth
   - [ ] BitTorrent Metainfo Files (Torrent)
     - [ ] Content name
-    - [ ] Total payload size (cumulative size of all torrent files)
-    - [ ] File count in torrent
+    - [x] Total payload size (cumulative size of all torrent files)
+    - [x] File count in torrent
     - [ ] Piece size (KB / MB)
     - [ ] Total piece count
     - [ ] Info hash (SHA-1 / BitTorrent v1, SHA-256 / BitTorrent v2)
@@ -784,10 +845,10 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
     - [ ] Private torrent flag
 
 - [ ] Archives and Compressed Containers
-  - [ ] Compressed archive size
-  - [ ] Uncompressed / Extracted content size
-  - [ ] Compression ratio (percentage saved / space reduction factor)
-  - [ ] Contained file count
+  - [x] Compressed archive size
+  - [x] Uncompressed / Extracted content size
+  - [x] Ratio of uncompressed size to archive size
+  - [x] Contained file count
   - [ ] Contained directory count
   - [ ] Encryption / Password protection status (boolean)
   - [ ] Encryption cipher (ZipCrypto, AES-128, AES-256)
@@ -815,7 +876,7 @@ See the [format tracker](file_types-dev.csv) for preview and editing support. Th
     - [ ] ECO opening code (e.g. B90, E60)
     - [ ] Move count / Half-move count
   - [ ] Comics & Graphic Novels (CBZ, CBR, CB7)
-    - [ ] Page count (image files inside archive)
+    - [x] Page count (image files inside archive)
     - [ ] Series / Comic title
     - [ ] Issue number
     - [ ] Publication volume
