@@ -95,6 +95,9 @@ fn ipc_requires_root_and_resolves_pad_dictionary_in_plain_and_compressed_snapsho
     ] {
         let path = Path::new(name);
         assert_eq!(detect(path, &data), Some("IPC-2581"));
+        let mut inv = crate::eda::Inventory::default();
+        metrics(path, &data, &mut inv, &false.into()).unwrap();
+        assert_eq!((inv.title.as_str(), inv.components), ("demo", Some(1)));
         check_strip(name, &data);
         let drawing = read(path, &data, &AtomicBool::new(false))
             .unwrap()
@@ -127,6 +130,9 @@ fn odb_matrix_profiles_pads_and_traces_agree_across_archives() {
     ] {
         let path = Path::new(name);
         assert_eq!(detect(path, &data), Some("ODB++"));
+        let mut inv = crate::eda::Inventory::default();
+        metrics(path, &data, &mut inv, &false.into()).unwrap();
+        assert_eq!(inv.title, "PCB");
         check_strip(name, &data);
         let drawing = read(path, &data, &AtomicBool::new(false))
             .unwrap()

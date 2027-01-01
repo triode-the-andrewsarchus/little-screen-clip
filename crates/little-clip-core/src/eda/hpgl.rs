@@ -72,7 +72,7 @@ impl HpglDocument {
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
 
         let mut parser = Parser::new(text);
-        parser.run(cancelled)?;
+        parser.run(cancelled, Parser::dispatch)?;
         if parser.labels.is_empty() && !parser.segments.iter().any(|seg| seg.pen_down) {
             if let Some(note) = parser.stop_reason {
                 return Err(note);
@@ -290,6 +290,27 @@ impl Scaling {
     }
 }
 
+pub(super) fn metrics(
+    bytes: &[u8],
+    out: &mut super::Inventory,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    let text = String::from_utf8_lossy(bytes);
+    let mut parser = Parser::new(text.trim_start_matches('\u{feff}'));
+    parser.run(cancel, |p, key, line| match &key {
+        b"SP" => p.select_pen(),
+        b"DT" => p.read_label_terminator(),
+        b"LB" => p.read_label(line),
+        b"CO" => p.skip_comment(),
+        _ => p.skip_to_terminator(),
+    })?;
+    if parser.stop_reason.is_none() {
+        out.tools = Some(parser.pens_used.len());
+        out.commands = Some(parser.command_count);
+    }
+    Ok(())
+}
+
 struct Parser<'a> {
     src: &'a [u8],
     pos: usize,
@@ -333,7 +354,11 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn run(&mut self, cancelled: &AtomicBool) -> Result<(), String> {
+    fn run(
+        &mut self,
+        cancelled: &AtomicBool,
+        dispatch: fn(&mut Self, [u8; 2], usize),
+    ) -> Result<(), String> {
         while self.pos < self.src.len() {
             if self.command_count.is_multiple_of(512) {
                 check_cancelled(cancelled, "HPGL parse cancelled")?;
@@ -370,7 +395,7 @@ impl<'a> Parser<'a> {
             }
             self.command_count += 1;
             let cmd_line = self.line;
-            self.dispatch(mnemonic, cmd_line);
+            dispatch(self, mnemonic, cmd_line);
             if self.stop_reason.is_some() {
                 break;
             }

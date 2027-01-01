@@ -30,11 +30,27 @@ pub fn read(path: &Path, bytes: &[u8], cancel: &AtomicBool) -> Result<Drawing, S
     }
     let format = archive::format(path, bytes).ok_or("Unrecognized fabrication file")?;
     if format.is_ipc() {
-        let content = archive::xml(format, bytes)?;
+        let content = archive::xml(format, bytes, MAX_BYTES)?;
         ipc::read(&content, cancel)
     } else {
-        let files = archive::job(format, bytes, cancel)?;
+        let files = archive::job(format, bytes, false, cancel)?;
         odb::read(&files, cancel)
+    }
+}
+
+pub(super) fn metrics(
+    path: &Path,
+    data: &[u8],
+    out: &mut super::Inventory,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    let format = archive::format(path, data).ok_or("Missing fabrication header")?;
+    if format.is_ipc() {
+        let bytes = archive::xml(format, data, 4 << 20)?;
+        ipc::metrics(&bytes, out)
+    } else {
+        let files = archive::job(format, data, true, cancel)?;
+        odb::metrics(&files, out)
     }
 }
 

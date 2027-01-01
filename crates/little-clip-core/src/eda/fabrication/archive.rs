@@ -136,9 +136,9 @@ fn bounded(mut stream: impl Read, limit: usize) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-pub(super) fn xml(kind: Format, bytes: &[u8]) -> Result<Cow<'_, [u8]>, String> {
+pub(super) fn xml(kind: Format, bytes: &[u8], limit: usize) -> Result<Cow<'_, [u8]>, String> {
     match kind {
-        Format::GzipXml => bounded(GzDecoder::new(bytes), MAX_BYTES).map(Cow::Owned),
+        Format::GzipXml => bounded(GzDecoder::new(bytes), limit).map(Cow::Owned),
         Format::ZipXml => {
             let mut archive = zip_content::archive(bytes)?;
             let names: Vec<_> = archive
@@ -151,7 +151,7 @@ pub(super) fn xml(kind: Format, bytes: &[u8]) -> Result<Cow<'_, [u8]>, String> {
             let [name] = names.as_slice() else {
                 return Err("Expected one fabrication XML file in the archive".into());
             };
-            zip_content::entry(&mut archive, name, MAX_BYTES).map(Cow::Owned)
+            zip_content::entry(&mut archive, name, limit).map(Cow::Owned)
         }
         _ => Ok(Cow::Borrowed(bytes)),
     }
@@ -159,9 +159,12 @@ pub(super) fn xml(kind: Format, bytes: &[u8]) -> Result<Cow<'_, [u8]>, String> {
 
 pub(super) type Job = BTreeMap<String, Vec<u8>>;
 
-fn key(name: &str) -> Option<String> {
+fn key(name: &str, matrix_only: bool) -> Option<String> {
     let name = name.trim_start_matches("./").to_ascii_lowercase();
     if name.len() > 512 || name.split('/').any(|part| matches!(part, "" | "." | "..")) {
+        return None;
+    }
+    if matrix_only && !name.ends_with("matrix/matrix") {
         return None;
     }
     odb_member(&name).then_some(name)
@@ -180,15 +183,23 @@ fn insert(
     Ok(())
 }
 
-pub(super) fn job(kind: Format, bytes: &[u8], cancel: &AtomicBool) -> Result<Job, String> {
+pub(super) fn job(
+    kind: Format,
+    bytes: &[u8],
+    matrix_only: bool,
+    cancel: &AtomicBool,
+) -> Result<Job, String> {
     if matches!(kind, Format::Zip) {
-        return zip_job(bytes, cancel);
+        return zip_job(bytes, matrix_only, cancel);
     }
     let mut files = Job::new();
-    let mut remaining = MAX_BYTES;
+    let mut remaining = if matrix_only { 1 << 20 } else { MAX_BYTES };
     let buffer;
     let bytes = if matches!(kind, Format::Tgz) {
-        buffer = bounded(GzDecoder::new(bytes), 64 << 20)?;
+        buffer = bounded(
+            GzDecoder::new(bytes),
+            if matrix_only { 8 << 20 } else { 64 << 20 },
+        )?;
         &buffer[..]
     } else {
         bytes
@@ -202,7 +213,7 @@ pub(super) fn job(kind: Format, bytes: &[u8], cancel: &AtomicBool) -> Result<Job
         }
         let entry = entry.map_err(|e| e.to_string())?;
         if entry.header().entry_type().is_file()
-            && let Some(k) = key(&String::from_utf8_lossy(&entry.path_bytes()))
+            && let Some(k) = key(&String::from_utf8_lossy(&entry.path_bytes()), matrix_only)
         {
             let content = bounded(entry, remaining)?;
             insert(&mut files, k, content, &mut remaining)?;
@@ -211,14 +222,14 @@ pub(super) fn job(kind: Format, bytes: &[u8], cancel: &AtomicBool) -> Result<Job
     Ok(files)
 }
 
-fn zip_job(bytes: &[u8], cancel: &AtomicBool) -> Result<Job, String> {
+fn zip_job(bytes: &[u8], matrix_only: bool, cancel: &AtomicBool) -> Result<Job, String> {
     let mut files = Job::new();
-    let mut remaining = MAX_BYTES;
+    let mut remaining = if matrix_only { 1 << 20 } else { MAX_BYTES };
     let mut archive = zip_content::archive(bytes)?;
     let names: Vec<_> = archive
         .file_names()
         .flatten()
-        .filter_map(|name| key(&name).map(|k| (name.into_owned(), k)))
+        .filter_map(|name| key(&name, matrix_only).map(|k| (name.into_owned(), k)))
         .collect();
     for (name, k) in names {
         check_cancelled(cancel, CANCELLED)?;

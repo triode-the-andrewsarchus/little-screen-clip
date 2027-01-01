@@ -5,6 +5,12 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     out.text(Field::MediaFormat, h.format);
     out.text(Field::Title, h.title);
     out.text(Field::Version, h.version);
+    out.text(Field::Layer, h.layer);
+    out.text(Field::Units, h.units);
+    out.text(Field::Analysis, h.analysis);
+    if let Some(yes) = h.parameterized {
+        out.text(Field::Parameterized, if yes { "Yes" } else { "No" })
+    }
     for (field, value) in [
         (Field::Components, h.components),
         (Field::Nets, h.nets),
@@ -20,6 +26,17 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
         (Field::Boards, h.boards),
         (Field::NetClasses, h.classes),
         (Field::PackageCount, h.files),
+        (Field::Apertures, h.apertures),
+        (Field::ToolCount, h.tools),
+        (Field::Holes, h.holes),
+        (Field::Commands, h.commands),
+        (Field::Variables, h.variables),
+        (Field::Points, h.points),
+        (Field::Nodes, h.nodes),
+        (Field::Traces, h.traces),
+        (Field::Subcircuits, h.subcircuits),
+        (Field::Models, h.models),
+        (Field::Cells, h.cells),
     ] {
         if let Some(n) = value {
             out.number(field, n)

@@ -3,6 +3,7 @@
 mod boardview;
 mod gencad;
 mod specctra;
+pub(super) use specctra::metrics as routing_metrics;
 #[cfg(test)]
 mod tests;
 

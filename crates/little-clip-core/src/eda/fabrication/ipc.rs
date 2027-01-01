@@ -4,7 +4,7 @@ use super::{CANCELLED, Drawing, Placement, Point, arc, check_cancelled};
 use roxmltree::{Document, Node, ParsingOptions};
 use std::{collections::HashMap, sync::atomic::AtomicBool};
 
-pub(super) fn read(bytes: &[u8], cancel: &AtomicBool) -> Result<Drawing, String> {
+fn document(bytes: &[u8]) -> Result<Document<'_>, String> {
     let xml = std::str::from_utf8(bytes).map_err(|_| "Invalid IPC-2581 UTF-8")?;
     let doc = Document::parse_with_options(
         xml,
@@ -18,6 +18,47 @@ pub(super) fn read(bytes: &[u8], cancel: &AtomicBool) -> Result<Drawing, String>
     if !root.has_tag_name("IPC-2581") {
         return Err("Expected an IPC-2581 root".into());
     }
+    Ok(doc)
+}
+
+pub(super) fn metrics(bytes: &[u8], out: &mut crate::eda::Inventory) -> Result<(), String> {
+    let doc = document(bytes)?;
+    let elements = |tag: &'static str| doc.descendants().filter(move |n| n.has_tag_name(tag));
+    out.layers = Some(elements("Layer").count());
+    out.copper = Some(
+        elements("Layer")
+            .filter(|n| n.attribute("layerFunction") == Some("CONDUCTOR"))
+            .count(),
+    );
+    out.boards = Some(elements("Step").count());
+    out.version = doc
+        .root_element()
+        .attribute("revision")
+        .unwrap_or_default()
+        .into();
+    out.units = elements("CadHeader")
+        .next()
+        .and_then(|n| n.attribute("units"))
+        .unwrap_or_default()
+        .into();
+    if let Some(step) = elements("Step").next() {
+        out.title = step.attribute("name").unwrap_or_default().into();
+        out.components = Some(
+            step.descendants()
+                .filter(|n| n.has_tag_name("Component"))
+                .count(),
+        );
+        out.nets = Some(
+            step.descendants()
+                .filter(|n| n.has_tag_name("LogicalNet"))
+                .count(),
+        );
+    }
+    Ok(())
+}
+
+pub(super) fn read(bytes: &[u8], cancel: &AtomicBool) -> Result<Drawing, String> {
+    let doc = document(bytes)?;
     let unit = doc
         .descendants()
         .find(|n| n.has_tag_name("CadHeader"))
@@ -59,7 +100,8 @@ pub(super) fn read(bytes: &[u8], cancel: &AtomicBool) -> Result<Drawing, String>
     }
     board.drawing.details.push((
         "Revision".into(),
-        root.attribute("revision")
+        doc.root_element()
+            .attribute("revision")
             .unwrap_or("Unspecified")
             .chars()
             .take(32)

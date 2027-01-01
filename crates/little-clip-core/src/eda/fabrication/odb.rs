@@ -49,7 +49,7 @@ pub(super) fn read(files: &Job, cancel: &AtomicBool) -> Result<Drawing, String> 
     Ok(drawing)
 }
 
-fn first_step(files: &Job) -> Result<(String, &str, bool), String> {
+fn matrix(files: &Job) -> Result<(&str, &str), String> {
     let mut matrices = files.iter().filter_map(|(path, data)| {
         let base = path.strip_suffix("matrix/matrix")?;
         (base.is_empty() || base.ends_with('/')).then_some((base, data))
@@ -59,6 +59,40 @@ fn first_step(files: &Job) -> Result<(String, &str, bool), String> {
         return Err("Multiple ODB++ jobs in one archive".into());
     }
     let matrix = std::str::from_utf8(bytes).map_err(|_| "Invalid ODB++ matrix")?;
+    Ok((base, matrix))
+}
+
+pub(super) fn metrics(files: &Job, out: &mut crate::eda::Inventory) -> Result<(), String> {
+    let (_, matrix) = matrix(files)?;
+    let mut layers = 0;
+    let mut copper = 0;
+    for block in matrix.split('}') {
+        let Some((name, body)) = block.split_once('{') else {
+            continue;
+        };
+        if name.split_whitespace().last() != Some("LAYER") {
+            continue;
+        }
+        layers += 1;
+        let kind = body
+            .lines()
+            .filter_map(|l| l.split_once('='))
+            .find(|(k, _)| k.trim() == "TYPE");
+        if matches!(
+            kind.map(|(_, v)| v.trim()),
+            Some("SIGNAL" | "POWER_GROUND" | "MIXED")
+        ) {
+            copper += 1
+        }
+    }
+    out.layers = Some(layers);
+    out.copper = Some(copper);
+    out.title = first_step(files)?.1.into();
+    Ok(())
+}
+
+fn first_step(files: &Job) -> Result<(String, &str, bool), String> {
+    let (base, matrix) = matrix(files)?;
     let mut steps = matrix.split('}').filter_map(|block| {
         let (kind, content) = block.split_once('{')?;
         if kind.split_whitespace().last()? != "STEP" {

@@ -1305,6 +1305,16 @@ fn find_raw_data_marker(bytes: &[u8]) -> Option<(bool, usize)> {
         .map(|(is_bin, _, end)| (is_bin, end))
 }
 
+pub(super) fn raw_metrics(prefix: &[u8], out: &mut super::Inventory) -> Result<(), String> {
+    let (_, end) = find_raw_data_marker(prefix).ok_or("SPICE header missing or too long")?;
+    let meta = parse_ltspice_header(&prefix[..end])?;
+    out.title = meta.title;
+    out.analysis = meta.plot_name;
+    out.variables = Some(meta.nvars);
+    out.points = Some(meta.npoints);
+    Ok(())
+}
+
 fn parse_ltspice_header(header_bytes: &[u8]) -> Result<RawHeaderMeta, String> {
     let text = decode_spice_text(header_bytes);
     let mut meta = RawHeaderMeta::default();

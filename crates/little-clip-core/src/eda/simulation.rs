@@ -123,6 +123,19 @@ fn ads(out: &mut Drawing, text: &str, cancel: &AtomicBool) -> Result<(), String>
     Ok(())
 }
 
+pub(super) fn ads_metrics(text: &str, out: &mut super::Inventory) {
+    let mut declarations = 0;
+    let mut continuation = false;
+    for line in text.lines().map(str::trim) {
+        let skip = continuation;
+        continuation = line.ends_with('\\');
+        if !skip && !line.starts_with([';', '#']) && ads_item(line, "").is_some() {
+            declarations += 1;
+        }
+    }
+    out.commands = Some(declarations);
+}
+
 fn ads_item(line: &str, scope: &str) -> Option<(String, String)> {
     let (kind, rest) = line.split_once(':')?;
     if kind.len() > 96 || kind.contains(['=', ' ', '\t']) {

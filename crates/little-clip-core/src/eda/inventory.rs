@@ -1,7 +1,9 @@
 //! Saved design declarations for sorting. No conversion, companion reads,
 //! simulation, footprint layout, rasterization or renderer cache dependency.
 mod boards;
+mod chips;
 mod electronics;
+mod engineering;
 use super::{EdaFormat, altium, check_cancelled, imports, kicad, ltspice, projects, spice};
 use crate::{file_format::lowercase_extension, file_source::read_held_snapshot};
 use std::{
@@ -33,6 +35,21 @@ pub struct Inventory {
     pub boards: Option<usize>,
     pub files: Option<usize>,
     pub classes: Option<usize>,
+    pub layer: String,
+    pub units: String,
+    pub apertures: Option<usize>,
+    pub tools: Option<usize>,
+    pub holes: Option<usize>,
+    pub commands: Option<usize>,
+    pub analysis: String,
+    pub variables: Option<usize>,
+    pub points: Option<usize>,
+    pub traces: Option<usize>,
+    pub nodes: Option<usize>,
+    pub subcircuits: Option<usize>,
+    pub models: Option<usize>,
+    pub parameterized: Option<bool>,
+    pub cells: Option<usize>,
 }
 
 impl Inventory {
@@ -62,24 +79,63 @@ pub fn inventory(path: &Path, file: &mut File, cancel: &AtomicBool) -> Result<In
         ..Default::default()
     };
     let size = file.metadata().map_err(|e| e.to_string())?.len();
+    if ext == "raw" {
+        // Read as far as the variable table even in multi-gigabyte files.
+        // The waveform samples themselves are never required for sorting.
+        let mut prefix = vec![0; size.min(256 << 10) as usize];
+        file.read_exact_at(&mut prefix, 0)
+            .map_err(|e| e.to_string())?;
+        spice::raw_metrics(&prefix, &mut info)?;
+        return Ok(info);
+    }
     if size > 4 << 20 {
         return Ok(info);
     }
     let data = read_held_snapshot(file, 4 << 20)
         .map_err(|e| e.to_string())?
         .0;
-    match ext.as_ref() {
-        "kicad_pro" => project(path, &data, &mut info, cancel)?,
-        "kicad_pcb" | "kicad_sch" | "kicad_mod" | "kicad_sym" => {
-            boards::kicad(&data, &mut info, cancel)?
-        }
-        "pcblib" | "schlib" | "schdoc" | "prjpcb" | "pcbdoc" | "cmpcbdoc" | "cspcbdoc"
-        | "swpcbdoc" => altium::metrics(&ext, &data, &mut info, cancel)?,
-        "json" | "zip" | "epro" | "pdsprj" => electronics::project(&ext, &data, &mut info)?,
-        _ => boards::other(&ext, &data, &mut info, cancel)?,
-    }
+    inspect(path, &ext, &data, &mut info, cancel)?;
     check_cancelled(cancel, "Design inventory cancelled")?;
     Ok(info)
+}
+
+fn inspect(
+    path: &Path,
+    ext: &str,
+    data: &[u8],
+    info: &mut Inventory,
+    cancel: &AtomicBool,
+) -> Result {
+    match info.format {
+        "IPC-2581" | "ODB++" => super::fabrication::metrics(path, data, info, cancel),
+        "Gerber" | "Excellon Drill" => super::gerber::metrics(path, data, info, cancel),
+        "Gerber Job" | "Pick & Place" | "HPGL Plot" | "GenCAD" | "Specctra DSN" => {
+            engineering::artwork(path, data, info, cancel)
+        }
+        "LTspice Plot Settings" | "Micro-Cap" | "Keysight ADS netlist" | "SPICE Netlist" => {
+            engineering::circuit(path, data, info, cancel)
+        }
+        "GDSII" | "OASIS" | "Caltech CIF" | "LEF" | "DEF" => chips::read(data, info, cancel),
+        _ => design(path, ext, data, info, cancel),
+    }
+}
+
+fn design(
+    path: &Path,
+    ext: &str,
+    data: &[u8],
+    info: &mut Inventory,
+    cancel: &AtomicBool,
+) -> Result {
+    match ext {
+        "kicad_pro" => project(path, data, info, cancel)?,
+        "kicad_pcb" | "kicad_sch" | "kicad_mod" | "kicad_sym" => boards::kicad(data, info, cancel)?,
+        "pcblib" | "schlib" | "schdoc" | "prjpcb" | "pcbdoc" | "cmpcbdoc" | "cspcbdoc"
+        | "swpcbdoc" => altium::metrics(ext, data, info, cancel)?,
+        "json" | "zip" | "epro" | "pdsprj" => electronics::project(ext, data, info)?,
+        _ => boards::other(ext, data, info, cancel)?,
+    }
+    Ok(())
 }
 
 fn label(path: &Path, ext: &str, head: &[u8]) -> Option<&'static str> {
@@ -137,6 +193,66 @@ mod tests {
             (pads.components, pads.nets, pads.copper),
             (Some(1), Some(1), Some(4))
         );
+    }
+
+    #[test]
+    fn simulation_inventory_handles_large_sparse_files_and_keeps_includes_inert() {
+        let mut f = tempfile::tempfile().unwrap();
+        f.write_all(b"Title: Example\nPlotname: Transient Analysis\nFlags: real\nNo. Variables: 2\nNo. Points: 50000000\nVariables:\n0 time time\n1 V(out) voltage\nBinary:\n").unwrap();
+        f.set_len(600_000_000).unwrap();
+        f.rewind().unwrap();
+        let h = inventory(Path::new("large.raw"), &mut f, &false.into()).unwrap();
+        assert_eq!((h.points, h.variables), (Some(50_000_000), Some(2)));
+        assert_eq!(h.analysis, "Transient Analysis");
+        let net=read("divider.cir",b"Voltage divider\n.include missing.lib\n.param r=1k\nV1 i 0 3\nR1 i o r\nR2 o 0 r\n.op\n.end");
+        assert_eq!(net.components, Some(3));
+        assert_eq!(net.parameterized, Some(true));
+    }
+
+    #[test]
+    fn mask_inventory_requires_complete_records_and_counts_distinct_layers() {
+        let mut stream = b"\0\x06\0\x02\x02X\0\x1c\x01\x02".to_vec();
+        stream.extend_from_slice(&[0; 24]);
+        stream.extend_from_slice(b"\0\x08\x02\x06demo\0\x1c\x05\x02");
+        stream.extend_from_slice(&[0; 24]);
+        stream
+            .extend_from_slice(b"\0\x06\x0d\x02\0\x03\0\x06\x0d\x02\0\x03\0\x04\x07\0\0\x04\x04\0");
+        let layout = read("chip.gds", &stream);
+        assert_eq!(layout.title, "demo");
+        assert_eq!((layout.cells, layout.layers), (Some(1), Some(1)));
+        stream.pop();
+        assert!(
+            chips::read(
+                &stream,
+                &mut Inventory {
+                    format: "GDSII",
+                    ..Default::default()
+                },
+                &false.into()
+            )
+            .is_err()
+        );
+        let cif = read(
+            "layout.cif",
+            b"(test; DS 9;); DS 1; L FOO; B 10 20 0 0; DF; E",
+        );
+        assert_eq!((cif.cells, cif.layers), (Some(1), Some(1)));
+        let lef = read(
+            "logic.lef",
+            b"VERSION 5.8 ;\nMACRO inv\n CLASS CORE ;\n LAYER M1 ;\nEND inv\n",
+        );
+        assert_eq!((lef.cells, lef.layers), (Some(1), Some(1)));
+        let def = read(
+            "logic.def",
+            b"DESIGN logic ;\nCOMPONENTS 42 ;\nNETS 72 ;\nPINS 6 ;\nEND DESIGN",
+        );
+        assert_eq!(
+            (def.components, def.nets, def.pins),
+            (Some(42), Some(72), Some(6))
+        );
+        let oas = read("test.oas", b"%SEMI-OASIS\r\n\x01\x031.0");
+        assert_eq!(oas.version, "1.0");
+        assert!(oas.cells.is_none());
     }
 
     #[test]

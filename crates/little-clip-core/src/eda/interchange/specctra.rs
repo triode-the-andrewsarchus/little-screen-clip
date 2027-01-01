@@ -4,7 +4,7 @@ use super::{
 use eda_view::kicad::sexp::{SExp, parse as sexp};
 use std::{collections::BTreeMap, sync::atomic::AtomicBool};
 
-pub(super) fn parse(out: &mut Drawing, text: &str, cancel: &AtomicBool) -> Result<(), String> {
+fn document(text: &str) -> Result<SExp, String> {
     // Use the bounded-depth KiCad reader. Specctra declares its quote
     // delimiter as a bare double quote, which isn't a KiCad string.
     if text.len() > 12 << 20
@@ -17,6 +17,33 @@ pub(super) fn parse(out: &mut Drawing, text: &str, cancel: &AtomicBool) -> Resul
     if !root.has_tag("pcb") {
         return Err("Expected Specctra PCB".into());
     }
+    Ok(root)
+}
+
+pub(in crate::eda) fn metrics(text: &str, out: &mut crate::eda::Inventory) -> Result<(), String> {
+    let root = document(text)?;
+    out.units = root
+        .child_str("unit")
+        .or_else(|| root.child_str("resolution"))
+        .unwrap_or_default()
+        .into();
+    out.components = root.get("placement").map(|p| {
+        p.children_named("component")
+            .flat_map(|c| c.children_named("place"))
+            .count()
+    });
+    out.nets = root.get("network").map(|n| n.children_named("net").count());
+    out.vias = root.get("wiring").map(|w| w.children_named("via").count());
+    out.copper = root.get("structure").map(|s| {
+        s.children_named("layer")
+            .filter(|l| matches!(l.child_str("type"), Some("signal" | "power")))
+            .count()
+    });
+    Ok(())
+}
+
+pub(super) fn parse(out: &mut Drawing, text: &str, cancel: &AtomicBool) -> Result<(), String> {
+    let root = document(text)?;
     let scale = unit(
         root.child_str("unit")
             .or_else(|| root.child_str("resolution"))

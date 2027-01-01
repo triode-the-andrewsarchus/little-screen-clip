@@ -125,17 +125,8 @@ impl GerberDocument {
         chord_mm: f64,
         cancelled: &AtomicBool,
     ) -> Result<Self, String> {
-        check_cancelled(cancelled, "Gerber parse cancelled")?;
         let text_lossy = bounded_source_text(bytes);
-        let parser_input = normalize_eagle_file_attributes(bytes);
-        let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            gerber_parser::parse(BufReader::new(Cursor::new(parser_input.as_ref())))
-                .map_err(|(_, error)| format!("Gerber parse error: {error}"))
-        }))
-        .map_err(|_| "Gerber parser failed on malformed input".to_string())??;
-        check_cancelled(cancelled, "Gerber parse cancelled")?;
-
-        let meta = inspect_gerber_header(path, &parsed);
+        let (parsed, meta) = header(path, bytes, cancelled)?;
         let gerber = GerberLayerData::new(meta.name_layer_type, parsed)
             .map_err(|error| format!("Invalid Gerber data: {error}"))?;
         check_cancelled(cancelled, "Gerber parse cancelled")?;
@@ -378,6 +369,92 @@ pub fn looks_like_gerber(bytes: &[u8]) -> bool {
         }
     }
     hits >= 2 || (hits >= 1 && text.contains("D0") && text.contains('*'))
+}
+
+fn header(
+    path: &Path,
+    bytes: &[u8],
+    cancelled: &AtomicBool,
+) -> Result<(gerber_parser::GerberDoc, GerberHeaderMeta), String> {
+    check_cancelled(cancelled, "Gerber parse cancelled")?;
+    let parser_input = normalize_eagle_file_attributes(bytes);
+    let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        gerber_parser::parse(BufReader::new(Cursor::new(parser_input.as_ref())))
+            .map_err(|(_, error)| format!("Gerber parse error: {error}"))
+    }))
+    .map_err(|_| "Gerber parser failed on malformed input".to_string())??;
+    check_cancelled(cancelled, "Gerber parse cancelled")?;
+    let meta = inspect_gerber_header(path, &parsed);
+    Ok((parsed, meta))
+}
+
+// Inventory counts declarations only. Do not expand macros, flash arrays
+// or tessellate geometry just to fill columns in a directory listing.
+pub(super) fn metrics(
+    path: &Path,
+    bytes: &[u8],
+    out: &mut super::Inventory,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    if out.format == "Excellon Drill" && !looks_like_gerber(bytes) {
+        return drill_metrics(bytes, out, cancel);
+    }
+    let (doc, meta) = header(path, bytes, cancel)?;
+    out.format = "Gerber";
+    out.layer = meta
+        .x2_function
+        .as_ref()
+        .map(format_file_function)
+        .unwrap_or_else(|| resolve_layer_type_label(meta.name_layer_type, None));
+    out.apertures = Some(
+        doc.commands
+            .iter()
+            .flatten()
+            .filter(|c| {
+                matches!(
+                    c,
+                    Command::ExtendedCode(ExtendedCode::ApertureDefinition(_))
+                )
+            })
+            .count(),
+    );
+    if doc.units.is_some() {
+        out.units = meta.units;
+    }
+    Ok(())
+}
+
+fn drill_metrics(
+    bytes: &[u8],
+    out: &mut super::Inventory,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    use lib_gerber_edit::excellon_format::{Command as Drill, GeometricCode, Mode};
+    check_excellon_repeat_budget(bytes, MAX_EXCELLON_REPEATS, cancel)?;
+    let cleaned = strip_excellon_park_tool(bytes);
+    let doc =
+        parse_excellon(BufReader::new(Cursor::new(cleaned.as_ref()))).map_err(|e| e.to_string())?;
+    out.tools = Some(doc.tools.len());
+    out.layer = "Drill".into();
+    out.units = match doc.unit.unit {
+        Unit::Inches => "Inches (in)",
+        Unit::Millimeters => "Millimeters (mm)",
+    }
+    .into();
+    let mut drilling = true;
+    let mut holes = 0;
+    for cmd in doc.commands {
+        match cmd {
+            Ok(Drill::Geometric(GeometricCode::Mode(mode))) => {
+                drilling = matches!(mode, Mode::DrillMode | Mode::CannedDrill)
+            }
+            Ok(Drill::Coordinate(..)) if drilling => holes += 1,
+            Err(_) => return Ok(()),
+            _ => {}
+        }
+    }
+    out.holes = Some(holes);
+    Ok(())
 }
 
 struct GerberHeaderMeta {

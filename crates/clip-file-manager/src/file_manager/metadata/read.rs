@@ -172,9 +172,13 @@ fn read_tags(
         | Category::Daw
         | Category::AudioPatch
         | Category::Wavetable => sound::read(input, out)?,
-        Category::Pcb | Category::Schematic | Category::Component | Category::EdaProject => {
-            electronics::read(input, out)?
-        }
+        Category::Pcb
+        | Category::Schematic
+        | Category::Component
+        | Category::EdaProject
+        | Category::Artwork
+        | Category::Circuit
+        | Category::Chip => electronics::read(input, out)?,
         Category::Scene
         | Category::Material
         | Category::Motion
