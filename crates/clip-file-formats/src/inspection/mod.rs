@@ -444,8 +444,8 @@ fn decode(
         "vpk" => levels::read_vpk(file, cancel),
         "vmf" | "bsp" => levels::read(file, ext, cancel),
         "maxpat" | "sb3" | "blocks" => blocks::read(file, ext, cancel),
-        "hdf" | "h4" | "hdf4" | "h5" | "hdf5" | "nc4" | "zarr" | "grib" | "grib2" | "grb"
-        | "grb2" | "nc" | "mat" => arrays::read(file, ext, cancel),
+        "hdf" | "h4" | "hdf4" | "h5" | "hdf5" | "nc4" | "npy" | "npz" | "zarr" | "grib"
+        | "grib2" | "grb" | "grb2" | "nc" | "mat" => arrays::read(file, ext, cancel),
         "nbt" | "mcr" | "schematic" | "schem" | "litematic" | "mcworld" | "mctemplate"
         | "mcpack" | "mcaddon" => voxel::read(file, ext, cancel),
         "apk" | "jar" | "war" | "ear" | "crx" | "xpi" | "iso" | "squashfs" | "sqfs" | "deb"

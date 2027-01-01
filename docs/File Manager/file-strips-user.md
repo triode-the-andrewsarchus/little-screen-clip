@@ -145,6 +145,7 @@ The header tells you what the row counts. A document can have more pages, cells 
 | [SQLite](strip:database) | .sqlite .sqlite3 .db .db3 | Database tables and schema information. |
 | [Arrow and Parquet tables](strip:columnar) | .arrow .feather .parquet .duckdb .ddb | Open to page through rows and columns. Select a base table for DuckDB. |
 | [HDF datasets](strip:hdf) | .hdf .h4 .hdf4 .h5 .hdf5 | Browse dataset paths and select a numeric array. Move a dimension slider to sample another plane. |
+| [NumPy arrays](strip:numpy) | .npy .npz | Pick an array, move through its leading axes and inspect values, profiles or a histogram. Complex numbers show magnitude. Object arrays show metadata only. |
 | [NetCDF variables](strip:netcdf) | .nc .nc4 | Check the units and dimensions, then compare a row profile with the heatmap. |
 | [MATLAB workspaces](strip:matlab) | .mat | Choose a saved variable and inspect a plane, profile or histogram. Large Level 5 arrays can show metadata only. |
 | [Zarr stores](strip:zarr) | .zarr zarr.json .zarray .zgroup | Click the strip to inspect a store or **Open folder** to browse it. Pick an array in **Datasets**. Switch between **Heatmap**, **Profile** and **Histogram**. Files keeps the chart choice as you switch datasets. You can also open a metadata file or a zipped .zarr store. |

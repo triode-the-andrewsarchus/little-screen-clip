@@ -172,20 +172,11 @@ impl Encoding {
     }
 
     fn locate(&self, index: &[usize], chunk: &mut [usize]) -> usize {
-        let mut offset = 0;
-        let mut stride = 1;
-        for step in 0..index.len() {
-            let axis = if self.column_major {
-                step
-            } else {
-                index.len() - step - 1
-            };
+        super::flat_index(&self.chunks, self.column_major, |axis| {
             let n = self.chunks[axis];
             chunk[axis] = index[axis] / n;
-            offset += (index[axis] % n) * stride;
-            stride *= n; // Chunk product and byte size checked by metadata::array.
-        }
-        offset
+            index[axis] % n
+        })
     }
 
     fn plan(&self, slice: &Slice, cancel: &AtomicBool) -> Option<BTreeSet<Vec<usize>>> {

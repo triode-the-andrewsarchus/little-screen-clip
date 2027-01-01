@@ -4,6 +4,7 @@
 mod grib;
 mod matlab;
 mod netcdf;
+pub(super) mod numpy;
 mod zarr;
 
 use super::{AtomicBool, Dataset, EDGE, File, Ordering, Packet, Plane};
@@ -64,6 +65,19 @@ enum Kind {
     F64,
 }
 
+const TYPES: [(Kind, &str, &str); 10] = [
+    (Kind::I8, "i1", "int8"),
+    (Kind::U8, "u1", "uint8"),
+    (Kind::I16, "i2", "int16"),
+    (Kind::U16, "u2", "uint16"),
+    (Kind::I32, "i4", "int32"),
+    (Kind::U32, "u4", "uint32"),
+    (Kind::I64, "i8", "int64"),
+    (Kind::U64, "u8", "uint64"),
+    (Kind::F32, "f4", "float32"),
+    (Kind::F64, "f8", "float64"),
+];
+
 impl Kind {
     fn size(self) -> usize {
         match self {
@@ -119,6 +133,25 @@ fn inflate(bytes: &[u8], len: usize) -> Option<Vec<u8>> {
 
 fn count(shape: &[usize]) -> Option<usize> {
     shape.iter().copied().try_fold(1usize, usize::checked_mul)
+}
+
+// Row-major and Fortran-order offsets for a validated shape or chunk.
+// Callers check the product and indices before walking a plane.
+fn flat_index(
+    shape: &[usize],
+    column_major: bool,
+    mut coordinate: impl FnMut(usize) -> usize,
+) -> usize {
+    let mut offset = 0;
+    for step in 0..shape.len() {
+        let axis = if column_major {
+            shape.len() - step - 1
+        } else {
+            step
+        };
+        offset = offset * shape[axis] + coordinate(axis);
+    }
+    offset
 }
 
 // Match the helper's stable ordering, preferring plottable fields over axes.

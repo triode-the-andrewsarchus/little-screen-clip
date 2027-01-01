@@ -2,18 +2,7 @@
 use super::{Array, Compression, Dataset, Encoding, Kind, MAX_DECODED, count};
 use serde_json::Value;
 
-const TYPES: [(Kind, &str, &str); 10] = [
-    (Kind::I8, "i1", "int8"),
-    (Kind::U8, "u1", "uint8"),
-    (Kind::I16, "i2", "int16"),
-    (Kind::U16, "u2", "uint16"),
-    (Kind::I32, "i4", "int32"),
-    (Kind::U32, "u4", "uint32"),
-    (Kind::I64, "i8", "int64"),
-    (Kind::U64, "u8", "uint64"),
-    (Kind::F32, "f4", "float32"),
-    (Kind::F64, "f8", "float64"),
-];
+use super::super::TYPES;
 
 fn dimensions(values: &Value) -> Option<Vec<usize>> {
     let axes = values.as_array()?;

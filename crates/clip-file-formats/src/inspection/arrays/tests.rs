@@ -243,3 +243,88 @@ fn nested_zarr_v3_directories_preserve_group_paths() {
     assert_eq!(data.datasets[0].name, "ocean/surge");
     assert_eq!(data.first.as_ref().unwrap().width, 32);
 }
+
+#[test]
+fn numpy_storage_orders_and_compression_agree_on_slices() {
+    use std::io::{Seek, SeekFrom, Write};
+    let token = AtomicBool::new(false);
+    let mut file = fixture("surface.npy");
+    file.seek(SeekFrom::Start(43)).unwrap();
+    let plain = arrays(read(&file, "npy", &token).unwrap());
+    assert_eq!(plain.datasets[0].shape, [3, 30, 48]);
+    let mut zip = zip::ZipWriter::new(tempfile::NamedTempFile::new().unwrap());
+    zip.start_file(
+        "test.npy",
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+    )
+    .unwrap();
+    zip.write_all(include_bytes!("../../../tests/fixtures/surface.npy"))
+        .unwrap();
+    let mut stored = zip.finish().unwrap();
+    let pos = stored.stream_position().unwrap();
+    let stored_set = arrays(read(stored.as_file(), "npz", &token).unwrap());
+    let packed = arrays(read(&fixture("surface.npz"), "npz", &token).unwrap());
+    assert_eq!(packed.datasets[0].name, "height");
+    assert_eq!(packed.datasets[4].name, "label");
+    assert!(!packed.datasets[4].numeric);
+    let expected = plain.reader.unwrap().request(0, &[2], &token).unwrap();
+    assert!((expected.values[0].unwrap() - 0.44f64.sin()).abs() < 1e-6);
+    for array in [stored_set, packed] {
+        assert_eq!(
+            array.first.unwrap().values,
+            plain.first.as_ref().unwrap().values
+        );
+        let reader = array.reader.unwrap();
+        assert_eq!(
+            reader.request(0, &[2], &token).unwrap().values,
+            expected.values
+        );
+        assert!(reader.request(0, &[3], &token).is_err());
+        assert!(reader.request(0, &[0], &true.into()).is_err());
+    }
+    assert_eq!(file.stream_position().unwrap(), 43);
+    assert_eq!(stored.stream_position().unwrap(), pos);
+}
+
+#[test]
+fn numpy_switches_dtypes_and_keeps_missing_values() {
+    let token = AtomicBool::new(false);
+    let array = arrays(read(&fixture("surface.npz"), "npz", &token).unwrap());
+    let reader = array.reader.unwrap();
+    let signal = reader.request(1, &[], &token).unwrap();
+    assert!(signal.magnitude);
+    assert_eq!(signal.values, [Some(5.), Some(12.)]);
+    assert_eq!(
+        reader.request(2, &[], &token).unwrap().values[11],
+        Some(11.)
+    );
+    assert_eq!(reader.request(3, &[], &token).unwrap().values, [None]);
+    assert!(reader.request(4, &[], &token).is_err());
+}
+
+#[test]
+fn numpy_limits_shapes_never_executes_object_data_and_bounds_sparse_samples() {
+    use std::io::Write;
+    fn make(descr: &str, shape: &str, length: u64) -> tempfile::NamedTempFile {
+        let header =
+            format!("{{'descr': '{descr}', 'shape': ({shape},), 'fortran_order': False}}\n");
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(b"\x93NUMPY\x03\x00").unwrap();
+        file.write_all(&(header.len() as u32).to_le_bytes())
+            .unwrap();
+        file.write_all(header.as_bytes()).unwrap();
+        file.as_file()
+            .set_len(12 + header.len() as u64 + length)
+            .unwrap();
+        file
+    }
+    let token = AtomicBool::new(false);
+    for shape in ["256", "4294967296,4294967296", "9007199254740993"] {
+        assert!(read(make("<f4", shape, 12).as_file(), "npy", &token).is_err());
+    }
+    let obj = arrays(read(make("|O", "1", 32).as_file(), "npy", &token).unwrap());
+    assert!(obj.first.is_none() && !obj.datasets[0].numeric);
+    let single =
+        arrays(read(make("|b1", "167772160", 160 << 20).as_file(), "npy", &token).unwrap());
+    assert_eq!(single.first.unwrap().values.len(), EDGE);
+}

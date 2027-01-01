@@ -313,6 +313,8 @@ fn is_inspection(ext: &str) -> bool {
             | "h5"
             | "hdf5"
             | "nc4"
+            | "npy"
+            | "npz"
             | "zarr"
             | "grib"
             | "grib2"

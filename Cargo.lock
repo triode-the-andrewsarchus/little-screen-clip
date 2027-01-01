@@ -1979,6 +1979,7 @@ dependencies = [
  "fastrand",
  "flate2",
  "glam 0.33.12",
+ "half",
  "hound",
  "ical",
  "image 0.25.10",

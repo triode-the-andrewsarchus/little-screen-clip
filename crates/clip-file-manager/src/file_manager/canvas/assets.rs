@@ -243,6 +243,8 @@ impl Sources {
                             | "hdf5"
                             | "nc"
                             | "nc4"
+                            | "npy"
+                            | "npz"
                             | "mat"
                             | "zarr"
                             | "grib"

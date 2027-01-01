@@ -230,6 +230,9 @@ impl Reader {
         }
         self.source.check_file(&self.file)?;
         let decode = |file: &File, mode: &str| -> Result<Packet, String> {
+            if matches!(self.ext.as_str(), "npy" | "npz") {
+                return native::numpy::read(file, &self.ext, row, fixed, token);
+            }
             if let Some(packet) = native::read(file, &self.ext, row, fixed, mode, token) {
                 return Ok(packet);
             }

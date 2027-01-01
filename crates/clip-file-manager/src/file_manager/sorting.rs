@@ -354,9 +354,9 @@ fn named_family(ext: &str) -> Option<Category> {
         "pgn" => C::Chess,
         "gsheet" => C::Spreadsheet,
         "arrow" | "feather" | "parquet" | "duckdb" | "ddb" => C::Table,
-        "hdf" | "h4" | "hdf4" | "h5" | "hdf5" | "nc4" | "zarr" | "grib" | "grib2" | "grb"
-        | "grb2" | "fits" | "xisf" | "lscbench" | "lsccapture" | "lscfield" | "lsclight"
-        | "lscmask" | "lscstokes" => C::Scientific,
+        "hdf" | "h4" | "hdf4" | "h5" | "hdf5" | "nc4" | "npy" | "npz" | "zarr" | "grib"
+        | "grib2" | "grb" | "grb2" | "fits" | "xisf" | "lscbench" | "lsccapture" | "lscfield"
+        | "lsclight" | "lscmask" | "lscstokes" => C::Scientific,
         "gguf" | "onnx" | "safetensors" => C::Model,
         "vcf" | "vcard" | "mbox" => C::Correspondence,
         "m3u" | "m3u8" | "pls" | "xspf" | "asx" | "cue" | "m4s" => C::Playlist,

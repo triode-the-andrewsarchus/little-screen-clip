@@ -71,6 +71,7 @@ SAMPLES = {
     'sketch': FORMATS / 'harbor.sketch',
     'indesign': FORMATS / 'harbor.idml',
     'hdf': FORMATS / 'tide.h5',
+    'numpy': FORMATS / 'surface.npz',
     'netcdf': FORMATS / 'tide.nc',
     'matlab': FORMATS / 'tide.mat',
     'zarr': FORMATS / 'tide.zarr',

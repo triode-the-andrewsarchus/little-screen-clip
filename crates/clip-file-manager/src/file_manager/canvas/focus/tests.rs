@@ -441,6 +441,8 @@ fn structured_records_reach_strips_readers_and_inline_canvas_controls() {
 #[test]
 fn visual_records_reach_the_file_and_canvas_readers() {
     check_fixtures(&[
+        "surface.npy",
+        "surface.npz",
         "survey.ktx",
         "harbor.wad",
         "reef.ctb",
@@ -513,6 +515,7 @@ fn isolated_formats_reach_the_file_and_canvas_readers() {
         "breeze.grib2",
     ]);
 }
+
 fn check_fixtures(names: &[&str]) {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../clip-file-formats/tests/fixtures");
     let root = Arc::new(DocumentResources::in_directory(&folder).unwrap());

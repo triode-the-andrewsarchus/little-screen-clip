@@ -411,7 +411,11 @@ pub fn open_content(path: &Path, follow: bool) -> io::Result<File> {
     open_pinned_content(&pinned)
 }
 
-fn open_pinned_content(pinned: &File) -> io::Result<File> {
+/// Reopen a pinned ordinary file with an independent read position.
+///
+/// # Errors
+/// Rejects protected handles and files that cannot be reopened for reading.
+pub fn open_pinned_content(pinned: &File) -> io::Result<File> {
     require_regular_content(pinned)?;
     let file = std::fs::OpenOptions::new()
         .read(true)

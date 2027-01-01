@@ -6,6 +6,7 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+half = "2.7"
 hound = "3.5.1"
 encoding_rs = "0.8"
 glam = "0.33"
