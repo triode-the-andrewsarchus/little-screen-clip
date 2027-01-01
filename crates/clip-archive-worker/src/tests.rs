@@ -65,6 +65,9 @@ fn only_ordinary_unencrypted_entries_with_known_sizes_are_accepted() {
     assert!(header(&entry, &mut names).is_err());
     entry.set_filetype(AE_IFREG);
     assert_eq!(header(&entry, &mut names).unwrap(), ("story", false, 128));
+    entry.set_nlink(2);
+    assert!(header(&entry, &mut names).is_err());
+    entry.set_nlink(1);
     entry.set_hardlink("other");
     assert!(header(&entry, &mut names).is_err());
     let mut link = Entry::new();

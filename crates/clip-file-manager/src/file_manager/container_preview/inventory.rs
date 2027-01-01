@@ -69,7 +69,7 @@ pub(in crate::file_manager) fn archive(path: &Path) -> bool {
     }
     compressed::supported(path)
         || path.extension().is_some_and(|ext| {
-            ["zip", "tar", "7z", "rar"]
+            ["zip", "tar", "7z", "rar", "cpio", "lha", "lzh"]
                 .iter()
                 .any(|known| ext.eq_ignore_ascii_case(known))
         })
@@ -216,7 +216,9 @@ fn scan(
         .to_ascii_lowercase();
     let mut listing = match extension.as_str() {
         "zip" | "appx" | "msix" => zip(file, cancel, members),
-        "7z" | "rar" | "cab" => packed::load(file, &extension, cancel, members),
+        "7z" | "rar" | "cab" | "cpio" | "lha" | "lzh" => {
+            packed::load(file, &extension, cancel, members)
+        }
         "tar" => tar(file, cancel, members),
         _ => compressed::load_path(file, path, cancel, members),
     }?;

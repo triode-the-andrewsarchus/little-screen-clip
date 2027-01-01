@@ -336,7 +336,7 @@ fn named_family(ext: &str) -> Option<Category> {
         "iso" | "squashfs" | "sqfs" | "dmg" | "chd" | "ova" | "ovf" | "vbox" | "vdi" | "vmdk"
         | "qcow2" => C::Disk,
         "zip" | "tar" | "gz" | "bz2" | "xz" | "zst" | "tgz" | "tbz" | "tbz2" | "txz" | "tzst"
-        | "7z" | "rar" | "cab" => C::Archive,
+        | "7z" | "rar" | "cab" | "cpio" | "lha" | "lzh" => C::Archive,
         "bdf" | "pcf" | "psf" | "psfu" | "pcf.gz" | "psf.gz" | "psfu.gz" | "fon" | "fnt"
         | "afm" => C::Font,
         "icc" | "icm" | "cube" | "gpl" | "ase" | "act" | "pal" => C::Color,
@@ -695,7 +695,7 @@ mod tests {
             (C::Table, "sqlite db3 duckdb ddb parquet arrow feather"),
             (C::Scientific, "hdf5 h4 h5 fits grib2"),
             (C::Document, "doc docx odt ipynb"),
-            (C::Archive, "tar.xz zip gz"),
+            (C::Archive, "tar.xz zip gz cpio lha LZH"),
         ];
         for (group, extensions) in examples {
             for ext in extensions.split_whitespace() {

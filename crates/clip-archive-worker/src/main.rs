@@ -9,11 +9,15 @@ mod tests;
 use archive::{
     ArchiveRead, Status,
     entry::{AE_IFDIR, AE_IFREG, Entry},
-    util::{ARCHIVE_FORMAT_7ZIP, ARCHIVE_FORMAT_CAB, ARCHIVE_FORMAT_RAR, ARCHIVE_FORMAT_RAR_V5},
+    util::{
+        ARCHIVE_FORMAT_7ZIP, ARCHIVE_FORMAT_CAB, ARCHIVE_FORMAT_CPIO, ARCHIVE_FORMAT_LHA,
+        ARCHIVE_FORMAT_RAR, ARCHIVE_FORMAT_RAR_V5,
+    },
 };
 use std::{
     fs::File,
     io::{self, BufWriter, Write},
+    path::{Component, Path},
     process::ExitCode,
 };
 
@@ -31,6 +35,8 @@ fn open(file: File, kind: &str) -> Result<ArchiveRead> {
         "rar" => &[ARCHIVE_FORMAT_RAR, ARCHIVE_FORMAT_RAR_V5],
         "cab" => &[ARCHIVE_FORMAT_CAB],
         "7z" => &[ARCHIVE_FORMAT_7ZIP],
+        "cpio" => &[ARCHIVE_FORMAT_CPIO],
+        "lha" | "lzh" => &[ARCHIVE_FORMAT_LHA],
         _ => return Err("Unsupported archive format".into()),
     };
     for &format in formats {
@@ -48,7 +54,11 @@ fn open(file: File, kind: &str) -> Result<ArchiveRead> {
 }
 
 fn header<'a>(entry: &'a Entry, left: &mut usize) -> Result<(&'a str, bool, u64)> {
-    if entry.is_encrypted() != 0 || entry.hardlink_is_set() || entry.symlink().is_some() {
+    if entry.is_encrypted() != 0
+        || entry.hardlink_is_set()
+        || entry.symlink().is_some()
+        || (entry.filetype() == AE_IFREG && entry.nlink() > 1)
+    {
         return Err("Encrypted or linked members are unsupported".into());
     }
     let directory = match entry.filetype() {
@@ -63,10 +73,14 @@ fn header<'a>(entry: &'a Entry, left: &mut usize) -> Result<(&'a str, bool, u64)
     *left = left
         .checked_sub(name.len())
         .ok_or("Too many member name bytes")?;
-    if !entry.size_is_set() {
+    let size = if entry.size_is_set() {
+        u64::try_from(entry.size())?
+    } else if directory {
+        0
+    } else {
         return Err("Unknown member size".into());
-    }
-    Ok((name, directory, u64::try_from(entry.size())?))
+    };
+    Ok((name, directory, size))
 }
 
 fn payload(reader: &mut ArchiveRead, mut size: u64, output: &mut impl Write) -> Result<()> {
@@ -96,6 +110,7 @@ fn scan(
 ) -> Result<()> {
     let mut entry = Entry::new();
     let mut names_left = 2 * 1024 * 1024;
+    let mut ordinal = 0;
     for index in 0..=4096 {
         match reader.next_header2(&mut entry) {
             Status::Eof => return Ok(()),
@@ -109,14 +124,20 @@ fn scan(
             }
         }
         let row = header(&entry, &mut names_left)?;
+        let (name, directory, size) = row;
+        // CPIO archives built from a relative tree often include its root.
+        // The root has no child path or selectable ordinal in the inventory.
+        if directory && size == 0 && Path::new(name).components().eq([Component::CurDir]) {
+            continue;
+        }
         serde_json::to_writer(&mut *output, &row)?;
         output.write_all(b"\n")?;
-        let (_, directory, size) = row;
         let selected = match request {
             Selection::List => false,
-            Selection::One(wanted) => index == wanted,
+            Selection::One(wanted) => ordinal == wanted,
             Selection::All => true,
         };
+        ordinal += 1;
         if !directory && selected {
             budget = budget
                 .checked_sub(size)

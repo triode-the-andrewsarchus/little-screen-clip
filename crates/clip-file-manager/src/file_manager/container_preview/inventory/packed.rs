@@ -1,4 +1,4 @@
-//! Read-only RAR, Cabinet and 7-Zip access in a disposable process.
+//! Read-only RAR, Cabinet, 7-Zip, CPIO and LHA access in a disposable process.
 //! The child emits one JSON header per entry followed immediately by
 //! that entry's requested bytes. Only the host can install a browsing snapshot.
 use super::{ARCHIVE_ENTRIES, Inventory, Members, checkpoint};
@@ -152,6 +152,9 @@ fn run_reader(
         .and_then(|host| bundled_worker(&host, "clip-archive-worker"))
     {
         Some(worker) => CommandRequest::new(worker),
+        None if matches!(kind, "cpio" | "lha" | "lzh") => {
+            return Err("The bundled archive reader is required for CPIO and LHA archives".into());
+        }
         None => CommandRequest::new("python3")
             .args(["-I", "-S", "-c"])
             .arg(format!(
@@ -233,6 +236,96 @@ mod tests {
         assert!(select(&input[..input.len() - 1]).is_err());
         assert!(select(&[&input[..], b"[\"a\",false,2]\nhi"].concat()).is_err());
         assert!(select(b"[\"a\",false,7]\nshort").is_err());
+    }
+
+    fn cpio(entries: &[(&str, u32, &[u8])]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for (index, (name, mode, contents)) in entries
+            .iter()
+            .copied()
+            .chain([("TRAILER!!!", 0, b"".as_slice())])
+            .enumerate()
+        {
+            let header = format!(
+                "070701{index:08x}{mode:08x}00000000000000000000000100000000{:08x}00000000000000000000000000000000{:08x}00000000",
+                contents.len(),
+                name.len() + 1,
+            );
+            bytes.extend(header.bytes());
+            bytes.extend(name.bytes());
+            bytes.resize((bytes.len() + 1).next_multiple_of(4), 0);
+            bytes.extend_from_slice(contents);
+            bytes.resize(bytes.len().next_multiple_of(4), 0);
+        }
+        bytes
+    }
+
+    #[test]
+    #[ignore = "requires the bundled clip-archive-worker alongside the test executable"]
+    fn cpio_and_lha_browse_members_and_materialize_guarded_snapshots() {
+        // Level-0 directory and stored-file headers with the CRC of `sample`.
+        let lha = [
+            b"\x1b\xd0-lhd-\0\0\0\0\0\0\0\0\0\0\0\0\x10\0\x05notes\0\0".as_slice(),
+            b"$>-lh0-\x06\0\0\0\x06\0\0\0\0\0\0\0\x20\0\x0enotes\\note.txt\x46\x97sample\0",
+        ]
+        .concat();
+        let cpio = cpio(&[
+            (".", 0o040755, b""),
+            ("./folder/note.txt", 0o100644, b"sample"),
+            ("./extra.txt", 0o100644, b"second"),
+        ]);
+        let token = AtomicBool::new(false);
+        let dir = tempfile::tempdir().unwrap();
+        for (ext, input, member, ordinal) in [
+            ("CPIO", cpio.as_slice(), "folder/note.txt", 0),
+            ("lha", lha.as_slice(), "notes/note.txt", 1),
+            ("LZH", lha.as_slice(), "notes/note.txt", 1),
+        ] {
+            let path = dir.path().join(format!("sample.{ext}"));
+            std::fs::write(&path, input).unwrap();
+            assert!(super::super::archive(&path));
+            let source = FileSource::capture(&path).unwrap();
+            let listing = read_archive(&source, None, &token).unwrap();
+            assert!(listing.verified);
+            assert_eq!(listing.observed, 2);
+            let selected = read_archive(&source, Some(ordinal), &token).unwrap();
+            assert_eq!(selected.payload.unwrap(), b"sample");
+            let snapshot = Snapshot::load(&path, &token, 1024 * 1024).unwrap();
+            assert_eq!(
+                std::fs::read(snapshot.root.join(member)).unwrap(),
+                b"sample"
+            );
+            assert!(!dir.path().join(member).exists());
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the bundled clip-archive-worker alongside the test executable"]
+    fn cpio_rejects_unsafe_paths_links_and_devices() {
+        let token = AtomicBool::new(false);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("invalid.cpio");
+        for (entry, expected) in [
+            (
+                ("../escape", 0o100644, b"data".as_slice()),
+                "Unsafe archive member path",
+            ),
+            (
+                ("link", 0o120777, b"target".as_slice()),
+                "Encrypted or linked members are unsupported",
+            ),
+            (
+                ("device", 0o020666, b"".as_slice()),
+                "Unsupported member type",
+            ),
+        ] {
+            std::fs::write(&path, cpio(&[entry])).unwrap();
+            let error = Snapshot::load(&path, &token, 1024 * 1024)
+                .err()
+                .expect("unsafe member was extracted");
+            assert!(error.contains(expected), "{error}");
+        }
+        assert!(!dir.path().join("escape").exists());
     }
 
     #[test]

@@ -74,10 +74,10 @@ Archive,.7z,TRUE,TRUE,TRUE,FALSE,FALSE,2.006,7.436,"Inventory, member previews a
 Archive,.arj,FALSE,FALSE,FALSE,FALSE,FALSE,,,Legacy archive or standalone stream.,Track actual directory and member decoding for each family independently of suffix recognition or boot image support.
 Archive,.bz2,TRUE,TRUE,TRUE,FALSE,FALSE,0.789,1.081,Standalone compressed-stream previews.,
 Archive,.cab,TRUE,TRUE,TRUE,FALSE,FALSE,29.409,29.409,"Windows Cabinet folder compression, file inventory and supported member previews via isolated libarchive. Split sets show header metadata only.",
-Archive,.cpio,FALSE,FALSE,FALSE,FALSE,FALSE,,,Legacy archive or standalone stream.,Track actual directory and member decoding for each family independently of suffix recognition or boot image support.
+Archive,.cpio,TRUE,TRUE,TRUE,FALSE,FALSE,,,"Standalone CPIO inventory, member previews and bounded private browsing through the bundled archive worker. Tested with newc. Links and device entries are rejected.",Verify CRC variant payload checksums.
 Archive,.gz,TRUE,TRUE,TRUE,FALSE,FALSE,0.792,1.169,Standalone compressed-stream previews.,
-Archive,.lha,FALSE,FALSE,FALSE,FALSE,FALSE,,,Legacy archive or standalone stream.,Track actual directory and member decoding for each family independently of suffix recognition or boot image support.
-Archive,.lzh,FALSE,FALSE,FALSE,FALSE,FALSE,,,Legacy archive or standalone stream.,Track actual directory and member decoding for each family independently of suffix recognition or boot image support.
+Archive,.lha,TRUE,TRUE,TRUE,FALSE,FALSE,,,"LHA inventory, member previews and bounded private browsing through the bundled archive worker. Legacy compression methods can be list-only.",Test more compressed LHA variants.
+Archive,.lzh,TRUE,TRUE,TRUE,FALSE,FALSE,,,"LHA inventory, member previews and bounded private browsing through the bundled archive worker. Legacy compression methods can be list-only.",Test more compressed LHA variants.
 Archive,.rar,TRUE,TRUE,TRUE,FALSE,FALSE,1.79,5.893,"Inventory, member previews and bounded private browsing through the isolated Rust libarchive worker.",Encrypted or linked members.
 Archive,.sit,FALSE,FALSE,FALSE,FALSE,FALSE,,,Legacy archive or standalone stream.,Track actual directory and member decoding for each family independently of suffix recognition or boot image support.
 Archive,.sitx,FALSE,FALSE,FALSE,FALSE,FALSE,,,Legacy archive or standalone stream.,Track actual directory and member decoding for each family independently of suffix recognition or boot image support.

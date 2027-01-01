@@ -12,7 +12,7 @@ from zipfile import ZipFile
 import zlib
 
 from doc_disk_samples import disk_examples
-from doc_boot_samples import boot_examples
+from doc_boot_samples import boot_examples, cpio
 from doc_profile_samples import profile_examples
 from doc_raster_samples import raster_examples
 from doc_engineering_samples import engineering_examples
@@ -431,6 +431,10 @@ def new_media_examples(sample, audio):
     shutil.copyfile(audio, cue.with_name('sweep.wav'))
     sample('fitness', 'lookout.fit').write_bytes(activity_recording())
     shutil.copyfile(FILES / 'comic.cb7', sample('packed-archives', 'field-notes.7z'))
+    sample('cpio', 'harbor.cpio').write_bytes(cpio([
+        ('voyage.txt', b'Leave the harbor at first light.'),
+        ('log/tide.csv', b'time,height\n06:00,1.2\n09:00,2.4\n'),
+    ]))
     sample('compressed-stream', 'notices.txt.xz').write_bytes(lzma.compress(TEXT['text'][1].encode()))
 
 
