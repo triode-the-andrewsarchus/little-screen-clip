@@ -1,5 +1,6 @@
 //! Only segments named by this package may be read. No ROS plugins, journals,
 //! attachment databases, environment expansion or adjacent folder searches.
+use super::super::counted;
 use super::{Collector, DocumentResources, File, Inspection, Report, capture};
 use little_clip_core::{file_source::FileSource, sqlite_snapshot};
 use serde::Deserialize;
@@ -62,15 +63,15 @@ impl Bag {
     fn inventory(&self) -> Inspection {
         let mut report = Report::new("ROS 2 bag");
         report.summary = format!(
-            "Manifest only · {} topics · recording exceeds preview limit",
-            self.topics_with_message_count.len()
+            "Manifest only · {} · recording exceeds preview limit",
+            counted(self.topics_with_message_count.len() as u64, "topic")
         );
         report.limited = true;
         for topic in self.topics_with_message_count.iter().take(256) {
             let t = &topic.topic_metadata;
             report.row(
                 &t.name,
-                format!("{} messages", topic.message_count),
+                counted(topic.message_count, "message"),
                 format!("{} · {}", t.r#type, t.serialization_format),
             );
         }

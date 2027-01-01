@@ -1,7 +1,7 @@
 //! Passive adaptive streaming inspection. Locations are always labels, never
 //! input to a network client, player or external resource resolver.
 mod fragment;
-use super::{AtomicBool, File, Inspection, Ordering, Report, Visual, bytes};
+use super::{AtomicBool, File, Inspection, Ordering, Report, Visual, bytes, counted};
 use roxmltree::Node;
 
 pub(super) fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
@@ -18,10 +18,6 @@ pub(super) fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<In
         report,
         image: None,
     })
-}
-
-fn counted(n: u64, noun: &str) -> String {
-    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }
 
 fn timeline(report: &mut Report, unit: &'static str) {

@@ -300,9 +300,9 @@ pub(super) fn read(
         None
     };
     report.summary = format!(
-        "{} · {} fields · {}",
+        "{} · {} · {}",
         report.title,
-        record.rows.len(),
+        super::counted(record.rows.len() as u64, "field"),
         photo.original
     );
     report.rows = record.rows;

@@ -9,6 +9,7 @@ use crate::{
 use clip_file_formats::{
     email::{Attachment, Document, MAX_BYTES},
     html_preview::Block,
+    inspection::counted,
 };
 use little_clip_core::palette::AppPalette;
 use std::{
@@ -42,7 +43,10 @@ pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
                 .find(|(name, _)| name == "From")
                 .map(|(_, value)| value.as_str())
                 .unwrap_or("Unknown sender");
-            data.detail = format!("{} · {} attachments", sender, document.attachments.len());
+            data.detail = format!(
+                "{sender} · {}",
+                counted(document.attachments.len() as u64, "attachment")
+            );
             data.payload = crate::file_manager::media::PreviewPayload::Mail(Arc::new(Summary {
                 subject: document.subject.clone(),
                 excerpt: document.excerpt(),
@@ -88,7 +92,7 @@ impl Viewer {
         let mut shell = StudioShell::new("Message", Icon::Text, palette, close);
         if !self.document.attachments.is_empty() {
             shell = shell.with_badge(
-                format!("{} attachments", self.document.attachments.len()),
+                counted(self.document.attachments.len() as u64, "attachment"),
                 None,
             );
         }
@@ -296,6 +300,17 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../little-clip-core/tests/fixtures/email/harbor.eml")
     }
+    #[test]
+    fn outlook_strip_counts_a_single_attachment() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../clip-file-formats/tests/fixtures/harbor.msg");
+        assert!(
+            load(&path, &false.into())
+                .detail
+                .ends_with(" · 1 attachment")
+        );
+    }
+
     #[test]
     fn folder_chips_and_message_details_share_attachment_order() {
         let preview = load(&fixture(), &AtomicBool::new(false));

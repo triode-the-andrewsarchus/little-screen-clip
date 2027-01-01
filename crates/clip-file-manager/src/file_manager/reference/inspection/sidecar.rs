@@ -58,7 +58,7 @@ impl State {
                         })
                         .collect();
                 }
-                ui.weak(format!("{} fields", self.count(doc)));
+                ui.weak(super::counted(self.count(doc) as u64, "field"));
             }
         });
         ui.separator();

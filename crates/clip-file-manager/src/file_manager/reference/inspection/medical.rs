@@ -183,7 +183,10 @@ impl Explorer {
         }
         if v.grid.original != v.grid.size || v.frames < v.original_frames {
             let [w, h, d] = v.grid.size;
-            ui.weak(format!("Sampled  {w} × {h} × {d} · {} frames", v.frames));
+            ui.weak(format!(
+                "Sampled  {w} × {h} × {d} · {}",
+                super::counted(v.frames as u64, "frame")
+            ));
         }
         if v.single_plane().is_none() {
             for (i, label) in ["X", "Y", "Z"].iter().enumerate() {
@@ -213,7 +216,7 @@ impl Explorer {
         });
         ui.horizontal_wrapped(|ui| {
             let selected = if style.region == 0 {
-                format!("All {} regions", mask.regions.len())
+                format!("All regions ({})", mask.regions.len())
             } else {
                 format!("Region {}", style.region)
             };

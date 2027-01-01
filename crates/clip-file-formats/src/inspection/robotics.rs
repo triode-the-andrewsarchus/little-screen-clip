@@ -111,9 +111,9 @@ impl Recording {
         let mut doc = Report::new(title);
         doc.limited = self.partial;
         doc.summary = format!(
-            "{} topics · {} messages · {:.3} s{}",
-            self.topics.len(),
-            self.messages,
+            "{} · {} · {:.3} s{}",
+            super::counted(self.topics.len() as u64, "topic"),
+            super::counted(self.messages, "message"),
             self.seconds(self.interval[1]),
             if self.partial { " · partial scan" } else { "" }
         );

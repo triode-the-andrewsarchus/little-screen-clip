@@ -6,7 +6,7 @@ mod render;
 #[cfg(test)]
 mod tests;
 
-use super::{ImageThumbnail, Inspection, Report, Visual};
+use super::{ImageThumbnail, Inspection, Report, Visual, counted};
 use roxmltree::Node;
 use std::{
     fs::File,
@@ -134,7 +134,10 @@ fn describe(report: &mut Report, layer: &Layer, setting: Option<Node<'_, '_>>) {
     let enabled = if layer.output { "" } else { " · output off" };
     report.row(
         label,
-        format!("{mode} · {} shapes{enabled}", layer.shapes.len()),
+        format!(
+            "{mode} · {}{enabled}",
+            counted(layer.shapes.len() as u64, "shape")
+        ),
         detail,
     );
 }
@@ -225,12 +228,13 @@ impl geometry::Reader {
             describe(&mut report, l, settings[l.index as usize]);
         }
         report.limited = self.skipped > 0 || self.substituted > 0 || report.limited;
+        let shapes = self.layers.iter().map(|l| l.shapes.len() as u64).sum();
         report.summary = format!(
-            "{:.1} × {:.1} mm · {} layers · {} shapes",
+            "{:.1} × {:.1} mm · {} · {}",
             bounds.width(),
             bounds.height(),
-            self.layers.len(),
-            self.layers.iter().map(|l| l.shapes.len()).sum::<usize>()
+            counted(self.layers.len() as u64, "layer"),
+            counted(shapes, "shape")
         );
         let project = Project {
             layers: self.layers,

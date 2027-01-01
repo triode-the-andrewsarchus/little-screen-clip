@@ -68,6 +68,12 @@ fn fixture(name: &str) -> File {
 const MAX_ROWS: usize = 16_384;
 const MAX_TEXT: usize = 8 << 20;
 
+/// Format counts shared by preview summaries and their viewer controls.
+/// Use a singular noun with a regular English plural ("layer", "topic").
+pub fn counted(n: u64, noun: &str) -> String {
+    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
+}
+
 #[derive(Default)]
 pub struct Report {
     pub title: String,
@@ -536,8 +542,8 @@ fn dbc(input: &[u8], cancel: &AtomicBool) -> Result<Report, String> {
     let db = little_clip_core::engineering::can::dbc::Database::parse(input, cancel)?;
     let count = db.message_count();
     let mut report = Report::new(format!(
-        "CAN database · {count} message{}",
-        if count == 1 { "" } else { "s" }
+        "CAN database · {}",
+        counted(count as u64, "message")
     ));
     let mut fields = 0;
     let mut bits = Vec::new();

@@ -19,7 +19,7 @@ mod storage;
 mod visual;
 mod voxel;
 use super::{AppPalette, Ready, WorkbenchColors};
-use clip_file_formats::inspection::{Report, Visual};
+use clip_file_formats::inspection::{Report, Visual, counted};
 use egui::{Align2, Color32, FontId, Rect, Ui, pos2, vec2};
 
 #[derive(Default)]
@@ -409,10 +409,7 @@ impl Inspector {
     fn controls(&mut self, ui: &mut Ui, doc: &Report, c: WorkbenchColors) -> bool {
         ui.horizontal_wrapped(|ui| {
             let count = self.filter(ui, doc, "Filter records");
-            ui.weak(format!(
-                "{count} record{}",
-                if count == 1 { "" } else { "s" }
-            ));
+            ui.weak(counted(count as u64, "record"));
             if doc.limited {
                 ui.colored_label(c.warning, "Partial preview");
             }

@@ -11,6 +11,12 @@ fn future_events_are_never_filled_in_from_a_later_sensor_frame() {
     let topic = &rec.topics[0];
     assert_eq!(topic.at(150), Some(1));
     assert_eq!(topic.samples[1].value(0), Some(7.25));
+    assert!(
+        rec.inspect("ROS")
+            .report
+            .summary
+            .starts_with("1 topic · 3 messages · ")
+    );
 }
 
 use super::super::fixture;
@@ -214,6 +220,7 @@ fn oversized_sqlite_shows_declared_counts_without_faking_playback() {
         .unwrap();
     let doc = directory(&root, false, &false.into()).unwrap().unwrap();
     assert!(doc.report.limited && doc.report.summary.contains("Manifest only"));
+    assert!(doc.report.summary.starts_with("Manifest only · 1 topic · "));
     assert_eq!(doc.report.rows[0].value, "42000 messages");
     assert!(matches!(doc.report.visual, Visual::List));
 }
