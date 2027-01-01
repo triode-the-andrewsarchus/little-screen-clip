@@ -90,12 +90,15 @@ The first two items have direct required-outcome evidence. The WireViz connectio
 item is additionally called required by the plan's source-preserving-harness
 checkpoint. Full flowchart/whiteboard/WireViz upstream editor parity is not implied.
 
-## Current standalone catalog checkboxes
+## Standalone catalog at the time of the audit
+
+For current strip, viewer, editing and display coverage, filter the
+[format tracker](../file_types-dev.csv) by the Diagram category.
 
 “Baseline present” means real routing/renderer/editor code exists; it does not
 claim the pending final native pass has already passed.
 
-| Current `file_types-dev.md` row | Actual code status | Honest checkbox action after native acceptance |
+| Original checklist item | Status at review | Proposed action after native acceptance |
 | --- | --- | --- |
 | Unchecked `.uxf` | `.uxf`/`.umlet` candidates, `umlet`/`uxf` fences; canonical data-only companion; XML grammar. | Can mark the bounded UMLet baseline supported; retain refusal of executable custom Java/JavaScript and unsupported custom elements. |
 | Unchecked `.structurizr`, `.dsl` | Explicit `.structurizr`; content-qualified `.dsl`; native C4/dynamic/filtered/custom and now nested deployment rendering. | Baseline present. Deployment is no longer missing. Image views, deployment groups and richer DSL/style parity remain qualified limitations. |

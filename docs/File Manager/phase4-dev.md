@@ -6,7 +6,7 @@ Its old capability table, crate ownership, preview limits and toolbar descriptio
 are historical; they do not describe the present application.
 
 The milestone is a safe shared opening/preview/editing framework for supported
-formats. Adding every format in `docs/file_types-dev.md`, perfecting every editor and
+formats. Adding every format in the [tracker](../file_types-dev.csv), perfecting every editor and
 adding later navigation views are ongoing work, not requirements to keep Phase 4
 open indefinitely. Listing, thumbnail, full viewing, editing and export remain
 separate capabilities; a rendered preview does not imply editing support.
@@ -75,7 +75,7 @@ parsing. Bundled helper resolution is independent of the launch directory.
 | Reuse existing viewers and type detection | `viewers::{kind,load,session}`, core format registry and `clip-studios`; current tests qualify native diagram extensions, ambiguous document hints, fonts, office and image imports, and unsupported external routing |
 | Bounded visible preview jobs, cancellation and stale rejection | `previews`, `shelf/preview`, per-type strip owners and core cancellable task delivery; current preview/lifecycle tests, source replacement tests and selected-page tests pass |
 | Images, audio, PDF and text previews, then incremental formats | `ui/list.rs` dispatches the shared owners; current mixed-row alignment tests and real both-theme notebook/diagram/media acceptance provide rendered artwork evidence rather than suffix-only dispatch |
-| Separate format capabilities | Table above plus `docs/file_types-dev.md` and format-specific compatibility docs; read-only notebook/office guards and unsupported routes are tested |
+| Separate format capabilities | Table above plus the [format tracker](../file_types-dev.csv) and format-specific compatibility docs; read-only notebook/office guards and unsupported routes are tested |
 | Source-aware editors and source-directory outputs | Shared text/image save owners, audio/MIDI export owners and paged-viewer source/output owners; studio/file-source tests cover exact output, collisions and replaced parents |
 | Modified prompts, safe replacement and external changes | `viewers/chrome.rs`, collection write/rename owners and core `FileSource`; current tests cover unsaved close, retained photo histories, existing destination preservation, changed sources and pending export snapshots |
 | Return to same browser location/selection/scroll | `viewers` owns sessions separately from browser `Location`; host lifecycle tests and native child-opening/history runs verify opening and returning without constructing a second browser |

@@ -1,6 +1,33 @@
 # Runtime Python in file readers
 
-This audit covers loading files in Files, the shared readers used by Canvas, and related indexing and studio paths. The docs site generator, test fixture scripts, build tools and user-authored scripts have different requirements. See the [format inventory](file_types-dev.md) for feature coverage.
+This audit covers loading files in Files, the shared readers used by Canvas, and related indexing and studio paths. The docs site generator, test fixture scripts, build tools and user-authored scripts have different requirements. See the [format tracker](file_types-dev.csv) for feature coverage.
+
+## Reading the format tracker
+
+Use **Category** and **Extension** together. Each alias has its own row. A suffix such as `.csv` can identify a spreadsheet, waveform, radio channel list or trajectory depending on its contents. Named files and patterns keep their spelling. A trailing slash identifies a directory. Brackets describe a format with no fixed filename.
+
+Each flag describes an implemented route for matching input. Check **Notes** for limits, required helpers and partial support. **TODOs** can remain open on a supported row. A generic text or byte fallback alone does not qualify a new format.
+
+- **File strip** covers content shown in the [Files list](File%20Manager/file-strips-user.md), including a recognized source excerpt, saved thumbnail or decoded metadata.
+- **Big viewer** means opening the file brings up a built-in reader or studio. External handoff and ordinary folder navigation are excluded.
+- **Canvas** covers a preview or focused reader for a [local JSON Canvas attachment](Studios/documents-user.md#json-canvas). Focused readers are read-only. Linked content stays within the board or vault, and loading a website takes an explicit action.
+- **Little screen** means a single file on the clipboard can display content, including a source excerpt or still frame. A filename or count alone is insufficient.
+- **Big viewer editing** means the opened session can change content. Raster edits to a composite or developed RAW image count even when the result must be saved separately. Changing playback, visibility or preview settings, renaming and exporting an unchanged selection do not count.
+
+The [timing guide](strip-performance-dev.md#format-tracker-timings) explains the two millisecond columns and how to refresh them. Update the five flags independently when a reader changes.
+
+To compare formats, select two to eight ordinary files in Files and choose **File → Compare selected files**. **Decoded fields** compares available properties and **Compare bytes** opens an aligned diff at the chosen offset. Waveforms share an elapsed time axis and channels with the same unit share a scale. Preliminary properties are labeled until the full recording has been scanned.
+
+### Shared reader limits
+
+See [optional file readers](../README.md#optional-file-readers) for installation and the [diagram editor catalog](diagrams/diagram-editors-user.md) for supported standalone files and Markdown blocks.
+
+- **Camera RAW** strips try embedded JPEGs first and queue a reduced sensor render if necessary. Picture Studio and focused Canvas cards can use FlashRAW with isolated LibRaw fallback, including half-size development for large sensors. Photos uses embedded images. ExifTool provides selected EXIF, IPTC and XMP fields. Sidecars stay separate.
+- **Font comparison** samples up to 16 outline faces, name and layout records, declared table checksums and a subset of advances. Bitmap comparisons include pixel fingerprints and glyph metrics. AFM and PFM use their named records. Use the byte diff to check for identical files.
+- **3D scene conversion** runs offline in bubblewrap with limits of 96 MiB of input, one million triangles and 16 texture tiles.
+- **Electronics** drawings support aligned artwork comparisons for KiCad, Gerber, Excellon, LTspice and compatible imported designs. Projects and library indexes use decoded fields. Board conversion needs KiCad 10 or later and bubblewrap.
+- **Archives and disk images** count listed files once in size maps and leave uninspected ranges unknown. Passive previews do not mount images, run code, request external media or contact trackers.
+- **Boot files** require a matching name and signature. Strips and Canvas omit the full symbol index. Input and decompression each allow 256 MiB, maps 48 MiB and menus 1 MiB. The boot archive reader allows 64 layers and 65,536 entries. The index allows 524,288 items and 24 MiB for names.
 
 ## What to use for a new format
 

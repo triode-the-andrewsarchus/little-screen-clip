@@ -1,4 +1,4 @@
-"""Check fixture selection without building the Files binary."""
+"""Check format coverage, timing updates and fixture selection without building Files."""
 from contextlib import redirect_stdout
 import io
 import json
@@ -7,7 +7,74 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 
-from strip_benchmark import capture, cases, measure, read_manifest
+from strip_benchmark import capture, cases, checked_suffixes, measure, read_manifest, suffix_for
+from sync_strip_timings import BUDGET, TRACKER, read_csv, refresh, timings
+
+
+class FormatTracker(unittest.TestCase):
+    def test_capabilities_are_independent_booleans_per_format(self):
+        flags = ['File strip', 'Big viewer', 'Canvas', 'Little screen', 'Big viewer editing']
+        rows = read_csv(TRACKER)
+        self.assertEqual(list(rows[0]), ['Category', 'Extension', *flags,
+                                         'first_ms', 'settled_ms', 'Notes', 'TODOs'])
+        keys = set()
+        for row in rows:
+            key = row['Category'], row['Extension'].lower()
+            with self.subTest(key=key):
+                self.assertTrue(all(s.strip() for s in key))
+                self.assertNotIn(key, keys)
+                keys.add(key)
+                self.assertTrue(all(row[name] in {'TRUE', 'FALSE'} for name in flags))
+                if row['Big viewer editing'] == 'TRUE':
+                    self.assertEqual(row['Big viewer'], 'TRUE')
+                if row['first_ms'] or row['settled_ms']:
+                    self.assertEqual(row['File strip'], 'TRUE')
+                    self.assertGreaterEqual(float(row['first_ms']), 0)
+                    self.assertGreaterEqual(float(row['settled_ms']), float(row['first_ms']))
+
+    def test_reject_malformed_tables_before_refresh(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'tracker.csv'
+            for content in ('', 'A,A\n1,2', 'A,B\n1,2,3', 'A,B\n1'):
+                path.write_text(content)
+                with self.subTest(content=content), self.assertRaises(ValueError):
+                    read_csv(path)
+
+    def test_benchmark_counts_supported_suffixes_only(self):
+        suffixes = checked_suffixes()
+        self.assertEqual(suffix_for(Path('photo.JPG'), suffixes), 'jpg')
+        self.assertEqual(suffix_for(Path('package.pkg.tar.zst'), suffixes), 'pkg.tar.zst')
+        self.assertEqual(suffix_for(Path('sweep.s12p'), suffixes), 'snp')
+        self.assertEqual(suffix_for(Path('design.ms14'), suffixes), 'ms1x')
+        self.assertNotIn('makefile', suffixes)
+        supported = {row['Extension'][1:].lower() for row in read_csv(TRACKER)
+                     if row['Extension'].startswith('.') and row['File strip'] == 'TRUE'}
+        self.assertLessEqual(suffixes, supported)
+        self.assertLessEqual({s for s in supported if s.isalnum()}, suffixes)
+
+    def test_timing_refresh_keeps_cases_and_pairs_together(self):
+        rows = read_csv(TRACKER)
+        refreshed = [row.copy() for row in rows]
+        measurements = read_csv(BUDGET)
+        refresh(refreshed, measurements)
+        for current, expected in zip(rows, refreshed):
+            self.assertEqual(current, expected, 'Run python3 scripts/sync_strip_timings.py')
+        examples = {(r['Category'], r['Extension']): r for r in rows}
+        by_case = {r['case']: r for r in measurements}
+        for name, category in [('sheet', 'Spreadsheet'), ('orbits', 'Trajectory'),
+                               ('radio', 'Radio programming'), ('scope', 'Oscilloscope')]:
+            sample = by_case[name]
+            for field in ('first_ms', 'settled_ms'):
+                self.assertEqual(examples[category, '.csv'][field], sample[field])
+
+    def test_ambiguous_cases_require_a_mapping(self):
+        variant = {'Extension': '.abc', 'File strip': 'TRUE', 'Category': 'Music'}
+        sample = {'case': 'example', 'suffix': 'abc', 'first_ms': '4', 'settled_ms': '8'}
+        with self.assertRaisesRegex(ValueError, 'example'):
+            timings([variant, dict(variant, Category='Model')], [sample])
+        earlier = dict(sample, first_ms='3', settled_ms='17')
+        for samples in ([earlier, sample], [sample, earlier]):
+            self.assertEqual(timings([variant], samples), {('Music', '.abc'): ('4', '8')})
 
 
 class StripFixtures(unittest.TestCase):

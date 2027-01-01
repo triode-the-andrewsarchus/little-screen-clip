@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Measure the real Files list without a compositor. See docs/strip-performance-dev.md."""
 import argparse
+import csv
 import json
 import os
 from pathlib import Path
@@ -88,16 +89,16 @@ def cases(paths, args, root):
 
 def checked_suffixes():
     """Include compound names and keep source aliases separate."""
-    inventory = (ROOT / 'docs/file_types-dev.md').read_text()
-    return {s.lower() for line in inventory.splitlines() if '[x]' in line
-            for s in re.findall(r'`\.([^\s`]+)`', line)}
+    with (ROOT / 'docs/file_types-dev.csv').open(encoding='utf-8-sig', newline='') as inventory:
+        return {row['Extension'][1:].lower() for row in csv.DictReader(inventory)
+                if row['File strip'] == 'TRUE' and re.fullmatch(r'\.[\w.+-]+', row['Extension'])}
 
 
 def suffix_for(path, suffixes):
     name = path.name.lower()
-    if re.search(r'\.ms1[0-9]$', name):
+    if 'ms1x' in suffixes and re.search(r'\.ms1[0-9]$', name):
         return 'ms1x'
-    if re.search(r'\.s(?:[3-9]|[1-9][0-9]+)p$', name):
+    if 'snp' in suffixes and re.search(r'\.s(?:[3-9]|[1-9][0-9]+)p$', name):
         return 'snp'
     return max((s for s in suffixes if name.endswith('.' + s)), key=len, default=None)
 
@@ -112,7 +113,7 @@ def measure(child, paths, args, root):
         missing.difference_update(labels)
         suffix = labels if args.mixed or len(set(labels)) > 1 else labels[0]
         trials(child, key, files, suffix, args)
-    print(f'Tried {len(suffixes) - len(missing)}/{len(suffixes)} checked suffixes',
+    print(f'Tried {len(suffixes) - len(missing)}/{len(suffixes)} supported strip suffixes',
           file=sys.stderr)
     if args.show_missing and missing:
         print('Missing', *sorted(missing), file=sys.stderr)

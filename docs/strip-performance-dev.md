@@ -1,12 +1,18 @@
 # Files strip timings
 
-The [60 Hz table](strip-budget-dev.csv) tracks the latest List preview times. The [earlier comparison](strip-performance-dev.csv) records the original before and after times and speedups. The [format inventory](file_types-dev.md) describes reader coverage. These are local Linux release builds on a Ryzen 9 5900XT (16 cores, 32 threads) with NVMe storage.
+The [60 Hz table](strip-budget-dev.csv) tracks the latest List preview times. The [earlier comparison](strip-performance-dev.csv) records the original before and after times and speedups. The [format tracker](file_types-dev.csv) describes reader coverage. These are local Linux release builds on a Ryzen 9 5900XT (16 cores, 32 threads) with NVMe storage.
+
+## Format tracker timings
+
+The [tracker](file_types-dev.csv) copies the median time to the first usable preview (`first_ms`) and to completion of the strip (`settled_ms`) from the [detailed measurements](strip-budget-dev.csv). Blank cells mean there is no matching measurement. Neither column measures opening the big viewer.
+
+After updating the detailed CSV, run `python3 scripts/sync_strip_timings.py`. It matches supported rows by suffix, using fixture names for named files and ambiguous formats. When multiple samples exercise the same row, both numbers come from the sample with the slowest first preview. Plain text fixtures that bypassed diagram rendering stay in the detailed CSV only. If a new suffix has multiple readers, identify the measured case in the script before refreshing.
 
 ## One frame at 60 Hz
 
 At `40f2bbe14`, **879 of 962** release cases showed usable content within one frame. **83** exceeded 1/60 second, down from 88 at `3d42e626f`, 97 at `0899bcc42` and 111 at `844aacbef`. Filter the 60 Hz table by `over_budget` = `first content` to see them, slowest first. Each row measures one example. Some suffixes share a reader.
 
-The comparison keeps the same 950 matched examples and 12 additional cases. The 20 partial, routing and metadata-only examples described below remain outside the totals. These 982 inputs cover 945 checked suffixes. The separate folder test also included the new `.p21` STEP alias, bringing its coverage to 946 of 946.
+The comparison keeps the same 950 matched examples and 12 additional cases. The 20 partial, routing and metadata-only examples described below remain outside the totals. These 982 inputs covered the 945 suffixes checked at the time. The separate folder test also included the new `.p21` STEP alias, bringing its coverage to 946 of 946 at that point. New runs count distinct suffixes marked **File strip** in the tracker. A suffix can have several readers, so this count differs from the number of tracker rows.
 
 Three passes used fresh Files processes and private application caches. The original order, reverse order and seeded shuffle (Python seed 968818) produced 89, 82 and 84 first-content misses. Filesystem pages could stay warm and identical inputs could share work within a pass. The table compares each case’s median across the three first opens to the frame budget in unrounded microseconds. Of the 83 misses, 73 were late all three times and 10 were late twice.
 

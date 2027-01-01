@@ -2,7 +2,7 @@
 
 `[x]` indicates columns currently implemented and available for file sorting in the file manager. Unchecked (`[ ]`) entries are candidate columns for future metadata extraction, media probing, and custom table column configuration.
 
-This document follows the organizational structure of [file_types-dev.md](file_types-dev.md). Higher-level concepts that apply to broad groups of files appear higher in the tree, with format-specific properties nested underneath their respective domains.
+See the [format tracker](file_types-dev.csv) for preview and editing support. The list below groups shared sort fields by domain and nests format-specific properties under them.
 
 - [ ] Universal File Attributes (All Files)
   - [x] Name (natural / alphanumeric sort)

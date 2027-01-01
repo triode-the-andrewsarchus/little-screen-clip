@@ -91,7 +91,7 @@ The implementing dispatch is in
 [previews.rs](../crates/clip-file-manager/src/file_manager/previews.rs),
 [Shelf preview sources](../crates/clip-file-manager/src/file_manager/shelf/preview.rs)
 and [raster cards](../crates/little-clip-render/src/cards/mod.rs). Detailed format
-support remains in [file_types-dev.md](file_types-dev.md). These are current source-level
+support remains in the [format tracker](file_types-dev.csv). These are current source-level
 capabilities, not a claim of end-to-end acceptance for every format combination.
 
 
