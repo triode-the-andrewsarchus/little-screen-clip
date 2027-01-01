@@ -150,7 +150,7 @@ fn dx10(data: &[u8], h: &mut Header) -> Result<Alpha> {
     }
 }
 
-fn base_header(data: &[u8]) -> Result<Header> {
+pub(super) fn base_header(data: &[u8]) -> Result<Header> {
     if !data.starts_with(b"DDS ") || dword(data, 4)? != 124 || dword(data, 76)? != 32 {
         return Err("Invalid DDS header".into());
     }

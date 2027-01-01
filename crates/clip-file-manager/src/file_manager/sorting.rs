@@ -192,7 +192,8 @@ fn reference_family(path: &Path) -> Option<Category> {
     use Category as C;
     match file_format::artwork_probe_extension(path) {
         Some("pxd") => return Some(C::Layered),
-        Some("wfm" | "dupx") => return Some(C::Image),
+        Some("wfm") => return Some(C::VectorDesign),
+        Some("dupx") => return Some(C::Image),
         Some(_) => return Some(C::Cad),
         None => {}
     }
@@ -356,11 +357,13 @@ fn named_family(ext: &str) -> Option<Category> {
         "cube" => C::Lut,
         "gpl" | "ase" | "act" | "pal" => C::Palette,
         "kra" | "ora" | "psd" | "psb" | "xcf" | "afphoto" | "clip" | "drm" | "pxm" => C::Layered,
-        "ai" | "afdesign" | "sketch" | "cdr" | "odg" | "otg" => C::VectorDesign,
+        "ai" | "afdesign" | "sketch" | "cdr" | "odg" | "otg" | "cgm" | "emf" | "wmf" | "eps" => {
+            C::VectorDesign
+        }
         "afpub" | "idml" => C::PageLayout,
         "aseprite" => C::Sprite,
-        "bpg" | "jxr" | "wdp" | "cgm" | "emf" | "wmf" | "eps" | "dpx" | "heics" | "heifs"
-        | "ktx" | "ktx2" | "dds" | "vtf" | "lottie" | "svgz" => C::Image,
+        "bpg" | "jxr" | "wdp" | "dpx" | "heics" | "heifs" | "ktx" | "ktx2" | "dds" | "vtf"
+        | "lottie" | "svgz" => C::Image,
         "sat" | "sab" | "rvt" | "rfa" | "ipt" | "iam" | "idw" | "slddrw" | "skp" | "fcstd"
         | "f3d" | "f3z" | "dwf" | "dwfx" | "3dxml" | "catpart" | "catdrawing" | "catproduct"
         | "slvs" | "gh" | "ghx" => C::Cad,
@@ -641,10 +644,13 @@ mod tests {
             ),
             (C::Book, "pdf epub fb2 cbz cbr cb7 cbt xps djvu"),
             (C::Layered, "clip afphoto psd xcf ora pxm kra"),
-            (C::VectorDesign, "ai afdesign sketch cdr odg"),
+            (
+                C::VectorDesign,
+                "ai afdesign sketch cdr odg cgm emf wmf eps",
+            ),
             (C::PageLayout, "afpub idml"),
             (C::Sprite, "aseprite"),
-            (C::Image, "bpg JXR wdp cgm png heifs"),
+            (C::Image, "bpg JXR wdp png heifs"),
             (
                 C::Cad,
                 "CATPart CATProduct iam ipt ifc scad stp 3dm sldasm dwg",

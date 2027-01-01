@@ -12,6 +12,7 @@ type Result<T> = std::result::Result<T, String>;
 #[derive(Default)]
 pub(super) struct Tracks {
     pub pictures: Vec<u32>,
+    pub dimensions: Option<(u32, u32)>,
     pub alpha: HashMap<u32, u32>,
 }
 
@@ -109,6 +110,23 @@ fn find<'a>(items: &[Child<'a>], tag: &[u8; 4]) -> Result<&'a [u8]> {
         .ok_or_else(|| "Missing HEIF track field".into())
 }
 
+// As in FFmpeg's mov_read_tkhd, the 16.16 display dimensions follow the
+// track matrix. Version 1 has twelve more bytes of time fields.
+fn display_size(header: &[u8]) -> Result<(u32, u32)> {
+    let at = match header.first() {
+        Some(0) => 40,
+        Some(1) => 52,
+        _ => return Err("Unknown HEIF track version".into()),
+    };
+    let number = |n: usize| field(header, at + n).map(u32::from_be_bytes);
+    let (w, h) = (number(36)? >> 16, number(40)? >> 16);
+    if w == 0 || h == 0 {
+        return Err("Missing HEIF track dimensions".into());
+    }
+    let turn = number(0)? == 0 && number(16)? == 0 && number(4)? != 0 && number(12)? != 0;
+    Ok(if turn { (h, w) } else { (w, h) })
+}
+
 impl Tracks {
     fn add(&mut self, track: &[u8]) -> Result<()> {
         let items = children(track)?;
@@ -118,6 +136,9 @@ impl Tracks {
         let media = children(find(&items, b"mdia")?)?;
         let handler = field::<4>(find(&media, b"hdlr")?, 8)?;
         if &handler == b"pict" {
+            if self.pictures.is_empty() {
+                self.dimensions = display_size(tkhd).ok();
+            }
             self.pictures.push(id);
         } else if &handler == b"auxv"
             && let Ok(refs) = find(&items, b"tref")
@@ -164,6 +185,20 @@ impl Tracks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rotated_picture_size_uses_the_track_header_version() {
+        for (version, at) in [(0, 40usize), (1, 52usize)] {
+            let mut h = vec![0; at + 44];
+            h[0] = version;
+            h[at + 4..at + 8].copy_from_slice(&65536_i32.to_be_bytes());
+            h[at + 12..at + 16].copy_from_slice(&(-65536_i32).to_be_bytes());
+            h[at + 36..at + 38].copy_from_slice(&240_u16.to_be_bytes());
+            h[at + 40..at + 42].copy_from_slice(&100_u16.to_be_bytes());
+            assert_eq!(display_size(&h).unwrap(), (100, 240));
+            assert!(display_size(&h[..at + 43]).is_err());
+        }
+    }
 
     #[test]
     fn media_boxes_cannot_escape_their_parent() {

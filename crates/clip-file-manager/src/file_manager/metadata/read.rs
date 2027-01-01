@@ -601,7 +601,71 @@ mod tests {
             ("48", "32")
         );
         assert!(summary.value(Field::Pixels) == Some(&Value::Number(1536)));
+        assert_eq!(summary.cell(Field::Pixels), "1536 px");
     }
+
+    #[test]
+    fn textures_sequences_and_special_images_report_the_display_size() {
+        for (name, w, h) in [
+            ("coast.bpg", 160, 96),
+            ("aurora.wdp", 160, 96),
+            ("peaks.jxr", 160, 96),
+            ("survey.ktx", 32, 32),
+            ("harbor.vtf", 64, 64),
+            ("beacon.lottie", 200, 200),
+            ("bars.dpx", 192, 108),
+            ("harbor.heics", 256, 144),
+            ("harbor.heifs", 256, 144),
+        ] {
+            let summary = fixture_summary(name);
+            assert_eq!(
+                summary.value(Field::Width),
+                Some(&Value::Number(w)),
+                "{name}"
+            );
+            assert_eq!(
+                summary.value(Field::Height),
+                Some(&Value::Number(h)),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn vector_records_and_physical_sizes_include_mislabeled_windows_metafiles() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("plot.wfm");
+        std::fs::write(
+            &path,
+            include_bytes!("../../../../clip-file-formats/tests/fixtures/harbor.wmf"),
+        )
+        .unwrap();
+        let drawing = entry(&path);
+        assert_eq!(sorting::family(&drawing), Category::VectorDesign);
+        assert_eq!(
+            load(&drawing, &false.into())
+                .unwrap()
+                .value(Field::DrawingRecords),
+            Some(&Value::Number(343))
+        );
+        for (name, records) in [
+            ("harbor.cgm", 139),
+            ("harbor.emf", 968),
+            ("harbor.wmf", 343),
+        ] {
+            let summary = fixture_summary(name);
+            assert_eq!(
+                summary.value(Field::DrawingRecords),
+                Some(&Value::Number(records)),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            fixture_summary("harbor.eps").cell(Field::PaperWidth),
+            "480.0 pt"
+        );
+    }
+
     #[test]
     fn ordinary_books_and_video_headers_share_their_existing_source_readers() {
         let directory = tempfile::tempdir().unwrap();

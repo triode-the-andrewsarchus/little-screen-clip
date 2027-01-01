@@ -76,7 +76,7 @@ pub(super) struct Fills {
 
 impl Fills {
     pub(super) fn new(raw: &[u8], offset: usize, edge: u32) -> Option<Self> {
-        if raw.len() > 1 << 20 {
+        if edge == 0 || raw.len() > 1 << 20 {
             return None;
         }
         let (picture, window, slots) = match offset {

@@ -18,7 +18,10 @@ pub(super) fn read(file: &File, ext: &str, token: &AtomicBool) -> Result<Inspect
     });
     let size = file.metadata().map_err(|e| e.to_string())?.len();
     let info = Header::read(file, size, &mut report)?;
-    let preview = if size > 64 << 20 || info.edge > 32768 || info.area > 32_000_000 {
+    let preview = if size > 64 << 20
+        || info.dimensions.0.max(info.dimensions.1) > 32768
+        || info.area > 32_000_000
+    {
         Err("Image exceeds preview limits".into())
     } else {
         decode(file, &info, token)
@@ -39,7 +42,10 @@ struct Directory {
 }
 impl Directory {
     fn read(file: &File) -> Result<Self> {
-        let offset = u32::from_le_bytes(field(file, 4)?);
+        let [b'I', b'I', 0xbc, 0 | 1, a, b, c, d] = field(file, 0)? else {
+            return Err("Missing JPEG XR signature".into());
+        };
+        let offset = u32::from_le_bytes([a, b, c, d]);
         let count = u16::from_le_bytes(field(file, offset)?);
         if count > 1024 {
             return Err("JPEG XR directory exceeds limit".into());
@@ -83,9 +89,14 @@ impl Directory {
 }
 
 struct Header {
-    edge: u32,
+    dimensions: (u32, u32),
     area: u64,
     orientation: u32,
+}
+
+pub(super) fn dimensions(file: &File) -> Result<(u32, u32)> {
+    let size = file.metadata().map_err(|e| e.to_string())?.len();
+    Ok(Header::read(file, size, &mut Report::new("JPEG XR"))?.dimensions)
 }
 
 impl Header {
@@ -134,7 +145,7 @@ impl Header {
             );
         }
         Ok(Self {
-            edge: w.max(h),
+            dimensions: if orientation & 4 == 0 { (w, h) } else { (h, w) },
             area: u64::from(w) * u64::from(h),
             orientation,
         })
@@ -199,7 +210,13 @@ fn decode(file: &File, info: &Header, token: &AtomicBool) -> Result<ImageThumbna
     let (req, input) = sandbox::request(true)
         .inherit_handle(file)
         .map_err(|e| e.to_string())?;
-    let shift = info.edge.div_ceil(1440).next_power_of_two().ilog2();
+    let shift = info
+        .dimensions
+        .0
+        .max(info.dimensions.1)
+        .div_ceil(1440)
+        .next_power_of_two()
+        .ilog2();
     let req = req.args([
         "--ro-bind-fd",
         &input.to_string(),

@@ -79,6 +79,7 @@ impl Summary {
         let display = match field {
             Field::Duration if value < 1000 => format!("{value} ms"),
             Field::Duration => format!("{}:{:02}", value / 60_000, value / 1000 % 60),
+            Field::Pixels if value < 10_000 => format!("{value} px"),
             Field::Pixels => format!("{:.2} MP", value as f64 / 1_000_000.0),
             Field::Rate => format!("{value} Hz"),
             _ => value.to_string(),

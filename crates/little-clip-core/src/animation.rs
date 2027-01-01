@@ -3,6 +3,8 @@
 //! Provides native image decoders and isolated FFmpeg-library video/animation previews,
 //! compiling them into compact MJPEG frame sequences for display playback.
 
+pub mod lottie;
+
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 use std::path::Path;

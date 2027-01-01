@@ -26,6 +26,24 @@ pub struct Mip {
 }
 
 impl Texture {
+    /// The largest saved surface. No mip payload is required.
+    pub fn dimensions(header: &[u8], ext: &str) -> Result<(u32, u32)> {
+        let h = match ext {
+            "dds" => dds::base_header(header)?,
+            "ktx" => headers::ktx_header(header)?.0,
+            "ktx2" => {
+                let raw =
+                    ktx2::Header::from_bytes(header.first_chunk().ok_or("Short KTX2 header")?)
+                        .map_err(|e| format!("Invalid KTX2 header: {e:?}"))?;
+                headers::ktx2_header(raw)?.0
+            }
+            "vtf" => headers::vtf_header(header)?.0,
+            _ => return Err("Unknown texture format".into()),
+        };
+        h.validate()?;
+        Ok((h.width as u32, h.height as u32))
+    }
+
     pub(super) fn thumbnail(&self) -> Option<ImageThumbnail> {
         let first = self.mips.first()?.surfaces.first()?;
         let image = if first.width().max(first.height()) > 320 {

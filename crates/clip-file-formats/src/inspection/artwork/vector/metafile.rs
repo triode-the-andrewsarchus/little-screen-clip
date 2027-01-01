@@ -3,6 +3,7 @@ mod cgm;
 mod fills;
 mod windows;
 
+use super::super::LayoutInfo;
 use super::{Drawing, Render, Result, field_at, le16_at, le32_at, region};
 use std::{cmp::Reverse, collections::HashMap, sync::atomic::Ordering};
 
@@ -32,7 +33,12 @@ fn summarize(doc: &mut Drawing, counts: Counts, names: &[(u32, &str)]) {
     }
 }
 
-pub(super) fn inspect(doc: &mut Drawing, render: &Render<'_>, ext: &str, len: u64) -> Result<()> {
+pub(super) fn inspect(
+    doc: &mut Drawing,
+    render: &Render<'_>,
+    ext: &str,
+    len: u64,
+) -> Result<LayoutInfo> {
     let raw = region(render.file, 0, len)?;
     if ext == "cgm" {
         return cgm(doc, &raw, render);
@@ -74,10 +80,43 @@ pub(super) fn inspect(doc: &mut Drawing, render: &Render<'_>, ext: &str, len: u6
             if let Some(state) = fills {
                 state.picture.paint(doc, render);
             }
-            return Ok(());
+            return Ok(LayoutInfo {
+                records: Some(number),
+                paper_points: physical_frame(&raw, ext),
+                ..Default::default()
+            });
         }
     }
     Err("Metafile exceeds the record limit".into())
+}
+
+// Preserve physical frame sizes as points. Logical drawing coordinates
+// without an explicit physical scale cannot be compared with pixel counts.
+fn physical_frame(bytes: &[u8], ext: &str) -> Option<[f64; 2]> {
+    let (bounds, inch) = if ext == "emf" {
+        (emf_rectangle(bytes, 24).ok()?, 2540.)
+    } else if bytes.starts_with(b"\xd7\xcd\xc6\x9a") {
+        let n = |at| {
+            field_at(bytes, at)
+                .ok()
+                .map(i16::from_le_bytes)
+                .map(i64::from)
+        };
+        (
+            [n(6)?, n(8)?, n(10)?, n(12)?],
+            le16_at(bytes, 14).ok()? as f64,
+        )
+    } else {
+        return None;
+    };
+    let [x, y, r, b] = bounds;
+    if inch <= 0. || x == r || y == b {
+        return None;
+    }
+    Some([
+        (r - x).abs() as f64 * 72. / inch,
+        (b - y).abs() as f64 * 72. / inch,
+    ])
 }
 
 fn windows_record(bytes: &[u8], ext: &str) -> Result<(u32, usize)> {
@@ -178,15 +217,15 @@ fn wmf_header(doc: &mut Drawing, raw: &[u8]) -> Result<usize> {
     Ok(offset + 18)
 }
 
-fn cgm(doc: &mut Drawing, bytes: &[u8], render: &Render<'_>) -> Result<()> {
+fn cgm(doc: &mut Drawing, bytes: &[u8], render: &Render<'_>) -> Result<LayoutInfo> {
     let mut records = bytes;
     if cgm_element(&mut records)? != 1 {
         return Err("Expected a binary CGM Begin Metafile element".into());
     }
     let mut pictures = [0usize; 3];
     let mut primitives = Counts::new();
-    let mut fills = Some(cgm::Fills::default());
-    for _ in 1..MAX_RECORDS {
+    let mut fills = (render.edge > 0).then(cgm::Fills::default);
+    for number in 1..MAX_RECORDS {
         if render.cancel.load(Ordering::Relaxed) {
             return Err("Metafile preview cancelled".into());
         }
@@ -217,7 +256,12 @@ fn cgm(doc: &mut Drawing, bytes: &[u8], render: &Render<'_>) -> Result<()> {
                 if let Some(picture) = fills.and_then(|state| state.picture) {
                     picture.paint(doc, render);
                 }
-                return Ok(());
+                return Ok(LayoutInfo {
+                    pages: Some(starts),
+                    objects: Some(total),
+                    records: Some(number + 1),
+                    ..Default::default()
+                });
             }
             key @ 3..=5 => pictures[usize::from(key - 3)] += 1,
             key if key >> 7 == 4 => record(&mut primitives, u32::from(key & 127)),

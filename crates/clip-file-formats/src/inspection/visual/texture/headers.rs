@@ -3,6 +3,25 @@ use super::{Format, Header, Level, Result, dword, word};
 pub(super) fn ktx2(data: &[u8]) -> Result<(Header, Vec<Level<'_>>)> {
     let reader = ktx2::Reader::new(data).map_err(|e| format!("Invalid KTX2 header: {e:?}"))?;
     let raw = reader.header();
+    let (h, scheme) = ktx2_header(raw)?;
+    let mut levels = Vec::new();
+    for index in 0..h.levels {
+        let entry = ktx2::LevelIndex::from_bytes(&super::super::at(data, 80 + 24 * index)?);
+        let size = h.layout(index).size * h.layers * h.faces;
+        if size > 0 && scheme != 0 && entry.uncompressed_byte_length != size as u64 {
+            return Err("Inconsistent KTX2 level length".into());
+        }
+        let offset = entry.byte_offset as usize;
+        let encoded = data
+            .get(offset..)
+            .and_then(|bytes| bytes.get(..entry.byte_length as usize))
+            .ok_or("Missing KTX2 level")?;
+        levels.push(Level::Linear { encoded, scheme });
+    }
+    Ok((h, levels))
+}
+
+pub(super) fn ktx2_header(raw: ktx2::Header) -> Result<(Header, u32)> {
     if raw.pixel_depth > 1 {
         return Err("Volume KTX2 textures are unsupported".into());
     }
@@ -24,24 +43,10 @@ pub(super) fn ktx2(data: &[u8]) -> Result<(Header, Vec<Level<'_>>)> {
         frames: false,
     };
     h.validate()?;
-    let mut levels = Vec::new();
-    for index in 0..h.levels {
-        let entry = ktx2::LevelIndex::from_bytes(&super::super::at(data, 80 + 24 * index)?);
-        let size = h.layout(index).size * h.layers * h.faces;
-        if size > 0 && scheme != 0 && entry.uncompressed_byte_length != size as u64 {
-            return Err("Inconsistent KTX2 level length".into());
-        }
-        let offset = entry.byte_offset as usize;
-        let encoded = data
-            .get(offset..)
-            .and_then(|bytes| bytes.get(..entry.byte_length as usize))
-            .ok_or("Missing KTX2 level")?;
-        levels.push(Level::Linear { encoded, scheme });
-    }
-    Ok((h, levels))
+    Ok((h, scheme))
 }
 
-pub(super) fn ktx(data: &[u8]) -> Result<(Header, Vec<Level<'_>>)> {
+pub(super) fn ktx_header(data: &[u8]) -> Result<(Header, usize, bool)> {
     let words = data
         .get(12..64)
         .ok_or("Missing KTX header")?
@@ -80,9 +85,12 @@ pub(super) fn ktx(data: &[u8]) -> Result<(Header, Vec<Level<'_>>)> {
         frames: false,
     };
     h.validate()?;
-    let mut offset = 64 + keys;
+    Ok((h, 64 + keys, faces == 6 && layers == 0))
+}
+
+pub(super) fn ktx(data: &[u8]) -> Result<(Header, Vec<Level<'_>>)> {
+    let (h, mut offset, ordinary_cube) = ktx_header(data)?;
     let mut levels = Vec::new();
-    let ordinary_cube = faces == 6 && layers == 0;
     for i in 0..h.levels {
         let size = dword(data, offset)?;
         offset += 4;
@@ -100,7 +108,7 @@ pub(super) fn ktx(data: &[u8]) -> Result<(Header, Vec<Level<'_>>)> {
     Ok((h, levels))
 }
 
-fn vtf_header(data: &[u8]) -> Result<(Header, usize)> {
+pub(super) fn vtf_header(data: &[u8]) -> Result<(Header, usize)> {
     let minor = dword(data, 8)?;
     if !data.starts_with(b"VTF\0\x07\0\0\0") || minor > 5 {
         return Err("Expected a Valve Texture Format v7 file".into());

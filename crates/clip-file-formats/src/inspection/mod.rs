@@ -26,6 +26,7 @@ pub mod robotics;
 pub mod sidecar;
 mod software;
 mod special_raster;
+pub use special_raster::raster_dimensions;
 pub mod storage;
 pub(crate) mod streaming;
 mod torrent;

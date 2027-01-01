@@ -25,6 +25,12 @@ const MOV: &[&str] = &[
     "1",
 ];
 
+pub fn sequence_dimensions(file: &File, token: &AtomicBool) -> Result<(u32, u32), String> {
+    Tracks::read(file, token)?
+        .dimensions
+        .ok_or_else(|| "Missing HEIF picture dimensions".into())
+}
+
 fn frame_filter(
     stream: &Stream,
     alpha: Option<u32>,
@@ -249,6 +255,7 @@ mod tests {
     fn select_rotated_track_and_require_synchronized_alpha() {
         let tracks = Tracks {
             pictures: vec![2, 7],
+            dimensions: None,
             alpha: [(7, 8)].into(),
         };
         let at = Location {

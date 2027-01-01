@@ -5,7 +5,7 @@
 #[cfg(test)]
 mod tests;
 
-use little_clip_core::{kernel_interface, zip_content};
+use little_clip_core::{animation::lottie, kernel_interface};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -16,18 +16,6 @@ use std::{
 use tlottie::{CPURenderer, Composition, Limits, RenderOptions};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const JSON_LIMIT: usize = 8 << 20;
-
-#[derive(Deserialize)]
-struct Manifest {
-    animations: Vec<Animation>,
-}
-
-#[derive(Deserialize)]
-struct Animation {
-    id: String,
-}
-
 #[derive(Deserialize)]
 struct LayerIndex {
     #[serde(default)]
@@ -54,31 +42,7 @@ struct Document {
 }
 
 fn document(file: File, section: usize) -> Result<Document> {
-    let mut archive = zip_content::archive_file(file, 128 << 20)?;
-    let manifest = zip_content::entry(&mut archive, "manifest.json", JSON_LIMIT)?;
-    let manifest: Manifest = serde_json::from_slice(&manifest)?;
-    let sections: Vec<_> = manifest
-        .animations
-        .into_iter()
-        .take(256)
-        .map(|a| a.id)
-        .collect();
-    if sections.iter().any(|id| {
-        id.is_empty()
-            || id.len() > 480
-            || id.chars().count() > 120
-            || id.contains(['/', '\\'])
-            || id.chars().any(char::is_control)
-    }) {
-        return Err("Invalid animation identifier".into());
-    }
-    let name = sections.get(section).ok_or("Invalid animation selection")?;
-    let key = ["a", "animations"]
-        .map(|dir| format!("{dir}/{name}.json"))
-        .into_iter()
-        .find(|key| archive.index_for_name(key).is_some())
-        .ok_or("Missing animation")?;
-    let raw = zip_content::entry(&mut archive, &key, JSON_LIMIT)?;
+    let (sections, raw) = lottie::section(file, section)?;
     let index: LayerIndex = serde_json::from_slice(&raw)?;
     // Asset paths can also point to audio or unused images. Inspect layer
     // types instead, including image layers inside precompositions.

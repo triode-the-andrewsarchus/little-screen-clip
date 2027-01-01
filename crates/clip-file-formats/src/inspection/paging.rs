@@ -4,6 +4,7 @@ use std::sync::Arc;
 mod documents;
 #[path = "heif.rs"]
 mod heif;
+pub use heif::sequence_dimensions;
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub struct Location {
     pub page: usize,

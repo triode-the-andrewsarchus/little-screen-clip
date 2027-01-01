@@ -6,6 +6,16 @@ use super::{AtomicBool, File, ImageThumbnail, Inspection, Report, artwork, sandb
 use std::os::unix::fs::FileExt;
 use std::sync::atomic::Ordering;
 
+/// The stored image size after applying the orientation declared by the container.
+pub fn raster_dimensions(file: &File, ext: &str) -> Result<(u32, u32), String> {
+    match ext {
+        "bpg" => bpg::dimensions(file),
+        "jxr" | "wdp" => jxr::dimensions(file),
+        "dpx" | "dupx" => artwork::frame_dimensions(file),
+        _ => Err("Unknown raster format".into()),
+    }
+}
+
 pub(super) fn read(file: &File, ext: &str, token: &AtomicBool) -> Result<Inspection, String> {
     let mut signature = [0; 4];
     file.read_exact_at(&mut signature, 0)
@@ -75,6 +85,7 @@ mod tests {
         for (name, ext) in [("coast.bpg", "wdp"), ("peaks.jxr", "bpg")] {
             let error = read(&fixture(name), ext, &token).err().unwrap();
             assert!(error.contains("signature"), "{error}");
+            assert!(raster_dimensions(&fixture(name), ext).is_err());
         }
     }
 

@@ -94,7 +94,14 @@ pub(super) fn inventory(file: &File, ext: &str, cancel: &AtomicBool) -> Result<s
         cancel,
         deadline: Instant::now() + Duration::from_secs(4),
     };
-    postscript::inventory(&render)
+    if matches!(ext, "eps" | "ai") {
+        return postscript::inventory(&render, ext);
+    }
+    let len = file.metadata().map_err(|e| e.to_string())?.len();
+    if len > 4 << 20 {
+        return Err("Large metafile".into());
+    }
+    metafile::inspect(&mut Drawing::new("Metafile"), &render, ext, len)
 }
 
 pub(in crate::inspection) fn read(

@@ -2,6 +2,7 @@
 mod dreams;
 pub use dreams::dreams_blocks;
 mod film;
+pub use film::frame_dimensions;
 mod layout;
 pub use layout::{LayoutInfo, layout_info};
 mod office;

@@ -77,6 +77,17 @@ fn extensions(mut data: &[u8], report: &mut Report) -> Result<(), String> {
     Err("Too many BPG extensions".into())
 }
 
+pub(super) fn dimensions(file: &File) -> Result<(u32, u32), String> {
+    // Six fixed bytes and up to five bytes per integer.
+    let mut head = [0; 21];
+    let len = file.read_at(&mut head, 0).map_err(|e| e.to_string())?;
+    if !head[..len].starts_with(b"BPG\xfb") {
+        return Err("Missing BPG signature".into());
+    }
+    let image = Picture::header(&mut &head[..len], &mut Report::new("BPG"))?;
+    Ok((image.width, image.height))
+}
+
 struct Picture {
     width: u32,
     height: u32,

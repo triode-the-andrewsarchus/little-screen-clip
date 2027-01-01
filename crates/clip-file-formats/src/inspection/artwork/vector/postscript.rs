@@ -37,10 +37,10 @@ fn dsc(
     Ok((start, fields))
 }
 
-pub(super) fn inventory(render: &Render<'_>) -> Result<super::super::LayoutInfo> {
+pub(super) fn inventory(render: &Render<'_>, ext: &str) -> Result<super::super::LayoutInfo> {
     let len = render.file.metadata().map_err(|e| e.to_string())?.len();
     let header = region(render.file, 0, len.min(12))?;
-    let fields = if header.starts_with(b"%PDF-") {
+    let fields = if ext == "ai" && header.starts_with(b"%PDF-") {
         if len > 64 << 20 {
             return Err("Large Illustrator project".into());
         }
@@ -53,11 +53,12 @@ pub(super) fn inventory(render: &Render<'_>) -> Result<super::super::LayoutInfo>
             })
             .collect()
     } else {
-        dsc(render, &header, len, "ai")?.1
+        dsc(render, &header, len, ext)?.1
     };
     Ok(super::super::LayoutInfo {
         title: fields.get("Title").cloned().unwrap_or_default(),
         pages: fields.get("Pages").and_then(|n| n.parse().ok()),
+        paper_points: bounds(&fields).and_then(extent).ok(),
         version: fields
             .get("PDF version")
             .map(|v| format!("PDF {v}"))
@@ -112,11 +113,7 @@ fn describe(
             doc.row(key, value, "", None);
         }
     }
-    let bounds = fields
-        .get("HiResBoundingBox")
-        .filter(|s| !s.is_empty())
-        .or_else(|| fields.get("BoundingBox"))
-        .ok_or("Missing EPS bounding box")?;
+    let bounds = bounds(fields)?;
     let [width, height] = extent(bounds)?;
     doc.row(
         "Bounding box",
@@ -191,6 +188,15 @@ fn comments(data: &[u8], fields: &mut HashMap<String, String>) {
             fields.insert(key.to_owned(), value);
         }
     }
+}
+
+fn bounds(fields: &HashMap<String, String>) -> Result<&str> {
+    let bounds = fields
+        .get("HiResBoundingBox")
+        .filter(|s| !s.is_empty())
+        .or_else(|| fields.get("BoundingBox"))
+        .ok_or("Missing EPS bounding box")?;
+    Ok(bounds)
 }
 
 fn extent(bounds: &str) -> Result<[f64; 2]> {

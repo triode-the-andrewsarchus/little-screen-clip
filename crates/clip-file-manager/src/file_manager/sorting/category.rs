@@ -48,7 +48,7 @@ categories! {
     CharacterCard => "Character cards" [Title, Creator, Greetings, Lore],
     Workflow => "Workflows" [Nodes, Links],
     Layered => "Layered images" [Layers, Width, Height, Pixels, ColorDepth, ColorSpace, Revision, Saved, Version, Blocks],
-    VectorDesign => "Vector design" [Artboards, Pages, Paths, Objects, Layers, Title, Revision, Saved, Version],
+    VectorDesign => "Vector design" [Artboards, Pages, Paths, Objects, Layers, DrawingRecords, PaperWidth, PaperHeight, Title, Revision, Saved, Version],
     PageLayout => "Page layouts" [Pages, PaperWidth, PaperHeight, Layers, Links, Revision, Saved, Version],
     Sprite => "Sprite projects" [Frames, Duration, Width, Height, Layers],
     ColorProfile => "Color profiles" [ColorSpace, DeviceClass, Pcs, Version],

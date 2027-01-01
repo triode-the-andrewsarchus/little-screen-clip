@@ -757,7 +757,6 @@ Images,.bay,TRUE,TRUE,TRUE,TRUE,TRUE,,,Casio. LibRaw recognizes certain headerle
 Images,.bmp,TRUE,TRUE,TRUE,TRUE,TRUE,1.409,1.409,Windows bitmap. Raster editing in Picture Studio.,,Image
 Images,.bpg,TRUE,TRUE,TRUE,TRUE,FALSE,9.33,9.33,"BPG metadata, extension sizes, alpha, animation timing and first-frame preview via isolated FFmpeg HEVC. Pixel decoding is limited to 64 MiB inputs and 32 MP.",Animation playback.,Image
 Images,.cap,TRUE,TRUE,TRUE,TRUE,TRUE,,,Phase One RAW with either PRONOM header. Packet captures route separately. Real camera development is unverified. The little screen requires an embedded image.,Verify development using original camera files.,Camera RAW
-Images,.cgm,TRUE,TRUE,TRUE,TRUE,FALSE,2.555,2.555,"Computer Graphics Metafile. Binary encoding only, with record inspection and a rendered import.",,Image
 Images,.cr2,TRUE,TRUE,TRUE,TRUE,TRUE,15.412,114.114,Canon. Files can develop sensor data. The little screen needs an embedded preview.,,Camera RAW
 Images,.cr3,TRUE,TRUE,TRUE,TRUE,TRUE,12.225,234.835,Canon. Files can develop sensor data. The little screen needs an embedded preview.,,Camera RAW
 Images,.crw,TRUE,TRUE,TRUE,TRUE,TRUE,3.749,111.747,Additional RAW preview candidates. Camera and embedded preview support varies. Files can develop sensor data. The little screen needs an embedded preview.,,Camera RAW
@@ -769,8 +768,6 @@ Images,.dng,TRUE,TRUE,TRUE,TRUE,TRUE,0.429,120.401,Adobe Digital Negative. Files
 Images,.dpx,TRUE,TRUE,TRUE,TRUE,FALSE,45.33,45.33,"Digital Picture Exchange. An 8-bit display copy of the first image element, SMPTE timecode, edge code, colorimetry and film metadata when present. A signature-confirmed .dupx alias is accepted.",,Image
 Images,.drf,TRUE,TRUE,TRUE,TRUE,TRUE,,,Kodak candidates. Files routes them through the RAW reader. No original file verified. The little screen requires an embedded image.,Verify development using original camera files.,Camera RAW
 Images,.dupx,TRUE,TRUE,TRUE,TRUE,FALSE,,,"Digital Picture Exchange with a verified DPX signature. First image, timecode and film metadata.",,Image
-Images,.emf,TRUE,TRUE,TRUE,TRUE,FALSE,3.402,3.402,Enhanced and Windows Metafile record inspection and rendering. A matching WMF signature also identifies misnamed .wfm files without displacing scope captures.,,Image
-Images,.eps,TRUE,TRUE,TRUE,TRUE,FALSE,55.06,55.06,"Encapsulated PostScript bounding box, records and isolated Ghostscript rendering.",,Image
 Images,.erf,TRUE,TRUE,TRUE,TRUE,TRUE,0.752,126.702,Epson. Files can develop sensor data. The little screen needs an embedded preview.,,Camera RAW
 Images,.exr,TRUE,TRUE,TRUE,TRUE,TRUE,1.667,1.667,OpenEXR image.,"Expose parts, channel names, Cryptomatte, AOVs, chromaticity and display windows. Allow layer selection, channel isolation and comparison across parts.",Image
 Images,.ff,TRUE,TRUE,TRUE,TRUE,TRUE,1.669,1.669,Farbfeld,,Image
@@ -846,8 +843,6 @@ Images,.tiff,TRUE,TRUE,TRUE,TRUE,TRUE,1.132,1.132,TIFF image. Georeferenced imag
 Images,.vtf,TRUE,TRUE,TRUE,TRUE,FALSE,0.447,0.447,"Valve 7.0–7.5 2D textures, mip levels, frames, cubemaps and channels. Common byte formats and DXT blocks have pixel previews. Unsupported encodings show metadata.","VTF header (width, height, format, flags, frame count, low-res preview image).",Game data
 Images,.wdp,TRUE,TRUE,TRUE,TRUE,FALSE,9.639,9.639,"JPEG XR / HD Photo. Rust directory, pixel format, orientation and ICC/alpha indicators. Sandboxed JxrDecApp supplies a bounded SDR preview. Pixel decoding is limited to 64 MiB inputs and 32 MP. Unsupported images keep valid header details.",,Image
 Images,.webp,TRUE,TRUE,TRUE,TRUE,TRUE,,,Still and animated WebP. Raster edits apply to a still frame.,"EXIF, XMP, and ICC profile chunks. AI generation metadata (prompts, seeds, and parameters in EXIF or XMP chunks). Animation frame timing and canvas size metadata.",Image
-Images,.wfm,TRUE,TRUE,TRUE,TRUE,FALSE,,,Windows Metafile with a matching WMF signature. Oscilloscope data uses a separate reader.,,Image
-Images,.wmf,TRUE,TRUE,TRUE,TRUE,FALSE,3.39,3.39,Enhanced and Windows Metafile record inspection and rendering. A matching WMF signature also identifies misnamed .wfm files without displacing scope captures.,,Image
 Images,.x3f,TRUE,TRUE,TRUE,TRUE,TRUE,,,Sigma. Files can develop sensor data. The little screen needs an embedded preview.,,Camera RAW
 Images,.xbm,TRUE,TRUE,TRUE,TRUE,TRUE,1.068,1.068,"XPM2 plain text, XPM3 C arrays with X11 colors and transparency, XBM byte and legacy short arrays. Data only, without a C preprocessor.",,Image
 Images,.xpm,TRUE,TRUE,TRUE,TRUE,TRUE,1.066,1.066,"XPM2 plain text, XPM3 C arrays with X11 colors and transparency, XBM byte and legacy short arrays. Data only, without a C preprocessor.",,Image
@@ -1702,10 +1697,15 @@ VCV Rack,.vcvss,TRUE,TRUE,TRUE,TRUE,FALSE,61.161,61.161,"VCV Rack patch and sele
 Vector design,.afdesign,TRUE,TRUE,TRUE,TRUE,FALSE,1.201,1.201,Affinity suite. Read the current embedded thumbnail and container metadata. No native layer reconstruction.,,Creative project
 Vector design,.ai,TRUE,TRUE,TRUE,TRUE,FALSE,70.265,70.265,Illustrator first PDF-compatible page or supported legacy PostScript stream. Private editing data stays opaque.,,Creative project
 Vector design,.cdr,TRUE,TRUE,TRUE,TRUE,FALSE,46.211,46.211,"CorelDRAW package thumbnail or isolated import, plus saved drawing records.",,Image
+Vector design,.cgm,TRUE,TRUE,TRUE,TRUE,FALSE,2.555,2.555,"Computer Graphics Metafile. Binary encoding only, with record inspection and a rendered import.",,Image
+Vector design,.emf,TRUE,TRUE,TRUE,TRUE,FALSE,3.402,3.402,Enhanced and Windows Metafile record inspection and rendering. A matching WMF signature also identifies misnamed .wfm files without displacing scope captures.,,Image
+Vector design,.eps,TRUE,TRUE,TRUE,TRUE,FALSE,55.06,55.06,"Encapsulated PostScript bounding box, records and isolated Ghostscript rendering.",,Image
 Vector design,.fig,FALSE,FALSE,FALSE,FALSE,FALSE,,,Figma offline design file.,"Canvas node hierarchy, frame count, component definitions, and style catalog.",Creative project
 Vector design,.odg,TRUE,TRUE,TRUE,TRUE,FALSE,3.849,1341.521,OpenDocument drawings and drawing templates through LibreOffice.,,Document
 Vector design,.otg,TRUE,TRUE,TRUE,TRUE,FALSE,3.187,1450.644,OpenDocument drawings and drawing templates through LibreOffice.,,Document
 Vector design,.sketch,TRUE,TRUE,TRUE,TRUE,FALSE,1.378,1.378,"Sketch ZIP documents with layer geometry, saved artboards, fonts and swatches. Document metadata (meta.json, document.json — artboard count, page names, fonts). Embedded document and artboard PNGs when present, nested layer bounds and solid fills, text, styles and selectable color swatches.",,Creative project
+Vector design,.wfm,TRUE,TRUE,TRUE,TRUE,FALSE,,,Windows Metafile with a matching WMF signature. Oscilloscope data uses a separate reader.,,Image
+Vector design,.wmf,TRUE,TRUE,TRUE,TRUE,FALSE,3.39,3.39,Enhanced and Windows Metafile record inspection and rendering. A matching WMF signature also identifies misnamed .wfm files without displacing scope captures.,,Image
 Vector maps,.dbf,TRUE,TRUE,TRUE,TRUE,FALSE,2.389,2.389,"Open any shapefile member to inspect adjacent same-stem files, missing companions, index offsets, dBASE attributes and projection text. Select points, multipart lines and polygon outlines in Files or Canvas. Assumes WGS84 for in-range positions when projection data is missing.","MultiPatch, legacy attribute encodings and projections beyond WGS84 and Web Mercator.",Geography
 Vector maps,.geojson,TRUE,TRUE,TRUE,TRUE,FALSE,0.504,0.504,"Offline WGS84 points, lines and polygon ring outlines, selectable multipart shapes and properties, linked supplied-elevation profiles, bounded clickable folder maps and guarded rename. Up to 16 MiB, 200,000 positions and 4,096 shapes or paths. Null geometry retains attributes.","Polygon fills, reprojection and external basemaps.",Geography
 Vector maps,.gml,FALSE,FALSE,FALSE,FALSE,FALSE,,,Geography Markup Language,Inspect features and coordinate reference systems.,Geography

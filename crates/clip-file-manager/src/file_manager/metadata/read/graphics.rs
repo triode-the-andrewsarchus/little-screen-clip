@@ -19,9 +19,7 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
                 out.number(Field::Layers, n)
             }
         }
-        Category::Image if input.entry.is_photo() => {
-            photo(input.entry, input.file, input.cancel, out)?
-        }
+        Category::Image => image(input, out)?,
         Category::Brushes => out.number(
             Field::BrushCount,
             little_clip_core::brushes::count_brushes(&input.entry.path, input.cancel)?,
@@ -48,6 +46,23 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
         Category::Palette => palette(input, out)?,
         _ => {}
     }
+    Ok(())
+}
+
+fn image(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
+    let (w, h) = match input.ext {
+        "ktx" | "ktx2" | "vtf" | "dds" => {
+            visual::Texture::dimensions(&prefix(input.file, 148)?, input.ext)?
+        }
+        "bpg" | "jxr" | "wdp" | "dpx" | "dupx" => {
+            inspection::raster_dimensions(input.file, input.ext)?
+        }
+        "lottie" => little_clip_core::animation::lottie::dimensions(input.file)?,
+        "heics" | "heifs" => inspection::paging::sequence_dimensions(input.file, input.cancel)?,
+        _ if input.entry.is_photo() => return photo(input.entry, input.file, input.cancel, out),
+        _ => return Ok(()),
+    };
+    out.dimensions(w, h);
     Ok(())
 }
 
@@ -146,6 +161,7 @@ fn layout(info: inspection::artwork::LayoutInfo, out: &mut Summary) {
         (Field::Layers, info.layers),
         (Field::Paths, info.paths),
         (Field::Objects, info.objects),
+        (Field::DrawingRecords, info.records),
         (Field::Links, info.links),
     ] {
         if let Some(n) = count {

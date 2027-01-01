@@ -181,7 +181,7 @@ impl Header {
         }
     }
 
-    fn inspect(&self, size: u64) -> Result<(Report, u64), String> {
+    fn dimensions(&self, size: u64) -> Result<(u32, u32), String> {
         let offset = self.word(4);
         let count = self.short(770);
         let (w, h) = (self.word(772), self.word(776));
@@ -189,6 +189,12 @@ impl Header {
         {
             return Err("Invalid DPX image layout".into());
         }
+        Ok((w, h))
+    }
+
+    fn inspect(&self, size: u64) -> Result<(Report, u64), String> {
+        let (w, h) = self.dimensions(size)?;
+        let count = self.short(770);
         let mut report = Report::new("Digital Picture Exchange");
         let order = if self.big_endian { "big" } else { "little" };
         report.row(
@@ -222,7 +228,7 @@ impl Header {
                 ("Device", 1556, 32),
             ],
         );
-        self.industry(&mut report, offset);
+        self.industry(&mut report, self.word(4));
         Ok((report, u64::from(w) * u64::from(h)))
     }
 }
@@ -264,6 +270,11 @@ fn preview(file: &File, token: &AtomicBool) -> Option<ImageThumbnail> {
             "pipe:1",
         ]);
     thumbnail(&sandbox::output(request, token).ok()?)
+}
+
+pub fn frame_dimensions(file: &File) -> Result<(u32, u32), String> {
+    let size = file.metadata().map_err(|e| e.to_string())?.len();
+    Header::read(file, size)?.dimensions(size)
 }
 
 pub(super) fn read(file: &File, token: &AtomicBool) -> Result<Inspection, String> {

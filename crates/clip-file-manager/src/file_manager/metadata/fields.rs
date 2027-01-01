@@ -209,5 +209,6 @@ fields! {
     Subcircuits => "Subcircuits" [112.0],
     Models => "Models",
     Parameterized => "Uses parameters" [146.0],
+    DrawingRecords => "Records",
     Filename => "Filename",
 }

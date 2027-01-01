@@ -83,6 +83,7 @@ pub struct LayoutInfo {
     pub pages: Option<usize>,
     pub layers: Option<usize>,
     pub artboards: Option<usize>,
+    pub records: Option<usize>,
     pub paths: Option<usize>,
     pub objects: Option<usize>,
     pub links: Option<usize>,
@@ -93,7 +94,8 @@ pub struct LayoutInfo {
 
 pub fn layout_info(file: &File, ext: &str, cancel: &AtomicBool) -> Result<LayoutInfo> {
     match ext {
-        "cdr" | "ai" => super::vector::inventory(file, ext, cancel),
+        "cdr" | "ai" | "wmf" | "emf" | "cgm" | "eps" => super::vector::inventory(file, ext, cancel),
+        "wfm" => super::vector::inventory(file, "wmf", cancel),
         "idml" => idml::info(&mut open(file, cancel, 6 << 20)?),
         "sketch" => sketch::info(&mut open(file, cancel, 6 << 20)?),
         "odg" | "otg" => open_document(&mut open(file, cancel, 6 << 20)?),
