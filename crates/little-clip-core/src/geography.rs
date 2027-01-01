@@ -1,5 +1,7 @@
 //! Bounded WGS84 geometry and offline map/profile preparation.
+mod activity;
 pub mod basemap;
+pub use activity::{Readings, Sensors, TrackStats};
 mod fit;
 pub use fit::{ActivityMetric, ActivityPlot};
 mod geojson;
@@ -117,6 +119,8 @@ pub struct Document {
     pub layers: Vec<(String, Vec<usize>)>,
     /// Sensor plots in recording order, including readings without a GPS fix.
     pub activity_plots: Vec<ActivityPlot>,
+    /// Measurements over the complete recording before map sampling.
+    pub track: TrackStats,
     /// Projected bounds [minimum x, minimum y, maximum x, maximum y].
     pub bounds: [f64; 4],
     /// Unwrapped WGS84 [west, south, east, north], using the same compact
@@ -357,11 +361,14 @@ impl Document {
         let mut notes = Vec::new();
         if extensions > 0 {
             notes.push(format!(
-                "{extensions} extension containers are not interpreted."
+                "{extensions} extension containers. Maps show standard GPX geometry only."
             ));
         }
         let mut document = shapes.finish(title, notes)?;
         document.capture_time = gpx_capture_time(root);
+        for track in children(root, "trk") {
+            document.track.sensors.gpx_track(track);
+        }
         Ok(document)
     }
 }
@@ -535,6 +542,7 @@ fn prepare(
             title,
             layers: Vec::new(),
             activity_plots: Vec::new(),
+            track: TrackStats::default(),
             capture_time: None,
             features: raw
                 .into_iter()
@@ -566,8 +574,9 @@ fn prepare(
     ];
     let mut features = Vec::new();
     let mut samples = 0;
+    let mut track = TrackStats::default();
     for feature in raw {
-        let feature = prepare_feature(feature, points, origin, cosine, &mut bounds);
+        let feature = prepare_feature(feature, points, origin, cosine, &mut bounds, &mut track);
         samples += feature.paths.iter().map(Vec::len).sum::<usize>();
         features.push(feature);
     }
@@ -589,6 +598,7 @@ fn prepare(
         title,
         layers: Vec::new(),
         activity_plots: Vec::new(),
+        track,
         capture_time: None,
         features,
         bounds,
@@ -668,6 +678,7 @@ fn prepare_feature(
     origin: f64,
     cosine: f64,
     bounds: &mut [f64; 4],
+    track: &mut TrackStats,
 ) -> Feature {
     let count: usize = feature.paths.iter().map(Vec::len).sum();
     let stride = count.div_ceil((count * DRAW_POINTS / points).max(2)).max(1);
@@ -679,15 +690,23 @@ fn prepare_feature(
     for path in feature.paths {
         let mut prepared = Vec::new();
         let mut profile_gap = true;
+        let mut previous = None;
         for (index, point) in path.iter().enumerate() {
-            if let Some(time) = point.instant() {
+            let instant = point.instant();
+            if let Some(time) = instant {
                 let [first, last] = time_range.get_or_insert([time, time]);
                 *first = (*first).min(time);
                 *last = (*last).max(time);
             }
             if index > 0 && matches!(feature.kind, Kind::Line | Kind::Polygon) {
-                distance += distance_m(&path[index - 1], point);
+                let last = &path[index - 1];
+                let meters = distance_m(last, point);
+                distance += meters;
+                if feature.kind == Kind::Line {
+                    track.observe(last, point, meters, [previous, instant]);
+                }
             }
+            previous = instant;
             if let Some(value) = point.elevation {
                 let range = elevation.get_or_insert([value, value]);
                 range[0] = range[0].min(value);

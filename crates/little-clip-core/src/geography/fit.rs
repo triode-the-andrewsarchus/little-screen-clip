@@ -113,6 +113,7 @@ fn native_readings(message: &mut FitDataMessage) {
     let elevation = message.fields().contains_key(&78);
     message.fields_mut().retain(|&id, value| match (id, value) {
         (2, Value::UInt16(_)) => !elevation,
+        (7, Value::UInt16(_)) => true,
         (6, Value::UInt16(_)) => !speed,
         (0 | 1, Value::SInt32(_))
         | (3 | 4, Value::UInt8(_))
@@ -126,6 +127,7 @@ struct Activity {
     paths: Vec<Vec<Point>>,
     segment: Vec<Point>,
     rows: Vec<Readings>,
+    sensors: super::Sensors,
     properties: Vec<(String, String)>,
     capture: Option<DateTime<Utc>>,
     range: Option<[DateTime<Utc>; 2]>,
@@ -140,6 +142,12 @@ impl Activity {
         let kind = MesgNum::from(message.global_message_number());
         match kind {
             MesgNum::Record => native_readings(&mut message),
+            MesgNum::Session => message.fields_mut().retain(|&id, value| {
+                matches!(
+                    (id, value),
+                    (5, Value::Enum(_)) | (11, Value::UInt16(_)) | (59, Value::UInt32(_))
+                )
+            }),
             MesgNum::FileId | MesgNum::DeviceInfo => {
                 message.fields_mut().retain(|&id, value| {
                     let date = id == 253 || (kind == MesgNum::FileId && id == 4);
@@ -156,6 +164,7 @@ impl Activity {
             .map_err(|e| e.to_string())?;
         match kind {
             MesgNum::Record => self.record(&record)?,
+            MesgNum::Session => self.session(&record),
             MesgNum::FileId | MesgNum::DeviceInfo => self.metadata(&record),
             MesgNum::Event
                 if record.fields().iter().any(|f| {
@@ -167,6 +176,17 @@ impl Activity {
             _ => {}
         }
         Ok(())
+    }
+
+    fn session(&mut self, record: &FitDataRecord) {
+        for field in record.fields() {
+            match (field.name(), field.value()) {
+                ("sport", Value::String(s)) => self.sensors.sport(s),
+                ("total_calories", Value::UInt16(n)) => self.sensors.calories.add(f64::from(*n)),
+                ("total_moving_time", Value::Float64(t)) => self.sensors.moving_seconds.add(*t),
+                _ => {}
+            }
+        }
     }
 
     fn metadata(&mut self, record: &FitDataRecord) {
@@ -231,7 +251,17 @@ impl Activity {
                 ("heart_rate", Value::UInt8(v)) => values[1] = Some(f32::from(*v)),
                 ("cadence", Value::UInt8(v)) => values[2] = Some(f32::from(*v)),
                 ("enhanced_speed", Value::Float64(v)) => values[3] = Some(*v as f32),
+                ("power", Value::UInt16(v)) => self.sensors.power.add(f64::from(*v)),
                 _ => {}
+            }
+        }
+        for (v, metric) in [
+            (values[1], &mut self.sensors.heart),
+            (values[2], &mut self.sensors.cadence),
+            (values[3], &mut self.sensors.speed),
+        ] {
+            if let Some(n) = v {
+                metric.add(f64::from(n));
             }
         }
         self.rows.push(values);
@@ -280,6 +310,7 @@ impl Activity {
         let mut document = prepare(String::new(), vec![feature], notes)?;
         document.capture_time = self.capture;
         document.activity_plots = activity_plots;
+        document.track.sensors = self.sensors;
         Ok(document)
     }
 }

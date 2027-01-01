@@ -656,25 +656,25 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
 - [ ] Geographic Data and GPS Tracks
   - [x] Track distance
   - [x] Total elapsed time
-  - [ ] Total moving time
-  - [ ] Average speed / Pace (km/h, mph, min/km)
-  - [ ] Maximum speed
-  - [ ] Elevation gain / Total ascent (meters, feet)
-  - [ ] Elevation loss / Total descent (meters, feet)
-  - [ ] Minimum elevation
-  - [ ] Maximum elevation
+  - [x] Total moving time FIT moving time when supplied. An ≈ value sums timed segments at least 0.5 m/s.
+  - [x] Average speed / Pace (km/h, mph, min/km) Distance over positive time intervals within recorded paths. Gaps between paths are excluded.
+  - [x] Maximum speed Prefers recorded speeds over speeds derived from timed positions.
+  - [x] Elevation gain / Total ascent (meters, feet) Raw consecutive elevation changes without smoothing. No interpolation across missing readings or gaps.
+  - [x] Elevation loss / Total descent (meters, feet)
+  - [x] Minimum elevation
+  - [x] Maximum elevation
   - [x] Track start time
   - [x] Track end time
-  - [ ] Activity type / Sport (Cycling, Running, Hiking, Walking, Skiing)
-  - [ ] Average heart rate (bpm)
-  - [ ] Maximum heart rate (bpm)
-  - [ ] Average cadence (rpm / spm)
-  - [ ] Average power / Normalized power (Watts)
-  - [ ] Total energy expenditure (calories / kJ)
+  - [x] Activity type / Sport (Cycling, Running, Hiking, Walking, Skiing)
+  - [x] Average heart rate (bpm) Sensor means include only supplied readings, including records with no GPS fix.
+  - [x] Maximum heart rate (bpm)
+  - [x] Average cadence (rpm / spm)
+  - [x] Average power / Normalized power (Watts)
+  - [x] Total energy expenditure (calories / kJ)
   - [x] Recorded positions
-  - [ ] Geographic bounding box (Southwest and Northeast latitude/longitude bounds)
-  - [ ] Start location (reverse-geocoded place name)
-  - [ ] End location (reverse-geocoded place name)
+  - [x] Geographic bounding box (Southwest and Northeast latitude/longitude bounds) West, south, east and north sort separately. West can exceed east for a date-line crossing.
+  - [x] Start location (reverse-geocoded place name) Approximate start and end labels use only the local city index for the first and last line positions.
+  - [x] End location (reverse-geocoded place name)
   - [x] Feature count in vector maps
   - [x] Vector map layer count
   - [x] Raster map width, height and bands

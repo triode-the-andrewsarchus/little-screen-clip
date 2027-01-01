@@ -9,6 +9,7 @@ mod games;
 mod geometry;
 mod graphics;
 mod records;
+mod routes;
 mod science;
 mod sound;
 mod storage;
@@ -227,7 +228,7 @@ fn read_tags(
         | Category::Fabrication
         | Category::Laser => geometry::read(input, out),
         Category::Video | Category::Subtitle => av::read(input, out),
-        Category::Gps | Category::VectorMap | Category::RasterMap => geography(input, out),
+        Category::Gps | Category::VectorMap | Category::RasterMap => routes::read(input, out),
         _ => Ok(()),
     }
 }
@@ -280,45 +281,6 @@ fn nearby([lat, lon]: [f64; 2], field: Field, out: &mut Summary) {
     } else {
         out.text(field, format!("Near {}, {}", city.name, city.area));
     }
-}
-
-fn geography(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
-    use little_clip_core::geography::{Document, basemap::wrap_lon};
-    let Input {
-        entry,
-        file,
-        cancel,
-        ..
-    } = input;
-    if input.family == Category::RasterMap {
-        let ([width, height], bands) =
-            clip_file_formats::inspection::raster_gis::dimensions(file, &entry.path, cancel)?;
-        out.dimensions(width, height);
-        out.number(Field::Bands, bands);
-        return Ok(());
-    }
-    let document = Document::from_desktop_handoff(&entry.path, file, cancel)?;
-    if let Some(range) = document.recorded_range() {
-        out.range(range);
-    }
-    if let Some([west, south, east, north]) = document.geographic_bounds {
-        let lat = south.midpoint(north);
-        let lon = wrap_lon(west.midpoint(east));
-        out.measurement(Field::Latitude, lat, format!("{lat:.5}°"));
-        out.measurement(Field::Longitude, lon, format!("{lon:.5}°"));
-    }
-    let distance = document.features.iter().map(|f| f.distance_m).sum::<f64>();
-    out.measurement(
-        Field::Distance,
-        distance,
-        format!("{:.2} km", distance / 1000.0),
-    );
-    out.number(Field::Positions, document.points);
-    out.number(Field::Shapes, document.shape_count());
-    if !document.layers.is_empty() {
-        out.number(Field::Layers, document.layers.len());
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -1607,6 +1569,38 @@ fn should_work() {
             load(&changed, &false.into()).unwrap().cell(Field::Elements),
             "32"
         );
+    }
+
+    #[test]
+    fn track_stats_preserve_segment_gaps_and_sensor_samples() {
+        let gpx = record(
+            "ride.gpx",
+            r#"<gpx xmlns="http://www.topografix.com/GPX/1/1">
+        <trk><type>Ride</type><trkseg>
+        <trkpt lat="0" lon="0"><ele>40</ele><time>2020-01-01T00:00:00Z</time><extensions><hr>120</hr><cad>87</cad><power>200</power></extensions></trkpt>
+        <trkpt lat="0" lon="0.001"><ele>60</ele><time>2020-01-01T00:01:00Z</time><extensions><hr>100</hr></extensions></trkpt>
+        </trkseg><trkseg>
+        <trkpt lat="1" lon="1"><ele>10</ele><time>2020-01-01T01:00:00Z</time></trkpt>
+        <trkpt lat="1" lon="1"><ele>5</ele><time>2020-01-01T01:01:00Z</time></trkpt>
+        </trkseg></trk></gpx>"#,
+        );
+        assert_eq!(gpx.cell(Field::Sport), "Ride");
+        assert_eq!(gpx.cell(Field::Descent), "5.0 m");
+        assert_eq!(gpx.cell(Field::Ascent), "20.0 m");
+        assert_eq!(gpx.cell(Field::MaxHeart), "120.0 bpm");
+        assert_eq!(gpx.cell(Field::MeanHeart), "110.0 bpm");
+        assert_eq!(gpx.cell(Field::MeanPower), "200.0 W");
+        assert_eq!(gpx.cell(Field::MeanCadence), "87.0 /min");
+        assert_eq!(gpx.count(Field::MovingTime), Some(60));
+        assert_eq!(gpx.cell(Field::MeanSpeed), "3.3 km/h");
+        assert_eq!(gpx.cell(Field::TopSpeed), "6.7 km/h");
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../little-clip-core/tests/fixtures/geography");
+        let fit = copy_summary(&base, "harbor.fit");
+        assert!(!fit.cell(Field::MeanHeart).is_empty());
+        assert!(!fit.cell(Field::MeanCadence).is_empty());
+        let tcx = copy_summary(&base, "harbor.tcx");
+        assert_eq!(tcx.cell(Field::Sport), "Running");
     }
 
     #[test]

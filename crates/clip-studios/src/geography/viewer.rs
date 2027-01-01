@@ -179,6 +179,7 @@ impl Viewer {
             capture_time: None,
             features: Vec::new(),
             activity_plots: Vec::new(),
+            track: Default::default(),
             layers: Vec::new(),
             bounds: [0.0, 0.0, 1.0, 1.0],
             geographic_bounds: None,

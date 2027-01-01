@@ -16,6 +16,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Document, String> {
         return Err("Expected a TCX Training Center Database v2 document".into());
     }
     let mut shapes = XmlFeatures::default();
+    let mut readings = super::Sensors::default();
     for group in root
         .children()
         .filter(|node| node.tag_name().namespace() == root.tag_name().namespace())
@@ -23,7 +24,13 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Document, String> {
         match group.tag_name().name() {
             "Activities" => {
                 for activity in children(group, "Activity") {
-                    let tracks = children(activity, "Lap").flat_map(|lap| children(lap, "Track"));
+                    if let Some(sport) = activity.attribute("Sport") {
+                        readings.sport(sport);
+                    }
+                    let tracks = children(activity, "Lap").flat_map(|lap| {
+                        readings.tcx_lap(lap);
+                        children(lap, "Track")
+                    });
                     let name = activity
                         .attribute("Sport")
                         .map(|s| clip(s, 256))
@@ -44,7 +51,12 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Document, String> {
         .first()
         .map(|f| f.name.clone())
         .unwrap_or_default();
-    shapes.finish(title, vec!["Showing GPS positions only. Missing fixes break tracks. Sensor data and device totals are ignored.".into()])
+    let mut document = shapes.finish(
+        title,
+        vec!["Showing GPS positions only. Missing fixes break tracks.".into()],
+    )?;
+    document.track.sensors = readings;
+    Ok(document)
 }
 
 fn read_course(shapes: &mut XmlFeatures, course: Node<'_, '_>) -> Result<(), String> {
