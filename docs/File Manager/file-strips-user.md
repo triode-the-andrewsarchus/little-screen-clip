@@ -369,7 +369,7 @@ Compare the first two examples. Pikchr and Mermaid describe the same three steps
 | [Drawing editors](strip:editors) | .excalidraw .excalidraw.json .json .drawio .dio .drawio.xml .dio.xml .xml | Excalidraw or diagrams.net drawing. |
 | [Wiring](strip:wiring) | .wireviz .wire.yaml .wire.yml .yaml .yml | WireViz harness. |
 | [UML and architecture](strip:uml) | .nomnoml .noml .plantuml .puml .pu .iuml .structurizr .dsl .umlet .uxf .xml | Class, deployment, sequence or architecture drawing. |
-| [Mind maps](strip:mindmap) | .xmind | Choose a sheet, find a topic, collapse branches and read notes. |
+| [Mind maps](strip:mindmap) | .xmind | Hover over a sheet for a labelled mind map. Move across the strip to browse sheets and pan large maps. Open the file to find a topic, collapse branches and read notes. |
 | [Godot scenes and resources](strip:godot) | .tscn .tres .godot | Follow the scene tree and inspect saved properties. **Scene positions** plots 2D node origins. |
 | [Scratch projects](strip:scratch) | .sb3 | Select a sprite to inspect its saved stage position, costumes and block stacks. Projects stay stopped. |
 | [Blockly workspaces](strip:blockly) | .blocks .xml .json | Follow nested statements and inputs. Select a block to inspect its fields. |

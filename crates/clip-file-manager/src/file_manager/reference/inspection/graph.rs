@@ -1,7 +1,25 @@
+mod mind;
 use super::*;
 use clip_file_formats::inspection::graph::Graph;
 use egui::Vec2;
 use std::collections::HashSet;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Layout {
+    Vertical,
+    Horizontal,
+    Mind,
+}
+
+impl Layout {
+    fn of(doc: &Report) -> Self {
+        match doc.title.as_str() {
+            "Pure Data" | "Max/MSP" => Self::Vertical,
+            "XMind" => Self::Mind,
+            _ => Self::Horizontal,
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct View {
@@ -10,6 +28,7 @@ pub(super) struct View {
     folded: HashSet<usize>,
     camera: Camera,
     last: Option<usize>,
+    hover: Option<Vec2>,
 }
 impl View {
     pub(super) fn show(
@@ -145,17 +164,20 @@ impl View {
         &mut self,
         g: &Graph,
         rect: Rect,
-        vertical: bool,
+        layout: Layout,
         selected: usize,
     ) -> Option<Vec<Option<Rect>>> {
-        let default_size = if vertical {
-            vec2(86., 18.)
-        } else {
-            vec2(164., 30.)
+        let mut positions = self.layout(g);
+        let default_size = match layout {
+            Layout::Vertical => vec2(86., 18.),
+            Layout::Horizontal => vec2(164., 30.),
+            Layout::Mind => {
+                mind::arrange(g, &mut positions);
+                mind::NODE_SIZE
+            }
         };
         let mut bounds = Rect::NOTHING;
-        let mut boxes: Vec<_> = self
-            .layout(g)
+        let mut boxes: Vec<_> = positions
             .into_iter()
             .zip(&g.nodes)
             .map(|(point, node)| {
@@ -165,9 +187,12 @@ impl View {
                 Some(r)
             })
             .collect();
-        let ts = self
-            .camera
-            .transform(rect, bounds, boxes.get(selected)?.map(|r| r.center()))?;
+        let ts = if let Some(pointer) = self.hover {
+            mind::hover_transform(rect, bounds, pointer)?
+        } else {
+            self.camera
+                .transform(rect, bounds, boxes.get(selected)?.map(|r| r.center()))?
+        };
         for r in boxes.iter_mut().flatten() {
             *r = ts.mul_rect(*r);
         }
@@ -185,9 +210,9 @@ impl View {
         let selected = self.last.unwrap_or(0);
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 3., c.recessed);
-        let vertical = matches!(doc.title.as_str(), "Pure Data" | "Max/MSP");
-        let boxes = self.boxes(g, rect, vertical, selected)?;
-        draw_edges(g, &boxes, &p, selected, vertical, c);
+        let layout = Layout::of(doc);
+        let boxes = self.boxes(g, rect, layout, selected)?;
+        draw_edges(g, &boxes, &p, selected, layout, c);
         let mut hit = None;
         for (i, position) in boxes.into_iter().enumerate() {
             let Some(r) = position else {
@@ -200,11 +225,20 @@ impl View {
             let bg = if active { c.accent } else { c.panel };
             p.rect_filled(r, 2., bg);
             p.rect_stroke(r, 2., (1., c.link), egui::StrokeKind::Inside);
-            draw_ports(&p, r, g.nodes[i].ports, vertical, c);
+            draw_ports(&p, r, g.nodes[i].ports, layout == Layout::Vertical, c);
             if click.is_some_and(|pt| r.contains(pt)) {
                 hit = Some(i);
             }
-            if r.height() >= 8. {
+            if layout == Layout::Mind {
+                mind::label(
+                    &p,
+                    r,
+                    &doc.rows[i].name,
+                    active,
+                    self.folded.contains(&i),
+                    c,
+                );
+            } else if r.height() >= 8. {
                 let label = &doc.rows[i].name;
                 let prefix = if self.folded.contains(&i) { "▸ " } else { "" };
                 let label = if g.inventory_start.is_some() {
@@ -229,7 +263,9 @@ impl View {
     }
 }
 pub(super) fn strip(ui: &Ui, rect: Rect, doc: &Report, g: &Graph, c: WorkbenchColors) {
-    if let Some(first) = g.inventory_start {
+    if Layout::of(doc) == Layout::Mind {
+        mind::strip(ui, rect, doc, g, c);
+    } else if let Some(first) = g.inventory_start {
         let (metadata, listing) = rect.split_left_right_at_fraction(0.55);
         super::facts(ui, metadata, &doc.summary, doc.rows.iter().take(first), c);
         if listing.width() > 110. {
@@ -308,9 +344,10 @@ fn draw_edges(
     boxes: &[Option<Rect>],
     p: &egui::Painter,
     selected: usize,
-    vertical: bool,
+    layout: Layout,
     c: WorkbenchColors,
 ) {
+    let vertical = layout == Layout::Vertical;
     for (i, &(a, b)) in g.edges.iter().enumerate() {
         let (Some(from), Some(to)) = (boxes[a], boxes[b]) else {
             continue;
@@ -323,7 +360,13 @@ fn draw_edges(
         } else {
             c.text_secondary
         };
-        p.line_segment([start, end], (1., color));
+        if layout == Layout::Mind && from.height() > 7. && g.nodes[b].parent == Some(a) {
+            if p.clip_rect().intersects(Rect::from_two_pos(start, end)) {
+                super::super::connection(p, start, end, color);
+            }
+        } else {
+            p.line_segment([start, end], (1., color));
+        }
         if !g.jacks.is_empty() && start.distance(end) > 24. {
             let step = (end - start).normalized() * 13.;
             p.arrow(end - step * 1.4, step, (1.25, color));

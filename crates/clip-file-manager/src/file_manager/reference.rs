@@ -946,6 +946,16 @@ fn artwork(
     );
 }
 
+fn connection(p: &egui::Painter, start: egui::Pos2, end: egui::Pos2, color: egui::Color32) {
+    let dx = egui::vec2((end.x - start.x).abs() * 0.45, 0.);
+    p.add(egui::epaint::CubicBezierShape::from_points_stroke(
+        [start, start + dx, end - dx, end],
+        false,
+        egui::Color32::TRANSPARENT,
+        egui::Stroke::new(1.4, color),
+    ));
+}
+
 pub(super) fn graph(
     ui: &Ui,
     rect: Rect,
@@ -984,13 +994,7 @@ pub(super) fn graph(
     for &(a, b) in &graph.edges {
         let start = cell(a).right_center();
         let end = cell(b).left_center();
-        let dx = vec2((end.x - start.x).abs() * 0.45, 0.);
-        p.add(egui::epaint::CubicBezierShape::from_points_stroke(
-            [start, start + dx, end - dx, end],
-            false,
-            egui::Color32::TRANSPARENT,
-            egui::Stroke::new(1.4, c.link),
-        ));
+        connection(&p, start, end, c.link);
     }
     for (i, (label, _)) in graph.nodes.iter().enumerate() {
         let r = cell(i);
