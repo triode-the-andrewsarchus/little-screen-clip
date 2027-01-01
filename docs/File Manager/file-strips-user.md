@@ -133,7 +133,7 @@ The header tells you what the row counts. A document can have more pages, cells 
 | [Handwritten notebooks](strip:handwriting) | .note .xopp .xoj .rm .rmdoc .rmn | Supernote, Xournal and reMarkable pages, subject to header and version checks. |
 | [Jupyter](strip:notebook) | .ipynb | Notebook cells and saved content. |
 | [Books](strip:books) | .epub .fb2 | Chapter previews and navigation into the text, with saved cover art where present. |
-| [Comics](strip:comics) | .cbz .cbt .cb7 .cbr | Page previews and navigation through the contained images. |
+| [Comics](strip:comics) | .cbz .cbt .cb7 .cbr | Choose a thumbnail on the left or use the arrow keys to turn pages. Scroll to zoom and drag to pan. Double-click to fit the page, or choose **Fit width** to read from the top. |
 | [Email](strip:email) | .eml | Message details. A recognized Proxmark dump uses the tag strip. |
 | [Mailboxes](strip:mailbox) | .mbox | Message subjects, envelopes and excerpts. Select a message to read its available details. |
 | [Saved web pages](strip:web-archive) | .mht .mhtml | Offline message and page excerpts. Choose **Show offline layout** to see saved styles and embedded images when available. |

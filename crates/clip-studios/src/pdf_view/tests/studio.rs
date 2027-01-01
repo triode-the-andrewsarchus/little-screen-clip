@@ -331,7 +331,7 @@ fn page_pan_is_limited_to_overflowing_axes_and_cleared_when_zoomed_out() {
         ((400, 200), 4.0, (true, true)),
     ] {
         for direction in [-1.0, 1.0] {
-            let mut view = PdfPageViewport {
+            let mut view = PageViewport {
                 zoom,
                 pan: Vec2::splat(direction * 10_000.0),
                 ..Default::default()
@@ -362,9 +362,9 @@ fn pdf_viewport_wheel_zoom_drag_and_double_click_use_constrained_canvas() {
         egui::ColorImage::example(),
         Default::default(),
     );
-    let mut view = PdfPageViewport::default();
+    let mut view = PageViewport::default();
     let mut time = 0.0;
-    let mut frame = |view: &mut PdfPageViewport, events| {
+    let mut frame = |view: &mut PageViewport, events| {
         time += 0.05;
         let mut rect = egui::Rect::NOTHING;
         let output = clip_ui::test_support::run_frame(
@@ -456,7 +456,7 @@ fn pdf_viewport_wheel_zoom_drag_and_double_click_use_constrained_canvas() {
 
 #[test]
 fn selecting_another_page_resets_pdf_zoom_and_pan() {
-    let mut view = PdfPageViewport::default();
+    let mut view = PageViewport::default();
     view.select_page(1);
     view.zoom = 3.0;
     view.pan = egui::vec2(30.0, 50.0);

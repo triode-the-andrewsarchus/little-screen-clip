@@ -14,9 +14,10 @@ use std::{
 };
 
 mod comic;
+mod pages;
 enum Publication {
     Text(Book),
-    Comic(comic::Document),
+    Comic(Arc<comic::Document>),
 }
 impl Publication {
     fn title(&self) -> &str {
@@ -75,7 +76,9 @@ fn read(path: &Path, token: &AtomicBool) -> Result<Publication, String> {
         .and_then(|s| s.to_str())
         .map(str::to_ascii_lowercase);
     if matches!(extension.as_deref(), Some("cbz" | "cbt" | "cbr" | "cb7")) {
-        return comic::Document::load(path, token).map(Publication::Comic);
+        return comic::Document::load(path, token)
+            .map(Arc::new)
+            .map(Publication::Comic);
     }
     let source = crate::file_source::FileSource::capture(path)?;
     let fiction = extension.as_deref() == Some("fb2");
@@ -167,9 +170,14 @@ fn thumbnail(bytes: &[u8], edge: u32) -> Result<image::RgbaImage, String> {
 enum Element {
     Heading(u8, String),
     Text(String),
-    Image(image::RgbaImage, String),
+    Image(egui::ColorImage, String),
 }
-fn prepare(book: &Publication, index: usize, token: &AtomicBool) -> Result<Vec<Element>, String> {
+fn prepare(
+    book: &Publication,
+    index: usize,
+    edge: u32,
+    token: &AtomicBool,
+) -> Result<Vec<Element>, String> {
     let mut output = Vec::new();
     let mut image_bytes = 0usize;
     for block in book.chapter(index)? {
@@ -183,19 +191,19 @@ fn prepare(book: &Publication, index: usize, token: &AtomicBool) -> Result<Vec<E
                 if image_bytes >= 32 * 1024 * 1024 {
                     Element::Text(format!("Image omitted: {alt}"))
                 } else {
-                    match book.image(&path, token).and_then(|bytes| {
-                        thumbnail(
-                            &bytes,
-                            if matches!(book, Publication::Comic(_)) {
-                                2400
-                            } else {
-                                1200
-                            },
-                        )
-                    }) {
+                    match book
+                        .image(&path, token)
+                        .and_then(|bytes| thumbnail(&bytes, edge))
+                    {
                         Ok(image) => {
                             image_bytes += image.len();
-                            Element::Image(image, alt)
+                            Element::Image(
+                                egui::ColorImage::from_rgba_unmultiplied(
+                                    [image.width() as usize, image.height() as usize],
+                                    &image,
+                                ),
+                                alt,
+                            )
                         }
                         Err(error) => Element::Text(format!("Image unavailable: {alt} ({error})")),
                     }
@@ -219,7 +227,7 @@ pub(super) struct Viewer {
     content: Vec<Display>,
     error: Option<String>,
     font_size: f32,
-    zoom: f32,
+    pages: Option<Box<pages::Reader>>,
     scroll_top: bool,
 }
 impl Viewer {
@@ -233,13 +241,14 @@ impl Viewer {
             content: Vec::new(),
             error: None,
             font_size: 19.0,
-            zoom: 100.0,
+            pages: None,
             scroll_top: true,
         })
     }
     pub fn relocate_file(&mut self, source: crate::file_source::FileSource) {
         if let Publication::Comic(comic) = &*self.book {
             comic.relocate(source);
+            self.pages = None;
             self.task = None;
             self.loaded = false;
             self.error = None;
@@ -248,6 +257,9 @@ impl Viewer {
     pub fn select(&mut self, index: usize) {
         if index < self.book.chapters().len() && index != self.selected {
             self.selected = index;
+            if let Some(reader) = &mut self.pages {
+                reader.change_page();
+            }
             self.loaded = false;
             self.task = None;
             self.error = None;
@@ -261,10 +273,16 @@ impl Viewer {
         if self.task.is_none() {
             let book = self.book.clone();
             let index = self.selected;
+            let limit = if matches!(&*book, Publication::Comic(_)) {
+                4096
+            } else {
+                1200
+            };
+            let edge = ctx.input(|i| i.max_texture_side).clamp(1, limit) as u32;
             self.task = Some(Task::start(
                 BackgroundJobs::global(),
                 Duration::from_secs(15),
-                move |token| prepare(&book, index, token),
+                move |token| prepare(&book, index, edge, token),
             ));
         }
         let result = self.task.as_ref().and_then(Task::poll);
@@ -288,10 +306,7 @@ impl Viewer {
                         Element::Image(image, alt) => Display::Image(
                             ctx.load_texture(
                                 format!("book-{}-{i}", self.selected),
-                                egui::ColorImage::from_rgba_unmultiplied(
-                                    [image.width() as usize, image.height() as usize],
-                                    &image,
-                                ),
+                                image,
                                 egui::TextureOptions::LINEAR,
                             ),
                             alt,
@@ -308,15 +323,57 @@ impl Viewer {
         }
     }
     pub fn ui(&mut self, ui: &mut egui::Ui, close: &mut bool, palette: &AppPalette) {
+        let is_comic = matches!(&*self.book, Publication::Comic(_));
+        if is_comic
+            && ui.is_enabled()
+            && !clip_ui::ui_ext::popup_open(ui.ctx())
+            && let Some(page) = clip_studios::page_view::page_destination(
+                ui.ctx(),
+                self.selected + 1,
+                self.book.chapters().len(),
+            )
+        {
+            self.select(page - 1);
+        }
+        self.header(ui, close, palette, is_comic);
+        if let Publication::Comic(comic) = &*self.book {
+            let page = match &self.error {
+                Some(error) => Err(error.as_str()),
+                None if self.loaded && self.loaded_chapter == Some(self.selected) => {
+                    Ok(self.content.first())
+                }
+                None => Ok(None),
+            };
+            let reader = self.pages.get_or_insert_with(Box::default);
+            if let Some(index) = reader.show(ui, palette, comic, self.selected, page) {
+                self.select(index);
+            }
+        } else {
+            self.text_reader(ui, palette);
+        }
+    }
+
+    fn header(
+        &mut self,
+        ui: &mut egui::Ui,
+        close: &mut bool,
+        palette: &AppPalette,
+        is_comic: bool,
+    ) {
         let unit = self.book.unit();
         let unit_lower = unit.to_ascii_lowercase();
         let selected = self.selected;
         let count = self.book.chapters().len();
         let task_active = self.task.is_some();
         let mut nav_target = None;
-        let mut shell = StudioShell::new("Book", Icon::Text, palette, close)
+        let (title, icon) = if is_comic {
+            ("Comic", Icon::Book)
+        } else {
+            ("Book", Icon::Text)
+        };
+        let mut shell = StudioShell::new(title, icon, palette, close)
             .with_badge(format!("{unit} {} / {count}", selected + 1), None);
-        if matches!(&*self.book, Publication::Text(_)) {
+        if !is_comic {
             shell = shell.with_badge(
                 [
                     self.book.title().to_string(),
@@ -358,6 +415,9 @@ impl Viewer {
         if let Some(target) = nav_target {
             self.select(target);
         }
+    }
+
+    fn text_reader(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
         ui.horizontal_wrapped(|ui| {
             egui::ComboBox::from_id_salt("book-chapters")
                 .selected_text(
@@ -375,32 +435,11 @@ impl Viewer {
                     }
                     self.select(selected);
                 });
-            if matches!(&*self.book, Publication::Comic(_)) {
-                if ui
-                    .add(ButtonRole::Secondary.button("Fit width", palette))
-                    .clicked()
-                {
-                    self.zoom = 100.0;
-                }
-                let zoom_resp = ui
-                    .add(
-                        egui::Slider::new(&mut self.zoom, 25.0..=300.0)
-                            .suffix("%")
-                            .text("Zoom"),
-                    )
-                    .on_hover_text(
-                        "100% fits the page to the reading area (double-click to reset).",
-                    );
-                if clip_ui::sliders::slider_double_clicked(ui, &zoom_resp) {
-                    self.zoom = 100.0;
-                }
-            } else {
-                let font_resp = ui
-                    .add(egui::Slider::new(&mut self.font_size, 14.0..=30.0).text("Text size"))
-                    .on_hover_text("Text size (double-click to reset)");
-                if clip_ui::sliders::slider_double_clicked(ui, &font_resp) {
-                    self.font_size = 19.0;
-                }
+            let font_resp = ui
+                .add(egui::Slider::new(&mut self.font_size, 14.0..=30.0).text("Text size"))
+                .on_hover_text("Text size (double-click to reset)");
+            if clip_ui::sliders::slider_double_clicked(ui, &font_resp) {
+                self.font_size = 19.0;
             }
         });
         if let Some(error) = &self.error {
@@ -423,9 +462,7 @@ impl Viewer {
             clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
         );
         scroll.show(ui, |ui| {
-            if matches!(&*self.book, Publication::Text(_)) {
-                ui.set_max_width(900.0_f32.min(ui.available_width()));
-            }
+            ui.set_max_width(900.0_f32.min(ui.available_width()));
             if show_initial {
                 ui.centered_and_justified(|ui| {
                     ui.add(egui::Spinner::new().size(clip_ui::ui_ext::CONTROL_ICON_SIZE));
@@ -449,19 +486,12 @@ impl Viewer {
                     }
                     Display::Image(texture, alt) => {
                         let image = egui::Image::new(texture);
-                        if matches!(&*self.book, Publication::Comic(_)) {
-                            let size = texture.resolution_vec2()
-                                * (ui.available_width() / texture.resolution_vec2().x)
-                                * (self.zoom / 100.0);
-                            ui.add(image.fit_to_exact_size(size)).on_hover_text(alt);
-                        } else {
-                            ui.add(
-                                image
-                                    .max_width(ui.available_width())
-                                    .maintain_aspect_ratio(true),
-                            )
-                            .on_hover_text(alt);
-                        }
+                        ui.add(
+                            image
+                                .max_width(ui.available_width())
+                                .maintain_aspect_ratio(true),
+                        )
+                        .on_hover_text(alt);
                     }
                 }
             }
@@ -617,7 +647,7 @@ mod tests {
     #[test]
     fn chapter_selection_retires_previous_work_and_prepares_local_images() {
         let mut viewer = Viewer::load(&fixture(), &AtomicBool::new(false)).unwrap();
-        let first = prepare(&viewer.book, 0, &AtomicBool::new(false)).unwrap();
+        let first = prepare(&viewer.book, 0, 1200, &AtomicBool::new(false)).unwrap();
         assert!(
             first
                 .iter()
@@ -629,13 +659,13 @@ mod tests {
         assert_eq!(viewer.selected, 1);
         assert!(!viewer.loaded);
         assert_eq!(viewer.content.len(), 1);
-        let second = prepare(&viewer.book, 1, &AtomicBool::new(false)).unwrap();
+        let second = prepare(&viewer.book, 1, 1200, &AtomicBool::new(false)).unwrap();
         assert!(
             second
                 .iter()
                 .any(|e| matches!(e, Element::Text(text) if text.contains("harbor")))
         );
-        assert!(prepare(&viewer.book, 0, &AtomicBool::new(true)).is_err());
+        assert!(prepare(&viewer.book, 0, 1200, &AtomicBool::new(true)).is_err());
         viewer.select(usize::MAX);
         assert_eq!(viewer.selected, 1);
     }
@@ -648,7 +678,7 @@ mod tests {
         assert!(preview.image.is_some());
         assert!(preview.detail.contains("Ada Bay"));
         let viewer = Viewer::load(&path, &token).unwrap();
-        let second = prepare(&viewer.book, 1, &token).unwrap();
+        let second = prepare(&viewer.book, 1, 1200, &token).unwrap();
         assert!(
             second
                 .iter()
@@ -677,8 +707,8 @@ mod tests {
             let mut viewer = Viewer::load(&path, &AtomicBool::new(false)).unwrap();
             viewer.select(1);
             assert_eq!(viewer.book.unit(), "Page");
-            assert!(prepare(&viewer.book,1,&AtomicBool::new(false)).unwrap().iter().any(|element|
-            matches!(element,Element::Image(image,_) if image.get_pixel(100,100).0 == [30,170,70,255])));
+            assert!(prepare(&viewer.book,1,4096,&AtomicBool::new(false)).unwrap().iter().any(|element|
+            matches!(element,Element::Image(image,_) if image[(100, 100)].to_array() == [30,170,70,255])));
         }
     }
     #[test]

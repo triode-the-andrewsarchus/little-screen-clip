@@ -33,6 +33,7 @@ pub mod image_preview;
 pub mod midi_view;
 pub mod model3d_view;
 pub use clip_inference::onnx_runtime;
+pub mod page_view;
 pub mod pdf_view;
 mod session;
 pub use session::StudioSession;

@@ -141,49 +141,31 @@ impl PdfEditorState {
         }
         .allocate_resizable(ui, palette, "pdf_navigation");
         if let Some(left) = layout.left {
-            self.render_pane(ui, left, palette, |state, ui| {
-                if state.source.read_only() {
+            crate::page_view::pane(ui, left, palette, |ui| {
+                if self.source.read_only() {
                     ui.label("Pages");
                 } else {
-                    state.navigation.left_tabs(ui, palette);
+                    self.navigation.left_tabs(ui, palette);
                 }
                 ui.separator();
-                match state.navigation.left {
-                    LeftTab::Pages => state.render_page_thumbnails(ui, ctx, palette),
+                match self.navigation.left {
+                    LeftTab::Pages => self.render_page_thumbnails(ui, ctx, palette),
                     LeftTab::Contents => {
-                        if let Some(page) = state.navigation.render_contents(ui, ctx) {
-                            state.selected_page = Some(page);
+                        if let Some(page) = self.navigation.render_contents(ui, ctx) {
+                            self.selected_page = Some(page);
                         }
                     }
                 }
             });
         }
-        self.render_pane(ui, layout.center, palette, |state, ui| {
-            state.render_page_canvas(ui, ctx, palette);
+        crate::page_view::pane(ui, layout.center, palette, |ui| {
+            self.render_page_canvas(ui, ctx, palette);
         });
         if let Some(right) = layout.right {
-            self.render_pane(ui, right, palette, |state, ui| {
-                state.render_right_bar(ui, ctx, palette)
+            crate::page_view::pane(ui, right, palette, |ui| {
+                self.render_right_bar(ui, ctx, palette)
             });
         }
-    }
-
-    fn render_pane(
-        &mut self,
-        ui: &mut egui::Ui,
-        rect: egui::Rect,
-        palette: &little_clip_core::palette::AppPalette,
-        render: impl FnOnce(&mut Self, &mut egui::Ui),
-    ) {
-        let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
-        crate::shell::StudioPanelLayout::show_region(ui, rect, |ui| {
-            egui::Frame::NONE
-                .fill(colors.recessed)
-                .stroke(Stroke::new(1.0_f32, colors.panel))
-                .corner_radius(CornerRadius::from(crate::ui_ext::PANEL_CORNER_RADIUS))
-                .inner_margin(egui::Margin::from(crate::ui_ext::SPACE_SM))
-                .show(ui, |ui| render(self, ui));
-        });
     }
 
     fn render_page_thumbnails(
@@ -306,24 +288,7 @@ impl PdfEditorState {
         self.ensure_page_texture(page_num, ctx);
         self.viewport.select_page(page_num);
         ui.horizontal(|ui| {
-            use clip_ui::ui_ext::ZoomAction;
-            match clip_ui::ui_ext::zoom_control_bar(
-                ui,
-                (self.viewport.zoom * 100.).round() as u32,
-                palette,
-            ) {
-                Some(ZoomAction::ZoomIn) => {
-                    self.viewport.zoom = (self.viewport.zoom * 1.25).min(32.)
-                }
-                Some(ZoomAction::ZoomOut) => {
-                    self.viewport.zoom = (self.viewport.zoom / 1.25).max(0.25)
-                }
-                Some(ZoomAction::Fit) => {
-                    self.viewport.zoom = 1.;
-                    self.viewport.pan = Vec2::ZERO;
-                }
-                None => {}
-            }
+            self.viewport.zoom_controls(ui, palette);
         });
         ui.separator();
         if let Some(error) = &self.document_tools.layout_error {

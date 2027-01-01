@@ -151,7 +151,7 @@ fn inline_preview_fits_non_square_pdf_raster_without_distortion() {
     let region = egui::Rect::from_min_size(egui::Pos2::new(10.0, 20.0), Vec2::splat(100.0));
 
     assert_eq!(raster.dimensions(), (100, 200));
-    let fitted = fitted_pdf_page_rect(region, raster.dimensions());
+    let fitted = fitted_page_rect(region, raster.dimensions());
     assert!((fitted.width() - 50.0).abs() < 0.001);
     assert!((fitted.height() - 100.0).abs() < 0.001);
     assert_eq!(fitted.center(), region.center());

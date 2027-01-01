@@ -16,6 +16,7 @@ mod source;
 mod studio;
 
 use crate::icons::Icon;
+use crate::page_view::{PageViewport, fitted_page_rect};
 use crate::shell::{EscapeHatch, EscapeHatchLauncher, StudioShell};
 use crate::ui_ext::StatusToast;
 use egui::{self, CornerRadius, Stroke, Vec2};
@@ -258,7 +259,7 @@ impl InlinePdfPagePreview {
         }
 
         if let Some(texture) = &self.texture {
-            let image_rect = fitted_pdf_page_rect(rect, self.raster.dimensions());
+            let image_rect = fitted_page_rect(rect, self.raster.dimensions());
             ui.painter().image(
                 texture.id(),
                 image_rect,
@@ -305,108 +306,6 @@ fn decode_page_png(png: Vec<u8>, max_dim: u32) -> Result<egui::ColorImage, Strin
         [rgba.width() as usize, rgba.height() as usize],
         rgba.as_raw(),
     ))
-}
-
-fn fitted_pdf_page_rect(rect: egui::Rect, dimensions: (u32, u32)) -> egui::Rect {
-    let (width, height) = dimensions;
-    let aspect = if width > 0 && height > 0 {
-        width as f32 / height as f32
-    } else {
-        1.0
-    };
-    let fitted_size = if rect.width() / aspect <= rect.height() {
-        Vec2::new(rect.width(), rect.width() / aspect)
-    } else {
-        Vec2::new(rect.height() * aspect, rect.height())
-    };
-    egui::Rect::from_center_size(rect.center(), fitted_size)
-}
-
-/// View-local navigation of the selected page, relative to its fitted size.
-struct PdfPageViewport {
-    page_num: Option<usize>,
-    zoom: f32,
-    pan: Vec2,
-    pan_with_primary: bool,
-}
-
-impl Default for PdfPageViewport {
-    fn default() -> Self {
-        Self {
-            page_num: None,
-            zoom: 1.0,
-            pan: Vec2::ZERO,
-            pan_with_primary: true,
-        }
-    }
-}
-
-impl PdfPageViewport {
-    fn select_page(&mut self, page_num: usize) {
-        if self.page_num != Some(page_num) {
-            *self = Self {
-                page_num: Some(page_num),
-                ..Self::default()
-            };
-        }
-    }
-
-    fn page_rect(&mut self, viewport: egui::Rect, dimensions: (u32, u32)) -> egui::Rect {
-        let size = fitted_pdf_page_rect(viewport, dimensions).size() * self.zoom;
-        let overflow = ((size - viewport.size()) * 0.5).max(Vec2::ZERO);
-        self.pan.x = self.pan.x.clamp(-overflow.x, overflow.x);
-        self.pan.y = self.pan.y.clamp(-overflow.y, overflow.y);
-        egui::Rect::from_center_size(viewport.center() + self.pan, size)
-    }
-
-    fn show(
-        &mut self,
-        ui: &mut egui::Ui,
-        texture: egui::TextureId,
-        dimensions: (u32, u32),
-    ) -> egui::Response {
-        let (viewport, response) = ui.allocate_exact_size(
-            ui.available_size().max(Vec2::splat(1.0)),
-            egui::Sense::click_and_drag(),
-        );
-        // Clamp before interaction as well, since the host or page aspect may change.
-        self.page_rect(viewport, dimensions);
-        if response.hovered() {
-            let scroll = clip_ui::ui_ext::wheel_delta_including_start(ui.ctx()).y;
-            if scroll != 0.0 {
-                let old_zoom = self.zoom;
-                self.zoom = (old_zoom * (scroll * 0.002).exp()).clamp(0.25, 32.0);
-                if let Some(pointer) = response.hover_pos() {
-                    self.pan +=
-                        (pointer - viewport.center() - self.pan) * (1.0 - self.zoom / old_zoom);
-                }
-            }
-        }
-        if response.dragged()
-            && (self.pan_with_primary || response.dragged_by(egui::PointerButton::Middle))
-        {
-            self.pan += response.drag_delta();
-        }
-        if response.double_clicked() && self.pan_with_primary {
-            self.zoom = 1.0;
-            self.pan = Vec2::ZERO;
-        }
-        let page_rect = self.page_rect(viewport, dimensions);
-        if page_rect.width() > viewport.width() || page_rect.height() > viewport.height() {
-            response.clone().on_hover_cursor(if response.dragged() {
-                egui::CursorIcon::Grabbing
-            } else {
-                egui::CursorIcon::Grab
-            });
-        }
-        ui.painter_at(viewport).image(
-            texture,
-            page_rect,
-            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-            egui::Color32::WHITE,
-        );
-        response
-    }
 }
 
 /// Completion message for a potentially expensive, lossless PDF mutation.  PDF
@@ -549,7 +448,7 @@ pub struct PdfEditorState {
     texture_frame: u64,
     decode_job: Option<PdfPageDecodeSlot>,
     decode_requests: Vec<usize>,
-    viewport: PdfPageViewport,
+    viewport: PageViewport,
     detail: detail::PageDetail,
     navigation: navigation::PdfNavigation,
     document_tools: document_tools::PdfDocumentTools,
@@ -589,7 +488,7 @@ impl PdfEditorState {
             texture_frame: 0,
             decode_job: None,
             decode_requests: Vec::new(),
-            viewport: PdfPageViewport::default(),
+            viewport: PageViewport::default(),
             detail: detail::PageDetail::default(),
             navigation: navigation::PdfNavigation::default(),
             document_tools: document_tools::PdfDocumentTools::default(),

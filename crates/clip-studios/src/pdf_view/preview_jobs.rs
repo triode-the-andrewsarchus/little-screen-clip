@@ -15,7 +15,7 @@ impl PdfEditorState {
             job.cancel();
         }
         self.decode_requests.clear();
-        self.viewport = PdfPageViewport::default();
+        self.viewport = PageViewport::default();
         self.detail.select(None);
         self.pages.clear();
         self.page_count = 0;
