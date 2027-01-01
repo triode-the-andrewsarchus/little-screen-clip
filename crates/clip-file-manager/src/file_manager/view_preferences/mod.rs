@@ -4,7 +4,11 @@ mod store;
 mod tests;
 mod ui;
 
-use super::BrowserView;
+use super::{
+    BrowserView,
+    metadata::{Choices, ColumnEdit},
+    sorting::Category,
+};
 
 // State may live on a slow mount. A stalled read/write owns this one worker
 // through actual completion without consuming browser/navigation workers.
@@ -39,12 +43,15 @@ struct Record {
 struct State {
     version: u32,
     folders: Vec<Record>,
+    #[serde(default, skip_serializing_if = "Choices::is_empty")]
+    columns: Choices,
 }
 impl Default for State {
     fn default() -> Self {
         Self {
             version: 1,
             folders: Vec::new(),
+            columns: Choices::default(),
         }
     }
 }
@@ -78,10 +85,13 @@ impl State {
     }
 }
 #[derive(Clone)]
-struct Change {
-    path: PathBuf,
-    preference: Option<Preference>,
-    apply_epoch: Option<u64>,
+enum Change {
+    Folder {
+        path: PathBuf,
+        preference: Option<Preference>,
+        apply_epoch: Option<u64>,
+    },
+    Columns(Category, ColumnEdit),
 }
 #[derive(Clone)]
 enum Action {
@@ -157,7 +167,7 @@ impl Preferences {
     }
     fn change(&mut self, path: PathBuf, preference: Option<Preference>, apply_epoch: Option<u64>) {
         if self.ready() {
-            self.queued = Some(Change {
+            self.queued = Some(Change::Folder {
                 path,
                 preference,
                 apply_epoch,
@@ -178,8 +188,13 @@ impl Preferences {
                     self.loaded = true;
                     self.error = None;
                     update.changed = true;
-                    if let Action::Change(change) = pending.action {
-                        update.applied = change.apply_epoch.map(|epoch| (change.path, epoch));
+                    if let Action::Change(Change::Folder {
+                        path,
+                        apply_epoch: Some(epoch),
+                        ..
+                    }) = pending.action
+                    {
+                        update.applied = Some((path, epoch));
                     }
                 }
                 result => {

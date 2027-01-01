@@ -59,7 +59,16 @@ fn validate(state: &State) -> Result<(), String> {
     }
     Ok(())
 }
-pub(super) fn lock(directory: &kernel_interface::PinnedContentDir) -> Result<File, String> {
+pub(super) struct Writer(File);
+impl Drop for Writer {
+    fn drop(&mut self) {
+        // A preview process can inherit a copy until exec. End the lock with
+        // the committed preference change even if that copy remains open.
+        let _ = self.0.unlock();
+    }
+}
+
+pub(super) fn lock(directory: &kernel_interface::PinnedContentDir) -> Result<Writer, String> {
     let path = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()))
         .join(".folder-views.lock");
     let lock = match file_source::open_regular_file(&path, false) {
@@ -74,7 +83,7 @@ pub(super) fn lock(directory: &kernel_interface::PinnedContentDir) -> Result<Fil
     lock.try_lock()
         .map_err(|e| format!("Could not lock folder preferences: {e}"))?;
     FileSource::capture_file(&lock)?.check_file(&lock)?;
-    Ok(lock)
+    Ok(Writer(lock))
 }
 pub(super) fn save(path: &Path, change: &Change) -> Result<State, String> {
     let parent = path
@@ -86,7 +95,12 @@ pub(super) fn save(path: &Path, change: &Change) -> Result<State, String> {
     let held = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
     let target = held.join(path.file_name().ok_or("No preference filename")?);
     let (mut state, source) = read(&target)?;
-    state.update(&change.path, change.preference);
+    match change {
+        Change::Folder {
+            path, preference, ..
+        } => state.update(path, *preference),
+        Change::Columns(family, edit) => state.columns.edit(*family, *edit),
+    }
     validate(&state)?;
     let bytes = serde_json::to_vec_pretty(&state).map_err(|e| e.to_string())?;
     if bytes.len() > LIMIT {
@@ -98,4 +112,16 @@ pub(super) fn save(path: &Path, change: &Change) -> Result<State, String> {
         file_source::create_file_in(&target, &bytes, &directory)?;
     }
     Ok(state)
+}
+
+#[test]
+fn a_duplicate_descriptor_cannot_keep_the_preferences_locked_after_save() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = kernel_interface::pin_content_directory(root.path()).unwrap();
+    let owner = lock(&dir).unwrap();
+    let duplicate = owner.0.try_clone().unwrap();
+    assert!(lock(&dir).is_err());
+    drop(owner);
+    assert!(lock(&dir).is_ok());
+    drop(duplicate);
 }

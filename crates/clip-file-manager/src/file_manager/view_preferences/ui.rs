@@ -147,6 +147,9 @@ impl FileManager {
             }
         }
         let update = self.view_preferences.tick(jobs);
+        if update.changed {
+            self.apply_column_choices();
+        }
         let mut explicit = false;
         if let Some((path, epoch)) = update.applied
             && path == self.path()
@@ -161,6 +164,32 @@ impl FileManager {
         }
         if let Some(error) = self.view_preferences.report.take() {
             self.set_status(crate::icons::Icon::Alert, error, true);
+        }
+    }
+    pub(in crate::file_manager) fn edit_columns(
+        &mut self,
+        family: super::Category,
+        edit: super::ColumnEdit,
+    ) {
+        let preferences = &mut self.view_preferences;
+        if preferences.path.is_none() {
+            // In-memory sessions, including the embedded guide.
+            preferences.state.columns.edit(family, edit);
+            self.apply_column_choices();
+        } else if preferences.ready() {
+            preferences.queued = Some(super::Change::Columns(family, edit));
+        } else {
+            self.set_error("View preferences are busy or unavailable. Try again.");
+        }
+    }
+    fn apply_column_choices(&mut self) {
+        if self
+            .metadata
+            .set_choices(&self.view_preferences.state.columns)
+        {
+            let anchor = self.list_anchor();
+            self.rebuild_visible();
+            self.restore_list_anchor(anchor);
         }
     }
     fn apply_saved_view(&mut self, explicit: bool) {

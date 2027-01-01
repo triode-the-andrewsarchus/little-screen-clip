@@ -13,11 +13,21 @@ macro_rules! categories {
                 match self { $(Self::$id => $label),* }
             }
 
-            pub fn fields(self) -> &'static [Field] {
+            pub const fn fields(self) -> &'static [Field] {
                 match self { $(Self::$id => &[$(Field::$field),*]),* }
             }
 
-            #[cfg(test)]
+            pub const MAX_FIELDS: usize = {
+                let mut max = 0;
+                let mut i = 0;
+                while i < Self::ALL.len() {
+                    let count = Self::ALL[i].fields().len();
+                    if count > max { max = count; }
+                    i += 1;
+                }
+                max
+            };
+
             pub const ALL: &[Self] = &[$(Self::$id),*];
         }
     };

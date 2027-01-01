@@ -1744,7 +1744,7 @@ mod tests {
             egui::Pos2::ZERO,
             egui::vec2(1400., 24.),
         ));
-        let grouped = plain.for_family(Some(Category::Multisample));
+        let grouped = plain.for_family(Some(Category::Multisample), &Default::default());
         let ready = Ready::new(multisample::load(&fixture, &cancel));
         assert!(record_detail(Some(&ready), plain).contains("3 regions"));
         assert_eq!(

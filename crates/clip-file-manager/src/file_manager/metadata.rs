@@ -12,6 +12,8 @@ use std::{
     time::Duration,
 };
 
+mod columns;
+pub(super) use columns::{Choices, ColumnEdit};
 mod identify;
 #[cfg(test)]
 pub(super) use identify::candidate as can_refine;
@@ -55,6 +57,15 @@ pub(super) enum Field {
     Filename,
 }
 impl Field {
+    pub fn width(self) -> f32 {
+        match self {
+            Self::TrackStart | Self::TrackEnd => 186.0,
+            Self::Title | Self::Author | Self::Album | Self::Artist => 140.0,
+            Self::Latitude | Self::Longitude => 100.0,
+            _ => (self.label().len() as f32 * 7.0 + 32.0).max(70.0),
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Artist => "Artist",
@@ -226,6 +237,8 @@ pub(super) struct Metadata {
     values: HashMap<Key, ResultSummary>,
     pending: Vec<(Entry, Task<ResultSummary>)>,
     sorts: HashMap<Category, (Field, bool)>,
+    choices: Choices,
+    present: HashSet<(Category, Field)>,
     total: usize,
     progress: HashMap<Category, (usize, usize)>,
     candidates: Vec<usize>,
@@ -259,6 +272,7 @@ impl Metadata {
         if changed {
             self.retire();
             self.values.clear();
+            self.present.clear();
             self.cursor = 0;
             for progress in self.progress.values_mut() {
                 progress.0 = 0;
@@ -285,13 +299,15 @@ impl Metadata {
         let mut candidates = Vec::new();
         self.total = 0;
         self.progress.clear();
+        self.present.clear();
         self.has_non_photo_image = false;
         for &index in visible {
             self.has_non_photo_image |=
                 self.families[index] == Category::Image && !directory.entries[index].is_photo();
+            let group = self.progress.entry(self.families[index]).or_default();
             if eligible(&directory.entries[index]) {
                 self.total += 1;
-                self.progress.entry(self.families[index]).or_default().1 += 1;
+                group.1 += 1;
                 if candidates.len() < CAPACITY {
                     candidates.push(index);
                 }
@@ -307,11 +323,22 @@ impl Metadata {
         if self.candidates != candidates || self.values.len() + self.pending.len() != previous {
             self.cursor = 0;
         }
-        self.candidates = candidates;
-        for &index in &self.candidates {
+        for &index in &candidates {
             let entry = &directory.entries[index];
-            if self.values.contains_key(&key(entry)) {
-                self.progress.entry(self.families[index]).or_default().0 += 1;
+            self.count_ready(self.families[index], &key(entry));
+        }
+        self.candidates = candidates;
+    }
+    fn count_ready(&mut self, family: Category, key: &Key) {
+        let Some(result) = self.values.get(key) else {
+            return;
+        };
+        self.progress.entry(family).or_default().0 += 1;
+        if let Ok(summary) = result {
+            for &field in family.fields() {
+                if summary.value(field).is_some() {
+                    self.present.insert((family, field));
+                }
             }
         }
     }
@@ -368,7 +395,7 @@ impl Metadata {
                 self.family_dirty |= summary.as_ref().is_ok_and(|data| data.family.is_some());
                 let old = self.values.insert(key(&entry), summary);
                 if old.is_none() {
-                    self.progress.entry(sorting::family(&entry)).or_default().0 += 1;
+                    self.count_ready(sorting::family(&entry), &key(&entry));
                 }
                 changed = true;
             }

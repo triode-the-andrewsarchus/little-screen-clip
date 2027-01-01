@@ -600,7 +600,9 @@ impl FileManager {
             pos2(header.left(), header.bottom() - ROW_HEIGHT),
             header.max,
         );
-        let columns = self.search_columns(ui, fields, colors).for_family(family);
+        let columns = self
+            .search_columns(ui, fields, colors)
+            .for_family(family, &self.metadata);
         let sort = self.list_sort();
         let clicked = if family.is_some() {
             group_header(
@@ -826,7 +828,7 @@ impl FileManager {
                     ui,
                     rect,
                     Some(family),
-                    columns.for_family(Some(family)),
+                    columns.for_family(Some(family), metadata),
                     sort,
                     Some(group_sorts),
                     metadata,
@@ -841,7 +843,7 @@ impl FileManager {
                 let entry = &directory.entries[visible[index]];
                 // A single family already has its columns set by list_header.
                 let columns = if grouped {
-                    columns.for_family(metadata.families.get(visible[index]).copied())
+                    columns.for_family(metadata.families.get(visible[index]).copied(), metadata)
                 } else {
                     columns
                 };
@@ -1116,6 +1118,10 @@ impl FileManager {
 
 #[derive(Clone, Copy)]
 enum GroupSort {
+    Columns(
+        super::super::sorting::Category,
+        super::super::metadata::ColumnEdit,
+    ),
     File(super::super::sorting::Column),
     GroupFile(
         super::super::sorting::Category,
@@ -1133,10 +1139,11 @@ impl GroupSort {
         let was_grouped = manager.grouped_by_type();
         let group_family = match self {
             Self::GroupFile(family, _) | Self::Metadata(family, _) => Some(family),
-            Self::File(_) => None,
+            Self::Columns(..) | Self::File(_) => None,
         };
         let header_before = group_family.and_then(|family| manager.group_offset(family));
         match self {
+            Self::Columns(family, edit) => return manager.edit_columns(family, edit),
             Self::File(column) => manager.sort_by(column),
             Self::GroupFile(family, column) => manager.sort_group_by(family, column),
             Self::Metadata(family, field) => {
@@ -1206,7 +1213,8 @@ fn group_header(
     }
     ui.painter().rect_filled(rect, 0.0, colors.recessed);
     let title = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + 24.0));
-    let label = if !family.fields().is_empty() {
+    let has_fields = !family.fields().is_empty();
+    let label = if has_fields {
         format!("{} · {}", family.label(), metadata.status(family))
     } else {
         family.label().into()
@@ -1215,7 +1223,7 @@ fn group_header(
         ui,
         title,
         8.0,
-        title.width() - 16.0,
+        title.width() - if has_fields { 112.0 } else { 16.0 },
         &label,
         colors.text_primary,
     );
@@ -1238,6 +1246,15 @@ fn group_header(
     let show_type = group_sorts.is_some() && family != super::super::sorting::Category::Folder;
     let clicked = ui
         .push_id(("family_header", family, id_salt), |ui| {
+            if has_fields {
+                let menu = Rect::from_min_max(
+                    pos2(title.right() - 96.0, title.top()),
+                    title.right_bottom(),
+                );
+                if let Some(change) = metadata.column_menu(ui, menu, family) {
+                    return Some(GroupSort::Columns(family, change));
+                }
+            }
             let file = columns
                 .sort_header(ui, header, file_sort, colors, show_type)
                 .map(|column| {
@@ -1627,6 +1644,48 @@ mod tests {
     }
 
     #[test]
+    fn columns_menu_can_hide_the_last_field_and_restore_the_group() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let mut manager = FileManager {
+            pending: None,
+            ..Default::default()
+        };
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("ink.vbr"), "fixture").unwrap();
+        let directory = filesystem::read_directory(root.path(), &false.into()).unwrap();
+        manager.commit(directory, Navigation::New);
+        assert_eq!(manager.single_family, Some(Category::Brushes));
+        manager
+            .metadata
+            .toggle_sort(Category::Brushes, Field::BrushCount);
+        let mut ui = Harness::builder().with_size([620.0, 340.0]).build_ui_state(
+            |ui, manager: &mut FileManager| {
+                manager.list_header(ui, WorkbenchColors::from_palette(&AppPalette::default()));
+            },
+            manager,
+        );
+        ui.get_by_label("Columns").click();
+        ui.run();
+        ui.get_by_role_and_label(egui::Role::CheckBox, "Brush count")
+            .click();
+        ui.run();
+        assert_eq!(
+            ui.state()
+                .metadata
+                .visible_fields(Category::Brushes)
+                .count(),
+            0
+        );
+        assert!(ui.state().metadata.sort(Category::Brushes).is_none());
+        ui.get_by_label("Reset columns").click();
+        ui.run();
+        assert_eq!(
+            ui.state().metadata.visible_fields(Category::Brushes).next(),
+            Some(Field::BrushCount)
+        );
+    }
+
+    #[test]
     fn filename_reset_is_idempotent_and_preserves_selection_and_viewport() {
         let root = tempfile::tempdir().unwrap();
         for name in [
@@ -1764,8 +1823,10 @@ mod tests {
                 ctx.root_ui(|ui| {
                     egui::CentralPanel::default().show(ui, |ui| {
                         let header = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, ROW_HEIGHT));
-                        let columns = ListColumns::new(header)
-                            .for_family(Some(super::super::super::sorting::family(entry)));
+                        let columns = ListColumns::new(header).for_family(
+                            Some(super::super::super::sorting::family(entry)),
+                            &Default::default(),
+                        );
                         let last = columns.metadata_fields().len() - 1;
                         assert!(
                             columns.metadata_cell(header, last).unwrap().right() <= columns.size
@@ -1925,7 +1986,8 @@ mod tests {
                 egui::CentralPanel::default().show(ui, |ui| {
                     let header =
                         Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, GROUP_HEADER_HEIGHT));
-                    let columns = ListColumns::new(header).for_family(manager.single_family);
+                    let columns = ListColumns::new(header)
+                        .for_family(manager.single_family, &manager.metadata);
                     let colors = WorkbenchColors::from_palette(&AppPalette::default());
                     group_header(
                         ui,

@@ -1834,7 +1834,15 @@ pub(super) struct ListColumns {
     right: f32,
     extra: Option<f32>,
     extra_count: usize,
-    metadata: Option<(f32, f32, super::sorting::Category)>,
+    metadata: Option<MetadataColumns>,
+}
+
+#[derive(Clone, Copy)]
+struct MetadataColumns {
+    left: f32,
+    width_per_unit: f32,
+    fields: [super::metadata::Field; super::sorting::Category::MAX_FIELDS],
+    count: usize,
 }
 
 impl ListColumns {
@@ -1869,46 +1877,58 @@ impl ListColumns {
         self.extra_count = count;
         self
     }
-    pub(super) fn for_family(mut self, family: Option<super::sorting::Category>) -> Self {
+    pub(super) fn for_family(
+        mut self,
+        family: Option<super::sorting::Category>,
+        metadata: &super::metadata::Metadata,
+    ) -> Self {
         self.metadata = None;
-        if let Some(family) = family.filter(|family| !family.fields().is_empty()) {
-            let end = self.extra.unwrap_or(self.size);
-            let available = (end - self.left).max(0.0);
-            let name_share = if family == super::sorting::Category::Gps {
-                0.25
-            } else {
-                0.4
-            };
-            let left = self.left + (available * name_share).max(120.0).min(available);
-            self.metadata = Some((left, end, family));
+        let Some(family) = family else { return self };
+        let mut fields = [super::metadata::Field::Filename; super::sorting::Category::MAX_FIELDS];
+        let mut count = 0;
+        let mut units = 0.0;
+        for field in metadata.visible_fields(family) {
+            fields[count] = field;
+            count += 1;
+            units += field.width();
+        }
+        let available = self.extra.unwrap_or(self.size) - self.left;
+        if count > 0 && available > 120.0 {
+            let name_width = (available - units)
+                .clamp(available * 0.25, available * 0.4)
+                .max(120.0);
+            let left = self.left + name_width;
+            let width_per_unit = (available - name_width) / units;
+            self.metadata = Some(MetadataColumns {
+                left,
+                width_per_unit,
+                fields,
+                count,
+            });
         }
         self
     }
-    pub(super) fn metadata_fields(self) -> &'static [super::metadata::Field] {
-        self.metadata.map_or(&[], |(_, _, family)| family.fields())
+    pub(super) fn metadata_fields(&self) -> &[super::metadata::Field] {
+        self.metadata
+            .as_ref()
+            .map_or(&[], |meta| &meta.fields[..meta.count])
     }
-    pub(super) fn metadata_cell(self, row: Rect, index: usize) -> Option<Rect> {
-        let (left, right, family) = self.metadata?;
+    pub(super) fn metadata_cell(&self, row: Rect, index: usize) -> Option<Rect> {
+        let meta = self.metadata.as_ref()?;
         let fields = self.metadata_fields();
-        if index >= fields.len() {
-            return None;
-        }
-        let (count, start, end) = if family == super::sorting::Category::Gps {
-            // The date columns need more room than counts or coordinates.
-            const EDGES: [f32; 7] = [0.0, 2.0, 4.0, 5.0, 6.0, 7.0, 8.0];
-            (EDGES[fields.len()], EDGES[index], EDGES[index + 1])
-        } else {
-            (fields.len() as f32, index as f32, (index + 1) as f32)
-        };
-        let width = (right - left) / count;
+        let field = fields.get(index)?;
+        let x = fields[..index].iter().map(|f| f.width()).sum::<f32>();
+        let left = meta.left + x * meta.width_per_unit;
+        let right =
+            (left + field.width() * meta.width_per_unit).min(self.extra.unwrap_or(self.size));
         Some(Rect::from_min_max(
-            pos2(left + start * width, row.top()),
-            pos2(left + end * width, row.top() + ROW_HEIGHT),
+            pos2(left, row.top()),
+            pos2(right, row.top() + ROW_HEIGHT),
         ))
     }
     fn name_end(self) -> f32 {
         self.metadata
-            .map_or_else(|| self.extra.unwrap_or(self.size), |range| range.0)
+            .map_or_else(|| self.extra.unwrap_or(self.size), |range| range.left)
     }
     pub(super) fn extra_cell(self, row: Rect) -> Option<Rect> {
         self.extra_cell_at(row, 0)

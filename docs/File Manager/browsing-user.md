@@ -10,6 +10,8 @@ Click **Type** to group files by what they contain. For example, a PNG can be a 
 
 Click a heading within a group to sort just that group. Try **Greetings** or **Lore entries** for character cards, **Nodes** or **Links** for workflows, **Regions** for multisamples and **Console** for game ROMs. Click again to reverse the order. Missing values stay at the end. Right-click a metadata heading and choose **Filename order** to reset that group.
 
+Open **Columns** on the group heading to choose which fields to show. Files remembers that choice for the same group in other folders. By default, a column disappears after the group finishes loading if none of the files has a value for it. Clear **Hide empty columns** to keep those headings, or choose **Reset columns** to restore the defaults. Hiding the active sort field clears its sort.
+
 ![List showing a timetable, text file and photograph](screen:files-list)
 
 On the desktop, **Ctrl+L** focuses the location, **Alt+Up** goes to the parent and **Alt+Left** or **Alt+Right** follows your history. **Ctrl+H** shows hidden entries and **F5** refreshes the folder. Double-click a folder to enter it. When a file opens in a studio, return to the browser to resume at your previous selection.

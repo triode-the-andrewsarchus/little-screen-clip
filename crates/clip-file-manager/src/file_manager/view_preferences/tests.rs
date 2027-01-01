@@ -5,7 +5,7 @@ fn choice(view: BrowserView, descendants: bool) -> Preference {
     Preference { view, descendants }
 }
 fn change(path: &str, view: BrowserView, descendants: bool) -> Change {
-    Change {
+    Change::Folder {
         path: path.into(),
         preference: Some(choice(view, descendants)),
         apply_epoch: Some(0),
@@ -40,7 +40,11 @@ fn settle_browser(browser: &mut super::super::FileManager, jobs: &BackgroundJobs
         assert!(start.elapsed() < Duration::from_secs(3));
         std::thread::sleep(Duration::from_millis(2));
     }
-    assert!(browser.view_preferences.error.is_none());
+    assert!(
+        browser.view_preferences.error.is_none(),
+        "{:?}",
+        browser.view_preferences.error
+    );
 }
 #[test]
 fn exact_overrides_and_nearest_explicit_ancestor_inherit_by_path_components() {
@@ -104,7 +108,7 @@ fn loading_missing_state_creates_nothing_and_saves_merge_unrelated_folders() {
     );
     store::save(
         &path,
-        &Change {
+        &Change::Folder {
             path: "/photos".into(),
             preference: None,
             apply_epoch: Some(0),
@@ -120,7 +124,7 @@ fn state_round_trip_preserves_non_utf8_folder_names() {
     let folder = PathBuf::from(std::ffi::OsString::from_vec(b"/photos/\xff".to_vec()));
     store::save(
         &path,
-        &Change {
+        &Change::Folder {
             path: folder.clone(),
             preference: Some(choice(BrowserView::Photos, true)),
             apply_epoch: Some(0),
@@ -245,7 +249,7 @@ fn changing_saved_inheritance_does_not_replace_the_current_temporary_view() {
     let state = root.path().join("views.json");
     store::save(
         &state,
-        &Change {
+        &Change::Folder {
             path: folder.clone(),
             preference: Some(choice(BrowserView::Photos, false)),
             apply_epoch: None,
@@ -305,4 +309,50 @@ fn retired_media_view_preferences_load_as_list_without_losing_other_folders() {
     let normalized = serde_json::to_value(&loaded).unwrap();
     assert_eq!(normalized["folders"][0]["preference"]["view"], "list");
     assert_eq!(normalized["folders"][1]["preference"]["view"], "list");
+}
+
+#[test]
+fn saved_columns_merge_across_windows_and_apply_to_only_one_family() {
+    use super::super::metadata::Field;
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("views.json");
+    std::fs::write(&path, r#"{"version":1,"folders":[]}"#).unwrap();
+    let jobs = BackgroundJobs::new(1, 2);
+    let mut browser = browser_in(root.path());
+    browser.view_preferences = Preferences::new(path.clone());
+    settle_browser(&mut browser, &jobs);
+    store::save(&path, &change("/audio", BrowserView::List, true)).unwrap();
+    browser.edit_columns(Category::Image, ColumnEdit::Show(Field::Width, false));
+    assert!(browser.view_preferences.writing());
+    settle_browser(&mut browser, &jobs);
+    assert!(
+        !browser
+            .metadata
+            .visible_fields(Category::Image)
+            .any(|f| f == Field::Width)
+    );
+    assert!(
+        browser
+            .metadata
+            .visible_fields(Category::Video)
+            .any(|f| f == Field::Width)
+    );
+    let mut reopened = browser_in(root.path());
+    reopened.view_preferences = Preferences::new(path.clone());
+    settle_browser(&mut reopened, &jobs);
+    assert_eq!(
+        reopened
+            .view_preferences
+            .effective(Path::new("/audio/disc")),
+        Some(BrowserView::List)
+    );
+    assert!(
+        !reopened
+            .metadata
+            .visible_fields(Category::Image)
+            .any(|f| f == Field::Width)
+    );
+    reopened.edit_columns(Category::Image, ColumnEdit::Reset);
+    settle_browser(&mut reopened, &jobs);
+    assert!(store::read(&path).unwrap().0.columns.is_empty());
 }
