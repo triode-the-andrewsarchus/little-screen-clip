@@ -110,17 +110,32 @@ impl State {
                         self.matches[index]
                     };
                     let Some(row) = doc.rows.get(i) else { continue };
-                    ui.horizontal(|ui| {
-                        ui.add_sized(
-                            [ui.available_width() * 0.41, height],
+                    let (line, _) = ui.allocate_exact_size(
+                        vec2(ui.available_width(), height),
+                        egui::Sense::hover(),
+                    );
+                    if index % 2 == 1 {
+                        ui.painter()
+                            .rect_filled(line, 2., ui.visuals().faint_bg_color);
+                    }
+                    let split = line.left() + (line.width() * 0.4).min(186.);
+                    let cell = |left, right| {
+                        egui::UiBuilder::new()
+                            .max_rect(Rect::from_min_max(
+                                pos2(left, line.top()),
+                                pos2(right, line.bottom()),
+                            ))
+                            .layout(egui::Layout::left_to_right(egui::Align::Center))
+                    };
+                    ui.scope_builder(cell(line.left() + 4., split), |ui| {
+                        ui.add(
                             Label::new(egui::RichText::new(&row.name).color(c.text_secondary))
                                 .truncate(),
                         )
                         .on_hover_text(&row.detail);
-                        ui.add_sized(
-                            [ui.available_width(), height],
-                            Label::new(&row.value).truncate().selectable(true),
-                        );
+                    });
+                    ui.scope_builder(cell(split + 8., line.right()), |ui| {
+                        ui.add(Label::new(&row.value).truncate().selectable(true));
                     });
                 }
             });
@@ -219,4 +234,35 @@ fn a_photo_and_its_field_comparison_fit_narrow_and_wide_readers() {
             assert_eq!(state.compare, compare);
         }
     }
+}
+
+#[test]
+fn standalone_sidecar_rows_are_aligned_with_readable_column_widths() {
+    let doc = super::fixture("harbor.xmp");
+    let ctx = egui::Context::default();
+    let state = State::default();
+    let colors = WorkbenchColors::from_palette(&Default::default());
+    let out = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1100., 500.))),
+            ..Default::default()
+        },
+        |ui| state.fields(ui, &doc, colors),
+    );
+    let find = |name: &str| {
+        out.shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == name => Some(t.pos),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {name}"))
+    };
+    let first = find("Rating");
+    let second = find("Exposure2012");
+    let value = find("Blue");
+    assert_eq!(first.x, second.x);
+    assert!(first.x < 20. && value.x - first.x <= 210. && value.x > first.x + 100.);
+    assert!(first.y < value.y && value.y < second.y);
+    out.drop_without_applying_deltas();
 }

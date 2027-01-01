@@ -188,12 +188,7 @@ impl State {
         {
             p.image(tex.id(), t * shown.world(), uv, Color32::WHITE);
         }
-        if self.frame.updating() {
-            egui::Spinner::new().paint_at(
-                ui,
-                Rect::from_min_size(area.min + Vec2::splat(8.), Vec2::splat(16.)),
-            );
-        }
+        self.frame.paint_progress(ui, area);
     }
 }
 

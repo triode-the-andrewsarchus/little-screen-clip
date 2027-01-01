@@ -278,3 +278,113 @@ fn dicom_big_endian_ow_frames_can_share_a_word_and_start_at_an_odd_byte() {
     data.pop();
     assert!(with_bytes(&data, "dcm").is_err());
 }
+
+#[test]
+fn a_single_registered_mask_changes_only_the_selected_regions_and_retains_base_samples() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("study.nii.gz");
+    let mut src = fixture("phantom.nii.gz");
+    std::io::copy(&mut src, &mut File::create(&path).unwrap()).unwrap();
+    let root = DocumentResources::in_directory(dir.path()).unwrap();
+    let open = |local: bool| {
+        let doc = read_with_resources(
+            &mut File::open(&path).unwrap(),
+            "nii.gz",
+            &false.into(),
+            local.then_some(&root),
+        )
+        .unwrap();
+        let Visual::Volume(Some(study)) = doc.report.visual else {
+            panic!()
+        };
+        study
+    };
+    let mask = dir.path().join("study.seg.nrrd");
+    std::io::copy(
+        &mut fixture("phantom.nrrd"),
+        &mut File::create(&mask).unwrap(),
+    )
+    .unwrap();
+    let study = open(true);
+    let base = open(false);
+    let v = &study.volumes[0];
+    let layer = v.mask.as_ref().unwrap();
+    assert_eq!(layer.at([32, 24, 12]), Some(125));
+    assert_eq!(layer.at([0, 0, 0]), None);
+    assert!(layer.regions.contains(&250));
+    assert!(base.volumes[0].mask.is_none());
+    assert_eq!(v.values, base.volumes[0].values);
+    let normal = v.initial();
+    let render = |style| {
+        v.slice(Plane::Axial, 12, style, &false.into())
+            .unwrap()
+            .premultiplied_rgba
+    };
+    let original = render(Display {
+        opacity: 0,
+        ..normal
+    });
+    let overlay = render(normal);
+    let isolated = render(Display {
+        region: 125,
+        ..normal
+    });
+    let pixel = |data: &[u8], x: usize, y: usize| {
+        let i = ((47 - y) * 64 + x) * 4;
+        data[i..i + 3].to_owned()
+    };
+    assert_eq!(pixel(&isolated, 32, 24), pixel(&overlay, 32, 24));
+    assert_ne!(pixel(&isolated, 32, 24), pixel(&original, 32, 24));
+    assert_eq!(pixel(&isolated, 49, 16), pixel(&original, 49, 16));
+    assert_ne!(pixel(&overlay, 49, 16), pixel(&original, 49, 16));
+    let projection = |style| {
+        v.project(Projection::default(), style, 64, &false.into())
+            .unwrap()
+            .premultiplied_rgba
+    };
+    assert_ne!(
+        projection(normal),
+        projection(Display {
+            opacity: 0,
+            ..normal
+        })
+    );
+
+    // No first-match fallback, even if one of the candidates is a valid file.
+    fs::write(dir.path().join("study_seg.nii"), "incorrect").unwrap();
+    assert!(open(true).volumes[0].mask.is_none());
+    fs::remove_file(dir.path().join("study_seg.nii")).unwrap();
+    let mut data = fs::read(&mask).unwrap();
+    replace(&mut data, b"(-24,-18,-18)", b"(-25,-18,-18)");
+    fs::write(&mask, &data).unwrap();
+    assert!(open(true).volumes[0].mask.is_none());
+    fs::remove_file(&mask).unwrap();
+    let target = dir.path().join("different.nrrd");
+    std::io::copy(
+        &mut fixture("phantom.nrrd"),
+        &mut File::create(&target).unwrap(),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(target, &mask).unwrap();
+    assert!(open(true).volumes[0].mask.is_none());
+}
+
+#[test]
+fn volume_mask_rejects_fractional_labels_and_different_physical_geometry() {
+    let raw = |xscale: f32, sample: f32| {
+        let hdr = format!(
+            "NRRD0005\ntype: float\ndimension: 3\nsizes: 2 2 2\nspace: ras\nspace directions: ({xscale},0,0) (0,1,0) (0,0,1)\nencoding: raw\nendian: little\n\n"
+        );
+        let mut data = hdr.into_bytes();
+        for _ in 0..8 {
+            data.extend(sample.to_le_bytes());
+        }
+        with_bytes(&data, "nrrd").unwrap()
+    };
+    let base = raw(1., 0.);
+    let attach = |v| mask::Mask::build("data.seg.nrrd".to_owned(), v, &base.grid, &false.into());
+    assert!(attach(raw(1., 1.)).is_ok());
+    assert!(attach(raw(2., 1.)).is_err());
+    assert!(attach(raw(1., -3.)).is_err());
+    assert!(attach(raw(1., 3.75)).is_err());
+}

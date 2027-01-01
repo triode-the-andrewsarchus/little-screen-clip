@@ -57,6 +57,10 @@ pub struct Display {
     pub invert: bool,
     pub labels: bool,
     pub frame: usize,
+    /// Integer percentage for reproducible label blending. Region zero
+    /// means all non-background labels.
+    pub opacity: u8,
+    pub region: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,6 +128,8 @@ impl Volume {
             window: self.window,
             invert: self.inverted,
             frame: 0,
+            opacity: if self.mask.is_some() { 60 } else { 0 },
+            region: 0,
             labels: self.labels,
         }
     }
@@ -156,19 +162,36 @@ impl Volume {
         Ok(image)
     }
 
-    fn pixel(&self, p: [usize; 3], display: Display) -> [u8; 3] {
-        if let Some(rgb) = self.color_at(p, display.frame) {
-            return rgb;
-        }
-        let Some(n) = self.value(p, display.frame) else {
+    fn pixel(&self, p: [usize; 3], style: Display) -> [u8; 3] {
+        let Some(n) = self.value(p, style.frame) else {
             return [0; 3];
         };
-        if display.labels {
-            return label(n);
-        }
-        let level = display.window.level(n);
-        let intensity = if display.invert { 1. - level } else { level };
-        [(intensity * 255.).round() as u8; 3]
+        let level = style.intensity(n);
+        let overlay = style.region_tint(self, p);
+        self.tint(p, n, level, style, overlay)
+            .to_array()
+            .map(|v| (v * 255.).round() as u8)
+    }
+
+    fn tint(
+        &self,
+        p: [usize; 3],
+        n: f32,
+        level: f32,
+        style: Display,
+        overlay: Option<Vec3>,
+    ) -> Vec3 {
+        let rgb = if style.labels {
+            Some(label(n))
+        } else {
+            self.color_at(p, style.frame)
+        };
+        let base = rgb.map_or(Vec3::splat(level), |rgb| {
+            Vec3::from_array(rgb.map(f32::from)) / 255.
+        });
+        overlay.map_or(base, |color| {
+            base.lerp(color, f32::from(style.opacity.min(100)) * 0.01)
+        })
     }
 
     pub fn single_plane(&self) -> Option<Plane> {
@@ -286,9 +309,11 @@ impl View {
             let Some(n) = v.value(xyz, self.style.frame) else {
                 continue;
             };
-            let level = self.style.window.level(n);
-            let level = if self.style.invert { 1. - level } else { level };
-            let density = if self.style.labels {
+            let level = self.style.intensity(n);
+            let overlay = self.style.region_tint(v, xyz);
+            let density = if overlay.is_some() {
+                1.
+            } else if self.style.labels {
                 f32::from(n != 0.)
             } else {
                 level
@@ -299,12 +324,12 @@ impl View {
             if self.camera.maximum {
                 if density > peak {
                     peak = density;
-                    light = self.tint(v, xyz, n, level);
+                    light = v.tint(xyz, n, level, self.style, overlay);
                 }
             } else {
                 let a =
                     ((density - self.camera.cutoff) * step * 52.).clamp(0., 1.) * (1. - opacity);
-                light += self.tint(v, xyz, n, level) * a;
+                light += v.tint(xyz, n, level, self.style, overlay) * a;
                 opacity += a;
                 if opacity >= 0.992 {
                     break;
@@ -313,15 +338,19 @@ impl View {
         }
         light.to_array().map(|n| (n * 255.).round() as u8)
     }
-    fn tint(&self, v: &Volume, xyz: [usize; 3], n: f32, level: f32) -> Vec3 {
-        let rgb = if self.style.labels {
-            label(n)
-        } else if let Some(c) = v.color_at(xyz, self.style.frame) {
-            c
-        } else {
-            return Vec3::splat(level);
-        };
-        Vec3::from_array(rgb.map(f32::from)) / 255.
+}
+impl Display {
+    fn intensity(self, n: f32) -> f32 {
+        let level = self.window.level(n);
+        if self.invert { 1. - level } else { level }
+    }
+    fn region_tint(self, v: &Volume, p: [usize; 3]) -> Option<Vec3> {
+        if self.opacity == 0 {
+            return None;
+        }
+        let id = v.mask.as_ref()?.at(p)?;
+        (self.region == 0 || self.region == id)
+            .then(|| Vec3::from_array(label(f32::from(id)).map(f32::from)) / 255.)
     }
 }
 

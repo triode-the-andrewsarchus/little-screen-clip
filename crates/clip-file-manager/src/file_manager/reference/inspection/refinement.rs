@@ -1,6 +1,6 @@
 //! Cancellable redraws for inspectors which keep an interactive view over
 //! already-decoded data. A pending frame belongs to exactly one set of controls.
-use egui::{ColorImage, TextureHandle, Ui};
+use egui::{ColorImage, Rect, TextureHandle, Ui, Vec2};
 use little_clip_core::{
     BackgroundJobs, ImageThumbnail,
     jobs::{
@@ -49,6 +49,17 @@ impl<K: Copy + PartialEq> Frame<K> {
 
     pub fn updating(&self) -> bool {
         self.current != self.shown.as_ref().map(|x| x.0) && self.error.is_none()
+    }
+
+    /// Keep the activity indicator inside the image and avoid flashing it for
+    /// redraws that finish within a few frames.
+    pub fn paint_progress(&self, ui: &Ui, area: Rect) {
+        if self.updating() && ui.input(|i| i.time) - self.started > 0.08 {
+            egui::Spinner::new().paint_at(
+                ui,
+                Rect::from_min_size(area.min + Vec2::splat(8.), Vec2::splat(16.)).intersect(area),
+            );
+        }
     }
 
     pub fn update(

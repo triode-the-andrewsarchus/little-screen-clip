@@ -160,7 +160,7 @@ fn inspection_resources(
         "xmp" | "cos" | "aae" => {
             clip_file_formats::inspection::sidecar::resource_directory(resolved, ext)?
         }
-        "dcm" if focus.is_some() => path.parent()?,
+        "dcm" | "nii" | "nii.gz" | "nrrd" if focus.is_some() => path.parent()?,
         "pxm-directory" => path.parent()?.parent()?,
         "vmt" | "zarr-directory" | "pxd-directory" => path.parent()?,
         "rpp" | "als" | "dawproject" | "tscn" | "tres" | "bwproject" | "idml" | "vpk"
@@ -352,8 +352,11 @@ fn cacheable(ext: &str) -> bool {
         "mat",
         "nc",
         "nc4",
+        "nii",
+        "nii.gz",
         "npy",
         "npz",
+        "nrrd",
         "onnx",
         "oxps",
         "pages",
@@ -445,48 +448,63 @@ fn cached_report(
 mod cache_tests {
     use super::*;
 
+    fn inspect_pair(
+        name: &str,
+        mut check: impl FnMut(&clip_file_formats::inspection::Report, bool),
+    ) {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../clip-file-formats/tests/fixtures")
+            .join(name);
+        let ext = little_clip_core::file_format::inspection_extension(&path).unwrap();
+        let token = AtomicBool::new(false);
+        let strip = cached_strip(&path, &token).unwrap();
+        let full = read_inspection(&path, &ext, &token, Some(CompanionScope::Local)).unwrap();
+        for (data, interactive) in [(&strip, false), (&full, true)] {
+            let Content::Inspection(report) = data.reference().unwrap().as_ref() else {
+                panic!("missing report for {name}");
+            };
+            check(report, interactive);
+        }
+    }
+
     #[test]
     fn cached_arrays_release_the_reader_but_keep_the_first_plane() {
         use clip_file_formats::inspection::Visual;
-        let root =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../clip-file-formats/tests/fixtures");
-        for (base, ext) in [("tide", "zarr"), ("surface", "npy"), ("surface", "npz")] {
-            let path = root.join(format!("{base}.{ext}"));
-            let token = AtomicBool::new(false);
-            let strip = cached_strip(&path, &token).unwrap();
-            let full = read_inspection(&path, ext, &token, Some(CompanionScope::Local)).unwrap();
-            for (data, interactive) in [(&strip, false), (&full, true)] {
-                let Content::Inspection(report) = data.reference().unwrap().as_ref() else {
-                    panic!("missing report");
-                };
+        for name in ["tide.zarr", "surface.npy", "surface.npz"] {
+            inspect_pair(name, |report, interactive| {
                 let Visual::Arrays(arrays) = &report.visual else {
-                    panic!("missing arrays");
+                    panic!("missing arrays")
                 };
                 assert!(arrays.first.is_some());
                 assert_eq!(arrays.reader.is_some(), interactive);
                 if let Some(reader) = &arrays.reader {
-                    let second = reader.request(0, &[1], &token).unwrap();
+                    let second = reader.request(0, &[1], &false.into()).unwrap();
                     assert_ne!(arrays.first.as_ref().unwrap().values, second.values);
                 }
-            }
+            });
         }
+    }
+
+    #[test]
+    fn cached_volume_posters_hold_no_voxels_or_label_layers() {
+        for name in ["phantom.nii.gz", "phantom.nrrd"] {
+            inspect_pair(name, |report, interactive| {
+                let clip_file_formats::inspection::Visual::Volume(study) = &report.visual else {
+                    panic!("missing study")
+                };
+                assert_eq!(study.is_some(), interactive);
+            });
+        }
+        assert!(!cacheable("dcm"));
     }
 
     #[test]
     #[ignore = "requires bubblewrap and the optional table readers"]
     fn cached_table_releases_page_navigation_only_in_the_strip() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../clip-file-formats/tests/fixtures/wide.parquet");
-        let token = AtomicBool::new(false);
-        let strip = cached_strip(&path, &token).unwrap();
-        let full = read_inspection(&path, "parquet", &token, Some(CompanionScope::Local)).unwrap();
-        for (data, interactive) in [(&strip, false), (&full, true)] {
-            let Content::Inspection(report) = data.reference().unwrap().as_ref() else {
-                panic!("missing report");
-            };
+        inspect_pair("wide.parquet", |report, interactive| {
             assert!(!report.rows.is_empty());
             assert_eq!(report.navigation.is_some(), interactive);
-        }
+        });
     }
 
     #[test]

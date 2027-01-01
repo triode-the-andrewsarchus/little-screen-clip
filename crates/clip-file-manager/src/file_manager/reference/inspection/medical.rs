@@ -67,6 +67,15 @@ impl State {
             if let Some(notice) = v.notice {
                 ui.weak(notice);
             }
+            if let Some(mask) = &v.mask {
+                let opacity = self.view.as_ref().map_or(60, |view| view.display.opacity);
+                let status = if opacity == 0 { "Mask hidden" } else { "Mask" };
+                ui.add_sized(
+                    [ui.available_width().min(260.), ui.spacing().interact_size.y],
+                    egui::Label::new(format!("{status} · {}", mask.name)).truncate(),
+                )
+                .on_hover_text(&mask.name);
+            }
             ui.weak("For visual inspection only");
         });
         if self.series != was {
@@ -125,6 +134,10 @@ impl Explorer {
             ui.add(Slider::new(&mut self.display.frame, 0..=v.frames - 1).show_value(false));
         }
         self.probe(ui, v);
+        if let Some(mask) = &v.mask {
+            ui.separator();
+            self.layer(ui, mask);
+        }
         if !v.color() {
             ui.separator();
             self.tones(ui, v);
@@ -180,6 +193,48 @@ impl Explorer {
         } else {
             ui.weak("Click or drag to inspect a pixel.");
         }
+    }
+
+    fn layer(&mut self, ui: &mut Ui, mask: &clip_file_formats::inspection::medical::Mask) {
+        let style = &mut self.display;
+        let current = mask.at(self.point);
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Segmentation").on_hover_text(&mask.name);
+            if let Some(region) = current {
+                if ui.small_button(format!("Isolate {region}")).clicked() {
+                    style.region = region;
+                    if style.opacity == 0 {
+                        style.opacity = 60;
+                    }
+                }
+            } else {
+                ui.weak("Background");
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            let selected = if style.region == 0 {
+                format!("All {} regions", mask.regions.len())
+            } else {
+                format!("Region {}", style.region)
+            };
+            ComboBox::from_id_salt("region-label")
+                .selected_text(selected)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut style.region, 0, "All regions");
+                    for &id in &mask.regions {
+                        ui.selectable_value(&mut style.region, id, format!("Region {id}"));
+                    }
+                });
+            let mut shown = style.opacity > 0;
+            if ui.checkbox(&mut shown, "Show").changed() {
+                style.opacity = if shown { 60 } else { 0 };
+            }
+        });
+        ui.add(
+            Slider::new(&mut style.opacity, 0..=100)
+                .suffix("%")
+                .text("Opacity"),
+        );
     }
 
     fn tones(&mut self, ui: &mut Ui, v: &Volume) {

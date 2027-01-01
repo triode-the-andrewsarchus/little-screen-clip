@@ -63,6 +63,7 @@ impl Layout {
         let mut v = Volume::new(label, plan, self.space, pixels.values)?;
         v.rgb = pixels.rgb;
         v.labels = self.labels;
+        v.scalar = self.components == 1;
         Ok(v)
     }
 

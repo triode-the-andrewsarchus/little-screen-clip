@@ -154,6 +154,22 @@ impl Space {
 }
 
 impl Grid {
+    /// Equal dimensions alone are insufficient. Test world orientation,
+    /// location and the actual source voxels selected during subsampling.
+    pub(super) fn aligned(&self, other: &Self) -> bool {
+        self.anatomical
+            && other.anatomical
+            && self.mm == other.mm
+            && self.original == other.original
+            && self.size == other.size
+            && self.origin.abs_diff_eq(other.origin, 0.0001)
+            && (0..3).all(|i| {
+                let epsilon = 0.0001 * self.spacing[i] / self.original[i] as f32;
+                self.delta[i].abs_diff_eq(other.delta[i], epsilon)
+                    && (self.reverse[i] == other.reverse[i] || self.size[i] == self.original[i])
+            })
+    }
+
     pub fn extent(&self) -> [f32; 3] {
         std::array::from_fn(|i| self.original[i] as f32 * self.spacing[i])
     }

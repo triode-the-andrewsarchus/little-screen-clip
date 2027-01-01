@@ -3,6 +3,8 @@
 mod data;
 mod dicom;
 mod grid;
+mod mask;
+pub use mask::Mask;
 mod nifti;
 mod nrrd;
 mod render;
@@ -31,6 +33,8 @@ pub struct Volume {
     pub window: Window,
     pub inverted: bool,
     pub labels: bool,
+    pub mask: Option<Mask>,
+    scalar: bool,
     pub start: [usize; 3],
     pub notice: Option<&'static str>,
     values: Vec<f32>,
@@ -95,6 +99,8 @@ impl Volume {
             window,
             inverted: false,
             labels: false,
+            mask: None,
+            scalar: true,
             values,
             rgb: None,
         })
@@ -113,6 +119,7 @@ impl Study {
                 .iter()
                 .map(|v| {
                     v.label.capacity()
+                        + v.mask.as_ref().map_or(0, Mask::heap_bytes)
                         + 4 * v.values.capacity()
                         + v.rgb.as_ref().map_or(0, |rgb| 3 * rgb.capacity())
                 })
@@ -162,11 +169,14 @@ pub(super) fn read(
     if ext == "dcm" {
         return dicom::read(file, root, strip, cancel)?.inspect("DICOM", strip, cancel);
     }
-    let (title, volume) = match ext {
+    let (title, mut volume) = match ext {
         "nii" | "nii.gz" => ("NIfTI", nifti::read(file, strip, cancel)?),
         "nrrd" => ("NRRD", nrrd::read(file, strip, cancel)?),
         _ => return Err("Unsupported volume".into()),
     };
+    if !strip && let Some(root) = root {
+        mask::attach(&mut volume, file, ext, root, cancel)?;
+    }
     Study {
         volumes: vec![volume],
         partial: false,
