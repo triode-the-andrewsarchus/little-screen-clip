@@ -30,7 +30,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.bay` — Casio. LibRaw recognizes certain headerless sensor sizes. Verified with a synthetic QV-2000UX buffer only.
     - [x] `.iiq` — Phase One
     - [ ] `.cap` — Phase One camera RAW. Both PRONOM raw headers route to the camera reader. Packet captures retain their own reader. Real camera development unverified.
-    - [x] `.dcs`, `.dcr`, `.kdc` — Kodak
+    - [x] `.dcs`, `.dcr`, `.kdc` — Kodak. For early DCS mosaics with no recorded white balance, use the camera’s daylight calibration. The Files strip skips uncorrected sensor thumbnails on those cameras.
     - [ ] `.drf`, `.k25` — Kodak candidates routed to RAW readers. No verified original available to confirm camera compatibility.
     - [x] `.erf` — Epson
     - [x] `.gpr` — GoPro. VC-5 conversion via gpr_tools and LibRaw. Six camera samples tested, all without embedded images.

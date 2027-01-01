@@ -25,6 +25,7 @@ pub struct RawStrip {
 }
 
 enum Prepared {
+    Sensor,
     Developed(ImageThumbnail),
     Known(metadata::Metadata, Option<ImageThumbnail>),
     Pending(Early),
@@ -48,6 +49,8 @@ impl RawStrip {
         check_revision(path, revision)?;
         let preview = if let Some(image) = cached_sensor(&source) {
             Prepared::Developed(image)
+        } else if raw_image::prefer_dcs_sensor(path, &file) {
+            Prepared::Sensor
         } else if let Some(header) = metadata::cached_header(path, revision) {
             let image = super::load_checked(
                 path,
@@ -87,6 +90,7 @@ impl RawStrip {
     /// when the complete camera directory and metadata arrive.
     pub fn image(&self) -> Option<&ImageThumbnail> {
         match &self.preview {
+            Prepared::Sensor => None,
             Prepared::Developed(image) => Some(image),
             Prepared::Known(_, image) => image.as_ref(),
             Prepared::Pending(early) => early.image(),
@@ -104,8 +108,8 @@ impl RawStrip {
     }
 
     /// Complete the Files strip after the camera header query. Call on a
-    /// low-priority worker when [Self::image] is absent. Only a missing
-    /// picture after the last tag-based lookup permits sensor development.
+    /// low-priority worker when [Self::image] is absent. Missing or uncalibrated
+    /// camera pictures can require sensor development.
     ///
     /// # Errors
     /// Reports a changed source, cancellation or an unavailable header or image.
@@ -119,7 +123,7 @@ impl RawStrip {
             Prepared::Known(_, Some(image)) | Prepared::Developed(image) => {
                 return Ok((header, image));
             }
-            Prepared::Known(_, None) => None,
+            Prepared::Sensor | Prepared::Known(_, None) => None,
             Prepared::Pending(early) => Some(early),
         };
         let lock = source_lock(&self.path).ok_or("RAW preview unavailable")?;

@@ -121,3 +121,37 @@ fn explicit_linear_development_preserves_sensor_detail_and_orientation() {
             .any(|v| (v * 255. - (v * 255.).round()).abs() > 0.01)
     );
 }
+
+#[test]
+fn dcs_missing_camera_white_balance_uses_daylight_for_both_developments() {
+    use tiff::{
+        encoder::{TiffEncoder, colortype::Gray8},
+        tags::Tag,
+    };
+
+    // Uniform GRBG mosaic photographed under the camera matrix's white point.
+    let mut buf = Cursor::new(Vec::new());
+    let mut tiff = TiffEncoder::new(&mut buf).unwrap();
+    let mut frame = tiff.new_image::<Gray8>(128, 96).unwrap();
+    frame.encoder().write_tag(Tag::Make, "KODAK").unwrap();
+    frame.encoder().write_tag(Tag::Model, "DCS460D").unwrap();
+    let mosaic: Vec<_> = (0..96)
+        .flat_map(|row| {
+            let pair = if row % 2 == 0 { [121, 82] } else { [50, 121] };
+            pair.into_iter().cycle().take(128)
+        })
+        .collect();
+    frame.write_data(&mosaic).unwrap();
+    let bytes = buf.into_inner();
+    let mut file = tempfile::tempfile().unwrap();
+    std::io::Write::write_all(&mut file, &bytes).unwrap();
+    assert!(prefer_dcs_sensor(Path::new("scene.DCS"), &file));
+    for reduced in [false, true] {
+        let frame = develop_rgba(&bytes, reduced).unwrap();
+        let [r, g, b, _] = frame.pixels.get_pixel(24, 24).0;
+        assert!(
+            r.abs_diff(g) < 8 && b.abs_diff(g) < 8 && g > 50,
+            "RGB {r} {g} {b}"
+        );
+    }
+}

@@ -18,7 +18,7 @@ pub(super) fn path(source: &FileSource, edge: u32, orientation: u8) -> Option<Pa
 /// Sensor development applies the camera orientation itself. Never let a
 /// strip-only fallback replace an embedded thumbnail in Photos or search.
 pub(super) fn developed(source: &FileSource, edge: u32) -> Option<PathBuf> {
-    keyed_path(source, edge, 1, Some("raw-strip-sensor-v1"))
+    keyed_path(source, edge, 1, Some("raw-strip-sensor-v2"))
 }
 
 fn keyed_path(

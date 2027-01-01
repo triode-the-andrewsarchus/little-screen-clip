@@ -187,9 +187,38 @@ pub fn develop_linear(bytes: &[u8]) -> Result<image::Rgb32FImage, String> {
     Ok(image.into_rgb32f())
 }
 
-fn decode_sensor(bytes: &[u8], options: DecodeOptions) -> Result<flashraw::RawFrame, String> {
-    open_sensor(bytes)?
-        .decode(options)
+// Early DCS cameras omit per-shot multipliers. Unity gains leave the Bayer
+// channels badly unbalanced, even after the conversion to sRGB.
+fn needs_dcs_daylight(raw: &FlashRaw<'_>) -> bool {
+    raw.format() == flashraw::RawFormat::Dcs
+        && raw.frame_info().white_balance.is_none()
+        && raw.frame_info().cfa.is_some()
+}
+
+/// LibRaw can return unbalanced sensor planes as a PPM thumbnail for old
+/// Kodak cameras. Only bypass those when there is no rendered picture.
+pub(crate) fn prefer_dcs_sensor(path: &Path, file: &File) -> bool {
+    use std::os::unix::fs::FileExt;
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("dcs"))
+    {
+        return false;
+    }
+    let mut prefix = vec![0; 64 * 1024];
+    let Ok(len) = file.read_at(&mut prefix, 0) else {
+        return false;
+    };
+    FlashRaw::open_with(&prefix[..len], raw_limits())
+        .is_ok_and(|raw| needs_dcs_daylight(&raw) && raw.previews().is_empty())
+}
+
+fn decode_sensor(bytes: &[u8], mut options: DecodeOptions) -> Result<flashraw::RawFrame, String> {
+    let raw = open_sensor(bytes)?;
+    if needs_dcs_daylight(&raw) {
+        options.white_balance = flashraw::WhiteBalanceMode::Daylight;
+    }
+    raw.decode(options)
         .map_err(|error| format!("Failed to develop RAW image: {error}"))
 }
 
