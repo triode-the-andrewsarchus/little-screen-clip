@@ -23,7 +23,6 @@ mod fbx;
 #[path = "model3d/inputs.rs"]
 mod inputs;
 mod lidar;
-#[path = "model3d/materials.rs"]
 pub mod materials;
 pub use lidar::{Cloud, CloudColor, Station, colmap_input, is_colmap, is_survey, recognize_colmap};
 mod rig;

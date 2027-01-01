@@ -58,7 +58,7 @@ struct Manifest {
     #[serde(default)]
     meshes: Vec<Mesh>,
     #[serde(default)]
-    materials: Vec<IgnoredAny>,
+    materials: Vec<serde_json::Value>,
     #[serde(default)]
     cameras: Vec<IgnoredAny>,
 }
@@ -143,6 +143,11 @@ pub(super) fn gltf(file: &mut File, size: u64, out: &mut Inventory) -> Result<()
     out.faces = (vertices > 0).then_some(faces);
     out.objects = Some(doc.meshes.len() as u64);
     out.materials = Some(doc.materials.len() as u64);
+    out.first_material = doc
+        .materials
+        .first()
+        .filter(|v| v.is_object())
+        .map(|m| Box::new(super::super::materials::Appearance::gltf(m)));
     out.cameras = (!doc.cameras.is_empty()).then_some(doc.cameras.len() as u64);
     Ok(())
 }

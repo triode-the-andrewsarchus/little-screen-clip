@@ -454,27 +454,27 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [ ] UV map / Texture coordinate channel count
     - [ ] Normal map presence / Tangent space availability
     - [ ] Level of Detail (LOD) count
-  - [ ] 3D Materials, Shaders & Surface Appearances (.mtl, .mtlx, Material Bindings)
+  - [x] 3D Materials, Shaders & Surface Appearances (.mtl, .mtlx, Material Bindings)
     - [x] Name of the first material
-    - [ ] Shading model (Principled BSDF, Metallic-Roughness, Specular-Glossiness, Blinn-Phong, Lambert)
+    - [x] Shading model (Principled BSDF, Metallic-Roughness, Specular-Glossiness, Blinn-Phong, Lambert) Uses the first Wavefront definition, glTF material, or recognized USD shader with literal inputs. Wavefront shows the saved illumination code or [extended PBR parameters](https://github.com/tinyobjloader/tinyobjloader/blob/release/pbr-mtl.md).
     - [x] Roughness of the first material
     - [x] Shininess of the first material
-    - [ ] Metallic / Metallicity (numeric 0.0 to 1.0: dielectric to pure metal)
-    - [ ] Emissive luminance / Intensity (candelas/m² or scalar multiplier)
-    - [ ] Emissive color (hex code, dominant hue, or RGB vector)
-    - [ ] Base color / Albedo / Diffuse reflectance (dominant hue, average RGB, luminance)
-    - [ ] Opacity / Transparency / Alpha (0.0 invisible to 1.0 fully opaque)
-    - [ ] Index of Refraction (IOR e.g. 1.0 Air, 1.33 Water, 1.5 Glass, 2.4 Diamond)
-    - [ ] Transmission weight / Glass transparency
-    - [ ] Subsurface scattering (SSS) weight and scatter radius / color
-    - [ ] Clearcoat weight and clearcoat roughness
-    - [ ] Sheen / Velvet weight, roughness, and tint
-    - [ ] Anisotropy level and rotation angle
-    - [ ] Specular reflectance intensity and tint
-    - [ ] Normal map presence and bump scale
-    - [ ] Height / Displacement map presence and scale
-    - [ ] Ambient Occlusion (AO) strength
-    - [ ] Two-sided / Double-sided lighting flag
+    - [x] Metallic / Metallicity (numeric 0.0 to 1.0: dielectric to pure metal)
+    - [x] Emissive luminance / Intensity (candelas/m² or scalar multiplier)
+    - [x] Emissive color (hex code, dominant hue, or RGB vector)
+    - [x] Base color / Albedo / Diffuse reflectance (dominant hue, average RGB, luminance)
+    - [x] Opacity / Transparency / Alpha (0.0 invisible to 1.0 fully opaque) Saved dissolve or inverted Tr in MTL, base color alpha in glTF. Alpha alone does not determine blending.
+    - [x] Index of Refraction (IOR e.g. 1.0 Air, 1.33 Water, 1.5 Glass, 2.4 Diamond)
+    - [x] Transmission weight / Glass transparency
+    - [x] Subsurface scattering (SSS) weight and scatter radius / color Direct [Standard Surface](https://github.com/AcademySoftwareFoundation/MaterialX/blob/main/libraries/bxdf/standard_surface.mtlx) inputs in ASCII USD. Connections and referenced layers are skipped.
+    - [x] Clearcoat weight and clearcoat roughness
+    - [x] Sheen / Velvet weight, roughness, and tint
+    - [x] Anisotropy level and rotation angle [glTF rotation](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_anisotropy) is in radians.
+    - [x] Specular reflectance intensity and tint
+    - [x] Normal map presence and bump scale
+    - [x] Height / Displacement map presence and scale MTL displacement reference and explicit `-mm` gain.
+    - [x] Ambient Occlusion (AO) strength
+    - [x] Two-sided / Double-sided lighting flag
     - [x] Referenced texture map count
   - [ ] 3D Geometry & Mesh Diagnostics
     - [ ] Watertight / Manifold status (boolean: 3D printable without holes)

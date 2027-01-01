@@ -10,15 +10,7 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
             let library = model3d::materials::inventory(input.file)?;
             out.number(Field::Materials, library.materials);
             out.number(Field::Textures, library.textures);
-            out.text(Field::FirstMaterial, library.name);
-            for (key, value) in [
-                (Field::Shininess, library.shininess),
-                (Field::Roughness, library.roughness),
-            ] {
-                if let Some(value) = value {
-                    out.measurement(key, f64::from(value), value.to_string());
-                }
-            }
+            appearance(&library.first, out);
         }
         Category::Motion => {
             let h = model3d::motion_header(&prefix(input.file, 512 << 10)?)?;
@@ -97,6 +89,9 @@ fn scene(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     let h = model3d::inventory(&input.entry.path, input.file, input.cancel)?;
     out.text(Field::MediaFormat, h.format);
     out.text(Field::Version, h.version);
+    if let Some(m) = h.first_material {
+        appearance(&m, out);
+    }
     for (key, value) in [
         (Field::Vertices, h.vertices),
         (Field::Faces, h.faces),
@@ -113,4 +108,56 @@ fn scene(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn appearance(m: &model3d::materials::Appearance, out: &mut Summary) {
+    out.text(Field::FirstMaterial, &m.name);
+    out.text(Field::ShadingModel, &m.shading);
+    for (key, value) in [
+        (Field::Roughness, m.roughness),
+        (Field::Shininess, m.shininess),
+        (Field::Metalness, m.metalness),
+        (Field::Emission, m.emission),
+        (Field::Opacity, m.opacity),
+        (Field::Ior, m.ior),
+        (Field::Transmission, m.transmission),
+        (Field::Subsurface, m.subsurface),
+        (Field::Clearcoat, m.coat),
+        (Field::CoatRoughness, m.coat_roughness),
+        (Field::Sheen, m.sheen),
+        (Field::SheenRoughness, m.sheen_roughness),
+        (Field::Anisotropy, m.anisotropy),
+        (Field::AnisotropyAngle, m.rotation_rad),
+        (Field::Specular, m.specular),
+        (Field::BumpScale, m.bump_scale),
+        (Field::HeightGain, m.height_gain),
+        (Field::AoStrength, m.ao_strength),
+    ] {
+        if let Some(v) = value {
+            out.measurement(key, f64::from(v), v.to_string());
+        }
+    }
+    for (key, value) in [
+        (Field::EmissiveColor, m.emissive),
+        (Field::BaseColor, m.albedo),
+        (Field::ScatterColor, m.scatter_color),
+        (Field::ScatterRadius, m.scatter_radius),
+        (Field::SheenColor, m.sheen_color),
+        (Field::SpecularColor, m.specular_color),
+    ] {
+        if let Some(v) = value
+            && v.iter().all(|x| x.is_finite())
+        {
+            out.channels(key, v);
+        }
+    }
+    for (key, value) in [
+        (Field::NormalMap, m.normal),
+        (Field::HeightMap, m.height),
+        (Field::TwoSided, m.two_sided),
+    ] {
+        if let Some(v) = value {
+            out.flag(key, v);
+        }
+    }
 }

@@ -107,6 +107,7 @@ fn usd(bytes: &[u8], out: &mut Inventory) -> Result<()> {
             .and_then(|line| line.strip_prefix("#usda "))
             .ok_or("Unknown USD layer")?;
         out.version = version.chars().take(24).collect();
+        out.first_material = super::super::materials::usd(text).map(Box::new);
         let mut objects = 0;
         let mut materials = 0;
         for line in text.lines() {

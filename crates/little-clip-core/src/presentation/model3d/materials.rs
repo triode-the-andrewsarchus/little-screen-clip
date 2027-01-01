@@ -1,5 +1,8 @@
 //! Bounded Wavefront material libraries shared by mesh and file previews.
+mod appearance;
 use crate::kernel_interface::DocumentResources;
+pub use appearance::Appearance;
+pub(super) use appearance::usd;
 use std::{
     io::Read,
     path::{Path, PathBuf},
@@ -109,9 +112,7 @@ fn color(value: Option<[f32; 3]>, fallback: [f32; 3]) -> [f32; 3] {
 pub struct Inventory {
     pub materials: usize,
     pub textures: usize,
-    pub roughness: Option<f32>,
-    pub shininess: Option<f32>,
-    pub name: String,
+    pub first: Appearance,
 }
 
 /// Count texture references without resolving names, loading pixels or pinning siblings.
@@ -120,6 +121,7 @@ pub struct Inventory {
 /// Returns an error for unsupported, empty or excessive material libraries.
 pub fn inventory(file: &std::fs::File) -> Result<Inventory, String> {
     let mut materials = parse(file)?;
+    let first = Appearance::wavefront(materials.first().ok_or("Empty Wavefront material list")?);
     let textures = materials
         .iter_mut()
         .map(|source| {
@@ -141,17 +143,10 @@ pub fn inventory(file: &std::fs::File) -> Result<Inventory, String> {
                     .count()
         })
         .sum();
-    let first = materials.first().ok_or("Empty Wavefront material list")?;
     Ok(Inventory {
         materials: materials.len(),
         textures,
-        roughness: first
-            .unknown_param
-            .get("Pr")
-            .and_then(|v| v.parse::<f32>().ok())
-            .filter(|v| (0.0..=1.).contains(v)),
-        shininess: first.shininess.filter(|v| v.is_finite() && *v >= 0.),
-        name: first.name.clone(),
+        first,
     })
 }
 

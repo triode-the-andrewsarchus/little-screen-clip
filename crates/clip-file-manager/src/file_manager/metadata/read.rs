@@ -388,6 +388,50 @@ mod tests {
         assert_eq!(mtl.cell(Field::FirstMaterial), "Gloss");
     }
 
+    #[test]
+    fn material_inputs_follow_the_first_surface_without_opening_textures() {
+        let mtl = record(
+            "test.mtl",
+            "newmtl Metal\nKd 1 0.4 0.2\nKe 0.7 0.9 1\nPm 0.8\nPc 0.4\nPcr 0.03\nTr 0.25\nNi 1.46\nbump -bm 0.7 missing.png\ndisp -mm 0 1.5 ../missing.png\nnewmtl Water\nPm 0\n",
+        );
+        assert_eq!(mtl.cell(Field::BaseColor), "1 0.4 0.2");
+        assert_eq!(mtl.cell(Field::Metalness), "0.8");
+        assert_eq!(mtl.cell(Field::Opacity), "0.75");
+        assert_eq!(mtl.cell(Field::NormalMap), "Yes");
+        assert_eq!(mtl.cell(Field::HeightGain), "1.5");
+        assert_eq!(mtl.cell(Field::BumpScale), "0.7");
+        assert_eq!(mtl.count(Field::Textures), Some(2));
+        let gltf = record(
+            "test.gltf",
+            r#"{"asset":{"version":"2.0"},"materials":[{"name":"Glass","doubleSided":false,
+        "pbrMetallicRoughness":{"baseColorFactor":[1,0,0,0.5],"metallicFactor":0.15},
+        "extensions":{"KHR_materials_ior":{"ior":1.5},"KHR_materials_clearcoat":{"clearcoatFactor":0.25},"KHR_materials_transmission":{"transmissionFactor":0.45}}}]}"#,
+        );
+        assert_eq!(gltf.cell(Field::FirstMaterial), "Glass");
+        assert_eq!(gltf.cell(Field::BaseColor), "1 0 0");
+        assert_eq!(gltf.cell(Field::Clearcoat), "0.25");
+        assert_eq!(gltf.cell(Field::Transmission), "0.45");
+        assert_eq!(gltf.cell(Field::TwoSided), "No");
+        assert!(gltf.value(Field::CoatRoughness).is_none());
+        let usd = record(
+            "test.usda",
+            r#"#usda 1.0
+def Shader "Clay" {
+    color3f inputs:subsurface_radius = (0.8, 0.2, 0.1)
+    float inputs:subsurface = 0.75
+    token info:id = "ND_standard_surface_surfaceshader"
+    color3f inputs:subsurface_color.connect = </Other.outputs:color>
+}
+def Shader "Paint" {
+    float inputs:subsurface = 1
+}
+"#,
+        );
+        assert_eq!(usd.cell(Field::ScatterRadius), "0.8 0.2 0.1");
+        assert_eq!(usd.cell(Field::Subsurface), "0.75");
+        assert!(usd.value(Field::ScatterColor).is_none());
+    }
+
     fn record(name: &str, content: &str) -> Summary {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(name);

@@ -28,6 +28,7 @@ pub struct Inventory {
     pub faces: Option<u64>,
     pub points: Option<u64>,
     pub materials: Option<u64>,
+    pub first_material: Option<Box<super::materials::Appearance>>,
     pub cameras: Option<u64>,
     pub images: Option<u64>,
     pub scans: Option<u64>,
