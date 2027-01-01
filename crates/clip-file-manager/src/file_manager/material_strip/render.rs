@@ -1,4 +1,7 @@
-use super::{Library, Material, Request};
+use super::{
+    Library, Material, Request,
+    lighting::{Light, RADIUS, TILES, checker},
+};
 use crate::{file_manager::media::PreviewData, icons::Icon};
 use little_clip_core::{ImageThumbnail, eda::CompanionScope};
 use std::sync::{
@@ -102,6 +105,7 @@ fn details(material: &Material) -> (String, usize) {
 
 fn sphere(material: &Material, edge: u32, token: &AtomicBool) -> Option<ImageThumbnail> {
     let edge = edge.clamp(32, 768);
+    let light = Light::default();
     let mut pixels = vec![0; edge as usize * edge as usize * 4];
     for y in 0..edge {
         if token.load(Ordering::Relaxed) {
@@ -111,26 +115,13 @@ fn sphere(material: &Material, edge: u32, token: &AtomicBool) -> Option<ImageThu
         for x in 0..edge {
             let nx = (x as f32 + 0.5) / edge as f32 * 2.0 - 1.0;
             let radius = nx * nx + ny * ny;
-            let checker = if ((x * 12 / edge) + (y * 12 / edge)).is_multiple_of(2) {
-                0.24
-            } else {
-                0.30
-            };
-            let mut rgb = [checker; 3];
-            if radius < 0.90 * 0.90 {
-                let nx = nx / 0.90;
-                let ny = ny / 0.90;
-                let nz = (1.0 - nx * nx - ny * ny).max(0.0).sqrt();
-                let diffuse = (-nx * 0.45 + ny * 0.65 + nz * 0.61).max(0.0);
-                let highlight = (-nx * 0.25 + ny * 0.36 + nz * 0.90)
-                    .clamp(0.0, 1.0)
-                    .powf(material.shininess.max(1.0));
-                for (channel, component) in rgb.iter_mut().enumerate() {
-                    let lit = (material.diffuse[channel] * (0.18 + 0.74 * diffuse)
-                        + material.specular[channel] * highlight * 0.85)
-                        .clamp(0.0, 1.0);
-                    (*component) = lit * material.opacity + checker * (1.0 - material.opacity);
-                }
+            let background = checker(x * TILES / edge, y * TILES / edge) as f32 / 255.;
+            let mut rgb = [background; 3];
+            if radius < RADIUS * RADIUS {
+                let z = (1. - radius / (RADIUS * RADIUS)).sqrt();
+                let lit = light.shade(material, [nx / RADIUS, ny / RADIUS, z]);
+                rgb = lit
+                    .map(|value| value * material.opacity + background * (1.0 - material.opacity));
             }
             let offset = ((y * edge + x) * 4) as usize;
             pixels[offset..offset + 3].copy_from_slice(&rgb.map(|value| (value * 255.0) as u8));

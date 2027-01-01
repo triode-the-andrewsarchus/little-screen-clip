@@ -201,7 +201,7 @@ Each row fits its subject into the available space. Use the dimensions and units
 | [CAD drawings](strip:cad-drawing) | .dxf | Follow outlines, curved polylines, block instances and saved dimension geometry in ASCII drawings. |
 | [FreeCAD packages](strip:cad-package) | .fcstd | Saved thumbnail and feature properties from the project package. |
 | [Blender](strip:blender) | .blend | Saved preview when embedded in the project. |
-| [Wavefront materials](strip:materials) | .mtl | Select a material to inspect its shaded sphere, colors and texture references. Click a hex value to copy it. Choose **Source** for the text. |
+| [Wavefront materials](strip:materials) | .mtl | Move across a material to change the light on the sphere. Select it to inspect colors and texture references. Click a hex value to copy it. Choose **Source** for the text. |
 | [G-code](strip:toolpath) | .gcode .gco | Inspect the toolpath and read the slicer’s reported time, material and temperatures when available. |
 | [GIS layers](strip:gis) | .osm .gpkg .shp .shx .dbf .prj | Inspect local vector layers and feature properties. Keep shapefile companions together. |
 | [Geographic data](strip:maps) | .gpx .geojson .rctrk .poi .kml .kmz .tcx | Tracks, shapes or points of interest. KML links and overlays stay offline. TCX tracks show gaps where GPS positions are missing. |

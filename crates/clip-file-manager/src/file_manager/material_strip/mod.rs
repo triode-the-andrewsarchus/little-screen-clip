@@ -1,11 +1,13 @@
 //! Visible-only material spheres using the shared cancellable preview cache.
+mod lighting;
 mod render;
 use super::{
     filesystem::Entry,
-    shelf::preview::{HoverRaster, Previews as Cache, Ready, Source, StripCells},
+    shelf::preview::{Previews as Cache, Ready, Source, StripCells},
 };
 use crate::{icons::Icon, ui_appearance::WorkbenchColors};
 use egui::{FontId, Rect, Ui, pos2, vec2};
+pub(super) use lighting::Light;
 use little_clip_core::model3d::materials::Material;
 pub(super) use render::inspect;
 use std::{
@@ -36,7 +38,6 @@ pub(super) struct Previews {
     cache: Cache,
     requests: StripCells,
     spheres: BTreeMap<(uuid::Uuid, usize), (u32, uuid::Uuid)>,
-    hover: HoverRaster,
 }
 impl Previews {
     #[cfg(feature = "docs")]
@@ -46,7 +47,6 @@ impl Previews {
 
     pub fn poll(&mut self, ctx: &egui::Context) {
         self.cache.poll(ctx);
-        self.hover.poll(ctx);
     }
     pub fn clear(&mut self) {
         *self = Self {
@@ -60,7 +60,6 @@ impl Previews {
         let visible_rasters = self.spheres.values().map(|(_, id)| *id).collect();
         self.cache.retain(&visible_rasters);
         self.requests.submit(&mut self.cache, &visible_rasters);
-        self.hover.retain(|source| visible.contains(&source));
     }
     #[expect(
         clippy::too_many_arguments,
@@ -138,17 +137,8 @@ impl Previews {
                 pos2(cell.right() - 10.0, cell.bottom()),
             );
             let ready = self.cache.get(id);
-            if let Some(texture) = ready.and_then(|ready| ready.texture.as_ref()) {
-                ui.painter().image(
-                    texture.id(),
-                    sphere,
-                    Rect::from_min_max(egui::Pos2::ZERO, pos2(1.0, 1.0)),
-                    egui::Color32::WHITE,
-                );
-            } else {
-                ui.painter()
-                    .circle_filled(sphere.center(), size * 0.45, tint(material.diffuse));
-            }
+            let light = Light::hover(ui, cell);
+            paint_sphere(ui, sphere, material, ready, light);
             for (offset, rgb) in [material.diffuse, material.specular]
                 .into_iter()
                 .enumerate()
@@ -178,53 +168,56 @@ impl Previews {
             ui.painter()
                 .with_clip_rect(label.intersect(ui.clip_rect()))
                 .galley(label.min + vec2(0.0, 6.0), name, colors.text_secondary);
-            if super::ui::preview_hovered(ui, cell) {
-                let fallback = ready.and_then(|ready| ready.texture.clone());
-                self.show_hover(ui, entry, source, index, material, fallback.as_ref());
+            if let Some(light) = light {
+                show_hover(ui, material, ready, light);
             }
         }
     }
-    fn show_hover(
-        &mut self,
-        ui: &mut Ui,
-        entry: &Entry,
-        source: uuid::Uuid,
-        index: usize,
-        material: &Arc<Material>,
-        fallback: Option<&egui::TextureHandle>,
-    ) {
-        let edge = (384.0 * ui.ctx().pixels_per_point())
-            .ceil()
-            .clamp(256.0, 768.0) as u32;
-        let ready = self.hover.request(
-            source,
-            index,
-            edge,
-            Source::Material(Request::Sphere {
-                material: material.clone(),
-                edge,
-            })
-            .checked(&entry.path, &self.context),
+}
+
+pub(super) fn paint_sphere(
+    ui: &Ui,
+    sphere: Rect,
+    material: &Material,
+    ready: Option<&Ready>,
+    light: Option<Light>,
+) {
+    if let Some(light) = light {
+        light.paint(ui.painter(), sphere, material);
+    } else if let Some(texture) = ready.and_then(|ready| ready.texture.as_ref()) {
+        ui.painter().image(
+            texture.id(),
+            sphere,
+            Rect::from_min_max(egui::Pos2::ZERO, pos2(1.0, 1.0)),
+            egui::Color32::WHITE,
         );
-        let texture = ready.and_then(|ready| ready.texture.as_ref()).or(fallback);
-        egui::Tooltip::always_open(
-            ui.ctx().clone(),
-            ui.layer_id(),
-            egui::Id::unique("material-strip-hover"),
-            egui::PopupAnchor::Pointer,
-        )
-        .show(|ui| {
-            ui.set_max_width((ui.ctx().content_rect().width() - 40.0).clamp(32.0, 360.0));
-            let size = (ui.ctx().content_rect().height() - 260.0)
-                .clamp(32.0, 320.0)
-                .min((ui.ctx().content_rect().width() - 40.0).max(32.0));
-            if let Some(texture) = texture {
-                ui.image((texture.id(), vec2(size, size)));
-            }
-            ui.label(ready.map_or_else(
-                || material.name.chars().take(60).collect::<String>(),
-                |ready| ready.data.detail.clone(),
-            ));
-        });
+    } else {
+        ui.painter().circle_filled(
+            sphere.center(),
+            sphere.width() * 0.45,
+            tint(material.diffuse),
+        );
     }
+}
+
+fn show_hover(ui: &Ui, material: &Material, ready: Option<&Ready>, light: Light) {
+    egui::Tooltip::always_open(
+        ui.ctx().clone(),
+        ui.layer_id(),
+        egui::Id::unique("material-strip-hover"),
+        egui::PopupAnchor::Pointer,
+    )
+    .show(|ui| {
+        ui.set_max_width((ui.ctx().content_rect().width() - 40.0).clamp(32.0, 360.0));
+        let size = (ui.ctx().content_rect().height() - 260.0)
+            .clamp(32.0, 320.0)
+            .min((ui.ctx().content_rect().width() - 40.0).max(32.0));
+        let (rect, _) = ui.allocate_exact_size(vec2(size, size), egui::Sense::hover());
+        light.paint(ui.painter(), rect, material);
+        ui.weak("Move across the material to change the light");
+        ui.label(ready.map_or_else(
+            || material.name.chars().take(60).collect::<String>(),
+            |ready| ready.data.detail.clone(),
+        ));
+    });
 }

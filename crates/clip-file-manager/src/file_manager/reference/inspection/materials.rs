@@ -1,7 +1,7 @@
 //! A single selected Wavefront material, using the strip's cancellable sphere renderer.
 use super::{Inspector, Report, Ui, WorkbenchColors};
 use crate::file_manager::{
-    material_strip::{Library, Request, hex, tint},
+    material_strip::{Library, Light, Request, hex, paint_sphere, tint},
     shelf::preview::{HoverRaster, Source},
 };
 use clip_file_formats::inspection::Row;
@@ -72,19 +72,8 @@ impl View {
                 };
                 ui.with_layout(layout, |ui| {
                     ui.spacing_mut().item_spacing.x = 16.;
-                    if let Some(texture) = ready.and_then(|r| r.texture.as_ref()) {
-                        ui.image((texture.id(), vec2(edge, edge)));
-                    } else {
-                        ui.allocate_ui(vec2(edge, edge), |ui| {
-                            ui.centered_and_justified(|ui| {
-                                if let Some(result) = ready {
-                                    ui.label(&result.data.detail);
-                                } else {
-                                    ui.spinner();
-                                }
-                            });
-                        });
-                    }
+                    let (rect, _) = ui.allocate_exact_size(vec2(edge, edge), egui::Sense::hover());
+                    paint_sphere(ui, rect, m, ready, Light::hover(ui, rect));
                     let w = if wide { width - edge - 16. } else { width };
                     ui.allocate_ui_with_layout(
                         vec2(w, 1.),
@@ -135,6 +124,8 @@ fn properties(ui: &mut Ui, m: &Material) {
             ui.end_row();
         }
     });
+    ui.add_space(6.);
+    ui.weak("Move over the sphere to change the light.");
     if !m.textures.is_empty() {
         ui.separator();
         ui.strong("Texture references");
