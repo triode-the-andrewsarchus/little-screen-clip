@@ -54,6 +54,20 @@ struct Entry {
 }
 
 impl Entry {
+    fn from_archive(archive: &mut ZipArchive<File>, index: usize) -> Result<Option<Self>, String> {
+        let mut member = archive.by_index(index).map_err(|e| e.to_string())?;
+        let Some((name, false, size)) = zip_header(&member)? else {
+            return Ok(None);
+        };
+        let Some(name) = name.strip_suffix(".npy") else {
+            return Ok(None);
+        };
+        let name = member_path(name)?.ok_or("Missing NumPy dataset name")?;
+        let source = Source::member(&member, index)?;
+        let header = header::read(&mut member).map_err(|e| e.to_string())?;
+        Entry::new(name, header, source, size).map(Some)
+    }
+
     fn new(name: String, h: Header, source: Source, size: u64) -> Result<Self, String> {
         let length = usize::try_from(size)
             .ok()
@@ -118,21 +132,14 @@ fn catalog(archive: &mut ZipArchive<File>, cancel: &AtomicBool) -> Result<Vec<En
         if cancel.load(Ordering::Relaxed) {
             return Err("Cancelled NumPy inventory".into());
         }
-        let mut member = archive.by_index(index).map_err(|e| e.to_string())?;
-        let Some((name, false, size)) = zip_header(&member)? else {
+        let Some(entry) = Entry::from_archive(archive, index)? else {
             continue;
         };
-        let Some(name) = name.strip_suffix(".npy") else {
-            continue;
-        };
-        let name = member_path(name)?.ok_or("Missing NumPy dataset name")?;
-        let source = Source::member(&member, index)?;
-        let header = header::read(&mut member).map_err(|e| e.to_string())?;
-        header_bytes += header.offset;
+        header_bytes += entry.offset;
         if entries.len() == 512 || header_bytes > 4 << 20 {
             return Err("NumPy archive exceeds inventory limits".into());
         }
-        entries.push(Entry::new(name, header, source, size)?);
+        entries.push(entry);
     }
     entries.sort_by_key(|e| (!e.dataset.numeric, e.dataset.shape.len() < 2));
     Ok(entries)

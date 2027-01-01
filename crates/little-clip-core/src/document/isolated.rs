@@ -55,15 +55,7 @@ pub(super) fn command(
     let bytes = match format.package {
         Package::AbiWord => abiword(&bytes)?.to_vec(),
         Package::Visio => {
-            match format.extension {
-                "vsd" => {
-                    super::visio::binary(&bytes)?;
-                }
-                "vdx" => {
-                    super::visio::drawing(&bytes)?;
-                }
-                _ => format.check_archive(&mut zip_content::archive(&bytes)?)?,
-            }
+            super::visio::validate(format, &bytes)?;
             bytes
         }
         Package::MasterDocument => {

@@ -3,6 +3,14 @@
 use crate::{compound, xml_content, zip_content};
 use std::io::{Cursor, Read, Seek};
 
+pub(super) fn validate(format: super::formats::Format, bytes: &[u8]) -> Result<(), String> {
+    match format.extension {
+        "vsd" => binary(bytes).map(drop),
+        "vdx" => drawing(bytes).map(drop),
+        _ => format.check_archive(&mut zip_content::archive(bytes)?),
+    }
+}
+
 pub(super) fn binary(bytes: &[u8]) -> Result<compound::Ole<'_>, String> {
     let mut ole = compound::Ole::open(Cursor::new(bytes)).map_err(|e| e.to_string())?;
     let mut signature = [0; 18];

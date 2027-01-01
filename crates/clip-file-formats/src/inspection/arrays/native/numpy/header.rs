@@ -74,28 +74,29 @@ fn dimensions(s: &str) -> Option<Vec<usize>> {
     Some(dims)
 }
 
-fn parse(s: &str, offset: usize) -> Option<Header> {
+fn dictionary(s: &str) -> Option<std::collections::BTreeMap<&str, &str>> {
     let mut fields = s.strip_prefix('{')?.strip_suffix('}')?.trim();
-    let (mut shape, mut column_major, mut desc) = (None, None, None);
+    let mut map = std::collections::BTreeMap::new();
     while !fields.is_empty() {
         let (key, rest) = fields.split_once(':')?;
         let (value, tail) = rest.split_at(field_end(rest)?);
-        let value = value.trim();
-        match string(key.trim())? {
-            "descr" if desc.is_none() => desc = Some(value),
-            "shape" if shape.is_none() => shape = Some(dimensions(value)?),
-            "fortran_order" if column_major.is_none() => {
-                column_major = Some(match value {
-                    "True" => true,
-                    "False" => false,
-                    _ => return None,
-                });
-            }
-            _ => return None,
+        if map.len() == 3 || map.insert(string(key.trim())?, value.trim()).is_some() {
+            return None;
         }
         fields = tail.strip_prefix(',').unwrap_or(tail).trim();
     }
-    let descriptor = desc?;
+    Some(map)
+}
+
+fn parse(s: &str, offset: usize) -> Option<Header> {
+    let fields = dictionary(s)?;
+    let descriptor = *fields.get("descr")?;
+    let shape = dimensions(fields.get("shape")?)?;
+    let column_major = match *fields.get("fortran_order")? {
+        "True" => true,
+        "False" => false,
+        _ => return None,
+    };
     let code = string(descriptor).unwrap_or(descriptor);
     let element = Element::parse(code);
     let dtype = element.map_or_else(
@@ -110,8 +111,8 @@ fn parse(s: &str, offset: usize) -> Option<Header> {
     );
     Some(Header {
         offset,
-        shape: shape?,
-        column_major: column_major?,
+        shape,
+        column_major,
         dtype,
         element,
     })
