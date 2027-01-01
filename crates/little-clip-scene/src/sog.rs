@@ -6,7 +6,6 @@ use spark_lib::gsplat::GsplatArray;
 use spark_lib::sogs::SogsDecoder;
 use std::collections::HashMap;
 use std::io::Cursor;
-use std::path::Path;
 use wgpu_3dgs_viewer::core::Gaussian;
 use zip::ZipArchive;
 
@@ -20,11 +19,7 @@ fn invalid(message: impl Into<String>) -> SceneError {
     SceneError::Invalid(message.into())
 }
 
-pub(crate) fn load(path: &Path) -> Result<Vec<Gaussian>, SceneError> {
-    let file = little_clip_core::kernel_interface::open_content(path, true)?;
-    if file.metadata()?.len() > MAX_ARCHIVE_BYTES {
-        return Err(invalid("SOG archive exceeds the 512 MiB import budget"));
-    }
+pub(crate) fn load(file: impl std::io::Read) -> Result<Vec<Gaussian>, SceneError> {
     let bytes = crate::read_bounded(file, MAX_ARCHIVE_BYTES, "SOG archive")?;
     validate_archive(&bytes)?;
     let mut decoder = SogsDecoder::new(GsplatArray::new(), None);
@@ -55,14 +50,33 @@ fn dimensions(meta: &Value) -> Result<(u64, u64), SceneError> {
     Ok((count, version))
 }
 
-pub(crate) fn count(file: &std::fs::File) -> Result<u64, SceneError> {
+pub(crate) fn metadata(file: &std::fs::File) -> Result<(u64, Option<u8>), SceneError> {
     let mut zip = little_clip_core::zip_content::archive_file(file.try_clone()?, MAX_ARCHIVE_BYTES)
         .map_err(invalid)?;
     if zip.len() > 128 {
         return Err(invalid("Excessive SOG directory"));
     }
     let (meta, _) = read_metadata(&mut zip)?;
-    Ok(dimensions(&meta)?.0)
+    let (count, version) = dimensions(&meta)?;
+    Ok((count, degree(&meta["shN"], version)))
+}
+
+fn degree(sh: &Value, version: u64) -> Option<u8> {
+    if sh.is_null() {
+        return Some(0);
+    }
+    if version == 2 {
+        return sh["bands"]
+            .as_u64()
+            .filter(|n| (1..=3).contains(n))
+            .map(|n| n as u8);
+    }
+    match sh.pointer("/shape/1")?.as_u64()? {
+        9 => Some(1),
+        24 => Some(2),
+        45 => Some(3),
+        _ => None,
+    }
 }
 
 fn validate_archive(bytes: &[u8]) -> Result<(), SceneError> {
@@ -118,20 +132,11 @@ fn validate_sh(
     };
     let centroids = image(0)?;
     let labels = image(1)?;
-    let coefficients = if version == 2 {
-        match sh["bands"].as_u64() {
-            Some(1) => 3,
-            Some(2) => 8,
-            Some(3) => 15,
-            _ => return Err(invalid("Unsupported SOG SH degree")),
-        }
-    } else {
-        match sh.pointer("/shape/1").and_then(Value::as_u64) {
-            Some(9) => 3,
-            Some(24) => 8,
-            Some(45) => 15,
-            _ => return Err(invalid("Unsupported SOG SH shape")),
-        }
+    let coefficients = match degree(sh, version) {
+        Some(1) => 3,
+        Some(2) => 8,
+        Some(3) => 15,
+        _ => return Err(invalid("Unsupported SOG SH degree or shape")),
     };
     if labels.width() as usize * (labels.height() as usize) < count {
         return Err(invalid("SOG SH label atlas is too small"));

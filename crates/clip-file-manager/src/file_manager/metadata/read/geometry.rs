@@ -80,9 +80,11 @@ fn print_job(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
 
 fn scene(mut input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     if matches!(input.ext, "sog" | "spz" | "splat") {
-        let points =
-            little_clip_scene::point_count(input.file, input.ext).map_err(|e| e.to_string())?;
+        let (points, degree) =
+            little_clip_scene::splat_header(input.file, input.ext).map_err(|e| e.to_string())?;
         out.number(Field::Points, points);
+        let packed = input.ext != "splat";
+        splats(&mut input, packed, degree, out);
         out.text(Field::MediaFormat, input.ext.to_ascii_uppercase());
         return Ok(());
     }
@@ -99,6 +101,9 @@ fn scene(mut input: Input<'_>, out: &mut Summary) -> Result<(), String> {
         && let Some(n) = h.triangles
     {
         mesh(&mut input, n, out);
+    }
+    if let Some(packed) = h.splat_packed {
+        splats(&mut input, packed, h.sh_degree, out);
     }
     scene_fields(h, out);
     Ok(())
@@ -266,5 +271,36 @@ fn mesh(input: &mut Input<'_>, triangles: u64, out: &mut Summary) {
         {
             out.measurement(key, x, format!("{x:.5}"))
         }
+    }
+}
+
+fn splats(input: &mut Input<'_>, packed: bool, degree: Option<u8>, out: &mut Summary) {
+    out.flag(Field::PackedSplat, packed);
+    if let Some(n) = degree {
+        out.number(Field::ShDegree, n)
+    }
+    if !input.wants(Field::SPLAT_STATS) {
+        return;
+    }
+    let Some(s) = model3d::splat_stats(input.file, input.ext, input.cancel) else {
+        return;
+    };
+    out.channels(Field::MeanRgb, s.mean_rgb);
+    out.measurement(
+        Field::MeanAlpha,
+        s.mean_alpha,
+        format!("{:.1}%", s.mean_alpha * 100.),
+    );
+    for (key, value) in [
+        (Field::SplatRadius, s.radius.into()),
+        (Field::MeanRadius, s.mean_radius),
+        (Field::MedianRadius, s.median_radius),
+        (Field::MinScale, s.min_scale.into()),
+        (Field::MaxScale, s.max_scale.into()),
+    ] {
+        out.measurement(key, value, format!("{value:.5}"))
+    }
+    if let Some(d) = s.density {
+        out.measurement(Field::PointDensity, d, format!("{d:.3}"))
     }
 }

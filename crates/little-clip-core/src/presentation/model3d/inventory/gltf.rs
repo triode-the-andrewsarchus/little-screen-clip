@@ -76,6 +76,8 @@ struct Sampler {
 }
 #[derive(Deserialize)]
 struct Primitive {
+    #[serde(default)]
+    extensions: Value,
     attributes: BTreeMap<String, usize>,
     indices: Option<usize>,
     mode: Option<u8>,
@@ -195,6 +197,26 @@ pub(super) fn read(
     let doc = manifest(file, size, out)?;
     mesh_fields(&doc, out)?;
     out.dimensions = bounds::dimensions(&doc);
+    for p in doc
+        .meshes
+        .iter()
+        .flat_map(|m| &m.primitives)
+        .filter(|p| p.extensions["KHR_gaussian_splatting"].is_object())
+    {
+        out.splat_packed = Some(false);
+        out.sh_degree = p
+            .attributes
+            .keys()
+            .filter_map(|key| {
+                key.strip_prefix("KHR_gaussian_splatting:SH_DEGREE_")?
+                    .split_once("_COEF_")?
+                    .0
+                    .parse::<u8>()
+                    .ok()
+            })
+            .chain(out.sh_degree)
+            .max();
+    }
     out.units = "m".into();
     out.up = "Y";
     out.handed = "Right";

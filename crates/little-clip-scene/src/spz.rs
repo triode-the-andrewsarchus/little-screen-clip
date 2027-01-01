@@ -6,7 +6,6 @@
 
 use crate::SceneError;
 use std::io::{BufRead, BufReader, Cursor, Read};
-use std::path::Path;
 use wgpu_3dgs_viewer::core::{Gaussian, IterGaussian, SpzGaussians, SpzGaussiansHeader};
 
 const MAX_BYTES: u64 = 512 * 1024 * 1024;
@@ -15,11 +14,7 @@ fn invalid(message: &str) -> SceneError {
     SceneError::Invalid(message.into())
 }
 
-pub(crate) fn load(path: &Path) -> Result<Vec<Gaussian>, SceneError> {
-    let file = little_clip_core::kernel_interface::open_content(path, true)?;
-    if file.metadata()?.len() > MAX_BYTES {
-        return Err(invalid("SPZ exceeds the 512 MiB import budget"));
-    }
+pub(crate) fn load(file: impl Read) -> Result<Vec<Gaussian>, SceneError> {
     let mut reader = BufReader::new(file.take(MAX_BYTES + 1));
     let splats = if reader.fill_buf()?.starts_with(b"NGSP") {
         let bytes = crate::read_bounded(reader, MAX_BYTES, "SPZ")?;
@@ -55,7 +50,7 @@ fn legacy_header(bytes: &[u8; 16]) -> Result<SpzGaussiansHeader, SceneError> {
     Ok(header)
 }
 
-pub(crate) fn count(file: &std::fs::File) -> Result<u64, SceneError> {
+pub(crate) fn metadata(file: &std::fs::File) -> Result<(u64, Option<u8>), SceneError> {
     let mut reader = BufReader::new(file.take(64 << 10));
     let header = if reader.fill_buf()?.starts_with(b"NGSP") {
         let mut bytes = [0u8; 32];
@@ -66,7 +61,14 @@ pub(crate) fn count(file: &std::fs::File) -> Result<u64, SceneError> {
         flate2::read::GzDecoder::new(reader).read_exact(&mut bytes)?;
         legacy_header(&bytes)?
     };
-    Ok(header.num_points() as u64)
+    let degree = match header.sh_degree().num_coefficients() {
+        0 => Some(0),
+        3 => Some(1),
+        8 => Some(2),
+        15 => Some(3),
+        _ => None,
+    };
+    Ok((header.num_points() as u64, degree))
 }
 
 fn v4_header(bytes: &[u8]) -> Result<SpzGaussiansHeader, SceneError> {

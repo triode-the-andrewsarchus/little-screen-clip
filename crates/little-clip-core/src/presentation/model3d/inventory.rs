@@ -5,6 +5,8 @@ mod fbx;
 mod gltf;
 mod markup;
 mod meshes;
+mod splats;
+pub use splats::{SplatStats, splat_stats};
 
 use super::{ModelFormat as Format, SceneFormat as Scene, lidar, ply, printing};
 use crate::{file_source::read_held_snapshot, zip_content};
@@ -45,6 +47,8 @@ pub struct Inventory {
     pub tangents: Option<bool>,
     pub lod: Option<u64>,
     pub points: Option<u64>,
+    pub splat_packed: Option<bool>,
+    pub sh_degree: Option<u8>,
     pub materials: Option<u64>,
     pub first_material: Option<Box<super::materials::Appearance>>,
     pub cameras: Option<u64>,
@@ -100,19 +104,7 @@ fn range(file: &File, offset: u64, len: usize) -> Result<Vec<u8>> {
 
 fn polygon(file: &File, size: u64, out: &mut Inventory) -> Result<()> {
     let data = range(file, 0, size.min(64 << 10) as usize)?;
-    let (vertices, faces, splat) = ply::counts(&data)?;
-    if splat || faces.unwrap_or(0) == 0 {
-        out.format = if splat {
-            "Gaussian PLY"
-        } else {
-            "Point cloud PLY"
-        };
-        out.points = Some(vertices as u64);
-    } else {
-        out.vertices = Some(vertices as u64);
-        out.faces = faces.map(|n| n as u64);
-    }
-    Ok(())
+    ply::inventory(&data, out)
 }
 
 fn colmap(path: &Path, file: &File, size: u64, out: &mut Inventory) -> Result<()> {

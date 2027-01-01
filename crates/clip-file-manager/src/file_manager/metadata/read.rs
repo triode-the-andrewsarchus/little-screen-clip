@@ -496,6 +496,43 @@ def Shader "Paint" {
         assert_eq!(row.count(Field::Degenerate), Some(1));
     }
 
+    #[test]
+    fn packed_splat_headers_are_independent_of_the_worker() {
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../little-clip-scene/tests/fixtures");
+        for name in [
+            "packed-v4.spz",
+            "two-gaussians.sog",
+            "packed.compressed.ply",
+        ] {
+            let row = copy_summary(&fixtures, name);
+            assert_eq!(row.cell(Field::PackedSplat), "Yes", "{name} {row:?}");
+            assert_eq!(row.count(Field::Points), Some(2));
+            assert!(row.count(Field::ShDegree).is_some());
+            assert!(row.value(Field::MeanRadius).is_none());
+        }
+    }
+    #[test]
+    #[ignore = "Requires clip-scene-worker, bubblewrap and unprivileged user namespaces"]
+    fn isolated_splat_statistics_reuse_decoded_points() {
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../little-clip-scene/tests/fixtures");
+        for name in [
+            "packed-v4.spz",
+            "two-gaussians.sog",
+            "packed.compressed.ply",
+        ] {
+            let row = requested(
+                name,
+                &std::fs::read(fixtures.join(name)).unwrap(),
+                Category::Scene,
+                Field::MeanRadius,
+            );
+            assert!(row.value(Field::MeanAlpha).is_some(), "{name} {row:?}");
+            assert!(row.value(Field::MaxScale).is_some());
+        }
+    }
+
     fn record(name: &str, content: &str) -> Summary {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(name);

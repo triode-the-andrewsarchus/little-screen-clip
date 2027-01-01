@@ -6,7 +6,7 @@ use oxideav_gltf::{
     json_model::{GltfRoot, Node, Primitive},
     quantization, validation,
 };
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
 use wgpu_3dgs_viewer::core::{
     Gaussian,
     glam::{Mat3, Mat4, Quat, U8Vec4, Vec3},
@@ -19,11 +19,7 @@ fn invalid(message: impl ToString) -> SceneError {
     SceneError::Invalid(message.to_string())
 }
 
-pub(crate) fn load(path: &Path) -> Result<SplatScene, SceneError> {
-    let file = little_clip_core::kernel_interface::open_content(path, true)?;
-    if file.metadata()?.len() > MAX_BYTES {
-        return Err(invalid("GLB exceeds the 512 MiB import budget"));
-    }
+pub(crate) fn load(file: impl std::io::Read) -> Result<SplatScene, SceneError> {
     let bytes = crate::read_bounded(file, MAX_BYTES, "GLB")?;
     decode(&bytes)
 }

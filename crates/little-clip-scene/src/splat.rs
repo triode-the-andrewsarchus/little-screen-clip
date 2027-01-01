@@ -32,21 +32,37 @@ impl SplatScene {
     }
 
     /// A pinned descriptor does not retain a filename extension. Only the
-    /// supplied format selects the parser, and each parser guards its input.
+    /// supplied format selects the parser after opening the guarded input.
     pub fn load_format(path: &Path, extension: &str) -> Result<Self, SceneError> {
-        let extension = extension.to_ascii_lowercase();
-        if extension == "glb" {
-            return crate::glb::load(path);
+        let file = little_clip_core::kernel_interface::open_content(path, true)?;
+        if file.metadata()?.len() > MAX_PLY_BYTES {
+            return Err(SceneError::Invalid(
+                "Scene exceeds the 512 MiB import budget".into(),
+            ));
         }
-        let mut gaussians = match extension.as_str() {
-            "ply" => load_ply(path)?,
-            "spz" => crate::spz::load(path)?,
-            "splat" => decode_splat(&crate::read_bounded(
-                little_clip_core::kernel_interface::open_content(path, true)?,
-                2_000_000 * 32,
-                "SPLAT",
-            )?)?,
-            "sog" => crate::sog::load(path)?,
+        Self::decode(file, &extension.to_ascii_lowercase())
+    }
+
+    /// Read the fixed-size worker snapshot on stdin. Rendering and inspection
+    /// share the format readers and validation, without a second filesystem open.
+    ///
+    /// # Errors
+    /// Rejects malformed scenes or snapshots exceeding 32 MiB.
+    pub fn inspect(
+        input: impl Read,
+        ext: &str,
+    ) -> Result<little_clip_core::model3d::SplatStats, SceneError> {
+        let data = crate::read_bounded(input, 32 << 20, "Splat analysis")?;
+        Ok(Self::decode(std::io::Cursor::new(data), ext)?.statistics())
+    }
+
+    fn decode(reader: impl Read + Seek, extension: &str) -> Result<Self, SceneError> {
+        let mut gaussians = match extension {
+            "glb" => return crate::glb::load(reader),
+            "ply" => read_ply(reader, MAX_PLY_BYTES)?,
+            "spz" => crate::spz::load(reader)?,
+            "splat" => decode_splat(&crate::read_bounded(reader, 2_000_000 * 32, "SPLAT")?)?,
+            "sog" => crate::sog::load(reader)?,
             _ => {
                 return Err(SceneError::Invalid(format!(
                     "Unsupported splat format: .{extension}"
@@ -78,6 +94,50 @@ impl SplatScene {
     /// Returns the framing center and bounding sphere radius in scene units.
     pub fn framing(&self) -> ([f32; 3], f32) {
         (self.center.to_array(), self.radius)
+    }
+
+    /// Summarize the same decoded centers, principal scales and base colors as
+    /// the renderer. Radius per Gaussian is the largest one-sigma axis.
+    fn statistics(&self) -> little_clip_core::model3d::SplatStats {
+        let mut radii = Vec::with_capacity(self.len());
+        let mut low = Vec3::splat(f32::INFINITY);
+        let mut high = Vec3::splat(f32::NEG_INFINITY);
+        let mut min_scale = f32::INFINITY;
+        let mut max_scale = 0_f32;
+        let mut sum = 0_f64;
+        let mut rgba = [0u64; 4];
+        for g in &self.gaussians {
+            low = low.min(g.pos);
+            high = high.max(g.pos);
+            min_scale = min_scale.min(g.scale.min_element());
+            let radius = g.scale.max_element();
+            max_scale = max_scale.max(radius);
+            sum += f64::from(radius);
+            radii.push(radius);
+            for (v, c) in rgba.iter_mut().zip(g.color.to_array()) {
+                *v += u64::from(c)
+            }
+        }
+        let n = self.len() as f64;
+        let i = radii.len() / 2;
+        let (left, &mut mid, _) = radii.select_nth_unstable_by(i, f32::total_cmp);
+        let median_radius = if self.len().is_multiple_of(2) {
+            (f64::from(mid) + f64::from(left.iter().copied().fold(0., f32::max))) * 0.5
+        } else {
+            f64::from(mid)
+        };
+        let [x, y, z] = (high - low).to_array().map(f64::from);
+        let volume = x * y * z;
+        little_clip_core::model3d::SplatStats {
+            radius: self.radius,
+            mean_radius: sum / n,
+            median_radius,
+            min_scale,
+            max_scale,
+            mean_alpha: rgba[3] as f64 / (255. * n),
+            mean_rgb: std::array::from_fn(|i| (rgba[i] as f64 / n) as f32),
+            density: (volume > 0. && volume.is_finite()).then(|| n / volume),
+        }
     }
 
     /// Returns whether the scene's colors require linear-to-sRGB output encoding.
@@ -127,16 +187,6 @@ impl SplatScene {
 }
 
 const MAX_PLY_BYTES: u64 = 512 * 1024 * 1024;
-
-fn load_ply(path: &Path) -> Result<Vec<Gaussian>, SceneError> {
-    let file = little_clip_core::kernel_interface::open_content(path, true)?;
-    if file.metadata()?.len() > MAX_PLY_BYTES {
-        return Err(SceneError::Invalid(
-            "PLY exceeds the 512 MiB import budget".into(),
-        ));
-    }
-    read_ply(file, MAX_PLY_BYTES)
-}
 
 fn read_ply(input: impl Read + Seek, byte_budget: u64) -> Result<Vec<Gaussian>, SceneError> {
     let mut reader = Reader::new(BufReader::new(input.take(byte_budget + 1)));
@@ -285,10 +335,18 @@ fn records(len: u64) -> Result<u64, SceneError> {
 /// # Errors
 /// Unsupported or malformed containers and excessive metadata are rejected.
 pub fn point_count(file: &std::fs::File, ext: &str) -> Result<u64, SceneError> {
+    Ok(splat_header(file, ext)?.0)
+}
+
+/// Declared point count and spherical harmonic degree, without decoding data.
+///
+/// # Errors
+/// Returns an error for an invalid or unsupported container.
+pub fn splat_header(file: &std::fs::File, ext: &str) -> Result<(u64, Option<u8>), SceneError> {
     match ext {
-        "splat" => records(file.metadata()?.len()),
-        "spz" => crate::spz::count(file),
-        "sog" => crate::sog::count(file),
+        "splat" => Ok((records(file.metadata()?.len())?, Some(0))),
+        "spz" => crate::spz::metadata(file),
+        "sog" => crate::sog::metadata(file),
         _ => Err(SceneError::Invalid("Expected a splat container".into())),
     }
 }
@@ -466,7 +524,6 @@ pub(crate) mod tests {
 
     #[test]
     fn lower_degree_binary_ply_reads_complete_records_and_maps_sh_channels() {
-        let directory = tempfile::tempdir().unwrap();
         for per_channel in [0, 3, 8, 15] {
             let mut properties = vec![
                 ("x".to_owned(), 1.0),
@@ -505,9 +562,7 @@ pub(crate) mod tests {
                 read_ply(std::io::Cursor::new(&bytes), exact_budget - 1),
                 Err(SceneError::Invalid(message)) if message.contains("import budget")
             ));
-            let path = directory.path().join("low-degree.ply");
-            std::fs::write(&path, bytes).unwrap();
-            let decoded = load_ply(&path).unwrap();
+            let decoded = read_ply(std::io::Cursor::new(bytes), MAX_PLY_BYTES).unwrap();
             assert_eq!(decoded.len(), 1);
             let gaussian = &decoded[0];
             assert_eq!(gaussian.pos, Vec3::new(1.0, 2.0, 3.0));
@@ -524,6 +579,16 @@ pub(crate) mod tests {
                 assert_eq!(*coefficient, expected);
             }
         }
+    }
+
+    #[test]
+    fn statistics_use_axes_and_center_bounds_before_rendering() {
+        let sample = scene().statistics();
+        assert_eq!(sample.mean_rgb, [137.5, 142.5, 25.]);
+        assert_eq!(sample.min_scale, 0.08);
+        assert_eq!(sample.max_scale, 0.25);
+        assert!((sample.median_radius - 0.2).abs() < 1e-6);
+        assert!((sample.density.unwrap() - 2.0 / (0.3 * 0.2)).abs() < 1e-5);
     }
 
     #[test]

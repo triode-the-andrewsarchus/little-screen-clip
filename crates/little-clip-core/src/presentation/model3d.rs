@@ -14,7 +14,7 @@ mod dxf;
 pub use diagnostics::{Diagnostics, diagnostics};
 mod import;
 mod inventory;
-pub use inventory::{Inventory, inventory};
+pub use inventory::{Inventory, SplatStats, inventory, splat_stats};
 #[cfg(test)]
 mod import_tests;
 pub mod saved;

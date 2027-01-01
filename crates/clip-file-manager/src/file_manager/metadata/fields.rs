@@ -547,6 +547,16 @@ fields! {
     CentroidZ => "Centroid Z",
     ViewportLevels => "Viewport level",
     RenderLevels => "Render level",
+    ShDegree => "SH degree",
+    PackedSplat => "Packed splats",
+    SplatRadius => "Scene radius",
+    MeanRadius => "Mean radius",
+    MedianRadius => "Median radius",
+    MinScale => "Min scale",
+    MaxScale => "Max scale",
+    MeanAlpha => "Mean alpha",
+    MeanRgb => "Mean RGB",
+    PointDensity => "Point density",
     Filename => "Filename",
 }
 
@@ -569,7 +579,25 @@ impl Field {
         Self::ReadOnly,
         Self::Sha256,
     ];
+    pub const SPLAT_STATS: &[Self] = &[
+        Self::SplatRadius,
+        Self::MeanRadius,
+        Self::MedianRadius,
+        Self::MinScale,
+        Self::MaxScale,
+        Self::MeanAlpha,
+        Self::MeanRgb,
+        Self::PointDensity,
+    ];
     pub const OPTIONAL: &[Self] = &[
+        Self::SplatRadius,
+        Self::MeanRadius,
+        Self::MedianRadius,
+        Self::MinScale,
+        Self::MaxScale,
+        Self::MeanAlpha,
+        Self::MeanRgb,
+        Self::PointDensity,
         Self::ViewportLevels,
         Self::RenderLevels,
         Self::ClosedEdges,

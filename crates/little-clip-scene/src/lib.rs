@@ -13,7 +13,7 @@ mod spz;
 
 pub use clip_orbit::{ORBIT_FRAME_COUNT, OrbitLoop, SceneError};
 pub use renderer::{OrbitCamera, SplatRenderer};
-pub use splat::{SplatScene, point_count};
+pub use splat::{SplatScene, point_count, splat_header};
 
 /// Reads a container without allowing a growing file to exceed its byte budget.
 pub(crate) fn read_bounded(

@@ -17,15 +17,43 @@ fn header(data: &mut &[u8]) -> Result<ply_rs_bw::ply::Header, String> {
     parser.read_header(&mut reader).map_err(|e| e.to_string())
 }
 
-pub(super) fn counts(mut bytes: &[u8]) -> Result<(usize, Option<usize>, bool), String> {
+pub(super) fn inventory(mut bytes: &[u8], out: &mut super::Inventory) -> Result<(), String> {
     let h = header(&mut bytes)?;
     let vertices = h.elements.get("vertex").ok_or("Missing PLY vertices")?;
-    let splat = h.elements.contains_key("chunk") || vertices.properties.contains_key("f_dc_0");
-    Ok((
-        vertices.count,
-        h.elements.get("face").map(|f| f.count),
-        splat,
-    ))
+    let faces = h.elements.get("face").map(|f| f.count as u64);
+    let packed = h.elements.contains_key("chunk");
+    if packed || vertices.properties.contains_key("f_dc_0") {
+        out.format = "Gaussian PLY";
+        out.points = Some(vertices.count as u64);
+        out.splat_packed = Some(packed);
+        let n = if packed {
+            h.elements
+                .get("sh")
+                .map(|e| e.properties.len())
+                .unwrap_or_default()
+        } else {
+            vertices
+                .properties
+                .keys()
+                .filter(|s| s.starts_with("f_rest_"))
+                .count()
+        };
+        out.sh_degree = match n {
+            0 => Some(0),
+            9 => Some(1),
+            24 => Some(2),
+            45 => Some(3),
+            _ => None,
+        };
+    } else if faces.unwrap_or_default() == 0 {
+        out.format = "Point cloud PLY";
+        out.points = Some(vertices.count as u64);
+    } else {
+        out.vertices = Some(vertices.count as u64);
+        out.faces = faces;
+        out.colors = Some(vertices.properties.contains_key("red"));
+    }
+    Ok(())
 }
 
 pub(super) fn parse(bytes: &[u8]) -> Result<Geometry, String> {

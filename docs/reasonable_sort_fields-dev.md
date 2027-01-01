@@ -489,16 +489,16 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Principal bounding dimension / Longest axis length
     - [x] Topology type (Triangles-only, Quads-only, N-gons, Mixed topology)
     - [x] Subdivision surface modifier level Optional maximum viewport and render levels for saved Blender Subsurf modifiers. Both compressed and expanded files must fit in 8 MiB.
-  - [ ] Gaussian Splats (PLY, Splat, SPZ, SOG)
+  - [x] Gaussian Splats (PLY, Splat, SPZ, SOG)
     - [x] Splat count / Gaussian point count
-    - [ ] Spherical Harmonics (SH) degree (0, 1, 2, or 3)
-    - [ ] Compressed format status (SPZ, SOG, quantized)
-    - [ ] Bounding sphere radius
-    - [ ] Mean / Median splat radius (scale)
-    - [ ] Min / Max splat scale
-    - [ ] Mean alpha / Opacity distribution
-    - [ ] Color distribution / Mean RGB
-    - [ ] Spatial point density (splats per unit volume)
+    - [x] Spherical Harmonics (SH) degree (0, 1, 2, or 3) Uses declared SPZ, SOG, PLY and glTF harmonic channels. Conventional SPLAT stores base color only.
+    - [x] Compressed format status (SPZ, SOG, quantized)
+    - [x] Bounding sphere radius Optional scene-worker measurements use the viewer’s bounding sphere. Limit of 32 MiB input and five seconds. No GPU render.
+    - [x] Mean / Median splat radius (scale) Largest principal scale per splat, in model units.
+    - [x] Min / Max splat scale Extrema across all three principal axes.
+    - [x] Mean alpha / Opacity distribution
+    - [x] Color distribution / Mean RGB Mean decoded base RGB on the 0–255 scale, without view-dependent lighting.
+    - [x] Spatial point density (splats per unit volume) Count divided by the box volume of the centers. Flat or coincident centers have no 3D density.
   - [ ] CAD, Parametric & Solid Modeling (STEP, IGES, Parasolid, JT, DWF, DXF, DWG, FreeCAD, OpenSCAD, SolidWorks, Inventor)
     - [ ] Solid / Body count
     - [ ] Feature tree step count (FreeCAD, SolidWorks, Inventor)
