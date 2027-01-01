@@ -1204,6 +1204,13 @@ impl FileManager {
         scroll.vertical_scroll_offset(target.clamp(0.0, (height - ui.available_height()).max(0.0)))
     }
 
+    // At the very top a sort should reveal the first result, even when a
+    // background probe moves the former first item into a different group.
+    pub(super) fn sort_anchor(&self) -> Option<ListAnchor> {
+        self.location().filter(|location| location.scroll > 0.0)?;
+        self.list_anchor()
+    }
+
     pub(super) fn list_anchor(&self) -> Option<ListAnchor> {
         let scroll = self.location()?.scroll;
         if self.list_rows.is_empty() {
@@ -1842,17 +1849,87 @@ struct MetadataColumns {
     left: f32,
     width_per_unit: f32,
     fields: [super::metadata::Field; super::sorting::Category::MAX_FIELDS],
-    count: usize,
+    first: usize,
+    end: usize,
+    total: usize,
+}
+
+impl MetadataColumns {
+    // Keep whole fields together. A field anchor survives width changes as well
+    // as empty columns disappearing when the last record finishes loading.
+    fn fit(
+        family: super::sorting::Category,
+        metadata: &super::metadata::Metadata,
+        left: f32,
+        right: f32,
+    ) -> Option<Self> {
+        use super::metadata::Field;
+        let mut fields = [Field::Filename; super::sorting::Category::MAX_FIELDS];
+        let mut total = 0;
+        for field in metadata.visible_fields(family) {
+            fields[total] = field;
+            total += 1;
+        }
+        let available = right - left;
+        if total == 0 || available <= 120.0 {
+            return None;
+        }
+        let index_of = |&field: &Field| fields[..total].iter().position(|f| *f == field);
+        let anchor = metadata
+            .column_focus
+            .get(&family)
+            .and_then(index_of)
+            .or_else(|| {
+                metadata
+                    .sort(family)
+                    .and_then(|(field, _)| index_of(&field))
+            })
+            .unwrap_or(0);
+        let reserved = (available * 0.25).clamp(132.0, 250.0);
+        let budget = (available - reserved).max(available * 0.40);
+        let mut first = 0;
+        let mut end = 0;
+        let mut width = 0.0;
+        for (i, field) in fields[..total].iter().enumerate() {
+            if i != first && width + field.width() > budget {
+                if i > anchor {
+                    break;
+                }
+                first = i;
+                width = 0.0;
+            }
+            width += field.width();
+            end += 1;
+        }
+        let used = if first == 0 && end == total {
+            budget.min(width * 1.5)
+        } else {
+            budget
+        };
+        Some(Self {
+            left: right - used,
+            width_per_unit: used / width,
+            fields,
+            first,
+            end,
+            total,
+        })
+    }
 }
 
 impl ListColumns {
     pub(super) fn new(header: Rect) -> Self {
-        let name_width = (header.width() - 275.0).max(header.width() * 0.4);
+        let (size, modified) = if header.width() < 950.0 {
+            (92.0, 136.0)
+        } else {
+            (120.0, 155.0)
+        };
+        let name_width = (header.width() - size - modified).max(header.width() * 0.4);
         Self {
             canvas: false,
             left: header.left(),
             size: header.left() + name_width,
-            modified: header.left() + name_width + 120.0,
+            modified: header.left() + name_width + size,
             right: header.right(),
             extra: None,
             extra_count: 0,
@@ -1882,36 +1959,15 @@ impl ListColumns {
         family: Option<super::sorting::Category>,
         metadata: &super::metadata::Metadata,
     ) -> Self {
-        self.metadata = None;
-        let Some(family) = family else { return self };
-        let mut fields = [super::metadata::Field::Filename; super::sorting::Category::MAX_FIELDS];
-        let mut count = 0;
-        let mut units = 0.0;
-        for field in metadata.visible_fields(family) {
-            fields[count] = field;
-            count += 1;
-            units += field.width();
-        }
-        let available = self.extra.unwrap_or(self.size) - self.left;
-        if count > 0 && available > 120.0 {
-            let name_width = (available - units)
-                .clamp(available * 0.25, available * 0.4)
-                .max(120.0);
-            let left = self.left + name_width;
-            let width_per_unit = (available - name_width) / units;
-            self.metadata = Some(MetadataColumns {
-                left,
-                width_per_unit,
-                fields,
-                count,
-            });
-        }
+        self.metadata = family.and_then(|f| {
+            MetadataColumns::fit(f, metadata, self.left, self.extra.unwrap_or(self.size))
+        });
         self
     }
     pub(super) fn metadata_fields(&self) -> &[super::metadata::Field] {
         self.metadata
             .as_ref()
-            .map_or(&[], |meta| &meta.fields[..meta.count])
+            .map_or(&[], |meta| &meta.fields[meta.first..meta.end])
     }
     pub(super) fn metadata_cell(&self, row: Rect, index: usize) -> Option<Rect> {
         let meta = self.metadata.as_ref()?;
@@ -2005,7 +2061,7 @@ impl ListColumns {
                 true,
                 colors,
             )
-            .on_hover_text(format!("Sort by {label}; click again to reverse"));
+            .on_hover_text(format!("Sort by {label}. Click again to reverse."));
             if response.clicked() {
                 clicked = Some(column);
             }
@@ -2117,15 +2173,16 @@ pub(super) fn media_header(
         + 2.0;
     let details_budget = (header.width() - filename_width - 12.0).max(0.0);
     let details_width = details.as_ref().map_or(0.0, |details| {
-        ui.painter()
+        let width = ui
+            .painter()
             .layout_no_wrap(
                 details.clone(),
                 FontId::proportional(14.0),
                 colors.text_secondary,
             )
             .size()
-            .x
-            .min(details_budget)
+            .x;
+        if width <= details_budget { width } else { 0.0 }
     });
     let gap = if details_width > 0.0 { 12.0 } else { 0.0 };
     let name_width = (header.width() - details_width - gap).max(0.0);

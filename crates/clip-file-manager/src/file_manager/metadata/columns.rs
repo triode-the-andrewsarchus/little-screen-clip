@@ -54,6 +54,9 @@ impl Choices {
 
 impl Metadata {
     pub fn set_choices(&mut self, choices: &Choices) -> bool {
+        self.column_focus.retain(|family, _| {
+            self.choices.0.get(family.label()) == choices.0.get(family.label())
+        });
         self.choices.clone_from(choices);
         let before = self.sorts.len();
         self.sorts
@@ -94,12 +97,17 @@ impl Metadata {
             .show(|ui| {
                 ui.strong(family.label());
                 let mut action = None;
-                for &field in family.fields() {
-                    let mut visible = self.choices.enabled(family, field);
-                    if ui.checkbox(&mut visible, field.label()).changed() {
-                        action = Some(ColumnEdit::Show(field, visible));
-                    }
-                }
+                egui::ScrollArea::vertical()
+                    .id_salt(("column_options", family))
+                    .max_height((ui.ctx().content_rect().height() * 0.55).max(64.0))
+                    .show(ui, |ui| {
+                        for &field in family.fields() {
+                            let mut visible = self.choices.enabled(family, field);
+                            if ui.checkbox(&mut visible, field.label()).changed() {
+                                action = Some(ColumnEdit::Show(field, visible));
+                            }
+                        }
+                    });
                 ui.separator();
                 let mut hide = !self
                     .choices

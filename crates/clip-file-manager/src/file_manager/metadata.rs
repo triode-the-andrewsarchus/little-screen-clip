@@ -42,6 +42,8 @@ pub(super) struct Metadata {
     values: HashMap<Key, ResultSummary>,
     pending: Vec<(Entry, Task<ResultSummary>)>,
     sorts: HashMap<Category, (Field, bool)>,
+    // Keep page navigation local to this view. Only column choices are persisted.
+    pub(super) column_focus: HashMap<Category, Field>,
     choices: Choices,
     present: HashSet<(Category, Field)>,
     total: usize,
@@ -85,6 +87,7 @@ impl Metadata {
         if changed {
             self.retire();
             self.values.clear();
+            self.column_focus.clear();
             self.present.clear();
             self.cursor = 0;
             for progress in self.progress.values_mut() {
@@ -219,7 +222,7 @@ impl Metadata {
             finished,
             total,
             if self.values.len() >= CAPACITY && self.total > CAPACITY && finished < total {
-                " · summary limit reached; remaining files unanalyzed"
+                " · summary limit reached · remaining files unanalyzed"
             } else {
                 ""
             }
@@ -257,6 +260,7 @@ impl Metadata {
         let descending = self
             .sort(family)
             .is_some_and(|sort| sort.0 == field && !sort.1);
+        self.column_focus.remove(&family);
         self.sorts.insert(family, (field, descending));
         self.order_dirty = false;
         self.last_order = Some(std::time::Instant::now());
@@ -300,7 +304,7 @@ impl super::FileManager {
         let context = self.search_preview_context();
         let reset = self.metadata.configure(&directory.path, &context);
         if self.metadata.step(ctx, directory) | reset {
-            let anchor = self.list_anchor();
+            let anchor = self.sort_anchor();
             self.rebuild_visible();
             self.restore_list_anchor(anchor);
         }
@@ -322,8 +326,20 @@ impl Metadata {
                 break;
             };
             let active = self.sort(family).filter(|sort| sort.0 == field);
-            let response = super::ui::sort_heading(ui, cell, ui.make_persistent_id(("metadata_sort", family, field)), field.label(), active.map(|sort| sort.1), true, colors)
-                .on_hover_text(format!("Sort this family by {}; missing values stay last. Right-click for filename order. {}", field.label(), self.status(family)));
+            let response = super::ui::sort_heading(
+                ui,
+                cell,
+                ui.make_persistent_id(("metadata_sort", family, field)),
+                field.label(),
+                active.map(|sort| sort.1),
+                true,
+                colors,
+            )
+            .on_hover_text(format!(
+                "Sort by {}. Missing values stay last. Right-click for filename order. {}",
+                field.label(),
+                self.status(family)
+            ));
             if response.clicked() {
                 clicked = Some(field);
             }

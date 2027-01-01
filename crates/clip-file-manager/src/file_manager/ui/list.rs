@@ -578,7 +578,7 @@ pub(in crate::file_manager) struct ListOutput {
 impl FileManager {
     pub(super) fn list_ui(&mut self, ui: &mut Ui, colors: WorkbenchColors, palette: &AppPalette) {
         let count = self.search.answers.count();
-        if count == 0 {
+        if count == 0 && ui.available_width() >= 510.0 {
             self.list_contents(ui, colors, palette);
             return;
         }
@@ -587,7 +587,12 @@ impl FileManager {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 let extras = count + usize::from(self.search.images.active());
-                ui.set_min_width((600.0 + 145.0 * extras as f32).max(ui.available_width()));
+                let minimum = if extras == 0 {
+                    510.0
+                } else {
+                    600.0 + 145.0 * extras as f32
+                };
+                ui.set_min_width(minimum.max(ui.available_width()));
                 self.list_contents(ui, colors, palette);
             });
     }
@@ -1118,6 +1123,10 @@ impl FileManager {
 
 #[derive(Clone, Copy)]
 enum GroupSort {
+    Page(
+        super::super::sorting::Category,
+        super::super::metadata::Field,
+    ),
     Columns(
         super::super::sorting::Category,
         super::super::metadata::ColumnEdit,
@@ -1135,14 +1144,22 @@ enum GroupSort {
 impl GroupSort {
     fn apply(self, manager: &mut FileManager) {
         let scroll = manager.location().map_or(0.0, |location| location.scroll);
-        let anchor = manager.list_anchor();
+        let anchor = if matches!(self, Self::File(_)) {
+            manager.sort_anchor()
+        } else {
+            None
+        };
         let was_grouped = manager.grouped_by_type();
         let group_family = match self {
             Self::GroupFile(family, _) | Self::Metadata(family, _) => Some(family),
-            Self::Columns(..) | Self::File(_) => None,
+            Self::Page(..) | Self::Columns(..) | Self::File(_) => None,
         };
         let header_before = group_family.and_then(|family| manager.group_offset(family));
         match self {
+            Self::Page(family, field) => {
+                manager.metadata.column_focus.insert(family, field);
+                return;
+            }
             Self::Columns(family, edit) => return manager.edit_columns(family, edit),
             Self::File(column) => manager.sort_by(column),
             Self::GroupFile(family, column) => manager.sort_group_by(family, column),
@@ -1183,6 +1200,122 @@ impl GroupSort {
         manager.reveal_selection = false;
     }
 }
+impl MetadataColumns {
+    fn pager(
+        &self,
+        ui: &mut Ui,
+        rect: Rect,
+        colors: WorkbenchColors,
+    ) -> Option<super::super::metadata::Field> {
+        let fields = &self.fields[..self.total];
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            format!("{}–{} / {}", self.first + 1, self.end, self.total),
+            FontId::proportional(13.0),
+            colors.text_secondary,
+        );
+        let mut clicked = None;
+        for (x, icon, label, field) in [
+            (
+                rect.left() + 14.0,
+                Icon::ArrowLeft,
+                "Previous columns",
+                fields[..self.first].last(),
+            ),
+            (
+                rect.right() - 14.0,
+                Icon::ArrowRight,
+                "Next columns",
+                fields.get(self.end),
+            ),
+        ] {
+            let center = pos2(x, rect.center().y);
+            let Some(&field) = field else {
+                icon.paint(
+                    ui.painter(),
+                    Rect::from_center_size(center, vec2(13.0, 13.0)),
+                    colors.text_muted,
+                );
+                continue;
+            };
+            let button = egui::Button::image(icon.image(14.0).alt_text(label))
+                .small()
+                .image_tint_follows_text_color(true);
+            let response = ui
+                .push_id(label, |ui| {
+                    ui.place(Rect::from_center_size(center, vec2(26.0, 22.0)), button)
+                })
+                .inner;
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+            if response.on_hover_text(label).clicked() {
+                clicked = Some(field);
+            }
+        }
+        clicked
+    }
+}
+
+fn group_title(
+    ui: &mut Ui,
+    title: Rect,
+    family: super::super::sorting::Category,
+    columns: ListColumns,
+    metadata: &super::super::metadata::Metadata,
+    colors: WorkbenchColors,
+) -> Option<GroupSort> {
+    if family.fields().is_empty() {
+        paint_text(
+            ui,
+            title,
+            8.0,
+            title.width() - 16.0,
+            family.label(),
+            colors.text_primary,
+        );
+        return None;
+    }
+    let menu = Rect::from_min_max(
+        pos2(title.right() - 96.0, title.top()),
+        title.right_bottom(),
+    );
+    let mut end = menu.left();
+    let mut action = metadata
+        .column_menu(ui, menu, family)
+        .map(|edit| GroupSort::Columns(family, edit));
+    if let Some(page) = columns.metadata.filter(|m| m.first > 0 || m.end < m.total) {
+        let pager = Rect::from_min_max(
+            pos2(end - 140.0, title.top()),
+            menu.left_bottom() - vec2(8.0, 0.0),
+        );
+        end = pager.left();
+        if let Some(field) = page.pager(ui, pager, colors) {
+            action = Some(GroupSort::Page(family, field));
+        }
+    }
+    let mut label = family.label().to_owned();
+    if let Some((field, descending)) = metadata.sort(family)
+        && !columns.metadata_fields().contains(&field)
+    {
+        label.push_str(&format!(
+            " · {} {}",
+            field.label(),
+            if descending { "↓" } else { "↑" }
+        ));
+    }
+    label.push_str(" · ");
+    label.push_str(&metadata.status(family));
+    paint_text(
+        ui,
+        title,
+        8.0,
+        end - title.left() - 14.0,
+        &label,
+        colors.text_primary,
+    );
+    action
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "Group header renderer receives geometry, family, columns, sort state, and theme context explicitly"
@@ -1213,20 +1346,6 @@ fn group_header(
     }
     ui.painter().rect_filled(rect, 0.0, colors.recessed);
     let title = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + 24.0));
-    let has_fields = !family.fields().is_empty();
-    let label = if has_fields {
-        format!("{} · {}", family.label(), metadata.status(family))
-    } else {
-        family.label().into()
-    };
-    paint_text(
-        ui,
-        title,
-        8.0,
-        title.width() - if has_fields { 112.0 } else { 16.0 },
-        &label,
-        colors.text_primary,
-    );
     let header = Rect::from_min_max(pos2(rect.left(), title.bottom()), rect.max);
     let file_sort = if let Some(group_sorts) = group_sorts {
         metadata.sort(family).map_or_else(
@@ -1246,15 +1365,7 @@ fn group_header(
     let show_type = group_sorts.is_some() && family != super::super::sorting::Category::Folder;
     let clicked = ui
         .push_id(("family_header", family, id_salt), |ui| {
-            if has_fields {
-                let menu = Rect::from_min_max(
-                    pos2(title.right() - 96.0, title.top()),
-                    title.right_bottom(),
-                );
-                if let Some(change) = metadata.column_menu(ui, menu, family) {
-                    return Some(GroupSort::Columns(family, change));
-                }
-            }
+            let action = group_title(ui, title, family, columns, metadata, colors);
             let file = columns
                 .sort_header(ui, header, file_sort, colors, show_type)
                 .map(|column| {
@@ -1268,6 +1379,7 @@ fn group_header(
                 .paint_header(ui, columns, header, family, colors)
                 .map(|field| GroupSort::Metadata(family, field))
                 .or(file)
+                .or(action)
         })
         .inner;
     (content, clicked)
@@ -1644,25 +1756,129 @@ mod tests {
     }
 
     #[test]
-    fn columns_menu_can_hide_the_last_field_and_restore_the_group() {
-        use egui_kittest::{Harness, kittest::Queryable};
+    fn metadata_pages_keep_filename_and_all_sort_labels_readable() {
+        let ctx = egui::Context::default();
+        let _ = clip_ui::test_support::run_frame(&ctx, egui::RawInput::default(), |ctx| {
+            ctx.root_ui(|ui| {
+                let mut metadata = super::super::super::metadata::Metadata::default();
+                for family in Category::ALL
+                    .iter()
+                    .copied()
+                    .filter(|f| !f.fields().is_empty())
+                {
+                    for width in [510.0, 635.0, 844.0, 1120.0, 1900.0, 3640.0] {
+                        let header = Rect::from_min_size(pos2(8.0, 40.0), vec2(width, ROW_HEIGHT));
+                        let plain = ListColumns::new(header);
+                        let mut offset = 0;
+                        while offset < family.fields().len() {
+                            metadata
+                                .column_focus
+                                .insert(family, family.fields()[offset]);
+                            let columns = plain.for_family(Some(family), &metadata);
+                            let page = columns.metadata.unwrap();
+                            assert_eq!(page.first, offset);
+                            assert!(page.end > offset);
+                            assert!(columns.name_end() - header.left() >= 130.0);
+                            for (index, field) in columns.metadata_fields().iter().enumerate() {
+                                let cell = columns.metadata_cell(header, index).unwrap();
+                                let label = ui
+                                    .painter()
+                                    .layout_no_wrap(
+                                        field.label().to_owned(),
+                                        FontId::proportional(14.0),
+                                        Color32::WHITE,
+                                    )
+                                    .size()
+                                    .x;
+                                assert!(
+                                    cell.width() >= label + 22.0,
+                                    "{family:?} {field:?} at {width} needs {}, has {}",
+                                    label + 22.0,
+                                    cell.width()
+                                );
+                                assert!(cell.right() <= columns.size);
+                            }
+                            offset = page.end;
+                        }
+                    }
+                }
+            })
+        });
+    }
+
+    fn group_harness(
+        name: &str,
+        family: Category,
+    ) -> (
+        tempfile::TempDir,
+        egui_kittest::Harness<'static, FileManager>,
+    ) {
         let mut manager = FileManager {
             pending: None,
             ..Default::default()
         };
         let root = tempfile::tempdir().unwrap();
-        std::fs::write(root.path().join("ink.vbr"), "fixture").unwrap();
-        let directory = filesystem::read_directory(root.path(), &false.into()).unwrap();
-        manager.commit(directory, Navigation::New);
-        assert_eq!(manager.single_family, Some(Category::Brushes));
-        manager
-            .metadata
-            .toggle_sort(Category::Brushes, Field::BrushCount);
-        let mut ui = Harness::builder().with_size([620.0, 340.0]).build_ui_state(
-            |ui, manager: &mut FileManager| {
-                manager.list_header(ui, WorkbenchColors::from_palette(&AppPalette::default()));
-            },
-            manager,
+        std::fs::write(root.path().join(name), "fixture").unwrap();
+        manager.commit(
+            filesystem::read_directory(root.path(), &false.into()).unwrap(),
+            Navigation::New,
+        );
+        assert_eq!(manager.single_family, Some(family));
+        let harness = egui_kittest::Harness::builder()
+            .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
+            .with_size([540.0, 340.0])
+            .build_ui_state(
+                |ui, manager: &mut FileManager| {
+                    manager.list_header(ui, WorkbenchColors::from_palette(&AppPalette::default()));
+                },
+                manager,
+            );
+        (root, harness)
+    }
+
+    #[test]
+    fn paging_a_narrow_group_keeps_sort_and_does_not_change_preferences() {
+        use egui_kittest::kittest::Queryable;
+        let family = Category::VectorDesign;
+        let (_root, mut ui) = group_harness("design.eps", family);
+        ui.get_by_label("Artboards").click();
+        ui.run();
+        assert_eq!(
+            ui.state().metadata.sort(family),
+            Some((Field::Artboards, false))
+        );
+        ui.get_by_label("Next columns").click();
+        ui.run();
+        assert!(ui.query_by_label("Artboards").is_none());
+        assert_eq!(
+            ui.state().metadata.sort(family),
+            Some((Field::Artboards, false))
+        );
+        ui.get_by_label("Previous columns").click();
+        ui.run();
+        ui.get_by_label("Artboards").click();
+        ui.run();
+        assert_eq!(
+            ui.state().metadata.sort(family),
+            Some((Field::Artboards, true))
+        );
+        assert!(
+            ui.state()
+                .metadata
+                .visible_fields(family)
+                .eq(family.fields().iter().copied())
+        );
+    }
+
+    #[test]
+    fn columns_menu_can_hide_the_last_field_and_restore_the_group() {
+        use egui_kittest::kittest::Queryable;
+        let (_root, mut ui) = group_harness("ink.vbr", Category::Brushes);
+        ui.get_by_label("Brush count").click();
+        ui.run();
+        assert_eq!(
+            ui.state().metadata.sort(Category::Brushes),
+            Some((Field::BrushCount, false))
         );
         ui.get_by_label("Columns").click();
         ui.run();
@@ -2739,6 +2955,14 @@ mod tests {
         );
         manager.list_layout = ListLayoutMetrics::from_viewport(vec2(900.0, 560.0), false);
         manager.rebuild_list_offsets();
+        // At zero an anchor would follow the first diagram instead of showing
+        // the newly leading image and its group header.
+        GroupSort::File(Column::Type).apply(&mut manager);
+        assert_eq!(manager.location().unwrap().scroll, 0.0);
+        assert_eq!(manager.list_rows[0].group, Some(Category::Image));
+        assert!(manager.sort_anchor().is_none());
+        GroupSort::File(Column::Name).apply(&mut manager);
+        assert_eq!(manager.location().unwrap().scroll, 0.0);
         // Scroll into `b.txt` (row 1).
         manager.location_mut().unwrap().scroll = manager.list_offsets[1] + 8.0;
         GroupSort::File(Column::Type).apply(&mut manager);

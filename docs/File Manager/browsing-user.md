@@ -12,6 +12,10 @@ Click a heading within a group to sort just that group. Try **Greetings** or **L
 
 Open **Columns** on the group heading to choose which fields to show. Files remembers that choice for the same group in other folders. By default, a column disappears after the group finishes loading if none of the files has a value for it. Clear **Hide empty columns** to keep those headings, or choose **Reset columns** to restore the defaults. Hiding the active sort field clears its sort.
 
+When the headings don’t all fit, use the arrows beside **Columns**. For example, **1–4 / 8** means the first four of eight fields are visible. Paging keeps the current sort. If its heading is on another page, the group title shows the field and direction.
+
+For files with multiple datasets, **Datasets** counts them and **Dimensions**, **Elements** and **Data type** describe the first one listed. Weather columns use the first forecast field. In **Medical imaging**, **Voxel spacing** shows the three distances in millimeters and sorts by the volume of one voxel. Spreadsheet row, column and formula counts refer to the first visible sheet. Missing values can mean the file lacks that information or that reading it would require a larger scan.
+
 ![List showing a timetable, text file and photograph](screen:files-list)
 
 On the desktop, **Ctrl+L** focuses the location, **Alt+Up** goes to the parent and **Alt+Left** or **Alt+Right** follows your history. **Ctrl+H** shows hidden entries and **F5** refreshes the folder. Double-click a folder to enter it. When a file opens in a studio, return to the browser to resume at your previous selection.

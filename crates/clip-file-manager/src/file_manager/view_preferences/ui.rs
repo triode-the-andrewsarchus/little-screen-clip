@@ -187,7 +187,7 @@ impl FileManager {
             .metadata
             .set_choices(&self.view_preferences.state.columns)
         {
-            let anchor = self.list_anchor();
+            let anchor = self.sort_anchor();
             self.rebuild_visible();
             self.restore_list_anchor(anchor);
         }
