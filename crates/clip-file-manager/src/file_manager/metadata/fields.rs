@@ -619,6 +619,18 @@ fields! {
     TraceRule => "Width rule" [124.0],
     Clearance => "Clearance rule" [134.0],
     Finish => "Finish" [138.0],
+    Hardware => "Hardware" [156.0],
+    Protocol => "Protocol" [150.0],
+    Frequency => "Frequency",
+    LowHz => "Lowest Hz",
+    HighHz => "Highest Hz",
+    Bandwidth => "Bandwidth",
+    Ports => "Ports",
+    Segments => "Segments",
+    Equations => "Equations",
+    Pulses => "Pulses",
+    KnownBytes => "Known bytes",
+    CloneRecords => "Clone records" [130.0],
     Filename => "Filename",
 }
 

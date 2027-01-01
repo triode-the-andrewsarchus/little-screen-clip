@@ -178,7 +178,14 @@ pub fn is_chirp_csv(prefix: &[u8]) -> bool {
 
 pub fn read(path: &Path, cancel: &AtomicBool) -> Result<Plan, String> {
     let (file, source) = ReadCheck::default().open(path, None, cancel)?;
-    let mut reader = (&file).take(MAX_BYTES as u64 + 1);
+    let plan = read_file(path, &file, cancel)?;
+    source.check_file(&file)?;
+    Ok(plan)
+}
+
+/// Reads a bounded plan from an already pinned source. The name selects the encoding.
+pub fn read_file(path: &Path, file: impl Read, cancel: &AtomicBool) -> Result<Plan, String> {
+    let mut reader = file.take(MAX_BYTES as u64 + 1);
     let mut bytes = Vec::new();
     let mut buffer = [0; 16_384];
     loop {
@@ -198,15 +205,13 @@ pub fn read(path: &Path, cancel: &AtomicBool) -> Result<Plan, String> {
         .extension()
         .and_then(|ext| ext.to_str())
         .unwrap_or_default();
-    let plan = if extension.eq_ignore_ascii_case("icf") {
+    if extension.eq_ignore_ascii_case("icf") {
         icf::read(&bytes, cancel)
     } else if is_chirp_csv(&bytes) {
         chirp_csv(&bytes, cancel)
     } else {
         chirp_xml(&bytes, cancel)
-    }?;
-    source.check_file(&file)?;
-    Ok(plan)
+    }
 }
 
 fn chirp_csv(bytes: &[u8], cancel: &AtomicBool) -> Result<Plan, String> {

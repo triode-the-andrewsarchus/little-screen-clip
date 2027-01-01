@@ -106,6 +106,11 @@ impl Capture {
         load(path, MAX_PREVIEW_BYTES, cancel).map(|(_, capture)| capture)
     }
 
+    /// Inspects a bounded prefix from an already guarded input.
+    pub fn preview_file(input: impl Read, cancel: &AtomicBool) -> Result<Self, String> {
+        read_input(input, MAX_PREVIEW_BYTES, cancel)
+    }
+
     pub fn load(path: &Path, cancel: &AtomicBool) -> Result<(FileSource, Self), String> {
         load(path, MAX_VIEW_BYTES, cancel)
     }
@@ -113,8 +118,14 @@ impl Capture {
 
 fn load(path: &Path, bound: usize, cancel: &AtomicBool) -> Result<(FileSource, Capture), String> {
     let (file, source) = ReadCheck::default().open(path, None, cancel)?;
+    let capture = read_input(&file, bound, cancel)?;
+    source.check_file(&file)?;
+    Ok((source, capture))
+}
+
+fn read_input(input: impl Read, bound: usize, cancel: &AtomicBool) -> Result<Capture, String> {
     let mut prefix = Vec::new();
-    let mut reader = (&file).take(bound as u64 + 1);
+    let mut reader = input.take(bound as u64 + 1);
     let mut buffer = [0; 8192];
     loop {
         check_cancel(cancel)?;
@@ -135,9 +146,7 @@ fn load(path: &Path, bound: usize, cancel: &AtomicBool) -> Result<(FileSource, C
             .ok_or("Pulse file starts with an oversized line")?;
         prefix.truncate(end + 1);
     }
-    let capture = parse(&prefix, prefix_complete, cancel)?;
-    source.check_file(&file)?;
-    Ok((source, capture))
+    parse(&prefix, prefix_complete, cancel)
 }
 
 fn parse(bytes: &[u8], mut complete: bool, cancel: &AtomicBool) -> Result<Capture, String> {

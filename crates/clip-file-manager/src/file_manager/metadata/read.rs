@@ -1,6 +1,7 @@
 //! Reuses each format's bounded header/package reader, never rendered previews.
 mod av;
 mod books;
+mod captures;
 mod data;
 mod diagrams;
 mod electronics;
@@ -153,14 +154,24 @@ fn read_tags(
         choices,
     };
     match family {
-        Category::Text => text::read(input, out)?,
-        Category::Diagram => diagrams::read(input, out)?,
+        Category::Text => text::read(input, out),
+        Category::Diagram => diagrams::read(input, out),
+        Category::AnalysisSession
+        | Category::Oscilloscope
+        | Category::PowerRecording
+        | Category::RfSweep
+        | Category::LogicCapture
+        | Category::Flowgraph
+        | Category::PulseSignals
+        | Category::RadioProgramming
+        | Category::TagCapture
+        | Category::OneWire => captures::read(input, out),
         Category::Array
         | Category::Weather
         | Category::Astronomy
         | Category::Optical
         | Category::Medical
-        | Category::Sensor => science::read(input, out)?,
+        | Category::Sensor => science::read(input, out),
         Category::Book
         | Category::Handwriting
         | Category::Web
@@ -175,12 +186,12 @@ fn read_tags(
         | Category::Document
         | Category::Presentation
         | Category::Spreadsheet
-        | Category::Notebook => records::read(input, out)?,
-        Category::Model | Category::Database | Category::Table => data::read(input, out)?,
+        | Category::Notebook => records::read(input, out),
+        Category::Model | Category::Database | Category::Table => data::read(input, out),
         Category::Vm | Category::Disk | Category::VirtualDisk | Category::Archive => {
-            storage::read(input, out)?
+            storage::read(input, out)
         }
-        Category::World | Category::Level | Category::GameResource => games::read(input, out)?,
+        Category::World | Category::Level | Category::GameResource => games::read(input, out),
         Category::Image
         | Category::Layered
         | Category::PageLayout
@@ -190,7 +201,7 @@ fn read_tags(
         | Category::Font
         | Category::ColorProfile
         | Category::Palette
-        | Category::Lut => graphics::read(input, out)?,
+        | Category::Lut => graphics::read(input, out),
         Category::Audio
         | Category::Multisample
         | Category::Notation
@@ -198,25 +209,34 @@ fn read_tags(
         | Category::Preset
         | Category::Daw
         | Category::AudioPatch
-        | Category::Wavetable => sound::read(input, out)?,
+        | Category::Wavetable => sound::read(input, out),
         Category::Pcb
         | Category::Schematic
         | Category::Component
         | Category::EdaProject
         | Category::Artwork
         | Category::Circuit
-        | Category::Chip => electronics::read(input, out)?,
+        | Category::Chip => electronics::read(input, out),
         Category::Scene
         | Category::Cad
         | Category::Material
         | Category::Motion
         | Category::Fabrication
-        | Category::Laser => geometry::read(input, out)?,
-        Category::Video | Category::Subtitle => av::read(input, out)?,
-        Category::Gps | Category::VectorMap | Category::RasterMap => geography(input, out)?,
-        _ => {}
+        | Category::Laser => geometry::read(input, out),
+        Category::Video | Category::Subtitle => av::read(input, out),
+        Category::Gps | Category::VectorMap | Category::RasterMap => geography(input, out),
+        _ => Ok(()),
     }
-    Ok(())
+}
+
+fn list<'a>(names: impl Iterator<Item = &'a str>) -> String {
+    names
+        .filter(|s| !s.is_empty())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .take(80)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn vcv_patch(
@@ -680,6 +700,27 @@ def Shader "Paint" {
         let path = dir.path().join(name);
         std::fs::write(&path, content).unwrap();
         load(&entry(&path), &false.into()).unwrap()
+    }
+
+    #[test]
+    fn read_sweep_and_pulse_bank_headers_and_omit_sampled_totals() {
+        let sweep = record("amp.s1p", "# MHz S RI R 50\n2 0.1 0\n4 0.2 0\n");
+        assert_eq!(sweep.count(Field::Points), Some(2));
+        assert_eq!(sweep.count(Field::Ports), Some(1));
+        assert_eq!(
+            sweep.cell(Field::Bandwidth),
+            little_clip_core::engineering::waveforms::display_value(2e6, "Hz")
+        );
+        let raw = "Filetype: Flipper SubGhz RAW File\nVersion: 1\nFrequency: 433920000\nProtocol: RAW\nRAW_Data: 40 -50\n";
+        let sample = record("rf.sub", raw);
+        assert_eq!(sample.cell(Field::Protocol), "RAW");
+        assert_eq!(sample.count(Field::Pulses), Some(2));
+        let cut = record(
+            "rf.sub",
+            &format!("{}{}", raw, "RAW_Data: 40 -50\n".repeat(4000)),
+        );
+        assert_eq!(cut.count(Field::Signals), None);
+        assert!(!cut.cell(Field::MediaFormat).is_empty());
     }
 
     #[test]

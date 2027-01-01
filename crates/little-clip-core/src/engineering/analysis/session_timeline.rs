@@ -78,7 +78,18 @@ impl Timeline {
             return Err("Opening analysis was cancelled".into());
         }
         let bytes = read_file_snapshot(path, MAX_BYTES)?;
-        let recipe: Recipe = serde_json::from_slice(&bytes)
+        Self::parse(&bytes, cancel)
+    }
+
+    /// Parses a guarded snapshot without following any recording paths.
+    ///
+    /// # Errors
+    /// Rejects oversized, invalid or cancelled sessions.
+    pub fn parse(bytes: &[u8], cancel: &AtomicBool) -> Result<Self, String> {
+        if bytes.len() > MAX_BYTES {
+            return Err("Analysis session exceeds the size limit".into());
+        }
+        let recipe: Recipe = serde_json::from_slice(bytes)
             .map_err(|error| format!("Invalid analysis session: {error}"))?;
         if !(1..=VERSION).contains(&recipe.version)
             || !(1..=MAX_SOURCES).contains(&recipe.sources.len())

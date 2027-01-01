@@ -236,7 +236,8 @@ impl Recording {
     }
 }
 
-fn label(path: &Path) -> &'static str {
+/// Short display name of a supported logic capture path.
+pub fn label(path: &Path) -> &'static str {
     let extension = path
         .extension()
         .and_then(|extension| extension.to_str())

@@ -5,7 +5,6 @@ pub(super) mod analysis;
 use crate::file_manager::media::{self, video_details};
 use little_clip_core::{media_backend, subtitles};
 use serde_json::Value;
-use std::collections::BTreeSet;
 use video_details::positive_integer;
 
 pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
@@ -202,14 +201,6 @@ fn tracks(probe: &Value, out: &mut Summary) {
         }
         audio_properties(first, out)
     }
-}
-
-fn list<'a>(names: impl Iterator<Item = &'a str>) -> String {
-    names
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 pub(super) fn audio_properties(stream: &Value, out: &mut Summary) {

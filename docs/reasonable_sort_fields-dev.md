@@ -576,15 +576,15 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Surface finish specification (ENIG, HASL, OSP) Saved board stackup or Gerber job finish.
 
 - [ ] Radio, RF, and Embedded-Device Captures
-  - [ ] Capture duration (seconds / milliseconds)
-  - [ ] Sample rate (samples per second / MSps)
+  - [x] Capture duration (seconds / milliseconds) Waveform duration covers the stored time span. Pulse-bank duration sums saved raw timings only.
+  - [x] Sample rate (samples per second / MSps) Multi-rate captures show the highest declared rate. Flowgraph expressions stay inert.
   - [ ] Center frequency (Hz / MHz / GHz)
-  - [ ] Bandwidth (Hz / MHz)
-  - [ ] Channel count (I/Q complex pairs, logic channels)
-  - [ ] Total sample count
-  - [ ] Modulation type / Protocol decoded (ASK, FSK, PSK, LoRa, BLE)
-  - [ ] Packet / Frame count
-  - [ ] Target hardware / Device make (HackRF, RTL-SDR, Saleae, Flipper Zero, Proxmark)
+  - [x] Bandwidth (Hz / MHz) RF sweeps use the complete measured span.
+  - [x] Channel count (I/Q complex pairs, logic channels)
+  - [x] Total sample count
+  - [x] Modulation type / Protocol decoded (ASK, FSK, PSK, LoRa, BLE)
+  - [x] Packet / Frame count Proxmark traces report frame totals only for complete inputs.
+  - [x] Target hardware / Device make (HackRF, RTL-SDR, Saleae, Flipper Zero, Proxmark)
   - [ ] Signal-to-noise ratio estimate (SNR dB)
   - [ ] CAN bus message count (for CAN logs)
   - [ ] CAN bus unique arbitration IDs count
