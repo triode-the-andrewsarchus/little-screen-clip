@@ -302,7 +302,7 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [ ] Measure / Bar count
     - [ ] Key signature
 
-- [ ] Documents and Text
+- [x] Documents and Text
   - [x] General Document Attributes
     - [x] Page count
     - [x] Word count
@@ -408,20 +408,20 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Table of contents depth EPUB navigation or NCX nesting.
     - [x] Embedded illustrations / Image count Image resources in the EPUB manifest or FictionBook binary records, including covers.
     - [x] OCR / Searchable text layer presence (for scanned PDFs/DjVu) Opt-in. Checks up to 32 pages for extractable text, never runs OCR, and reports absence only after reading the entire document.
-  - [ ] Technical Diagrams, Schematics & Diagram-as-Code (Visio, Draw.io, PlantUML, Mermaid, D2, Graphviz, BPMN, Excalidraw)
-    - [ ] Page / Sheet count
-    - [ ] Shape / Node / Box count
-    - [ ] Connector / Edge / Arrow count
-    - [ ] Diagram family / Type (Flowchart, Sequence, Class, State, Architecture C4, ERD, Timing, Network)
-    - [ ] Target renderer / Engine (PlantUML, Mermaid, D2, Graphviz, BPMN, Diagrams.net / Draw.io, Excalidraw, WaveDrom, WireViz)
-    - [ ] Layout direction (Top-to-Bottom TB/TD, Left-to-Right LR, Radial)
-    - [ ] Subgraph / Cluster / Container count
-    - [ ] Participant / Lifeline count (for sequence diagrams)
-    - [ ] Entity / Table count (for ERD, DBML)
-    - [ ] Signal / Bus channel count (for WaveDrom timing diagrams)
-    - [ ] Cable / Harness connector count (for WireViz)
-    - [ ] Whiteboard element / Freehand stroke count (for Excalidraw)
-    - [ ] Stencil / Master names
+  - [x] Technical Diagrams, Schematics & Diagram-as-Code (Visio, Draw.io, PlantUML, Mermaid, D2, Graphviz, BPMN, Excalidraw)
+    - [x] Page / Sheet count Includes multi-page draw.io, Visio and XMind.
+    - [x] Shape / Node / Box count Counts authored shapes or declarations. Diagram code is indexed without expanding macros or running a renderer. Implicit nodes and complex nested expressions may be omitted.
+    - [x] Connector / Edge / Arrow count
+    - [x] Diagram family / Type (Flowchart, Sequence, Class, State, Architecture C4, ERD, Timing, Network)
+    - [x] Target renderer / Engine (PlantUML, Mermaid, D2, Graphviz, BPMN, Diagrams.net / Draw.io, Excalidraw, WaveDrom, WireViz)
+    - [x] Layout direction (Top-to-Bottom TB/TD, Left-to-Right LR, Radial)
+    - [x] Subgraph / Cluster / Container count
+    - [x] Participant / Lifeline count (for sequence diagrams) Includes declared participants in Mermaid and PlantUML sequences.
+    - [x] Entity / Table count (for ERD, DBML)
+    - [x] Signal / Bus channel count (for WaveDrom timing diagrams)
+    - [x] Cable / Harness connector count (for WireViz)
+    - [x] Whiteboard element / Freehand stroke count (for Excalidraw)
+    - [x] Stencil / Master names Up to 64 names from XML Visio drawings.
   - [x] Calendars & Contact Cards (ICS, VCF)
     - [x] Event count (VCALENDAR VEVENT count)
     - [x] To-Do / Task count (VTODO count)

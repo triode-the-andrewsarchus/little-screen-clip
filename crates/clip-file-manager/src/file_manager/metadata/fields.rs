@@ -483,6 +483,15 @@ fields! {
     CoverArtist => "Cover artist",
     Imprint => "Imprint",
     AgeRating => "Age rating",
+    DiagramFamily => "Diagram type" [147.0],
+    Renderer => "Renderer" [136.0],
+    LayoutDirection => "Direction" [117.0],
+    Subgraphs => "Subgraphs",
+    Participants => "Participants",
+    Signals => "Signals",
+    Connectors => "Connectors",
+    Strokes => "Strokes",
+    Masters => "Masters" [181.0],
     Filename => "Filename",
 }
 

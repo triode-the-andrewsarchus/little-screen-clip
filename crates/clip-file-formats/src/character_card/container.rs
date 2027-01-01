@@ -109,6 +109,22 @@ pub(super) fn scan(
     })
 }
 
+/// Reuse the bounded PNG metadata walk, CRC validation and decompression
+/// without materializing a raster. Only return the named text field.
+pub fn png_text_field(
+    input: &mut (impl Read + Seek),
+    keyword: &[u8],
+    cancel: &AtomicBool,
+) -> Option<Vec<u8>> {
+    extract(input, cancel, |kind, buf, left| {
+        if !matches!(&kind, b"tEXt" | b"iTXt" | b"zTXt") {
+            return None;
+        }
+        let (_, payload) = png_text(kind, buf, left, &[keyword])?;
+        Some((true, payload))
+    })
+}
+
 fn extract<T>(
     input: &mut (impl Read + Seek),
     cancelled: &AtomicBool,

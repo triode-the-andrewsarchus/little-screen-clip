@@ -6,6 +6,7 @@ pub mod calendar;
 pub mod canvas;
 pub mod cartridge;
 pub mod character_card;
+pub use character_card::png_text_field;
 pub mod ebook;
 pub mod email;
 pub mod gcode;

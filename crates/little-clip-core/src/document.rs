@@ -18,6 +18,7 @@ mod summary;
 pub use summary::properties::{OfficeProperties, office_properties};
 mod visio;
 pub use summary::{OfficeSummary, office_summary};
+pub use visio::{VisioInventory, visio_inventory};
 
 /// Returns `true` if the path has a supported office document extension.
 pub fn is_office_document(path: &Path) -> bool {

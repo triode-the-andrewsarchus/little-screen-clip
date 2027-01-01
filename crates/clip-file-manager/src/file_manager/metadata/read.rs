@@ -2,6 +2,7 @@
 mod av;
 mod books;
 mod data;
+mod diagrams;
 mod electronics;
 mod games;
 mod geometry;
@@ -153,6 +154,7 @@ fn read_tags(
     };
     match family {
         Category::Text => text::read(input, out)?,
+        Category::Diagram => diagrams::read(input, out)?,
         Category::Array
         | Category::Weather
         | Category::Astronomy
@@ -312,8 +314,11 @@ mod tests {
     }
     fn fixture_summary(name: &str) -> Summary {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../clip-file-formats/tests/fixtures")
-            .join(name);
+            .join("../clip-file-formats/tests/fixtures");
+        copy_summary(&path, name)
+    }
+    fn copy_summary(folder: &std::path::Path, name: &str) -> Summary {
+        let path = folder.join(name);
         let dir = tempfile::tempdir().unwrap();
         let copy = dir.path().join(name);
         std::fs::copy(path, &copy).unwrap();
@@ -790,6 +795,86 @@ fn should_work() {
             assert_eq!(doc.cell(Field::SchemaCheck), status);
         }
     }
+    #[test]
+    fn diagram_inventory_reuses_the_documented_sources_without_rendering() {
+        let folder =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples/diagrams");
+        for (name, key, n) in [
+            ("request.seqdiag", Field::Participants, 3),
+            ("request.seqdiag", Field::Links, 4),
+            ("pipeline.drawio", Field::Nodes, 2),
+            ("pipeline.drawio", Field::Links, 1),
+            ("schema.dbml", Field::Tables, 2),
+            ("drawing.excalidraw", Field::Strokes, 1),
+            ("bus-handshake.wavejson", Field::Signals, 6),
+            ("harness.wireviz", Field::Connectors, 2),
+            ("pipeline.d2", Field::Links, 3),
+            ("pipeline.d2", Field::Nodes, 4),
+        ] {
+            let row = copy_summary(&folder, name);
+            assert_eq!(row.count(key), Some(n), "{name}: {row:?}");
+        }
+        let flow = record(
+            "build.mmd",
+            "flowchart LR\nsubgraph Build\nA-->B\nend\nB-->C\n",
+        );
+        assert_eq!(flow.cell(Field::Renderer), "Mermaid");
+        assert_eq!(flow.cell(Field::LayoutDirection), "LR");
+        assert_eq!(flow.count(Field::Subgraphs), Some(1));
+        assert_eq!(flow.count(Field::Links), Some(2));
+        let seq = record(
+            "request.mermaid",
+            "sequenceDiagram\nUser->>App: Click\nApp->>User: Ready\n",
+        );
+        assert_eq!(seq.count(Field::Participants), Some(2));
+        let dot = record(
+            "jobs.gv",
+            r#"digraph jobs {rankdir=LR; a [label="a -> b"]; a -> b; }"#,
+        );
+        assert_eq!(dot.count(Field::Links), Some(1));
+        assert_eq!(dot.count(Field::Nodes), Some(2));
+    }
+
+    #[test]
+    fn diagram_packages_use_actual_pages_and_skip_incomplete_totals() {
+        let graph = r#"<mxGraphModel><root><mxCell vertex="1"/></root></mxGraphModel>"#;
+        let page = clip_diagrams::diagram::drawio_source::encode_page(graph, 1 << 20).unwrap();
+        let pair = format!("<mxfile><diagram>{graph}</diagram><diagram>{page}</diagram></mxfile>");
+        let svg = format!(
+            r#"<svg content="{}"/>"#,
+            pair.replace("<mxfile>", r#"<mxfile name="%ff">"#)
+                .replace('<', "&lt;")
+                .replace('"', "&quot;")
+        );
+        let embedded = record("flow.drawio.svg", &svg);
+        assert_eq!(embedded.count(Field::Nodes), Some(2));
+        let compressed = record("flow.drawio", &pair);
+        assert_eq!(compressed.count(Field::Pages), Some(2));
+        assert_eq!(compressed.count(Field::Nodes), Some(2));
+        let bad = record("flow.drawio", &pair.replace(&page, "not base64"));
+        assert_eq!(bad.count(Field::Pages), Some(2));
+        assert!(bad.count(Field::Nodes).is_none());
+        let row = packed(
+            "mind.xmind",
+            &[(
+                "content.json",
+                r#"[{"title":"Notes","rootTopic":{"id":"a","title":"Ideas"}}]"#,
+            )],
+        );
+        assert_eq!(row.count(Field::Pages), Some(1));
+        assert_eq!(row.count(Field::Nodes), Some(1));
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../little-clip-core/tests/fixtures/office");
+        for name in ["process.vdx", "process.vsdx"] {
+            let row = copy_summary(&fixtures, name);
+            assert_eq!(row.count(Field::Pages), Some(2), "{name} {row:?}");
+            assert!(
+                row.count(Field::Nodes).is_some_and(|n| n >= 3),
+                "{name} {row:?}"
+            );
+        }
+    }
+
     #[test]
     fn csv_dialect_and_header_evidence_are_not_assumed_from_suffix() {
         let row = record("table.csv", "Shape|Pieces\n\"Round, small\"|7\nSquare|\n");

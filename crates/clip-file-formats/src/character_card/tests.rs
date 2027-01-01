@@ -169,3 +169,17 @@ fn png_metadata_prefers_layout_to_prompt_and_character_to_either() {
     assert_eq!(mixed.card.unwrap().name, "Iona");
     assert!(mixed.workflow.is_none());
 }
+
+#[test]
+fn named_png_field_skips_unrelated_or_corrupt_chunks() {
+    let mut bad = png_chunk(b"tEXt", b"mxfile\0bad");
+    *bad.last_mut().unwrap() ^= 1;
+    let bytes = png(vec![
+        png_chunk(b"tEXt", b"other\0ignore"),
+        bad,
+        png_chunk(b"tEXt", b"mxfile\0%3Cmxfile%2F%3E"),
+    ]);
+    let get = |stop: bool| png_text_field(&mut Cursor::new(&bytes), b"mxfile", &stop.into());
+    assert!(get(true).is_none());
+    assert_eq!(get(false).as_deref(), Some(b"%3Cmxfile%2F%3E".as_slice()));
+}
