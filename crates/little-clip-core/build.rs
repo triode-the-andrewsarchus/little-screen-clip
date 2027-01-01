@@ -20,6 +20,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         };
         let mut builder = defaults.into_builder();
         for source in [
+            CAPNP_SUBLIME_SYNTAX,
             CONFIG_SUBLIME_SYNTAX,
             TYPESCRIPT_SUBLIME_SYNTAX,
             JSON5_SUBLIME_SYNTAX,

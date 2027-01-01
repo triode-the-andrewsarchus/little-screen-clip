@@ -776,6 +776,8 @@ mod tests {
                 r#"{"type":"LineString","coordinates":[[3,4],[5,6]]}"#,
             ),
             ("bank.sfz", "<region> sample=unavailable.wav key=60"),
+            ("link.capnp", "struct Port { name @0 :Text; }"),
+            ("link.proto", "message Port { string name = 1; }"),
         ];
         let mut names = vec!["test.canvas".to_string(), "../hidden.rs".to_string()];
         for (name, body) in files {
@@ -791,7 +793,9 @@ mod tests {
         assert!(
             matches!(&cards["test.canvas"],cards::Card::Board(b) if b.scene.tiles.iter().all(|t|t.resource.is_none()))
         );
-        assert!(matches!(&cards["test.rs"],cards::Card::Code(lines) if !lines.is_empty()));
+        for name in ["test.rs", "link.capnp", "link.proto"] {
+            assert!(matches!(&cards[name], cards::Card::Code(lines) if !lines.is_empty()));
+        }
         assert!(matches!(&cards["sheet.csv"],cards::Card::Sheet(sheet) if sheet.cell(1,1)=="4"));
         assert!(matches!(&cards["route.geojson"], cards::Card::Map(_)));
         assert!(matches!(&cards["bank.sfz"],cards::Card::Samples(regions) if regions.len()==1));

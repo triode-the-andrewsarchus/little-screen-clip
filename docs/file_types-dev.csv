@@ -1535,7 +1535,7 @@ Robotics,.sdf,TRUE,TRUE,TRUE,TRUE,FALSE,1.137,1.569,"Embedded robot models in SD
 Robotics,.urdf,TRUE,TRUE,TRUE,TRUE,FALSE,1.092,1.74,"Robot link trees with joint limits, axis controls, mass and inertia. Files and Canvas show box, cylinder, sphere and local STL or PLY wireframes. Toggle visual and collision layers independently in the viewer.",
 Robotics,ROS 2 bag/,FALSE,FALSE,FALSE,FALSE,FALSE,,,ROS 2 bag directory.,"Browse topics with synchronized images, point clouds, joints, transforms and timestamps."
 Sampler program,.pgm,TRUE,TRUE,TRUE,TRUE,FALSE,0.904,0.904,"Akai MPC1000 PGM 1.00 (https://mybunnyhug.org/fileformats/pgm/) pad banks and layers, explicit MIDI program-change pairs and Standard MIDI File program changes with track-local bank selectors. Sample names are inert. Other vendor banks are unverified. P2 and P5 graymaps stay in Images.",
-Schema,.capnp,FALSE,FALSE,FALSE,FALSE,FALSE,,,Cap’n Proto definition. Workbench Structured Data handles self-contained schemas and bytes. Files has the generic text fallback.,"Add syntax highlighting and explicit schema support to Files, Canvas and the little screen."
+Schema,.capnp,TRUE,TRUE,TRUE,TRUE,TRUE,,,"Cap’n Proto definition. Files, Canvas and the little screen highlight schema source. Edit text in Files or use Workbench Structured Data for compatible schemas and bytes.",
 Schema,.proto,TRUE,TRUE,TRUE,TRUE,TRUE,0.876,3.211,Protocol Buffers definition. Highlighted source and editing in Files. Workbench Structured Data handles compatible schemas and bytes.,
 Schema,.thrift,TRUE,TRUE,TRUE,TRUE,TRUE,0.94,9.325,Apache Thrift IDL,
 Schematic,.asc,TRUE,TRUE,TRUE,TRUE,FALSE,,,PADS Logic or PowerLogic first schematic sheet in an identified export.,

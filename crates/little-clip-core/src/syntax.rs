@@ -352,6 +352,7 @@ static LANGUAGES: &[LanguageSpec] = &[
     LanguageSpec::new("bpmn", "BPMN", &["bpmn", "bpmn2"], "xml", &["bpmn2"]),
     LanguageSpec::new("bytefield", "Bytefield", &["bytefield"], "txt", &[]),
     LanguageSpec::new("c", "C", &["c", "h"], "txt", &[]),
+    LanguageSpec::new("capnp", "Cap'n Proto", &["capnp"], "cpp", &[]),
     LanguageSpec::new(
         "clj",
         "Clojure",
@@ -1073,6 +1074,7 @@ mod tests {
         assert_eq!(detect_language("", Some("glsl")), "glsl");
         assert_eq!(detect_language("", Some("cmake")), "cmake");
         assert_eq!(detect_language("", Some("proto")), "proto");
+        assert_eq!(detect_language("", Some("CAPNP")), "capnp");
         assert_eq!(detect_language("", Some("graphql")), "graphql");
         assert_eq!(detect_language("", Some("tf")), "tf");
         assert_eq!(detect_language("", Some("nix")), "nix");
@@ -1269,6 +1271,7 @@ mod tests {
             assert_eq!(highlight_syntax("toml", newlines).name, "Configuration");
             assert_eq!(highlight_syntax("yaml", newlines).name, "YAML");
             assert_eq!(highlight_syntax("md", newlines).name, "Markdown");
+            assert_eq!(highlight_syntax("capnp", newlines).name, "Cap'n Proto");
             assert_eq!(highlight_syntax("css", newlines).name, "CSS");
             assert_eq!(highlight_syntax("sass", newlines).name, "CSS");
             assert_eq!(highlight_syntax("scss", newlines).name, "CSS");

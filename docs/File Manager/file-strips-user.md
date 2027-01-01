@@ -152,7 +152,7 @@ The header tells you what the row counts. A document can have more pages, cells 
 | [Model tensors and graphs](strip:tensor-models) | .safetensors .gguf .onnx | Declared tensor shapes, model metadata or graph operators. Inspection does not run the model. |
 | [Chess games](strip:chess) | .pgn | Recorded moves and replayed board positions. |
 | [Family records](strip:genealogy) | .ged | People, families and links from GEDCOM records. |
-| [Markdown](strip:markdown) | .md .markdown | Text minimap with front matter when present. |
+| [Markdown](strip:markdown) | .md .markdown .mdown | Text minimap with front matter when present. |
 | [Obsidian Bases](strip:base) | .base | Saved views, filters and properties. Open the [Base viewer](../Studios/data-user.md#obsidian-bases) to see matching notes. |
 | [License summaries](strip:license) | LICENSE COPYING .md .txt | Three columns summarize a matching template. **Closest template** flags different wording. Open the [License tab](../Studios/documents-user.md#licenses) to compare edits. |
 
@@ -519,6 +519,7 @@ Each minimap shows the sample source as text. Files never executes these samples
 | [Bazel](strip:source-bzl) | .bzl .bazel | `ports = ["north", "south"]` |
 | [Brainfuck](strip:source-bf) | .bf | `++++++++[>++++++++<-]>+.` |
 | [C](strip:source-c) | .c .h | `int twice(int n) { return n * 2; }` |
+| [Cap’n Proto](strip:source-capnp) | .capnp | `struct Port { name @0 :Text; }` |
 | [Clojure](strip:source-clj) | .clj .cljs .cljc .edn | `(defn twice [n] (* 2 n))` |
 | [CMake](strip:source-cmake) | .cmake | `set(PORTS north south)` |
 | [COBOL](strip:source-cob) | .cob .cbl | `DISPLAY "HARBOR".` |

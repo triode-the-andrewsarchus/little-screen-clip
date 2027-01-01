@@ -1,0 +1,32 @@
+%YAML 1.2
+---
+name: Cap'n Proto
+file_extensions: [capnp]
+scope: source.capnp
+contexts:
+  main:
+    - match: '#.*$'
+      scope: comment.line.number-sign.capnp
+    - match: '"'
+      push:
+        - meta_scope: string.quoted.double.capnp
+        - match: '\\.'
+          scope: constant.character.escape.capnp
+        - match: '"'
+          pop: true
+    - match: '\b(struct|enum|interface|union|group|annotation|const|using|import|extends|embed)\b'
+      scope: keyword.declaration.capnp
+    - match: '\b(Void|Bool|U?Int(8|16|32|64)|Float(32|64)|Text|Data|List|AnyPointer|AnyStruct|AnyList|Capability)\b'
+      scope: storage.type.capnp
+    - match: '\b(true|false|void|inf|nan)\b'
+      scope: constant.language.capnp
+    - match: '@(0x[0-9A-Fa-f]+|\d+)\b'
+      scope: constant.numeric.ordinal.capnp
+    - match: '\$[A-Za-z_][\w.]*'
+      scope: entity.name.function.annotation.capnp
+    - match: '\b[A-Z]\w*\b'
+      scope: entity.name.type.capnp
+    - match: '\b(0x[0-9A-Fa-f]+|\d+(\.\d+)?([eE][+-]?\d+)?)\b'
+      scope: constant.numeric.capnp
+    - match: '->|[=:]'
+      scope: keyword.operator.capnp

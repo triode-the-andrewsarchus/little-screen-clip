@@ -120,6 +120,7 @@ fn text_preview_rasters_have_readable_ink_on_light_and_dark_cards() {
 fn text_preview_syntax_resolution_matches_workbench_supported_languages() {
     assert_eq!(find_syntax("ts").name, "TypeScript");
     assert_eq!(find_syntax("tsx").name, "TypeScript");
+    assert_eq!(find_syntax("capnp").name, "Cap'n Proto");
     assert_eq!(find_syntax("toml").name, "Configuration");
     assert_eq!(find_syntax("ini").name, "Configuration");
     assert_eq!(find_syntax("kdl").name, "Configuration");
@@ -189,6 +190,7 @@ fn structured_and_code_previews_reuse_only_the_current_file_revision() {
         b"MThd\0\0\0\x06\0\0\0\x01\0\x60MTrk\0\0\0\x0c\0\x90\x3c\x5a\x60\x80\x3c\0\0\xff\x2f\0";
     let fixtures = [
         ("card.rs", b"fn first() {}" as &[u8]),
+        ("card.capnp", b"struct Port { name @0 :Text; }"),
         ("card.csv", b"note,velocity\nC4,90\n"),
         ("card.mid", midi),
     ];

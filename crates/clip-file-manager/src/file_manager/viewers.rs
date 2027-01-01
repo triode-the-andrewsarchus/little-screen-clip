@@ -2146,6 +2146,27 @@ mod tests {
     }
 
     #[test]
+    fn schema_files_open_as_editable_source_and_have_named_strips() {
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = false.into();
+        for (extension, language, body) in [
+            ("CAPNP", "Cap'n Proto", "struct Port { name @0 :Text; }"),
+            ("proto", "Protobuf", "message Port { string name = 1; }"),
+        ] {
+            let path = dir.path().join(format!("link.{extension}"));
+            std::fs::write(&path, body).unwrap();
+            assert!(super::super::text_strip::known_text(&path));
+            let strip = super::super::text_strip::load(&path, &cancel).unwrap();
+            assert_eq!(strip.language, language);
+            let Loaded::Text(session, None) = load(&path, &AppConfig::default(), &cancel).unwrap()
+            else {
+                panic!("{extension} did not open in the text editor")
+            };
+            assert_eq!(session.preview.content.as_str(), body);
+        }
+    }
+
+    #[test]
     fn comfy_json_keeps_source_and_loads_an_inspectable_graph() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("workflow.json");

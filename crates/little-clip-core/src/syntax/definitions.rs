@@ -1,6 +1,9 @@
 /// Bundled Sublime Syntax definition for configuration formats (TOML, INI, KDL, etc.).
 pub const CONFIG_SUBLIME_SYNTAX: &str = include_str!("config.sublime-syntax");
 
+/// Shared schema grammar for Cap'n Proto definitions.
+pub const CAPNP_SUBLIME_SYNTAX: &str = include_str!("capnp.sublime-syntax");
+
 /// Bundled Sublime Syntax definition for TypeScript and TSX formats.
 pub const TYPESCRIPT_SUBLIME_SYNTAX: &str = include_str!("typescript.sublime-syntax");
 
