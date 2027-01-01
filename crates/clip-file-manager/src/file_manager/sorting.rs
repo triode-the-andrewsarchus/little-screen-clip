@@ -364,7 +364,7 @@ fn named_family(ext: &str) -> Option<Category> {
         | "vstpreset" | "wt" => C::AudioProject,
         "eph" | "horizons" | "oem" | "kvn" => C::Geography,
         "xmind" | "vsd" | "vdx" | "vsdx" => C::Diagram,
-        "xmp" | "cpg" | "aae" | "pp3" => C::Sidecar,
+        "xmp" | "cpg" | "aae" | "cos" | "pp3" => C::Sidecar,
         "har" => C::PacketCapture,
         "dbc" => C::CanCapture,
         "nbt" | "mcr" | "schematic" | "schem" | "litematic" | "mcworld" | "mctemplate"

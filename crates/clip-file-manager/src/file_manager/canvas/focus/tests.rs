@@ -482,6 +482,9 @@ fn structured_records_reach_strips_readers_and_inline_canvas_controls() {
 #[test]
 fn visual_records_reach_the_file_and_canvas_readers() {
     check_fixtures(&[
+        "harbor.xmp",
+        "harbor.aae",
+        "harbor.cos",
         "pennant.lbrn",
         "tile.lbrn2",
         "surface.npy",

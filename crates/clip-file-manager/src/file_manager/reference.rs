@@ -111,6 +111,33 @@ use std::{
     },
 };
 
+// Source-only readers (including focused Canvas copies) cannot discover
+// surrounding content. Ordinary strips may load only known local package data.
+fn inspection_resources(
+    resolved: &Path,
+    path: &Path,
+    ext: &str,
+    focus: Option<CompanionScope>,
+) -> Option<DocumentResources> {
+    if matches!(focus, Some(CompanionScope::SourceOnly)) {
+        return None;
+    }
+    let dir = match ext {
+        "xmp" | "cos" | "aae" => {
+            clip_file_formats::inspection::sidecar::resource_directory(resolved, ext)?
+        }
+        "pxm-directory" => path.parent()?.parent()?,
+        "vmt" | "zarr-directory" | "pxd-directory" => path.parent()?,
+        "rpp" | "als" | "dawproject" | "tscn" | "tres" | "bwproject" | "idml" | "vpk"
+            if focus.is_some() =>
+        {
+            path.parent()?
+        }
+        _ => return None,
+    };
+    DocumentResources::in_directory(dir).ok()
+}
+
 fn read_inspection(
     path: &Path,
     ext: &str,
@@ -120,25 +147,7 @@ fn read_inspection(
     let mut file =
         little_clip_core::file_source::open_regular_file(path, true).map_err(|e| e.to_string())?;
     let source = little_clip_core::file_source::FileSource::capture_file(&file)?;
-    let companions = if (matches!(
-        ext,
-        "vmt" | "zarr-directory" | "pxd-directory" | "pxm-directory"
-    ) && !matches!(focus, Some(CompanionScope::SourceOnly)))
-        || matches!(focus, Some(CompanionScope::Local))
-            && matches!(
-                ext,
-                "rpp" | "als" | "dawproject" | "tscn" | "tres" | "bwproject" | "idml" | "vpk"
-            ) {
-        let parent = path.parent();
-        let dir = if ext == "pxm-directory" {
-            parent.and_then(Path::parent)
-        } else {
-            parent
-        };
-        dir.and_then(|p| DocumentResources::in_directory(p).ok())
-    } else {
-        None
-    };
+    let companions = inspection_resources(source.path(), path, ext, focus);
     let data = if focus.is_some() {
         inspect_viewer(&mut file, ext, token, companions.as_ref())?
     } else {

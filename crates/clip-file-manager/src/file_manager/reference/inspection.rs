@@ -10,6 +10,7 @@ pub(super) mod materials;
 mod outline;
 mod paging;
 mod register;
+mod sidecar;
 mod storage;
 mod visual;
 mod voxel;
@@ -27,6 +28,7 @@ pub(in crate::file_manager) struct Inspector {
     pager: paging::Reader,
     artwork: artwork::State,
     arrays: arrays::State,
+    sidecar: sidecar::State,
     layers: layers::State,
     voxel: voxel::State,
     blocks: blocks::State,
@@ -102,6 +104,7 @@ impl Inspector {
             return;
         }
         match &doc.visual {
+            Visual::Photo(photo) => self.sidecar.show(ui, ready.texture.as_ref(), doc, photo, c),
             Visual::LightBurn(project) => {
                 self.lightburn
                     .show(ui, ready.texture.as_ref(), doc, project)
@@ -714,7 +717,9 @@ pub(super) fn strip(ui: &Ui, rect: Rect, doc: &Report, c: WorkbenchColors) {
         Visual::Binary(profile) => {
             return binary::ribbon(ui, with_summary(ui, rect, doc, c), profile, c);
         }
-        Visual::LightBurn(_) => return facts(ui, rect, &doc.summary, doc.rows.iter(), c),
+        Visual::LightBurn(_) | Visual::Photo(_) => {
+            return facts(ui, rect, &doc.summary, doc.rows.iter(), c);
+        }
         Visual::Artwork(data) => return artwork::strip(ui, rect, doc, data, c),
         Visual::Arrays(data) => return arrays::strip(ui, rect, data, c),
         Visual::Voxel(data) => return voxel::strip(ui, rect, data, c),

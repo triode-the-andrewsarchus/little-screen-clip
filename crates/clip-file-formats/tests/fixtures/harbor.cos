@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<IMG>
+    <VAR Engine="1500">
+        <E K="Exposure" V="0.25" />
+        <E K="Rating" V="5" />
+        <E K="ColorTag" V="Blue" />
+        <E K="WhiteBalanceKelvin" V="4900" />
+        <E K="Content_Keywords" V="Harbor" />
+    </VAR>
+</IMG>

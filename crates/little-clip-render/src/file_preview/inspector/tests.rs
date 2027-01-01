@@ -190,3 +190,20 @@ fn copied_artwork_disguised_as_engineering_files_uses_the_same_inspector() {
         );
     }
 }
+
+#[test]
+fn standalone_sidecars_keep_their_adjustments_without_browsing_neighbors() {
+    for name in ["harbor.xmp", "harbor.aae", "harbor.cos"] {
+        let path = fixture(name);
+        assert!(candidate(&path));
+        let Some(Preview::Summary(card)) = load(&path, &false.into()) else {
+            panic!("{name}")
+        };
+        assert!(!card.rows.is_empty());
+        assert!(
+            card.rows
+                .iter()
+                .any(|(label, _)| label == "Rating" || label == "Crop bounds")
+        );
+    }
+}

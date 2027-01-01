@@ -76,7 +76,9 @@ pub fn load_checked(
     result
 }
 
-fn decode_source(
+/// Decode from a retained ordinary input. The path is a format hint only.
+/// Callers own the revision check and any validation of related files.
+pub fn decode_source(
     file: &mut File,
     path: &Path,
     edge: u32,

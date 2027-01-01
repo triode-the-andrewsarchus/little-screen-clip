@@ -19,6 +19,8 @@ pub mod linux_config;
 pub mod outline;
 pub mod probe;
 pub mod profile;
+mod property_list;
+pub mod sidecar;
 mod software;
 mod special_raster;
 pub mod storage;
@@ -95,6 +97,7 @@ pub enum Visual {
     Blocks(Box<blocks::Blocks>),
     Levels(Box<levels::Levels>),
     LightBurn(std::sync::Arc<lightburn::Project>),
+    Photo(Box<sidecar::Photo>),
     Graph(Box<graph::Graph>),
     Asset(Box<visual::Asset>),
     Frames(paging::Frames),
@@ -233,6 +236,7 @@ impl Report {
     }
     pub fn heap_bytes(&self) -> usize {
         let visual = match &self.visual {
+            Visual::Photo(v) => v.heap_bytes(),
             Visual::LightBurn(v) => v.heap_bytes(),
             Visual::Artwork(v) => v.heap_bytes(),
             Visual::Arrays(v) => v.heap_bytes(),
@@ -403,6 +407,7 @@ fn read_scoped(
         ("pxd-directory" | "pxm-directory", Some(dir)) => {
             design::read_directory(file, dir, cancel)?
         }
+        ("xmp" | "aae" | "cos", dir) => sidecar::read(file, ext, &source, dir, cancel)?,
         ("vmt", dir) => levels::material(file, dir, cancel)?,
         _ => decode(file, ext, cancel, strip)?,
     };
