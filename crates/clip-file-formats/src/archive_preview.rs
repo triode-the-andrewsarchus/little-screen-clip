@@ -2,7 +2,9 @@
 use little_clip_core::{CommandRequest, process::bundled_worker};
 use rustix::process::Resource;
 use std::{
+    borrow::Cow,
     fs::File,
+    io::Read,
     path::{Component, Path},
     sync::atomic::AtomicBool,
     time::Duration,
@@ -77,6 +79,31 @@ pub fn header(input: &mut &[u8]) -> Result<(String, bool, u64), String> {
     let row = serde_json::from_slice(&input[..end]).map_err(|e| e.to_string())?;
     *input = &input[end + 1..];
     Ok(row)
+}
+
+/// ZIP equivalent of a worker header, borrowing the name when possible.
+/// The fields are the original name, directory flag and uncompressed size.
+pub type ZipHeader<'a> = (Cow<'a, str>, bool, u64);
+
+/// Read central-directory metadata without decompressing a member.
+/// Both inventory views skip links and special files. Callers performing
+/// extraction must reject an archive if any member was skipped.
+///
+/// # Errors
+/// Returns an error if the member name cannot be decoded.
+pub fn zip_header<'a, R: Read + ?Sized>(
+    member: &'a zip::read::ZipFile<'_, R>,
+) -> Result<Option<ZipHeader<'a>>, String> {
+    let kind = member.unix_mode().unwrap_or(0) & 0o170000;
+    if member.is_symlink() || !matches!(kind, 0 | 0o100000 | 0o040000) {
+        return Ok(None);
+    }
+    let name = member.name().map_err(|error| error.to_string())?;
+    Ok(Some((
+        name,
+        member.is_dir() || kind == 0o040000,
+        member.size(),
+    )))
 }
 
 /// Validates an archive member name and normalizes its ordinary path components.

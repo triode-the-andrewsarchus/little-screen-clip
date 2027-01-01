@@ -373,8 +373,8 @@ impl Members {
         &mut self,
         member: &zip::read::ZipFile<'_, R>,
     ) -> Result<Option<u64>, String> {
-        let kind = member.unix_mode().unwrap_or(0) & 0o170000;
-        if member.is_symlink() || !matches!(kind, 0 | 0o100000 | 0o040000) {
+        let Some((name, directory, size)) = clip_file_formats::archive_preview::zip_header(member)?
+        else {
             if self.output.is_some() {
                 return Err(
                     "Archive contains links or special files; browsing was not opened".into(),
@@ -383,15 +383,13 @@ impl Members {
             self.omitted += 1;
             self.observed += 1;
             return Ok(None);
-        }
+        };
         let ordinal = self.observed;
-        let directory = member.is_dir() || kind == 0o040000;
-        let name = member.name().map_err(|error| error.to_string())?;
-        self.add(&name, directory, member.size())?;
+        self.add(&name, directory, size)?;
         Ok(((self.output.is_some() || self.target == Some(ordinal))
             && self.observed > ordinal
             && !directory)
-            .then_some(member.size()))
+            .then_some(size))
     }
 
     fn add_tar<R: std::io::Read>(

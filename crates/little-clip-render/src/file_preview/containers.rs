@@ -1,7 +1,7 @@
 //! Offline previews of guarded publications and archive members.
 use super::{Preview, Summary};
 use clip_file_formats::{
-    archive_preview::{comic_page_name, header, member_path, run_reader},
+    archive_preview::{comic_page_name, header, member_path, run_reader, zip_header},
     ebook::Book,
 };
 use little_clip_core::{
@@ -91,7 +91,6 @@ pub(super) fn load(path: &Path, cancel: &AtomicBool) -> Option<Preview> {
         Format::Stream(kind) => stream(&file, kind, &title, path, cancel),
     }?;
     source.check_file(&file).ok()?;
-    source.check().ok()?;
     (!cancel.load(Ordering::Relaxed)).then_some(preview)
 }
 
@@ -200,19 +199,10 @@ fn zip(file: &File, title: &str, comic: bool, cancel: &AtomicBool) -> Option<Pre
             return None;
         }
         let entry = archive.by_index_raw(ordinal).ok()?;
-        let mode = entry.unix_mode().unwrap_or(0) & 0o170000;
-        if entry.is_symlink() || !matches!(mode, 0 | 0o100000 | 0o040000) {
+        let Some((name, directory, size)) = zip_header(&entry).ok()? else {
             continue;
-        }
-        let name = entry.name().ok()?;
-        if let Some(member) = Member::new(
-            ordinal,
-            &name,
-            entry.is_dir() || mode == 0o040000,
-            entry.size(),
-        )
-        .ok()?
-        {
+        };
+        if let Some(member) = Member::new(ordinal, &name, directory, size).ok()? {
             members.push(member);
         }
     }
