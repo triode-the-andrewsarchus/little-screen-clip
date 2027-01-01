@@ -138,6 +138,10 @@ impl Summary {
     }
 
     pub fn aspect(&mut self, field: Field, width: u32, height: u32) {
+        self.fraction(field, width.into(), height.into());
+    }
+
+    pub fn fraction(&mut self, field: Field, width: u64, height: u64) {
         if width == 0 || height == 0 {
             return;
         }
@@ -147,7 +151,7 @@ impl Summary {
         }
         self.measurement(
             field,
-            f64::from(width) / f64::from(height),
+            width as f64 / height as f64,
             format!("{}:{}", width / a, height / a),
         );
     }

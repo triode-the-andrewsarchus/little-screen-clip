@@ -1,6 +1,7 @@
 //! Bounded metadata extraction over owned custom stream I/O.
 
 use ffmpeg_next as ffmpeg;
+mod picture;
 use std::{
     fs::File,
     io::Seek,
@@ -38,6 +39,8 @@ pub(super) fn describe(input: &mut ffmpeg::format::context::Input, len: u64) -> 
     serde_json::json!({
         "streams": streams,
         "format": {
+            "format_name":input.format().name(),
+            "chapter_count":input.nb_chapters(),
             "start_time": (start_time != ffmpeg::ffi::AV_NOPTS_VALUE).then(|| (start_time as f64 / 1_000_000.0).to_string()),
             "duration": duration.map(|seconds| seconds.to_string()),
             "bit_rate": bit_rate.to_string(),
@@ -202,6 +205,7 @@ fn stream_metadata(stream: ffmpeg::Stream<'_>) -> serde_json::Value {
                 .and_then(|format| sample_formats.get(format))
         );
     } else if medium == "video" {
+        picture::describe(&stream, raw, &mut value);
         value["width"] = raw.width.into();
         value["height"] = raw.height.into();
         if let Ok(Some(matrix)) = crate::video::stream_matrix(&stream)
@@ -262,10 +266,35 @@ mod tests {
         file.write_all(&wav).unwrap();
         file.seek(std::io::SeekFrom::End(0)).unwrap();
         let value = probe(file, "wav").unwrap();
+        assert_eq!(value["format"]["format_name"], "wav");
+        assert_eq!(value["format"]["chapter_count"], 0);
         assert_eq!(value["streams"][0]["codec_name"], "pcm_s16le");
         assert_eq!(value["streams"][0]["duration"], "0.1");
         assert_eq!(value["streams"][0]["sample_rate"], "8000");
         assert_eq!(value["streams"][0]["channels"], 1);
+    }
+
+    #[test]
+    fn real_video_probes_keep_cover_art_distinct_and_report_picture_fields() {
+        let data = include_bytes!("../../little-clip-core/tests/fixtures/video/with-cover.mp4");
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(data).unwrap();
+        let info = probe(file, clip_media_protocol::VIDEO_FORMATS).unwrap();
+        let streams = info["streams"].as_array().unwrap();
+        let video = streams
+            .iter()
+            .find(|s| s["codec_type"] == "video" && s["disposition"]["attached_pic"] == 0)
+            .unwrap();
+        assert!(
+            info["format"]["format_name"]
+                .as_str()
+                .unwrap()
+                .contains("mp4")
+        );
+        assert_eq!(video["width"], 160);
+        assert!(video["bits_per_raw_sample"].is_u64());
+        assert!(video["chroma"].is_string());
+        assert!(video["nb_frames"].as_u64().unwrap() > 0);
     }
 
     #[test]

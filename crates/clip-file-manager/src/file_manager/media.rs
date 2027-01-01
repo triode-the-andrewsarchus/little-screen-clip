@@ -4,7 +4,7 @@ use little_clip_core::{ImageThumbnail, media_backend};
 use std::{sync::Arc, time::Duration};
 
 pub(in crate::file_manager) use little_clip_core::media_stream as timing;
-mod video_details;
+pub(super) mod video_details;
 
 #[derive(Default)]
 pub(in crate::file_manager) struct MusicMetadata {
@@ -440,7 +440,6 @@ pub(super) struct VideoMetadata {
     pub(super) codec: String,
     pub(super) size_bytes: u64,
     pub(super) frame_interval_ms: u64,
-    pub(super) frame_rate: Option<f64>,
     pub(super) description: String,
     pub(super) audio_description: String,
     pub(super) audio_tracks: u32,
@@ -531,7 +530,6 @@ fn read_video(
         stream,
         size_bytes,
         codec: video["codec_name"].as_str().unwrap_or_default().into(),
-        frame_rate,
         frame_interval_ms: frame_rate
             .map(|fps| (1000.0 / fps).ceil().clamp(1.0, 60_000.0) as u64)
             .unwrap_or(40),
@@ -586,7 +584,7 @@ pub(in crate::file_manager) fn video_preview(
 
 // Core's preview metadata reader does not distinguish an attached cover from the
 // stream played here. Inspect one selected stream and pass its index to FFplay.
-fn stream_metadata(value: &serde_json::Value) -> Result<(usize, u32, u32, u64), String> {
+pub(super) fn stream_metadata(value: &serde_json::Value) -> Result<(usize, u32, u32, u64), String> {
     let (index, stream) = selected_video_stream(value)?;
     let width = stream["width"].as_u64().unwrap_or(0);
     let height = stream["height"].as_u64().unwrap_or(0);

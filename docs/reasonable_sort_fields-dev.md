@@ -142,51 +142,51 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
   - [x] License type / EULA link
 
 - [ ] Video
-  - [ ] General Video Attributes
+  - [x] General Video Attributes
     - [x] Duration
     - [x] Resolution / Dimensions (pixel width × height: 4K, 1080p, 720p)
     - [x] Video width (pixels)
     - [x] Video height (pixels)
     - [x] Aspect ratio (16:9, 21:9 anamorphic, 4:3, 9:16 vertical)
-    - [ ] Display aspect ratio (DAR) vs Storage aspect ratio (SAR / pixel aspect ratio)
+    - [x] Display aspect ratio (DAR) vs Storage aspect ratio (SAR / pixel aspect ratio)
     - [x] Video codec (H.264 / AVC, H.265 / HEVC, AV1, VP9, ProRes, DNxHD)
-    - [ ] Container format (MP4, MKV, QuickTime MOV, WebM, AVI, MXF, TS)
-    - [ ] Video stream bitrate (kbps / Mbps)
-    - [ ] Overall file bitrate (kbps / Mbps)
+    - [x] Container format (MP4, MKV, QuickTime MOV, WebM, AVI, MXF, TS)
+    - [x] Video stream bitrate (kbps / Mbps)
+    - [x] Overall file bitrate (kbps / Mbps)
     - [x] Frame rate / FPS (23.976, 24, 25, 29.97, 30, 50, 60, 120 fps)
-    - [ ] Variable frame rate (VFR) vs Constant frame rate (CFR)
-    - [ ] Total video frame count
-    - [ ] Color bit depth (8-bit, 10-bit HDR, 12-bit)
-    - [ ] Chroma subsampling (4:2:0, 4:2:2, 4:4:4)
-    - [ ] Color profile / Transfer characteristics (BT.709, BT.2020, HDR10 PQ, HLG, Dolby Vision)
-    - [ ] Scan type (Progressive vs Interlaced)
-    - [ ] Video stream count
-  - [ ] Audio Tracks in Video
-    - [ ] Audio track count
-    - [ ] Primary audio codec (AAC, Opus, AC-3, E-AC-3, DTS, PCM, FLAC)
-    - [ ] Audio channels (Mono, Stereo, 5.1 surround, 7.1 surround, Dolby Atmos)
-    - [ ] Audio sample rate (44.1 kHz, 48 kHz, 96 kHz)
-    - [ ] Audio stream languages (ISO 639-1 / 639-2 codes)
-  - [ ] Subtitles & Chapters in Video
-    - [ ] Subtitle track count
-    - [ ] Subtitle languages
-    - [ ] Subtitle formats (SRT, ASS/SSA, VTT, PGS, VobSub)
-    - [ ] Chapter count (number of embedded chapter markers)
+    - [x] Variable frame rate (VFR) vs Constant frame rate (CFR) The clock hint compares average and nominal rates. Equal rates alone cannot prove constant frame spacing.
+    - [x] Total video frame count Uses recorded frame totals only.
+    - [x] Color bit depth (8-bit, 10-bit HDR, 12-bit)
+    - [x] Chroma subsampling (4:2:0, 4:2:2, 4:4:4)
+    - [x] Color profile / Transfer characteristics (BT.709, BT.2020, HDR10 PQ, HLG, Dolby Vision)
+    - [x] Scan type (Progressive vs Interlaced)
+    - [x] Video stream count
+  - [x] Audio Tracks in Video
+    - [x] Audio track count
+    - [x] Primary audio codec (AAC, Opus, AC-3, E-AC-3, DTS, PCM, FLAC)
+    - [x] Audio channels (Mono, Stereo, 5.1 surround, 7.1 surround, Dolby Atmos)
+    - [x] Audio sample rate (44.1 kHz, 48 kHz, 96 kHz)
+    - [x] Audio stream languages (ISO 639-1 / 639-2 codes)
+  - [x] Subtitles & Chapters in Video
+    - [x] Subtitle track count
+    - [x] Subtitle languages
+    - [x] Subtitle formats (SRT, ASS/SSA, VTT, PGS, VobSub)
+    - [x] Chapter count (number of embedded chapter markers)
   - [ ] Specialized Video Metadata
-    - [ ] Production timecode (SMPTE timecode start e.g. `01:00:00:00`)
-    - [ ] Title / Episode name / Show title
-    - [ ] Recording date / Creation time
+    - [x] Production timecode (SMPTE timecode start e.g. `01:00:00:00`)
+    - [x] Title / Episode name / Show title
+    - [x] Recording date / Creation time
     - [ ] Scene cut / Shot count
     - [ ] Average shot duration (seconds)
     - [ ] Motion activity level (High action vs static)
     - [ ] Dialogue / Speech ratio vs Music/Silence
     - [ ] Crop bar detection (letterbox / pillarbox aspect ratio)
-    - [ ] 360-degree video projection (Equirectangular, Cubemap, Half-equirectangular)
-    - [ ] Stereoscopic 3D mode (Monoscopic, Side-by-side, Top-and-bottom)
-  - [ ] Subtitle and Caption Files (Standalone)
-    - [ ] Subtitle entry / Cue count
-    - [ ] Total subtitle duration (time from first cue to last cue)
-    - [ ] Spoken language
+    - [x] 360-degree video projection (Equirectangular, Cubemap, Half-equirectangular)
+    - [x] Stereoscopic 3D mode (Monoscopic, Side-by-side, Top-and-bottom)
+  - [x] Subtitle and Caption Files (Standalone)
+    - [x] Subtitle entry / Cue count
+    - [x] Total subtitle duration (time from first cue to last cue)
+    - [x] Spoken language Explicit caption language wins over a labeled filename hint such as `.fr.srt`.
 
 - [ ] Audio
   - [ ] General Audio Attributes

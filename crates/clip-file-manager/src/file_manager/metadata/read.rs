@@ -1,4 +1,5 @@
 //! Reuses each format's bounded header/package reader, never rendered previews.
+mod av;
 mod data;
 mod electronics;
 mod games;
@@ -188,7 +189,7 @@ fn read_tags(
         | Category::Motion
         | Category::Fabrication
         | Category::Laser => geometry::read(input, out)?,
-        Category::Video => video(entry, cancel, out)?,
+        Category::Video | Category::Subtitle => av::read(input, out)?,
         Category::Book | Category::Handwriting => document(input, out)?,
         Category::Gps | Category::VectorMap | Category::RasterMap => geography(input, out)?,
         _ => {}
@@ -229,19 +230,6 @@ fn vcv_patch(
     out.number(Field::Modules, document.modules.len());
     out.number(Field::Cables, document.cables.len());
     out.number(Field::Rows, document.row_count());
-    Ok(())
-}
-
-fn video(entry: &Entry, cancel: &AtomicBool, out: &mut Summary) -> Result<(), String> {
-    let metadata = super::super::media::inspect_video_header(&entry.path, cancel)?;
-    out.dimensions(metadata.dimensions.0, metadata.dimensions.1);
-    out.text(Field::Codec, metadata.codec);
-    if metadata.duration_ms > 0 {
-        out.number(Field::Duration, metadata.duration_ms);
-    }
-    if let Some(fps) = metadata.frame_rate {
-        out.measurement(Field::Fps, fps, format!("{fps:.2} fps"));
-    }
     Ok(())
 }
 
@@ -795,6 +783,21 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn caption_spans_exclude_initial_silence_and_include_overlaps() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.es.srt");
+        std::fs::write(
+            &path,
+            "1\n00:00:03,500 --> 00:00:06,000\nOne\n\n2\n00:00:04,000 --> 00:00:05,000\nTwo\n",
+        )
+        .unwrap();
+        let out = load(&entry(&path), &AtomicBool::new(false)).unwrap();
+        assert_eq!(out.count(Field::Cues), Some(2));
+        assert_eq!(out.count(Field::Duration), Some(2500));
+        assert_eq!(out.cell(Field::Language), "es (name)");
     }
 
     #[test]

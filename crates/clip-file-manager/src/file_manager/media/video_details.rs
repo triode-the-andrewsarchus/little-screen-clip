@@ -77,7 +77,7 @@ fn duration(milliseconds: u64) -> String {
     }
 }
 
-pub(super) fn frame_rate(stream: &Value) -> Option<f64> {
+pub(in crate::file_manager) fn frame_rate(stream: &Value) -> Option<f64> {
     ["avg_frame_rate", "r_frame_rate"]
         .into_iter()
         .find_map(|key| {
@@ -145,7 +145,7 @@ fn audio_description(value: &Value) -> String {
     }
 }
 
-fn channel_layout(stream: &Value) -> Option<String> {
+pub(in crate::file_manager) fn channel_layout(stream: &Value) -> Option<String> {
     let layout = stream["channel_layout"]
         .as_str()
         .filter(|s| !s.is_empty() && *s != "unknown");
@@ -162,7 +162,7 @@ fn channel_layout(stream: &Value) -> Option<String> {
     }
 }
 
-fn video_bitrate(stream: &Value) -> Option<u64> {
+pub(in crate::file_manager) fn video_bitrate(stream: &Value) -> Option<u64> {
     positive_integer(&stream["bit_rate"]).or_else(|| {
         stream["tags"]
             .as_object()?
@@ -174,7 +174,7 @@ fn video_bitrate(stream: &Value) -> Option<u64> {
     })
 }
 
-fn positive_integer(value: &Value) -> Option<u64> {
+pub(in crate::file_manager) fn positive_integer(value: &Value) -> Option<u64> {
     value
         .as_u64()
         .or_else(|| value.as_str()?.parse().ok())
