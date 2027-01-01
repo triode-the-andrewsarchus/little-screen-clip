@@ -167,11 +167,51 @@ struct Cube {
     max: [f32; 3],
     data: Vec<[f32; 3]>,
 }
-fn triple(mut parts: std::str::SplitWhitespace<'_>) -> Option<[f32; 3]> {
-    let mut next = || parts.next()?.parse::<f32>().ok().filter(|v| v.is_finite());
-    Some([next()?, next()?, next()?])
+
+// Parse each number directly out of its row. The partial parser stops
+// before a comment, but a suffix such as "0.2foo" must still be rejected.
+fn triple(mut line: &str) -> Option<[f32; 3]> {
+    let mut values = [0.; 3];
+    for value in &mut values {
+        line = line.trim_start();
+        let (x, used) = fast_float2::parse_partial::<f32, _>(line).ok()?;
+        line = &line[used..];
+        if !x.is_finite()
+            || line
+                .chars()
+                .next()
+                .is_some_and(|c| !c.is_whitespace() && c != '#')
+        {
+            return None;
+        }
+        *value = x;
+    }
+    Some(values)
 }
+
 impl Cube {
+    fn directive(&mut self, line: &str) -> Option<()> {
+        let directive = line.split('#').next()?;
+        let (key, rest) = directive
+            .split_once(char::is_whitespace)
+            .unwrap_or((directive, ""));
+        match key {
+            "TITLE" => (),
+            "LUT_3D_SIZE" => {
+                self.n = rest
+                    .split_whitespace()
+                    .next()?
+                    .parse()
+                    .ok()
+                    .filter(|n| (2..=129).contains(n))?
+            }
+            "DOMAIN_MIN" => self.min = triple(rest)?,
+            "DOMAIN_MAX" => self.max = triple(rest)?,
+            _ => return None,
+        }
+        Some(())
+    }
+
     fn parse(text: &str) -> Option<Self> {
         let mut lut = Self {
             n: 0,
@@ -179,53 +219,51 @@ impl Cube {
             max: [1.; 3],
             data: vec![],
         };
-        for line in text.lines() {
-            let line = line.split('#').next()?.trim();
-            let mut parts = line.split_whitespace();
-            match parts.next() {
-                None | Some("TITLE") => continue,
-                Some("LUT_3D_SIZE") => {
-                    lut.n = parts
-                        .next()?
-                        .parse()
-                        .ok()
-                        .filter(|n| (2..=129).contains(n))?
-                }
-                Some("DOMAIN_MIN") => lut.min = triple(parts)?,
-                Some("DOMAIN_MAX") => lut.max = triple(parts)?,
-                _ if lut.data.len() < lut.n.pow(3) => {
-                    lut.data.push(triple(line.split_whitespace())?)
-                }
+        for line in text.lines().map(str::trim_start) {
+            match line.as_bytes().first() {
+                None | Some(b'#') => continue,
+                Some(b'A'..=b'Z') => lut.directive(line)?,
+                _ if lut.data.len() < lut.n.pow(3) => lut.data.push(triple(line)?),
                 _ => return None,
             }
         }
-        (lut.n > 0 && lut.data.len() == lut.n.pow(3) && (0..3).all(|i| lut.min[i] < lut.max[i]))
-            .then_some(lut)
+        let valid_domain =
+            (0..3).all(|i| lut.min[i] < lut.max[i] && (lut.max[i] - lut.min[i]).is_finite());
+        (lut.n > 0 && lut.data.len() == lut.n.pow(3) && valid_domain).then_some(lut)
     }
-    fn apply(&self, p: [f32; 3]) -> [f32; 3] {
-        let index: [f32; 3] = std::array::from_fn(|i| {
-            ((p[i] - self.min[i]) / (self.max[i] - self.min[i])).clamp(0., 1.) * (self.n - 1) as f32
+
+    // Chart inputs are 8-bit. Compute each channel's two offsets and
+    // weights only once, preserving red-fastest .cube order.
+    fn sampler(&self) -> impl Fn([u8; 3]) -> [u8; 3] + '_ {
+        type Axis = [(usize, f32); 2];
+        let table: [[Axis; 256]; 3] = std::array::from_fn(|i| {
+            let stride = self.n.pow(i as u32);
+            let span = self.max[i] - self.min[i];
+            std::array::from_fn(|byte| {
+                let x =
+                    ((byte as f32 / 255. - self.min[i]) / span).clamp(0., 1.) * (self.n - 1) as f32;
+                let low = x as usize;
+                let high = (low + 1).min(self.n - 1);
+                [(stride * low, 1. - x.fract()), (stride * high, x.fract())]
+            })
         });
-        let mut result = [0.; 3];
-        for corner in 0..8 {
-            let mut weight = 1.;
-            let mut offset = 0;
-            for i in (0..3).rev() {
-                let high = corner >> i & 1;
-                weight *= if high == 1 {
-                    index[i].fract()
-                } else {
-                    1. - index[i].fract()
-                };
-                offset = offset * self.n + (index[i] as usize + high).min(self.n - 1);
+        move |[red, green, blue]| {
+            let mut sum = [0.; 3];
+            for (b, wb) in table[2][blue as usize] {
+                for (g, wg) in table[1][green as usize] {
+                    for (r, wr) in table[0][red as usize] {
+                        let weight = wb * wg * wr;
+                        for (channel, x) in sum.iter_mut().zip(self.data[b + g + r]) {
+                            *channel += weight * x;
+                        }
+                    }
+                }
             }
-            for (sum, x) in result.iter_mut().zip(self.data[offset]) {
-                *sum += weight * x
-            }
+            sum.map(channel)
         }
-        result
     }
 }
+
 // A single texture carries both versions of the same photograph and chart.
 // Build the source only once, off the UI thread. The LUT never changes the
 // cached pixels, even when several files are being previewed concurrently.
@@ -234,49 +272,42 @@ const PHOTO_HEIGHT: u32 = WIDTH * 3 / 4;
 const RAMP_HEIGHT: u32 = PHOTO_HEIGHT / 2;
 pub const PHOTO_FRACTION: f32 = PHOTO_HEIGHT as f32 / (PHOTO_HEIGHT + RAMP_HEIGHT) as f32;
 
-fn reference_chart() -> Result<image::RgbImage, String> {
-    let photo = image::load_from_memory_with_format(
-        little_clip_core::color::SYNTH_PHOTO_JPEG,
-        image::ImageFormat::Jpeg,
-    )
-    .map_err(|e| e.to_string())?
-    .thumbnail_exact(WIDTH, PHOTO_HEIGHT)
-    .into_rgb8();
-    Ok(image::RgbImage::from_fn(
-        WIDTH,
-        PHOTO_HEIGHT + RAMP_HEIGHT,
-        |x, y| {
-            if y < PHOTO_HEIGHT {
-                return *photo.get_pixel(x, y);
-            }
-            let y = y - PHOTO_HEIGHT;
-            let u = x as f32 / (WIDTH - 1) as f32;
-            let v = y as f32 / (RAMP_HEIGHT - 1) as f32;
-            let rgb = if y < 96 {
-                [0., 4., 2.].map(|shift| {
-                    let hue = ((u * 6. + shift) % 6. - 3.).abs();
-                    ((hue - 1.).clamp(0., 1.) * (1. - v) + v) * 0.94
-                })
-            } else if y < 120 {
-                [u; 3]
-            } else {
-                [u * 0.8 + 0.2, u * 0.74 + 0.11, u * 0.69 + 0.07]
-            };
-            image::Rgb(rgb.map(channel))
-        },
-    ))
+fn reference_chart() -> image::RgbImage {
+    const PHOTO: &[u8; (3 * WIDTH * PHOTO_HEIGHT) as usize] =
+        include_bytes!(concat!(env!("OUT_DIR"), "/lut_reference.rgb"));
+    let (pixels, _) = PHOTO.as_chunks::<3>();
+    image::RgbImage::from_fn(WIDTH, PHOTO_HEIGHT + RAMP_HEIGHT, |x, y| {
+        if y < PHOTO_HEIGHT {
+            return image::Rgb(pixels[(y * WIDTH + x) as usize]);
+        }
+        let y = y - PHOTO_HEIGHT;
+        let u = x as f32 / (WIDTH - 1) as f32;
+        let v = y as f32 / (RAMP_HEIGHT - 1) as f32;
+        let rgb = if y < 96 {
+            [0., 4., 2.].map(|shift| {
+                let hue = ((u * 6. + shift) % 6. - 3.).abs();
+                ((hue - 1.).clamp(0., 1.) * (1. - v) + v) * 0.94
+            })
+        } else if y < 120 {
+            [u; 3]
+        } else {
+            [u * 0.8 + 0.2, u * 0.74 + 0.11, u * 0.69 + 0.07]
+        };
+        image::Rgb(rgb.map(channel))
+    })
 }
 
 pub(super) fn cube(text: &str) -> Result<Preview, String> {
-    static REFERENCE: std::sync::LazyLock<Result<image::RgbImage, String>> =
+    static REFERENCE: std::sync::LazyLock<image::RgbImage> =
         std::sync::LazyLock::new(reference_chart);
     let lut = Cube::parse(text).ok_or("Expected a complete 3D .cube table")?;
-    let source = REFERENCE.as_ref().map_err(Clone::clone)?;
+    let apply = lut.sampler();
+    let source = &*REFERENCE;
     let mut chart = image::RgbaImage::new(WIDTH * 2, source.height());
     for (x, y, &image::Rgb(rgb)) in source.enumerate_pixels() {
         let [r, g, b] = rgb;
         chart.put_pixel(x, y, image::Rgba([r, g, b, 255]));
-        let [r, g, b] = lut.apply(rgb.map(|v| f32::from(v) / 255.)).map(channel);
+        let [r, g, b] = apply(rgb);
         chart.put_pixel(x + WIDTH, y, image::Rgba([r, g, b, 255]));
     }
     Ok(Preview {
@@ -294,9 +325,36 @@ mod tests {
         let c =
             Cube::parse("LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1")
                 .unwrap();
-        assert_eq!(c.apply([0.125, 0.75, 1.]), [0.125, 0.75, 1.]);
+        let apply = c.sampler();
+        for value in 0..=255 {
+            let rgb = [value, 255 - value, value / 2];
+            assert_eq!(apply(rgb), rgb);
+        }
         assert!(Cube::parse("LUT_3D_SIZE 2\n1 1 1").is_none());
     }
+
+    #[test]
+    fn lookup_clamps_each_axis_and_accepts_comments_and_exponents() {
+        let table = "TITLE \"unit\"\r\nLUT_3D_SIZE 2 # comment\n\
+                     DOMAIN_MIN +2.5e-1 0 0\nDOMAIN_MAX .75 1 .5\n\
+                     0 0 0#black\n1 0 0\n0\t1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1";
+        let cube = Cube::parse(table).unwrap();
+        let apply = cube.sampler();
+        assert_eq!(apply([0, 20, 255]), [0, 20, 255]);
+        assert_eq!(apply([128, 127, 64]), [129, 127, 128]);
+        assert_eq!(apply([255, 255, 0]), [255, 255, 0]);
+        for bad in [
+            "0-1 0",
+            "0 NaN 1",
+            "0 1 2foo",
+            "1 0 1e",
+            "1 0 1e500",
+            "0 0#1",
+        ] {
+            assert!(triple(bad).is_none(), "{bad}");
+        }
+    }
+
     #[test]
     fn photograph_and_ramps_each_have_a_graded_copy() {
         let lut = "LUT_3D_SIZE 2\n1 0 0\n0 0 0\n1 1 0\n0 1 0\n1 0 1\n0 0 1\n1 1 1\n0 1 1";

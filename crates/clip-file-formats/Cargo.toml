@@ -23,6 +23,7 @@ md-5 = "0.10"
 midly = "0.5"
 similar = "3.2"
 fastrand = "2"
+fast-float2 = "0.2"
 flate2 = "1.1"
 kamadak-exif = "0.6.2"
 crc32fast = "1"
@@ -54,6 +55,9 @@ ical = { version = "0.11", default-features = false, features = ["ical"] }
 zip.workspace = true
 
 tempfile = "3.27"
+
+[build-dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 
 [lints]
 workspace = true
