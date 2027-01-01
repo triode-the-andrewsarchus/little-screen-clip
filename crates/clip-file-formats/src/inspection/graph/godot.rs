@@ -23,22 +23,13 @@ pub(super) fn read(text: &str, ext: &str) -> Result<Report, String> {
             .map(|c| (c.get(1).unwrap().as_str(), c.get(2).unwrap().as_str()))
             .collect();
         let attr = |k| attrs.get(k).copied();
-        // A project stores its title inside [application], not in the
-        // section header used by scenes and resources.
-        let project = (ext == "godot" && kind == "application")
-            .then(|| {
-                body.lines().find_map(|line| {
-                    let (key, value) = line.split_once('=')?;
-                    (key.trim() == "config/name").then(|| value.trim().trim_matches('"'))
-                })
-            })
-            .flatten()
-            .filter(|s| !s.is_empty());
-        let name = project
-            .or_else(|| attr("name"))
-            .or_else(|| attr("path"))
-            .or_else(|| attr("id"))
-            .unwrap_or(kind);
+        let name = match (ext, kind) {
+            ("godot", "application") => project_name(body),
+            _ => attr("name"),
+        }
+        .or_else(|| attr("path"))
+        .or_else(|| attr("id"))
+        .unwrap_or(kind);
         let parent = attr("parent").and_then(|p| d.ids.get(p).copied());
         if let Some(path) = attr("path").and_then(|s| s.strip_prefix("res://")) {
             d.report.media_reference(path);
@@ -69,6 +60,16 @@ pub(super) fn read(text: &str, ext: &str) -> Result<Report, String> {
     }
     d.finish()
 }
+
+// A project puts its title in the application section body.
+fn project_name(body: &str) -> Option<&str> {
+    body.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        let value = value.trim().trim_matches('"');
+        (key.trim() == "config/name" && !value.is_empty()).then_some(value)
+    })
+}
+
 fn vector(line: &str) -> Option<[f32; 2]> {
     let v = line
         .trim()

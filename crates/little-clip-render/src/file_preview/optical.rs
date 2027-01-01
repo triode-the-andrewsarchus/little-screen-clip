@@ -2,7 +2,7 @@
 use super::{Preview, Summary};
 use clip_optics::{
     archive::{
-        MaskFile, Media, Samples,
+        Header, MaskFile, Media, Samples,
         bundle::{self, Entry, Role, Storage},
         preview::{self, Pixel, Plane, SampleGrid},
     },
@@ -38,10 +38,7 @@ pub(super) fn load(path: &Path, cancel: &AtomicBool) -> Option<Preview> {
             let edge = if kind == Media::LightField { 320 } else { 152 };
             let (header, size, pixels) =
                 preview::field(&mut file, length, kind, edge, cancel).ok()?;
-            let diagnostic = (kind != Media::LightField)
-                .then(|| diagnostic(header.samples, &pixels))
-                .flatten();
-            Preview::thumbnail(montage(size, &pixels, diagnostic, cancel)?)
+            montage(&header, size, &pixels, cancel)?
         }
         Media::Capture => capture(&mut file, length, cancel)?,
         Media::Bench => bench(&mut file, length)?,
@@ -73,11 +70,14 @@ fn diagnostic(samples: Samples, pixels: &[Pixel]) -> Option<Plane> {
 }
 
 fn montage(
+    header: &Header,
     [width, height]: [usize; 2],
     pixels: &[Pixel],
-    diagnostic: Option<Plane>,
     cancel: &AtomicBool,
-) -> Option<ImageThumbnail> {
+) -> Option<Preview> {
+    let diagnostic = (header.media() != Media::LightField)
+        .then(|| diagnostic(header.samples, pixels))
+        .flatten();
     let peak = pixels.iter().flat_map(|p| p.rgb()).fold(1e-30, f64::max);
     let gap = usize::from(diagnostic.is_some()) * 3;
     let composed_width = width * (1 + usize::from(diagnostic.is_some())) + gap;
@@ -100,11 +100,11 @@ fn montage(
             }
         }
     }
-    Some(ImageThumbnail {
+    Some(Preview::thumbnail(ImageThumbnail {
         width: composed_width as u32,
         height: height as u32,
         premultiplied_rgba: rgba,
-    })
+    }))
 }
 
 fn mask(bytes: &[u8], cancel: &AtomicBool) -> Option<Preview> {
@@ -115,10 +115,8 @@ fn mask(bytes: &[u8], cancel: &AtomicBool) -> Option<Preview> {
         return Some(Preview::Summary(summary));
     }
     let (header, pixels) = preview::reference_mask(&file, rgba, cancel).ok()?;
-    let view = diagnostic(header.samples, &pixels);
     let size = [header.width, header.height].map(|n| n as usize);
-    let image = montage(size, &pixels, view, cancel)?;
-    Some(Preview::thumbnail(image))
+    montage(&header, size, &pixels, cancel)
 }
 
 fn capture(input: &mut (impl Read + Seek), length: u64, cancel: &AtomicBool) -> Option<Preview> {
