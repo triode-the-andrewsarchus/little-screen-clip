@@ -347,23 +347,15 @@ impl ScreenRenderer {
                 && let Ok(dyn_img) =
                     image::load_from_memory_with_format(jpeg_bytes, image::ImageFormat::Jpeg)
             {
-                let rgba = dyn_img.to_rgba8();
-                let (fw, fh) = (rgba.width(), rgba.height());
-
-                let mut premultiplied = Vec::with_capacity(rgba.len());
-                for p in rgba.as_chunks::<4>().0 {
-                    let a = p[3] as u32;
-                    let r = ((p[0] as u32 * a) / 255) as u8;
-                    let g = ((p[1] as u32 * a) / 255) as u8;
-                    let b = ((p[2] as u32 * a) / 255) as u8;
-                    premultiplied.extend_from_slice(&[r, g, b, p[3]]);
-                }
-
-                if let Some(pixmap_ref) = PixmapRef::from_bytes(&premultiplied, fw, fh) {
+                // Cached animation frames are JPEG. Their alpha is always
+                // opaque, so the decoded pixels already suit tiny-skia.
+                let rgba = dyn_img.into_rgba8();
+                let (fw, fh) = rgba.dimensions();
+                if let Some(pixmap_ref) = PixmapRef::from_bytes(&rgba, fw, fh) {
                     let center_x = rx + 14.0 + ((rw - 28.0) - fw as f32) / 2.0;
                     let center_y = target_top + (box_h as f32 - fh as f32) / 2.0;
 
-                    // Checkerboard backdrop for animated frame (supports transparent GIF/APNG)
+                    // Give the frame a narrow checkerboard border.
                     self.draw_checkerboard_pattern(
                         pixmap,
                         center_x - 2.0,
@@ -494,6 +486,48 @@ impl ScreenRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_jpeg_frames_keep_their_color_and_only_loops_request_refresh() {
+        let renderer = ScreenRenderer::new(Default::default()).unwrap();
+        let image = image::RgbImage::from_pixel(32, 32, image::Rgb([210, 67, 22]));
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+            .encode_image(&image)
+            .unwrap();
+        for frame_count in [1, 2] {
+            let thumbnail = little_clip_core::AnimationThumbnail {
+                width: 32,
+                height: 32,
+                frame_count,
+                fps: 10.0,
+                frames_jpeg: vec![jpeg.clone(); frame_count],
+                frame_delays_ms: vec![100; frame_count],
+                loop_duration_ms: 100 * frame_count as u64,
+            };
+            let mut slot = Pixmap::new(300, 462).unwrap();
+            renderer.draw_animation_thumbnail(
+                &mut slot,
+                32,
+                32,
+                thumbnail.loop_duration_ms,
+                "GIF",
+                Some(&thumbnail),
+                0.,
+                0.,
+                300.,
+                462.,
+                true,
+                Color::WHITE,
+            );
+            let center = slot.pixel(150, 236).unwrap();
+            assert!(center.red().abs_diff(210) <= 3);
+            assert!(center.green().abs_diff(67) <= 3);
+            assert!(center.blue().abs_diff(22) <= 3);
+            assert_eq!(center.alpha(), 255);
+            assert_eq!(renderer.needs_animation_frame(), frame_count > 1);
+        }
+    }
 
     #[test]
     fn shared_play_svg_rasterizes_for_display_badges() {
