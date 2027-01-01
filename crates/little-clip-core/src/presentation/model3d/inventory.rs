@@ -47,6 +47,8 @@ pub struct Inventory {
     pub tangents: Option<bool>,
     pub lod: Option<u64>,
     pub points: Option<u64>,
+    pub crs: Option<String>,
+    pub first_returns: Option<u64>,
     pub splat_packed: Option<bool>,
     pub sh_degree: Option<u8>,
     pub materials: Option<u64>,
@@ -72,12 +74,8 @@ pub fn inventory(path: &Path, file: &mut File, cancel: &AtomicBool) -> Result<In
         return Err("Geometry inventory cancelled".into());
     }
     match kind {
-        Format::Las | Format::Laz => info.points = Some(lidar::point_count(file)?),
-        Format::E57 => {
-            let (points, scans) = lidar::scan_counts(file, cancel)?;
-            info.points = Some(points);
-            info.scans = Some(scans as u64);
-        }
+        Format::Las | Format::Laz => lidar::describe(file, cancel, &mut info)?,
+        Format::E57 => lidar::scan_counts(file, cancel, &mut info)?,
         Format::Colmap => colmap(path, file, size, &mut info)?,
         Format::Ply => polygon(file, size, &mut info)?,
         Format::Gltf | Format::Vrm => gltf::read(file, size, cancel, &mut info)?,

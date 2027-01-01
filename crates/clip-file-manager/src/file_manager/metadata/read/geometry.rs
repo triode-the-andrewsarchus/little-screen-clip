@@ -105,6 +105,9 @@ fn scene(mut input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     if let Some(packed) = h.splat_packed {
         splats(&mut input, packed, h.sh_degree, out);
     }
+    if matches!(input.ext, "las" | "laz") {
+        sample_survey(&mut input, out);
+    }
     scene_fields(h, out);
     Ok(())
 }
@@ -113,6 +116,9 @@ fn scene_fields(h: model3d::Inventory, out: &mut Summary) {
     out.text(Field::MediaFormat, h.format);
     out.text(Field::Units, &h.units);
     out.text(Field::Topology, h.topology);
+    if let Some(crs) = h.crs {
+        out.text(Field::Crs, crs)
+    }
     out.text(Field::UpAxis, h.up);
     out.text(Field::Handedness, h.handed);
     if let Some(d) = h.dimensions {
@@ -147,6 +153,7 @@ fn scene_fields(h: model3d::Inventory, out: &mut Summary) {
         (Field::LevelCount, h.lod),
         (Field::Objects, h.objects),
         (Field::Points, h.points),
+        (Field::FirstReturns, h.first_returns),
         (Field::Cameras, h.cameras),
         (Field::Scans, h.scans),
         (Field::Photos, h.images),
@@ -302,5 +309,43 @@ fn splats(input: &mut Input<'_>, packed: bool, degree: Option<u8>, out: &mut Sum
     }
     if let Some(d) = s.density {
         out.measurement(Field::PointDensity, d, format!("{d:.3}"))
+    }
+}
+
+fn sample_survey(input: &mut Input<'_>, out: &mut Summary) {
+    if !input.wants(Field::SURVEY_STATS) {
+        return;
+    }
+    let Ok(stats) = model3d::survey_stats(input.file, input.cancel) else {
+        return;
+    };
+    out.number(Field::SurveyCount, stats.count);
+    out.number(Field::MinIntensity, stats.intensity[0]);
+    out.number(Field::MaxIntensity, stats.intensity[1]);
+    out.measurement(
+        Field::MeanIntensity,
+        stats.mean_intensity,
+        format!("{:.2}", stats.mean_intensity),
+    );
+    if let Some([lo, hi]) = stats.timed {
+        for (key, t) in [
+            (Field::GpsMinimum, lo),
+            (Field::GpsMaximum, hi),
+            (Field::GpsSpan, hi - lo),
+        ] {
+            out.measurement(key, t, format!("{t:.3} s"));
+        }
+    }
+    for (key, n, d) in [
+        (Field::FirstShare, stats.first, stats.valid_returns),
+        (Field::LastShare, stats.last, stats.valid_returns),
+        (Field::GroundShare, stats.ground, stats.count),
+        (Field::TallPlants, stats.high_vegetation, stats.count),
+        (Field::BuildingsShare, stats.buildings, stats.count),
+    ] {
+        if d > 0 {
+            let percent = n as f64 * 100. / d as f64;
+            out.measurement(key, percent, format!("{percent:.2}%"))
+        }
     }
 }

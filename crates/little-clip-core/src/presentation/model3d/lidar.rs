@@ -6,6 +6,9 @@ use super::{
 };
 mod colmap;
 mod scans;
+mod stats;
+pub(super) use stats::describe;
+pub use stats::{SurveyStats, survey_stats};
 #[cfg(test)]
 mod tests;
 pub(super) use colmap::reconstruction;
@@ -185,10 +188,6 @@ struct Header {
     crs: Option<String>,
 }
 const LENGTHS: [usize; 11] = [20, 28, 26, 34, 57, 63, 30, 36, 38, 59, 67];
-
-pub(super) fn point_count(reader: &mut (impl Read + Seek)) -> Result<u64> {
-    Ok(Header::fixed(reader)?.0.count)
-}
 
 impl Header {
     fn parse(reader: &mut (impl Read + Seek)) -> Result<Self> {
@@ -413,13 +412,31 @@ pub(super) fn read(
     preview: bool,
     token: &AtomicBool,
 ) -> Result<Geometry> {
+    let mut samples = Samples::with_budget(preview);
+    let header = visit(src, preview, token, |h, b| samples.add(h, b))?;
+    samples.cloud.count = header.count;
+    samples.cloud.has_intensity = true;
+    samples.cloud.has_classification = true;
+    samples.finish(header)
+}
+
+fn visit(
+    src: impl Read + Seek + Send + Sync,
+    preview: bool,
+    token: &AtomicBool,
+    consume: impl FnMut(&Header, &[u8]) -> Result<()>,
+) -> Result<Header> {
     let mut reader = BufReader::new(Limited {
         source: src,
         remaining: if preview { 32 << 20 } else { 96 << 20 },
         token,
     });
     let mut header = Header::parse(&mut reader)?;
-    let mut samples = Samples::new(&header, preview);
+    let mut samples = Windows {
+        cap: sample_limit(preview).min((20 << 20) / header.len),
+        epoch: crate::memory::pressure_epoch(),
+        consume,
+    };
     if let Some(vlr) = header.compression.take() {
         let chunk = vlr.chunk_size();
         let mut decoder = LasZipDecompressor::new(&mut reader, vlr).map_err(err)?;
@@ -447,7 +464,7 @@ pub(super) fn read(
             reader.read_exact(data).map_err(err)
         })?;
     }
-    samples.finish(header)
+    Ok(header)
 }
 
 // Partition whole chunks before assigning record quotas. Reserve the last
@@ -491,25 +508,19 @@ struct Samples {
     cap: usize,
     epoch: usize,
 }
-impl Samples {
-    fn new(header: &Header, preview: bool) -> Self {
-        let mut s = Self::with_budget(preview);
-        s.cap = s.cap.min((20 << 20) / header.len);
-        s.cloud.count = header.count;
-        s.cloud.has_intensity = true;
-        s.cloud.has_classification = true;
-        s
+fn sample_limit(preview: bool) -> usize {
+    let available = crate::memory::cache_headroom().unwrap_or_default();
+    if available < 512 << 20 {
+        12_000
+    } else if preview || available < 2 << 30 {
+        32_000
+    } else {
+        240_000
     }
-
+}
+impl Samples {
     fn with_budget(preview: bool) -> Self {
-        let available = crate::memory::cache_headroom().unwrap_or_default();
-        let cap = if available < 512 << 20 {
-            12_000
-        } else if preview || available < 2 << 30 {
-            32_000
-        } else {
-            240_000
-        };
+        let cap = sample_limit(preview);
         Self {
             geometry: Geometry::default(),
             cloud: Cloud {
@@ -522,7 +533,13 @@ impl Samples {
             epoch: crate::memory::pressure_epoch(),
         }
     }
-
+}
+struct Windows<F> {
+    cap: usize,
+    epoch: usize,
+    consume: F,
+}
+impl<F: FnMut(&Header, &[u8]) -> Result<()>> Windows<F> {
     fn stream(
         &mut self,
         h: &Header,
@@ -533,6 +550,7 @@ impl Samples {
     ) -> Result<()> {
         let budget = (self.cap as u64).min(h.count);
         let mut record = vec![0; h.len];
+        let mut visited = 0;
         for window in sample_windows(h.count, budget, windows, alignment) {
             let start = window.start;
             let n = window.end - start;
@@ -540,31 +558,23 @@ impl Samples {
                 if token.load(Ordering::Relaxed) {
                     return Err("LiDAR read cancelled".into());
                 }
-                if self.epoch != crate::memory::pressure_epoch()
-                    && self.cloud.attributes.len() >= 12_000
-                {
+                if self.epoch != crate::memory::pressure_epoch() && visited >= 12_000 {
                     return Ok(());
                 }
                 next((i == 0 && start > 0).then_some(start), &mut record)?;
-                self.add(h, &record)?;
+                (self.consume)(h, &record)?;
+                visited += 1;
             }
         }
         Ok(())
     }
-
+}
+impl Samples {
     fn add(&mut self, h: &Header, bytes: &[u8]) -> Result<()> {
         let point = [0, 4, 8].map(|o| i32::from_le_bytes(field(bytes, o)));
         let point = DVec3::from_array(point.map(f64::from));
         let p = self.local(point) * DVec3::from_array(h.scale);
-        let time = match h.format {
-            1 | 3..=5 => Some(20),
-            6..=10 => Some(22),
-            _ => None,
-        };
-        if let Some(t) = time
-            .map(|o| f64::from_le_bytes(field(bytes, o)))
-            .filter(|v| v.is_finite())
-        {
+        if let Some(t) = h.time(bytes) {
             let [lo, hi] = self.gps.unwrap_or([t, t]);
             self.gps = Some([lo.min(t), hi.max(t)]);
         }
@@ -577,11 +587,7 @@ impl Samples {
         .map(|index| [0, 2, 4].map(|i| u16::from_le_bytes(field(bytes, index + i))));
         let attr = Attribute {
             intensity: u16::from_le_bytes(field(bytes, 12)),
-            class: if h.format < 6 {
-                bytes[15] & 31
-            } else {
-                bytes[16]
-            },
+            class: h.class(bytes),
             rgb,
         };
         self.push_point(p, attr)

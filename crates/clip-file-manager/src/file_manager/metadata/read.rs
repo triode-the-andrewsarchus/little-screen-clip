@@ -533,6 +533,82 @@ def Shader "Paint" {
         }
     }
 
+    #[test]
+    fn survey_samples_align_across_las_and_laz() {
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../little-clip-core/tests/fixtures/models");
+        let mut prior = None;
+        for name in ["survey.las", "survey.laz"] {
+            let row = requested(
+                name,
+                &std::fs::read(fixtures.join(name)).unwrap(),
+                Category::Scene,
+                Field::SurveyCount,
+            );
+            assert_eq!(row.count(Field::SurveyCount), Some(1140));
+            assert_eq!(row.cell(Field::SpanX), "11.1000");
+            assert_eq!(row.cell(Field::LastShare), "100.00%");
+            assert!(row.value(Field::GpsMinimum).is_none());
+            let fields = [
+                Field::GroundShare,
+                Field::MeanIntensity,
+                Field::MaxIntensity,
+            ]
+            .map(|k| row.cell(k).to_owned());
+            assert!(fields.iter().all(|s| !s.is_empty()));
+            if let Some(expected) = prior {
+                assert_eq!(fields, expected);
+            }
+            prior = Some(fields);
+        }
+    }
+
+    #[test]
+    fn lidar_samples_decode_gps_and_return_bits_per_point_layout() {
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../little-clip-core/tests/fixtures/models");
+        let mut f = std::fs::read(fixtures.join("survey.las")).unwrap();
+        f.truncate(227);
+        f[107..111].copy_from_slice(&2u32.to_le_bytes());
+        f[111..131].fill(0);
+        f[111..115].copy_from_slice(&1u32.to_le_bytes());
+        f[115..119].copy_from_slice(&1u32.to_le_bytes());
+        for (format, bits, offset) in [(1, 3, 20), (6, 4, 22)] {
+            let mut raw = f.clone();
+            if format == 6 {
+                raw[25] = 4;
+                raw.resize(375, 0);
+                raw[94..96].copy_from_slice(&375u16.to_le_bytes());
+                raw[96..100].copy_from_slice(&375u32.to_le_bytes());
+                raw[107..131].fill(0);
+                raw[247..255].copy_from_slice(&2u64.to_le_bytes());
+                raw[255..263].copy_from_slice(&1u64.to_le_bytes());
+                raw[263..271].copy_from_slice(&1u64.to_le_bytes());
+            }
+            raw[104] = format;
+            let size = offset + 8;
+            raw[105..107].copy_from_slice(&(size as u16).to_le_bytes());
+            for (r, t) in [(1, 15_f64), (2, 18.25)] {
+                let mut data = vec![0; size];
+                data[14] = r | (2 << bits);
+                data[if format == 1 { 15 } else { 16 }] = if r == 1 { 5 } else { 6 };
+                data[offset..].copy_from_slice(&t.to_le_bytes());
+                raw.extend(data);
+            }
+            let row = requested("sample.las", &raw, Category::Scene, Field::GpsSpan);
+            assert_eq!(row.cell(Field::GpsSpan), "3.250 s");
+            assert_eq!(row.count(Field::FirstReturns), Some(1));
+            for key in [
+                Field::FirstShare,
+                Field::LastShare,
+                Field::TallPlants,
+                Field::BuildingsShare,
+            ] {
+                assert_eq!(row.cell(key), "50.00%");
+            }
+        }
+    }
+
     fn record(name: &str, content: &str) -> Summary {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(name);

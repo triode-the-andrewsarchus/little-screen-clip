@@ -26,7 +26,10 @@ mod fbx;
 mod inputs;
 mod lidar;
 pub mod materials;
-pub use lidar::{Cloud, CloudColor, Station, colmap_input, is_colmap, is_survey, recognize_colmap};
+pub use lidar::{
+    Cloud, CloudColor, Station, SurveyStats, colmap_input, is_colmap, is_survey, recognize_colmap,
+    survey_stats,
+};
 mod rig;
 pub use rig::{DisplayPose, Joint, MotionHeader, Rig, motion_header};
 mod obj;

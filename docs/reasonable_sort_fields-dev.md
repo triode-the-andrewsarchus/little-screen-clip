@@ -526,14 +526,14 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [ ] IFC entity count (IfcWall, IfcSlab, IfcDoor, IfcWindow)
     - [ ] Schema version (IFC2X3, IFC4, IFC4X3)
     - [ ] Project name and site geographic coordinates
-  - [ ] Point Clouds & LiDAR Surveys (LAS, LAZ, E57)
+  - [x] Point Clouds & LiDAR Surveys (LAS, LAZ, E57)
     - [x] Point count (e.g. 15.2M points)
-    - [ ] Coordinate Reference System (CRS / EPSG code)
-    - [ ] GPS time range
-    - [ ] Bounding box dimensions (X × Y × Z meters)
-    - [ ] Return pulse breakdown (First return, Last return)
-    - [ ] Classification breakdown (Ground, High Vegetation, Buildings)
-    - [ ] Intensity range (min / max / mean)
+    - [x] Coordinate Reference System (CRS / EPSG code) LAS and LAZ projection records or E57 coordinate metadata.
+    - [x] GPS time range Raw time basis as saved. Optional LAS and LAZ fields below use the same sample windows as the viewer, up to 32,000 points. Sampled points shows the denominator for classes.
+    - [x] Bounding box dimensions (X × Y × Z meters) LAS header spans use the source coordinate units, which may differ from metres.
+    - [x] Return pulse breakdown (First return, Last return) First-return totals use a consistent header histogram. Sample percentages use valid pulse records only. A single return counts as both first and last.
+    - [x] Classification breakdown (Ground, High Vegetation, Buildings) Percentages for [ASPRS LAS classes](https://www.asprs.org/wp-content/uploads/2019/03/LAS_1_4_r14.pdf) 2, 5 and 6.
+    - [x] Intensity range (min / max / mean)
   - [x] Motion capture frames, joints, channels, duration and frame rate
   - [x] Laser fabrication layers, output layers, engraving layers, vector shapes and bitmaps
   - [ ] 3D Printing & Additive Fabrication (3MF, AMF, G-code, Resin CTB/Photon)

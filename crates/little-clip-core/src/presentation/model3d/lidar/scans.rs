@@ -10,9 +10,18 @@ fn point_count(scans: &[PointCloud]) -> Result<u64> {
         .ok_or_else(|| "Invalid E57 point count".to_owned())
 }
 
-pub(in super::super) fn counts(src: impl Read + Seek, token: &AtomicBool) -> Result<(u64, usize)> {
-    let scans = open(src, true, token)?.pointclouds();
-    Ok((point_count(&scans)?, scans.len()))
+pub(in super::super) fn counts(
+    src: impl Read + Seek,
+    token: &AtomicBool,
+    out: &mut super::super::Inventory,
+) -> Result<()> {
+    let reader = open(src, true, token)?;
+    let scans = reader.pointclouds();
+    out.crs = reader.coordinate_metadata().map(str::to_owned);
+    out.units = "m".into();
+    out.points = Some(point_count(&scans)?);
+    out.scans = Some(scans.len() as u64);
+    Ok(())
 }
 
 pub(in super::super) fn scans(
