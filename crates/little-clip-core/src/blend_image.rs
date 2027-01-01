@@ -166,6 +166,7 @@ fn invalid(message: &'static str) -> io::Error {
 }
 
 struct Header {
+    version: u32,
     block_size: usize,
     little: bool,
     modern: bool,
@@ -176,13 +177,13 @@ fn header(reader: &mut impl Read) -> io::Result<Header> {
         return Err(invalid("Not a Blend file"));
     }
     let modern = &header[7..9] == b"17";
-    let (block_size, little) = if modern {
+    let (block_size, little, version) = if modern {
         let tail = array::<5>(reader)?;
         if &header[9..12] != b"-01" || tail[0] != b'v' || !tail[1..].iter().all(u8::is_ascii_digit)
         {
             return Err(invalid("Unsupported Blend file header"));
         }
-        (32, true)
+        (32, true, version_digits(&tail[1..]))
     } else {
         let block_size = match header[7] {
             b'_' => 20,
@@ -192,36 +193,93 @@ fn header(reader: &mut impl Read) -> io::Result<Header> {
         if !matches!(header[8], b'v' | b'V') || !header[9..].iter().all(u8::is_ascii_digit) {
             return Err(invalid("Invalid Blend endian/version marker"));
         }
-        (block_size, header[8] == b'v')
+        (block_size, header[8] == b'v', version_digits(&header[9..]))
     };
     Ok(Header {
+        version,
         block_size,
         little,
         modern,
     })
 }
 
-fn preview(reader: &mut impl Read) -> io::Result<image::RgbaImage> {
-    let Header {
-        block_size,
-        little,
-        modern,
-    } = header(reader)?;
-    // Scene previews precede GLOB/DNA/scene data. Do not scan those structures.
-    for _ in 0..1024 {
+fn version_digits(digits: &[u8]) -> u32 {
+    digits.iter().fold(0, |v, d| v * 10 + u32::from(d - b'0'))
+}
+
+impl Header {
+    fn block(&self, reader: &mut impl Read) -> io::Result<([u8; 4], u64)> {
         let mut block = [0_u8; 32];
-        reader.read_exact(&mut block[..block_size])?;
-        let length = if modern {
+        reader.read_exact(&mut block[..self.block_size])?;
+        let length = if self.modern {
             let mut bytes = [0; 8];
             bytes.copy_from_slice(&block[16..24]);
             u64::from_le_bytes(bytes)
         } else {
-            u64::from(number([block[4], block[5], block[6], block[7]], little))
+            u64::from(number(
+                [block[4], block[5], block[6], block[7]],
+                self.little,
+            ))
         };
+
+        Ok((block[..4].try_into().unwrap(), length))
+    }
+}
+
+/// Count datablock headers when the complete directory fits in the preview budget.
+/// Linked resources, pointer values, meshes and scripts are never interpreted.
+pub(crate) fn inventory(
+    file: &File,
+    cancel: &AtomicBool,
+    out: &mut crate::model3d::Inventory,
+) -> io::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let compressed = BufReader::new(PreviewRead::new(file, cancel, deadline));
+    let mut stream = PreviewRead::new(decoder(compressed)?, cancel, deadline);
+    let h = header(&mut stream)?;
+    out.version = format!("{}.{:02}", h.version / 100, h.version % 100);
+    let (mut objects, mut materials) = (0u64, 0u64);
+    for _ in 0..65_536 {
+        if stream.remaining < h.block_size {
+            return Ok(());
+        }
+        let (id, length) = match h.block(&mut stream) {
+            Ok(block) => block,
+            // A detached thumbnail may end here. The version is reliable,
+            // but object totals require a full directory terminated by ENDB.
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        if length > stream.remaining as u64 {
+            return Ok(());
+        }
+        match &id {
+            b"ENDB" => {
+                out.objects = Some(objects);
+                out.materials = Some(materials);
+                return Ok(());
+            }
+            b"OB\0\0" => objects += 1,
+            b"MA\0\0" => materials += 1,
+            _ => {}
+        }
+        if std::io::copy(&mut (&mut stream).take(length), &mut io::sink())? != length {
+            return Err(invalid("Short Blend block"));
+        }
+    }
+    Ok(())
+}
+
+fn preview(reader: &mut impl Read) -> io::Result<image::RgbaImage> {
+    let header = header(reader)?;
+    let little = header.little;
+    // Scene previews precede GLOB/DNA/scene data. Do not scan those structures.
+    for _ in 0..1024 {
+        let (block, length) = header.block(reader)?;
         if length > SCAN_LIMIT as u64 {
             return Err(invalid("Blend preview block exceeds its size limit"));
         }
-        match &block[..4] {
+        match &block {
             b"REND" => {
                 let mut left = length as usize;
                 let mut skipped = [0_u8; 4096];
@@ -314,6 +372,26 @@ mod tests {
         block(&mut bytes, b"TEST", &data, pointer, little, modern);
         bytes
     }
+    #[test]
+    fn detached_blend_preview_keeps_version_without_inventing_zero_objects() {
+        use std::io::Seek;
+        let mut file = tempfile::tempfile().unwrap();
+        let mut data = fixture(8, true, false);
+        let mut out = crate::model3d::Inventory::default();
+        file.write_all(&data).unwrap();
+        file.rewind().unwrap();
+        inventory(&file, &false.into(), &mut out).unwrap();
+        assert_eq!(out.version, "2.76");
+        assert_eq!(out.objects, None);
+        file.rewind().unwrap();
+        block(&mut data, b"OB\0\0", &[0; 4], 8, true, false);
+        block(&mut data, b"ENDB", &[], 8, true, false);
+        file.write_all(&data).unwrap();
+        file.rewind().unwrap();
+        inventory(&file, &false.into(), &mut out).unwrap();
+        assert_eq!(out.objects, Some(1));
+    }
+
     #[test]
     fn legacy_and_modern_thumbnails_preserve_colors_and_top_left_row_order() {
         for (pointer, little, modern) in [

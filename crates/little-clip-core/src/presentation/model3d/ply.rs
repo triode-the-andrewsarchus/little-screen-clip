@@ -11,11 +11,27 @@ use std::io::Read;
 
 const MAX_LINE: usize = 64 << 10;
 
+fn header(data: &mut &[u8]) -> Result<ply_rs_bw::ply::Header, String> {
+    let parser = Parser::<DefaultElement>::new();
+    let mut reader = Reader::new(data.take(MAX_LINE as u64));
+    parser.read_header(&mut reader).map_err(|e| e.to_string())
+}
+
+pub(super) fn counts(mut bytes: &[u8]) -> Result<(usize, Option<usize>, bool), String> {
+    let h = header(&mut bytes)?;
+    let vertices = h.elements.get("vertex").ok_or("Missing PLY vertices")?;
+    let splat = h.elements.contains_key("chunk") || vertices.properties.contains_key("f_dc_0");
+    Ok((
+        vertices.count,
+        h.elements.get("face").map(|f| f.count),
+        splat,
+    ))
+}
+
 pub(super) fn parse(bytes: &[u8]) -> Result<Geometry, String> {
     let parser = Parser::<DefaultElement>::new();
     let mut data = bytes;
-    let mut reader = Reader::new((&mut data).take(MAX_LINE as u64));
-    let header = parser.read_header(&mut reader).map_err(|e| e.to_string())?;
+    let header = header(&mut data)?;
     let vertex = header
         .elements
         .get("vertex")

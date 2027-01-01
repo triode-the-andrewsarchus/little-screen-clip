@@ -59,7 +59,9 @@ fn metadata(root: Node<'_, '_>, details: &mut Details) {
         details.add(key, m.text().unwrap_or_default());
     }
 }
-fn model_path(archive: &mut Archive<'_>) -> Result<String, String> {
+pub(super) fn model_path<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+) -> Result<String, String> {
     if archive.index_for_name("_rels/.rels").is_some() {
         let rels = zip_content::entry(archive, "_rels/.rels", 256 << 10)?;
         let doc = xml(&rels)?;
@@ -506,16 +508,21 @@ fn plate_previews(archive: &mut Archive<'_>, details: &mut Details) {
     }
 }
 
+pub(super) fn amf_path<R: std::io::Read + std::io::Seek>(
+    zip: &zip::ZipArchive<R>,
+) -> Result<String, String> {
+    Ok(zip
+        .file_names()
+        .flatten()
+        .find(|p| p.to_ascii_lowercase().ends_with(".amf"))
+        .ok_or("Missing AMF document")?
+        .to_string())
+}
 pub(super) fn amf(bytes: &[u8]) -> Result<Geometry, String> {
     let unpacked;
     let data = if bytes.starts_with(b"PK") {
         let mut zip = zip_content::archive(bytes)?;
-        let path = zip
-            .file_names()
-            .flatten()
-            .find(|p| p.to_ascii_lowercase().ends_with(".amf"))
-            .ok_or("Missing AMF document")?
-            .to_string();
+        let path = amf_path(&zip)?;
         unpacked = zip_content::entry(&mut zip, &path, MAX_XML)?;
         &unpacked
     } else {

@@ -38,10 +38,7 @@ pub(crate) fn load(path: &Path) -> Result<Vec<Gaussian>, SceneError> {
 // Spark's decoder assumes consistent atlas sizes and valid dictionary indices.
 // Check those contracts before handing it untrusted file data. This validates
 // the container and arrays; the decoder retains all SOG math and unpacking.
-fn validate_archive(bytes: &[u8]) -> Result<(), SceneError> {
-    let mut zip =
-        ZipArchive::new(Cursor::new(bytes)).map_err(|error| invalid(error.to_string()))?;
-    let (meta, metadata_name) = read_metadata(&mut zip)?;
+fn dimensions(meta: &Value) -> Result<(u64, u64), SceneError> {
     let version = meta.get("version").and_then(Value::as_u64).unwrap_or(1);
     let count = match version {
         1 => meta.pointer("/means/shape/0"),
@@ -55,6 +52,24 @@ fn validate_archive(bytes: &[u8]) -> Result<(), SceneError> {
             "SOG splat count exceeds the 2 million point import budget",
         ));
     }
+    Ok((count, version))
+}
+
+pub(crate) fn count(file: &std::fs::File) -> Result<u64, SceneError> {
+    let mut zip = little_clip_core::zip_content::archive_file(file.try_clone()?, MAX_ARCHIVE_BYTES)
+        .map_err(invalid)?;
+    if zip.len() > 128 {
+        return Err(invalid("Excessive SOG directory"));
+    }
+    let (meta, _) = read_metadata(&mut zip)?;
+    Ok(dimensions(&meta)?.0)
+}
+
+fn validate_archive(bytes: &[u8]) -> Result<(), SceneError> {
+    let mut zip =
+        ZipArchive::new(Cursor::new(bytes)).map_err(|error| invalid(error.to_string()))?;
+    let (meta, metadata_name) = read_metadata(&mut zip)?;
+    let (count, version) = dimensions(&meta)?;
     let prefix = metadata_name.strip_suffix("meta.json").unwrap_or("");
     let mut images = HashMap::new();
     for group in ["means", "scales", "quats", "sh0", "shN"] {
@@ -148,7 +163,9 @@ fn check_metadata_entry(
     Ok(())
 }
 
-fn read_metadata(zip: &mut ZipArchive<Cursor<&[u8]>>) -> Result<(Value, String), SceneError> {
+fn read_metadata<R: std::io::Read + std::io::Seek>(
+    zip: &mut ZipArchive<R>,
+) -> Result<(Value, String), SceneError> {
     let mut total = 0u64;
     let mut metadata_name = None;
     for index in 0..zip.len() {

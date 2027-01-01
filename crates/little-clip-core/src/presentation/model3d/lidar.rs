@@ -12,7 +12,7 @@ pub(super) use colmap::reconstruction;
 pub use colmap::{colmap_input, is_colmap, recognize_colmap};
 use glam::DVec3;
 use laz::{LasZipDecompressor, LazVlr};
-pub(super) use scans::scans;
+pub(super) use scans::{counts as scan_counts, scans};
 use std::{
     io::{self, BufReader, Read, Seek, SeekFrom},
     path::Path,
@@ -186,8 +186,20 @@ struct Header {
 }
 const LENGTHS: [usize; 11] = [20, 28, 26, 34, 57, 63, 30, 36, 38, 59, 67];
 
+pub(super) fn point_count(reader: &mut (impl Read + Seek)) -> Result<u64> {
+    Ok(Header::fixed(reader)?.0.count)
+}
+
 impl Header {
     fn parse(reader: &mut (impl Read + Seek)) -> Result<Self> {
+        let (mut h, header_len, vlrs, compressed) = Self::fixed(reader)?;
+        reader.seek(SeekFrom::Start(header_len)).map_err(err)?;
+        h.metadata(reader, vlrs, compressed)?;
+        reader.seek(SeekFrom::Start(h.start)).map_err(err)?;
+        Ok(h)
+    }
+
+    fn fixed(reader: &mut (impl Read + Seek)) -> Result<(Self, u64, u32, bool)> {
         reader.rewind().map_err(err)?;
         let mut bytes = [0; 227];
         reader.read_exact(&mut bytes).map_err(err)?;
@@ -203,7 +215,7 @@ impl Header {
         let (count, returns) = Self::counts(reader, &bytes, header_len)?;
         let bounds =
             [179, 195, 211].map(|o| [o + 8, o].map(|at| f64::from_le_bytes(field(&bytes, at))));
-        let mut h = Self {
+        let h = Self {
             start,
             len,
             count,
@@ -216,10 +228,7 @@ impl Header {
             crs: None,
         };
         h.validate()?;
-        reader.seek(SeekFrom::Start(header_len)).map_err(err)?;
-        h.metadata(reader, vlrs, bytes[104] & 0x80 != 0)?;
-        reader.seek(SeekFrom::Start(start)).map_err(err)?;
-        Ok(h)
+        Ok((h, header_len, vlrs, bytes[104] & 0x80 != 0))
     }
 
     fn validate_header(bytes: &[u8], header_len: u64, start: u64, vlrs: u32) -> Result<()> {

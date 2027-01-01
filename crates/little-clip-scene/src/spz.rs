@@ -55,7 +55,21 @@ fn legacy_header(bytes: &[u8; 16]) -> Result<SpzGaussiansHeader, SceneError> {
     Ok(header)
 }
 
-fn decode_v4(bytes: &[u8]) -> Result<SpzGaussians, SceneError> {
+pub(crate) fn count(file: &std::fs::File) -> Result<u64, SceneError> {
+    let mut reader = BufReader::new(file.take(64 << 10));
+    let header = if reader.fill_buf()?.starts_with(b"NGSP") {
+        let mut bytes = [0u8; 32];
+        reader.read_exact(&mut bytes)?;
+        v4_header(&bytes)?
+    } else {
+        let mut bytes = [0u8; 16];
+        flate2::read::GzDecoder::new(reader).read_exact(&mut bytes)?;
+        legacy_header(&bytes)?
+    };
+    Ok(header.num_points() as u64)
+}
+
+fn v4_header(bytes: &[u8]) -> Result<SpzGaussiansHeader, SceneError> {
     let header = bytes
         .get(..32)
         .ok_or_else(|| invalid("Truncated SPZ v4 header"))?;
@@ -70,7 +84,12 @@ fn decode_v4(bytes: &[u8]) -> Result<SpzGaussians, SceneError> {
     let mut legacy = [0; 16];
     legacy[..15].copy_from_slice(&header[..15]);
     legacy[4..8].copy_from_slice(&3u32.to_le_bytes());
-    let decoded_header = legacy_header(&legacy)?;
+    legacy_header(&legacy)
+}
+
+fn decode_v4(bytes: &[u8]) -> Result<SpzGaussians, SceneError> {
+    let decoded_header = v4_header(bytes)?;
+    let header = &bytes[..32];
     let count = decoded_header.num_points();
     let sizes = [
         9,

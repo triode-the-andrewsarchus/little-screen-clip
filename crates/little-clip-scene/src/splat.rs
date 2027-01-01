@@ -271,12 +271,30 @@ fn load_compressed_ply(
 // The established antimatter15 format is 32 bytes per splat: six little-endian
 // floats (position, linear scale), RGBA bytes, and a quantized wxyz quaternion.
 // Reference: https://github.com/antimatter15/splat/blob/main/main.js
-fn decode_splat(bytes: &[u8]) -> Result<Vec<Gaussian>, SceneError> {
-    if bytes.is_empty() || !bytes.len().is_multiple_of(32) {
+fn records(len: u64) -> Result<u64, SceneError> {
+    if len == 0 || !len.is_multiple_of(32) {
         return Err(SceneError::Invalid(
             "SPLAT data must contain complete 32-byte records".into(),
         ));
     }
+    Ok(len / 32)
+}
+
+/// Return the declared count without decoding positions, textures or lighting.
+///
+/// # Errors
+/// Unsupported or malformed containers and excessive metadata are rejected.
+pub fn point_count(file: &std::fs::File, ext: &str) -> Result<u64, SceneError> {
+    match ext {
+        "splat" => records(file.metadata()?.len()),
+        "spz" => crate::spz::count(file),
+        "sog" => crate::sog::count(file),
+        _ => Err(SceneError::Invalid("Expected a splat container".into())),
+    }
+}
+
+fn decode_splat(bytes: &[u8]) -> Result<Vec<Gaussian>, SceneError> {
+    records(bytes.len() as u64)?;
     bytes
         .as_chunks::<32>()
         .0
@@ -505,6 +523,23 @@ pub(crate) mod tests {
                 };
                 assert_eq!(*coefficient, expected);
             }
+        }
+    }
+
+    #[test]
+    fn archive_counts_do_not_require_image_or_point_decoding() {
+        for (name, count) in [("two-gaussians.sog", 2), ("packed-v4.spz", 2)] {
+            let file = std::fs::File::open(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures")
+                    .join(name),
+            )
+            .unwrap();
+            assert_eq!(
+                point_count(&file, name.rsplit_once('.').unwrap().1).unwrap(),
+                count,
+                "{name}"
+            );
         }
     }
 }

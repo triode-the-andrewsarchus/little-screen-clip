@@ -11,6 +11,8 @@ mod scene;
 pub use scene::{Atlas, Scene, SceneFormat};
 mod dxf;
 mod import;
+mod inventory;
+pub use inventory::{Inventory, inventory};
 #[cfg(test)]
 mod import_tests;
 pub mod saved;

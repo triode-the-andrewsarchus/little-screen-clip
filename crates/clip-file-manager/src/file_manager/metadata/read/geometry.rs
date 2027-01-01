@@ -5,6 +5,7 @@ use little_clip_core::model3d;
 
 pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     match input.family {
+        Category::Scene => scene(input, out)?,
         Category::Material => {
             let library = model3d::materials::inventory(input.file)?;
             out.number(Field::Materials, library.materials);
@@ -81,6 +82,35 @@ fn print_job(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
             s,
             format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60),
         );
+    }
+    Ok(())
+}
+
+fn scene(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
+    if matches!(input.ext, "sog" | "spz" | "splat") {
+        let points =
+            little_clip_scene::point_count(input.file, input.ext).map_err(|e| e.to_string())?;
+        out.number(Field::Points, points);
+        out.text(Field::MediaFormat, input.ext.to_ascii_uppercase());
+        return Ok(());
+    }
+    let h = model3d::inventory(&input.entry.path, input.file, input.cancel)?;
+    out.text(Field::MediaFormat, h.format);
+    out.text(Field::Version, h.version);
+    for (key, value) in [
+        (Field::Vertices, h.vertices),
+        (Field::Faces, h.faces),
+        (Field::Objects, h.objects),
+        (Field::Points, h.points),
+        (Field::Cameras, h.cameras),
+        (Field::Scans, h.scans),
+        (Field::Photos, h.images),
+        (Field::Materials, h.materials),
+        (Field::Joints, h.joints),
+    ] {
+        if let Some(n) = value {
+            out.number(key, n)
+        }
     }
     Ok(())
 }

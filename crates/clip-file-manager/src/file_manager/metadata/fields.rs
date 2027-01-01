@@ -179,5 +179,9 @@ fields! {
     Engraving => "Engraving layers" [143.0],
     Vectors => "Vector shapes" [125.0],
     Bitmaps => "Bitmaps",
+    Points => "Points",
+    Scans => "Scans",
+    Cameras => "Cameras",
+    Photos => "Photos",
     Filename => "Filename",
 }

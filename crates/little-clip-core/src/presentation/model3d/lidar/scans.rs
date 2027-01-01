@@ -3,6 +3,18 @@
 use super::*;
 use e57::{CartesianCoordinate, E57Reader, PointCloud, RecordDataType};
 
+fn point_count(scans: &[PointCloud]) -> Result<u64> {
+    scans
+        .iter()
+        .try_fold(0u64, |sum, scan| sum.checked_add(scan.records))
+        .ok_or_else(|| "Invalid E57 point count".to_owned())
+}
+
+pub(in super::super) fn counts(src: impl Read + Seek, token: &AtomicBool) -> Result<(u64, usize)> {
+    let scans = open(src, true, token)?.pointclouds();
+    Ok((point_count(&scans)?, scans.len()))
+}
+
 pub(in super::super) fn scans(
     src: impl Read + Seek,
     preview: bool,
@@ -11,10 +23,7 @@ pub(in super::super) fn scans(
     let mut reader = open(src, preview, token)?;
     let scans = reader.pointclouds();
     let mut sample = Samples::with_budget(preview);
-    sample.cloud.count = scans
-        .iter()
-        .try_fold(0u64, |sum, scan| sum.checked_add(scan.records))
-        .ok_or("Invalid E57 point count")?;
+    sample.cloud.count = point_count(&scans)?;
     let details = &mut sample.geometry.details;
     details.add(
         "Survey",

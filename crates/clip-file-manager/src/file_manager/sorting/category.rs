@@ -71,7 +71,7 @@ categories! {
     IqCapture => "SDR recordings" [],
     Video => "Video" [Duration, Width, Height, Codec, Fps],
     Subtitle => "Subtitles" [],
-    Scene => "3D models" [],
+    Scene => "3D models" [Vertices, Faces, Points, Objects, Materials, Joints, Cameras, Photos, Scans, Version, MediaFormat],
     Material => "Materials" [Materials, Textures, FirstMaterial, Roughness, Shininess],
     Motion => "Motion capture" [Frames, Joints, Duration, Fps, Channels],
     Fabrication => "Additive manufacturing" [Layers, LayerHeight, PrintTime, Slicer, Printer, Filament, Exposure, Width, Height],

@@ -171,9 +171,11 @@ fn read_tags(
         | Category::Daw
         | Category::AudioPatch
         | Category::Wavetable => sound::read(input, out)?,
-        Category::Material | Category::Motion | Category::Fabrication | Category::Laser => {
-            geometry::read(input, out)?
-        }
+        Category::Scene
+        | Category::Material
+        | Category::Motion
+        | Category::Fabrication
+        | Category::Laser => geometry::read(input, out)?,
         Category::Video => video(entry, cancel, out)?,
         Category::Book | Category::Handwriting => document(entry, input.file, cancel, out)?,
         Category::Gps | Category::VectorMap | Category::RasterMap => geography(input, out)?,
