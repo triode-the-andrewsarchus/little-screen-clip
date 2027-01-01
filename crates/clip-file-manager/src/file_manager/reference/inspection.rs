@@ -650,7 +650,12 @@ fn with_summary(ui: &Ui, rect: Rect, doc: &Report, c: WorkbenchColors) -> Rect {
 // Artwork fills its node even at overview zoom. The focused viewer retains
 // the source records and navigation, which a narrow card would clip.
 pub(in crate::file_manager) fn canvas_image(ui: &Ui, rect: Rect, ready: &Ready) -> bool {
-    let Some(super::Content::Inspection(report)) = ready.data.reference().map(AsRef::as_ref) else {
+    let content = ready.data.reference().map(AsRef::as_ref);
+    if let Some(sprite @ super::Content::Sprite(_)) = content {
+        super::artwork(ui, rect, ready, sprite, None);
+        return true;
+    }
+    let Some(super::Content::Inspection(report)) = content else {
         return false;
     };
     match (&report.visual, &ready.texture) {
@@ -707,17 +712,11 @@ pub(super) fn strip(ui: &Ui, rect: Rect, doc: &Report, c: WorkbenchColors) {
         Visual::Frames(frames) => {
             let mut details = rect;
             if frames.fps > 0. {
-                let (art, rest) = rect.split_left_right_at_fraction(0.42);
+                let (art, rest) = crate::file_manager::ui::split_image_strip(rect);
                 paging::strip(ui, art, frames);
                 details = rest;
             }
-            ui.painter_at(details).text(
-                details.left_center(),
-                Align2::LEFT_CENTER,
-                &doc.summary,
-                FontId::proportional(13.),
-                c.text_primary,
-            );
+            super::animation_caption(ui, details, &doc.summary, c);
             return;
         }
         Visual::Asset(asset) => return visual::strip(ui, rect, asset, c),

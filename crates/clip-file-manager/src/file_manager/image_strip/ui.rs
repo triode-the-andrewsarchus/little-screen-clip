@@ -40,14 +40,7 @@ pub(in crate::file_manager) fn show(
         }
         return;
     }
-    // Reserve the same space for every image; panoramas fit by losing height.
-    let thumb = Rect::from_min_size(
-        body.min,
-        vec2(
-            (body.height() * 16.0 / 9.0).min(body.width()),
-            body.height(),
-        ),
-    );
+    let (thumb, detail) = super::super::ui::split_image_strip(body);
     let fitted = ready
         .and_then(|ready| ready.texture.as_ref())
         .and_then(|texture| {
@@ -67,7 +60,6 @@ pub(in crate::file_manager) fn show(
     }
     let texture = fitted.map(|(texture, _)| texture);
     let Some(analysis) = analysis else {
-        let detail = Rect::from_min_max(pos2(thumb.right() + 8.0, body.top()), body.max);
         preview_status(ui, detail, entry, ready, colors);
         return;
     };

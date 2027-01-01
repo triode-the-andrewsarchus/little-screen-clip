@@ -244,7 +244,10 @@ pub(super) fn strip(ui: &Ui, rect: Rect, doc: &Report, art: &Artwork, c: Workben
         .iter()
         .any(|e| e.sheet == Some(0) && e.bounds.is_some())
     {
-        let rect = super::with_summary(ui, rect, doc, c);
+        let (rect, info) = crate::file_manager::ui::split_image_strip(rect);
+        if info.is_positive() {
+            super::facts(ui, info, &doc.summary, doc.rows.iter(), c);
+        }
         Layout {
             art,
             sheet: 0,

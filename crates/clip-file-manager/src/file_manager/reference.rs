@@ -496,15 +496,43 @@ mod cache_tests {
     }
 }
 
+fn animation_caption(ui: &Ui, details: Rect, summary: impl ToString, c: WorkbenchColors) {
+    if details.is_positive() {
+        ui.painter_at(details).text(
+            details.left_center(),
+            Align2::LEFT_CENTER,
+            summary,
+            FontId::proportional(13.),
+            c.text_primary,
+        );
+    }
+}
+
 pub(super) fn paint(ui: &Ui, mut rect: Rect, ready: &Ready, c: WorkbenchColors) {
     let Some(content) = ready.data.reference() else {
         return;
     };
     let p = ui.painter_at(rect);
-    if matches!(
-        content.as_ref(),
-        Content::Swatches(_) | Content::Chart | Content::Sprite(_)
-    ) {
+    if let Content::Sprite(anim) = content.as_ref() {
+        let (thumb, details) = super::ui::split_image_strip(rect);
+        artwork(ui, thumb, ready, content, None);
+        let cols = anim.columns;
+        let rows = anim.durations.len().div_ceil(cols);
+        let seconds = anim.durations.iter().map(|&ms| u64::from(ms)).sum::<u64>() as f32 / 1000.;
+        animation_caption(
+            ui,
+            details,
+            format!(
+                "{} × {} preview · {} frames · {seconds:.2} s",
+                anim.width as usize / cols,
+                anim.height as usize / rows,
+                anim.durations.len()
+            ),
+            c,
+        );
+        return;
+    }
+    if matches!(content.as_ref(), Content::Swatches(_) | Content::Chart) {
         artwork(ui, rect, ready, content, None);
         return;
     }

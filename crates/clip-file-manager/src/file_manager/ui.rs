@@ -1762,6 +1762,15 @@ pub(super) fn strip_body(ui: &Ui, row: Rect, icon: Icon, colors: WorkbenchColors
     )
 }
 
+/// Keep the thumbnail column aligned even when the name or details wrap.
+/// Panoramas lose height, portraits lose width, and narrow rows keep the image.
+pub(super) fn split_image_strip(body: Rect) -> (Rect, Rect) {
+    let width = (body.height() * 16. / 9.).min(body.width());
+    let (thumb, mut detail) = body.split_left_right_at_x(body.left() + width);
+    detail.min.x = (detail.min.x + 8.).min(detail.max.x);
+    (thumb, detail)
+}
+
 pub(super) fn fitted_preview_size(
     bounds: egui::Vec2,
     source: egui::Vec2,
@@ -2896,6 +2905,18 @@ pub(super) fn information_strip(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_strip_column_uses_height_for_wide_rows_and_clamps_narrow_rows() {
+        for width in [50., 128., 650., 1200.] {
+            let row = Rect::from_min_size(pos2(127., 32.), vec2(width, 72.));
+            let (thumb, details) = split_image_strip(row);
+            assert_eq!(thumb.min, row.min);
+            assert_eq!(thumb.size(), vec2(width.min(128.), 72.));
+            assert_eq!(details.min.x, (thumb.right() + 8.).min(row.right()));
+            assert_eq!(details.max, row.max);
+        }
+    }
 
     #[test]
     fn preview_fit_requires_positive_finite_geometry_and_preserves_aspect_ratio() {
