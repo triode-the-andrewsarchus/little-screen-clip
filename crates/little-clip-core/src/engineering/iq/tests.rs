@@ -238,3 +238,44 @@ fn seals_approximate_power_coverage_and_preserves_detected_peak_bins() {
     assert_eq!(bursts.len(), 1);
     assert_eq!(bursts[0], 0..32);
 }
+
+#[test]
+fn raw_previews_guess_only_encoding_and_keep_the_selected_source() {
+    let root = tempfile::tempdir().unwrap();
+    let floats = [1f32, 0., 0.9, 0.3].map(f32::to_le_bytes).concat();
+    let ints = [0i16, 1, 0, -1].map(i16::to_le_bytes).concat();
+    let bytes8 = vec![127, 128, 130, 129, 127, 126];
+    let cancel = false.into();
+    for (name, bytes, encoding) in [
+        ("signed.CS8", &ints, Encoding::Ci8),
+        ("signed.ci8", &ints, Encoding::Ci8),
+        ("radio.cu8", &ints, Encoding::Cu8),
+        ("wide.cs16", &ints, Encoding::Ci16Le),
+        ("float.cf32", &floats, Encoding::Cf32Le),
+        ("unsigned.iq", &bytes8, Encoding::Cu8),
+        ("int.iq", &ints, Encoding::Ci16Le),
+        ("tone.IQ", &floats, Encoding::Cf32Le),
+    ] {
+        let path = root.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        assert_eq!(
+            crate::file_format::Format::for_path(&path),
+            Some(crate::file_format::Format::IqCapture)
+        );
+        let recording = Recording::open_preview(&path, &cancel).unwrap();
+        let meta = recording.capture().metadata();
+        assert_eq!(meta.encoding, encoding, "{name}");
+        assert_eq!(
+            (meta.sample_rate_hz, meta.tunings[0].center_hz),
+            (None, None)
+        );
+        assert!(recording.companion_source().is_none());
+        assert_eq!(recording.source().path(), path);
+        assert!(Recording::open_preview(&path, &true.into()).is_err());
+    }
+    for name in ["ambiguous.bin", "partial.cs8", "unpaired.sigmf-data"] {
+        let path = root.path().join(name);
+        std::fs::write(&path, vec![0; if name == "partial.cs8" { 3 } else { 16 }]).unwrap();
+        assert!(Recording::open_preview(&path, &cancel).is_err());
+    }
+}

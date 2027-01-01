@@ -8,7 +8,6 @@ use crate::{
         shelf::preview::{Data, Ready},
         ui::{ListColumns, information_strip},
     },
-    file_source::ReadCheck,
     ui_appearance::WorkbenchColors,
 };
 use egui::{Align2, Color32, FontId, Id, Painter, Rect, Stroke, Ui, pos2, vec2};
@@ -37,39 +36,43 @@ pub(in crate::file_manager) fn load(path: &Path, cancel: &AtomicBool) -> Data {
         "I/Q recording".into(),
         crate::icons::Icon::Waves,
     );
-    let result =
-        Recording::open_sigmf(path, None, ReadCheck::default(), cancel).and_then(|recording| {
-            recording.checked(cancel, |capture| {
-                let metadata = capture.metadata();
-                let samples = 0..capture.sample_count();
-                let center = spectrum::shared_center(capture, &samples);
-                let frame = if samples.end >= 2 {
-                    let fft = (samples.end.min(512) as usize).next_power_of_two();
-                    Some(capture.waterfall(samples.clone(), fft, 192, cancel)?)
-                } else {
-                    None
-                };
-                let preview = Preview {
-                    samples,
-                    rate: metadata.sample_rate_hz,
-                    center_hz: center.unwrap_or_default(),
-                    retuned: center.is_err(),
-                    sampled: frame.as_ref().is_some_and(|frame| frame.sampled),
-                    time: frame.as_ref().map(waterfall::window_edges),
-                };
-                Ok((
-                    preview,
-                    metadata.encoding.name(),
-                    frame.as_ref().map(waterfall::strip_pixels),
-                ))
-            })
-        });
+    let result = Recording::open_preview(path, cancel).and_then(|recording| {
+        recording.checked(cancel, |capture| {
+            let metadata = capture.metadata();
+            let samples = 0..capture.sample_count();
+            let center = spectrum::shared_center(capture, &samples);
+            let frame = if samples.end >= 2 {
+                let fft = (samples.end.min(512) as usize).next_power_of_two();
+                Some(capture.waterfall(samples.clone(), fft, 192, cancel)?)
+            } else {
+                None
+            };
+            let preview = Preview {
+                samples,
+                rate: metadata.sample_rate_hz,
+                center_hz: center.unwrap_or_default(),
+                retuned: center.is_err(),
+                sampled: frame.as_ref().is_some_and(|frame| frame.sampled),
+                time: frame.as_ref().map(waterfall::window_edges),
+            };
+            Ok((
+                preview,
+                metadata.encoding.name(),
+                frame.as_ref().map(waterfall::strip_pixels),
+            ))
+        })
+    });
     match result {
         Ok((capture, encoding, image)) => {
             let duration = plot::sample_label(capture.samples.end, capture.rate);
             let coverage = if capture.sampled { " · sampled" } else { "" };
             let tuning = if capture.retuned { " · retuned" } else { "" };
-            data.detail = format!("{encoding} · {duration}{coverage}{tuning}");
+            let hint = if little_clip_core::engineering::iq::is_sigmf_path(path) {
+                ""
+            } else {
+                "Assumed "
+            };
+            data.detail = format!("{hint}{encoding} · {duration}{coverage}{tuning}");
             data.image = image;
             data.payload = crate::file_manager::media::PreviewPayload::Iq(Arc::new(capture));
         }

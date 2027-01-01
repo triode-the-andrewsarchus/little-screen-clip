@@ -374,7 +374,7 @@ fn format_hint(path: &Path, cancelled: &AtomicBool) -> Option<FormatHint> {
     if crate::model3d::recognize_nx(path) {
         return Some(FormatHint::NxPart);
     }
-    if Format::for_path(path) == Some(Format::IqCapture) {
+    if crate::engineering::iq::is_sigmf_path(path) {
         return Some(FormatHint::IqCapture {
             pair_revision: crate::engineering::iq::pair_revision(path, cancelled).ok(),
         });

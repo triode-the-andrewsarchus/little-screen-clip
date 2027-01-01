@@ -2435,11 +2435,12 @@ impl ListActions {
     }
 
     fn raw_iq_menu(&mut self, ui: &mut Ui, entry: &super::filesystem::Entry) {
-        let candidate = entry.path.extension().is_some_and(|extension| {
-            ["cs8", "cu8", "iq", "bin"]
-                .iter()
-                .any(|candidate| extension.eq_ignore_ascii_case(candidate))
-        });
+        // Recording suffixes already open the I/Q viewer. Arbitrary binary
+        // files still need a deliberate choice before interpreting samples.
+        let candidate = entry
+            .path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("bin"));
         if entry.regular_file && candidate && ui.button("Open as raw I/Q").clicked() {
             self.open = Some(entry.path.clone());
             self.open_position = Some(super::DocumentPosition::RawIq {

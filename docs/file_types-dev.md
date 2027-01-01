@@ -891,7 +891,7 @@ Select two to eight ordinary files and choose **File → Compare selected files*
     - [x] `.clip-analysis` — recording intervals, saved time window and equations. Focus to restore traces from unchanged relative recordings. Save and relink in Files.
     - [ ] `.vcfd` — VCF dump
     - [x] `.sigmf-meta`, `.sigmf-data` — paired SigMF recordings. Time activity, annotations, waterfall, spectrum and I/Q range copy.
-    - [x] `.cs8`, `.cu8`, `.iq`, `.bin` — unlabelled recordings can use **Open as raw I/Q** with user-specified sample encoding and optional sample rate and center frequency.
+    - [x] `.cs8`, `.ci8`, `.cu8`, `.cs16`, `.ci16`, `.cf32`, `.iq` — raw I/Q strips and viewers. Multibyte samples default to little-endian. The `.iq` reader suggests an encoding from alignment and up to 4 KiB of samples. Change encoding, rate and center frequency in **Raw interpretation**. Generic `.bin` files still require **Open as raw I/Q**.
     - [x] `.grc` — GNU Radio Companion XML and YAML flowgraphs. Linked blocks, ports, connections and authored settings in a read-only viewer.
     - [ ] `.urh` — Universal Radio Hacker project (signal capture configurations, demodulation parameters, message protocol decodings, and participant tables)
   - [ ] Radio programming

@@ -270,6 +270,27 @@ impl Recording {
         Ok(capture)
     }
 
+    /// Reads SigMF metadata when selected. For a headerless recording, choose
+    /// an editable interpretation using only the opened file and its name.
+    ///
+    /// # Errors
+    /// Rejects unknown suffixes, partial frames, stale sources and cancellations.
+    pub fn open_preview(path: &Path, cancel: &AtomicBool) -> Result<Self, String> {
+        let check = ReadCheck::default();
+        if is_sigmf_path(path) {
+            return Self::open_sigmf(path, None, check, cancel);
+        }
+        let (file, data) = check.open(path, None, cancel)?;
+        let encoding =
+            Encoding::suggest_raw(path, &file).ok_or("Choose an I/Q sample encoding.")?;
+        let raw = RawInterpretation {
+            encoding,
+            sample_rate_hz: None,
+            center_hz: None,
+        };
+        Self::attach_raw(file, data, raw, check, cancel)
+    }
+
     /// Opens a guarded raw I/Q stream the user has already interpreted.
     ///
     /// # Errors
@@ -282,6 +303,16 @@ impl Recording {
         cancel: &AtomicBool,
     ) -> Result<Self, String> {
         let (file, data) = check.open(path, expected, cancel)?;
+        Self::attach_raw(file, data, raw, check, cancel)
+    }
+
+    fn attach_raw(
+        file: File,
+        data: FileSource,
+        raw: RawInterpretation,
+        check: ReadCheck,
+        cancel: &AtomicBool,
+    ) -> Result<Self, String> {
         let capture = Self {
             capture: Capture::open_raw(file, raw)?,
             data,

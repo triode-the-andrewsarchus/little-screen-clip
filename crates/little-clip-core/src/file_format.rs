@@ -366,6 +366,9 @@ impl Format {
             "chirp" => Some(Self::RadioProgramming),
             "grc" => Some(Self::Flowgraph),
             "sigmf-meta" | "sigmf-data" => Some(Self::IqCapture),
+            ext if crate::engineering::iq::Encoding::raw_extension(ext).is_some() => {
+                Some(Self::IqCapture)
+            }
             _ if crate::engineering::touchstone::extension_ports(path).is_some() => {
                 Some(Self::Touchstone)
             }

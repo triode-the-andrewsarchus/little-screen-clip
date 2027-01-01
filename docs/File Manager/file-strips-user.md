@@ -253,7 +253,7 @@ In an analysis session, each bar spans one recording. The shaded area marks the 
 | [1-Wire](strip:onewire) | .ibtn | Flipper iButton data. |
 | [Radio programming](strip:radio) | .chirp .icf .csv | CHIRP or Icom radio channels. |
 | [GNU Radio](strip:flowgraph) | .grc | Flowgraph blocks and connections. |
-| [I/Q samples](strip:iq) | .sigmf-meta .sigmf-data | Paired SigMF recording and metadata. |
+| [I/Q samples](strip:iq) | .sigmf-meta .sigmf-data .cs8 .ci8 .cu8 .cs16 .ci16 .cf32 .iq | SigMF uses the paired metadata. For raw recordings, check the assumed encoding under **Raw interpretation** and optionally enter the sample rate and center frequency in Hz. Without a rate the axes use samples and cycles per sample. |
 
 ## Firmware and hardware
 

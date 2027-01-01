@@ -330,7 +330,6 @@ fn named_family(ext: &str) -> Option<Category> {
         | "pkg.tar.xz" | "jar" | "war" | "ear" | "crx" | "xpi" => C::Application,
         "s19" | "s28" | "s37" | "srec" | "uf2" | "dtsi" | "dtb" | "svd" => C::Firmware,
         "buildinfo" | "pkginfo" | "install" => C::Application,
-        "iq" | "cu8" | "cs8" | "cs16" | "cf32" => C::IqCapture,
         "sfzi" => C::Multisample,
         "torrent" => C::Archive,
         "blocks" | "sb3" => C::Workflow,

@@ -15,7 +15,7 @@ use crate::file_source::{FileSource, ReadCheck};
 use egui::{Context, TextureHandle, TextureOptions, Ui};
 use little_clip_core::{
     BackgroundJobs,
-    engineering::iq::{PowerOverview, RawInterpretation, Recording, Waterfall},
+    engineering::iq::{self, Encoding, PowerOverview, RawInterpretation, Recording, Waterfall},
     palette::AppPalette,
 };
 use std::{
@@ -99,16 +99,35 @@ pub(super) struct Viewer {
 
 impl Viewer {
     pub fn load(path: &Path, cancel: &AtomicBool) -> Result<Self, String> {
-        let recording = Recording::open_sigmf(path, None, ReadCheck::default(), cancel)?;
+        let loaded = Recording::open_preview(path, cancel)
+            .and_then(|recording| Loaded::read(recording, cancel));
         let mut viewer = Self::new(path);
-        viewer.install(Loaded::read(recording, cancel)?);
+        match loaded {
+            Ok(loaded) => {
+                if loaded.recording.companion_source().is_none() {
+                    viewer.raw = Some(raw::Fields::new(Some(
+                        loaded.recording.capture().metadata().encoding,
+                    )));
+                    viewer.raw_source = Some(Arc::new(loaded.recording.source().clone()));
+                }
+                viewer.install(loaded);
+            }
+            Err(error) if !iq::is_sigmf_path(path) => {
+                // A guessed encoding might not fit. Leave the controls available
+                // so the user can correct it without closing and reopening.
+                viewer = Self::load_raw(path, cancel)?;
+                viewer.error = Some(error);
+            }
+            Err(error) => return Err(error),
+        }
         Ok(viewer)
     }
 
     pub fn load_raw(path: &Path, cancel: &AtomicBool) -> Result<Self, String> {
-        let (_, source) = ReadCheck::default().open(path, None, cancel)?;
+        let (file, source) = ReadCheck::default().open(path, None, cancel)?;
         let mut viewer = Self::new(path);
-        viewer.raw = Some(raw::Fields::for_path(path));
+        viewer.raw = Some(raw::Fields::new(Encoding::suggest_raw(path, &file)));
+        source.check_file(&file)?;
         viewer.raw_source = Some(Arc::new(source));
         Ok(viewer)
     }
@@ -264,9 +283,12 @@ impl Viewer {
         };
         let applying = self.applying.is_some();
         let result = if self.loaded.is_some() {
-            ui.collapsing("Raw interpretation", |ui| fields.show(ui, applying))
-                .body_returned
-                .flatten()
+            ui.collapsing(
+                "Raw interpretation · check encoding and set sample rate",
+                |ui| fields.show(ui, applying),
+            )
+            .body_returned
+            .flatten()
         } else {
             fields.show(ui, applying)
         };
@@ -536,4 +558,40 @@ fn export(recording: &Recording, range: Range<u64>, cancel: &AtomicBool) -> Resu
         output.flush().map_err(|error| error.to_string())
     })?;
     Ok(format!("Copied {count} I/Q sample pairs"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn headerless_waterfall_and_viewer_share_an_overridable_interpretation() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("signal.iq");
+        let signal = (0..1024)
+            .flat_map(|i| {
+                let (q, i) = (i as f32 * 0.2).sin_cos();
+                i.to_le_bytes().into_iter().chain(q.to_le_bytes())
+            })
+            .collect::<Vec<_>>();
+        std::fs::write(&path, signal).unwrap();
+        let cancel = false.into();
+        let preview = strip::load(&path, &cancel);
+        assert!(preview.detail.contains("Assumed cf32_le"));
+        assert!(preview.image.is_some());
+        let mut viewer = Viewer::load(&path, &cancel).unwrap();
+        assert_eq!(viewer.count(), preview.iq().unwrap().samples.end);
+        assert_eq!(viewer.count(), 1024);
+        assert_eq!(viewer.rate(), None);
+        assert!(viewer.raw.is_some());
+        viewer.focus_samples(200, 350);
+        assert_eq!(viewer.selection, Some(200..350));
+
+        // An invalid sample boundary should keep the correction controls.
+        let bad = folder.path().join("partial.cu8");
+        std::fs::write(&bad, [120, 108, 250]).unwrap();
+        let incomplete = Viewer::load(&bad, &cancel).unwrap();
+        assert!(incomplete.loaded.is_none() && incomplete.raw.is_some());
+        assert!(incomplete.error.unwrap().contains("partial"));
+    }
 }

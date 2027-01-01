@@ -64,7 +64,7 @@ fn read<T>(
 }
 
 fn load_iq(path: &Path, cancel: &AtomicBool) -> Option<Iq> {
-    let recording = iq::Recording::open_sigmf(path, None, ReadCheck::default(), cancel).ok()?;
+    let recording = iq::Recording::open_preview(path, cancel).ok()?;
     recording
         .checked(cancel, |capture| {
             Ok(Iq {

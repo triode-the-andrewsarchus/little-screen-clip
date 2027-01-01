@@ -43,6 +43,37 @@ impl Encoding {
         Self::Cf64Be,
     ];
 
+    /// Nominal encoding for conventional raw recording names. The generic
+    /// .iq suffix is checked against a short sample before use.
+    pub(crate) fn raw_extension(ext: &str) -> Option<Self> {
+        match ext {
+            "cs8" | "ci8" => Some(Self::Ci8),
+            "cu8" => Some(Self::Cu8),
+            "cs16" | "ci16" => Some(Self::Ci16Le),
+            "cf32" | "iq" => Some(Self::Cf32Le),
+            _ => None,
+        }
+    }
+
+    /// A suggested interpretation, never an inferred clock or tuning. Only
+    /// .iq is ambiguous. Prefer normalized floats over 16-bit integers when
+    /// the file is aligned and the prefix contains plausible float samples.
+    pub fn suggest_raw(path: &std::path::Path, file: &File) -> Option<Self> {
+        let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+        if ext != "iq" {
+            return Self::raw_extension(&ext);
+        }
+        let len = file.metadata().ok()?.len();
+        if !len.is_multiple_of(4) {
+            return Some(Self::Cu8);
+        }
+        if len.is_multiple_of(8) && plausible_floats(file, len) {
+            Some(Self::Cf32Le)
+        } else {
+            Some(Self::Ci16Le)
+        }
+    }
+
     /// SigMF datatype token for this encoding.
     pub const fn name(self) -> &'static str {
         match self {
@@ -153,4 +184,21 @@ fn append<const N: usize>(
 
 fn unsigned32(value: u32) -> f32 {
     ((f64::from(value) - 2147483647.5) / 2147483648.0) as f32
+}
+
+fn plausible_floats(file: &File, size: u64) -> bool {
+    let mut prefix = [0; 4096];
+    let len = size.min(prefix.len() as u64) as usize;
+    if file.read_exact_at(&mut prefix[..len], 0).is_err() {
+        return false;
+    }
+    let mut signal = false;
+    for &bytes in prefix[..len].as_chunks::<4>().0 {
+        let value = f32::from_le_bytes(bytes).abs();
+        if !value.is_finite() || value > 4. || (value > 0. && !value.is_normal()) {
+            return false;
+        }
+        signal |= value >= 1e-7;
+    }
+    signal
 }

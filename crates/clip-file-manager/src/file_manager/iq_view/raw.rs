@@ -1,6 +1,5 @@
 use egui::Ui;
 use little_clip_core::engineering::iq::{Encoding, RawInterpretation};
-use std::path::Path;
 
 pub(super) struct Fields {
     encoding: Option<Encoding>,
@@ -9,13 +8,7 @@ pub(super) struct Fields {
 }
 
 impl Fields {
-    pub(super) fn for_path(path: &Path) -> Self {
-        let extension = path.extension().and_then(|value| value.to_str());
-        let encoding = match extension.map(str::to_ascii_lowercase).as_deref() {
-            Some("cu8") => Some(Encoding::Cu8),
-            Some("cs8" | "ci8") => Some(Encoding::Ci8),
-            _ => None,
-        };
+    pub(super) fn new(encoding: Option<Encoding>) -> Self {
         Self {
             encoding,
             sample_rate: String::new(),
