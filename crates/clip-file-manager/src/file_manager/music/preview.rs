@@ -92,7 +92,7 @@ fn track_details(
     metadata: Metadata,
     cancelled: &AtomicBool,
 ) -> (Metadata, Option<little_clip_core::ImageThumbnail>) {
-    let (metadata, attached) = probe_metadata(path, metadata, cancelled);
+    let (metadata, attached, _) = probe_metadata(path, metadata, cancelled);
     let cover = header
         .into_cover(cancelled)
         .ok()
@@ -217,9 +217,15 @@ fn visualization(
     })
 }
 
-pub(in crate::file_manager) fn metadata(path: &Path, cancelled: &AtomicBool) -> Metadata {
+/// Keep extra tags in the background reader only. The visible strip retains
+/// its compact metadata, independent of the listing's column selection.
+pub(in crate::file_manager) fn inventory(
+    path: &Path,
+    cancelled: &AtomicBool,
+) -> (Metadata, Option<serde_json::Value>) {
     let audio = little_clip_core::audio::read_audio_metadata_cancellable(path, cancelled);
-    probe_metadata(path, basic_metadata(path, audio.as_ref()), cancelled).0
+    let (summary, _, probe) = probe_metadata(path, basic_metadata(path, audio.as_ref()), cancelled);
+    (summary, probe)
 }
 
 fn basic_metadata(path: &Path, audio: Option<&AudioMetadata>) -> Metadata {
@@ -241,12 +247,13 @@ fn probe_metadata(
     path: &Path,
     mut metadata: Metadata,
     cancelled: &AtomicBool,
-) -> (Metadata, Option<usize>) {
+) -> (Metadata, Option<usize>, Option<serde_json::Value>) {
     let mut cover = None;
     if cancelled.load(Ordering::Acquire) || plain_pcm_wave(path, &mut metadata).is_some() {
-        return (metadata, None);
+        return (metadata, None, None);
     }
-    if let Ok(value) = little_clip_core::audio::inspect_audio_streams(path, cancelled) {
+    let probe = little_clip_core::audio::inspect_audio_streams(path, cancelled).ok();
+    if let Some(value) = &probe {
         cover = value["streams"].as_array().and_then(|streams| {
             streams
                 .iter()
@@ -305,7 +312,7 @@ fn probe_metadata(
                 .find_map(|key| json_text(&format["tags"], key));
         }
     }
-    (metadata, cover)
+    (metadata, cover, probe)
 }
 
 // Only the canonical PCM layout proves there is no space for tags, cover
@@ -367,12 +374,7 @@ fn set_pcm_format(metadata: &mut Metadata, header: &[u8; 44], len: u32) -> Optio
     Some(())
 }
 
-fn json_u64(value: &serde_json::Value) -> Option<u64> {
-    value
-        .as_u64()
-        .or_else(|| value.as_str().and_then(|value| value.parse().ok()))
-        .filter(|value| *value > 0)
-}
+use super::super::media::video_details::positive_integer as json_u64;
 
 fn json_text(object: &serde_json::Value, key: &str) -> Option<String> {
     object
@@ -600,7 +602,7 @@ mod tests {
         for round in 0..3 {
             for path in &paths {
                 let started = Instant::now();
-                let info = metadata(path, &AtomicBool::new(false));
+                let info = inventory(path, &AtomicBool::new(false)).0;
                 let metadata_ms = started.elapsed().as_secs_f64() * 1000.0;
                 let started = Instant::now();
                 let _cover =
@@ -635,7 +637,7 @@ mod tests {
                 .run()
                 .unwrap();
             assert!(output.status.success(), "{}", output.stderr_lossy());
-            let duration = metadata(&path, &AtomicBool::new(false)).duration;
+            let duration = inventory(&path, &AtomicBool::new(false)).0.duration;
             let mut decoder = super::super::decode_file(&path).unwrap();
             decoder
                 .try_seek(Duration::from_secs_f32(duration * 0.5))

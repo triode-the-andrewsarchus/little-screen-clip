@@ -211,25 +211,6 @@ fn read_tags(
     Ok(())
 }
 
-fn audio(entry: &Entry, cancel: &AtomicBool, out: &mut Summary) {
-    let metadata = super::super::music::preview::metadata(&entry.path, cancel);
-    out.text(Field::Artist, metadata.artist);
-    out.text(Field::Album, metadata.album);
-    out.text(Field::Genre, metadata.genre);
-    if metadata.duration.is_finite() && metadata.duration > 0.0 {
-        out.number(
-            Field::Duration,
-            (f64::from(metadata.duration) * 1000.0).round() as u64,
-        );
-    }
-    if let Some(rate) = metadata.sample_rate {
-        out.number(Field::Rate, rate)
-    }
-    if let Some(channels) = metadata.channels {
-        out.number(Field::Channels, channels)
-    }
-}
-
 fn vcv_patch(
     entry: &Entry,
     file: &mut File,

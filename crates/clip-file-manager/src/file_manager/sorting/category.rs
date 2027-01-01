@@ -35,7 +35,7 @@ macro_rules! categories {
 
 categories! {
     Folder => "Folders" [],
-    Audio => "Audio" [Artist, Album, Genre, Duration, Rate, Channels],
+    Audio => "Audio" [Artist, Album, Genre, Duration, Rate, Channels, Title, AlbumArtist, Track, Disc, Release, OriginalYear, Composer, Lyricist, Producer, Publisher, Isrc, Compilation, Rating, Cover, Lyrics, Codec, Profile, SampleDepth, Bitrate, BpsMode, Layout, Compression, SavedWith, Tempo, MusicalKey, TrackGain, AlbumGain, Integrated, LoudnessRange, TruePeak, DrRating, RootNote, HasLoop, LoopStart, LoopEnd, LoopType, Beats, Tuning, Chapters, Narrator, Series, SeriesIndex, Bookmark, Tracker, TrackerVoices, PatternCount, Orders, Instruments, Samples, Cues, Meter],
     Multisample => "Multisamples" [Instruments, Regions, Pads],
     Notation => "Music notation & tuning" [],
     Daw => "DAW projects" [Tempo, Tracks, Clips, Title, Creator, SavedWith],

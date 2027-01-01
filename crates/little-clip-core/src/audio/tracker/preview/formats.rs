@@ -3,13 +3,10 @@ use super::*;
 pub(super) fn protracker(reader: &Reader<'_>, header: &[u8]) -> Option<TrackerPreview> {
     let occupied = usize::from(*header.get(950)?);
     let sequence = orders(header.get(952..952 + occupied)?, 128);
-    let channels = match header.get(1080..1084)? {
-        b"FLT8" => return None, // Split pattern storage.
-        b"OCTA" | b"OKTA" | b"CD81" => 8,
-        [digit, b'C', b'H', b'N'] => usize::from(digit - b'0'),
-        [tens, ones, b'C', b'H'] => usize::from(tens - b'0') * 10 + usize::from(ones - b'0'),
-        _ => 4,
-    };
+    if header.get(1080..1084)? == b"FLT8" {
+        return None;
+    } // Split pattern storage.
+    let channels = super::super::mod_channels(header)?;
     let voices = header[20..950]
         .as_chunks::<30>()
         .0

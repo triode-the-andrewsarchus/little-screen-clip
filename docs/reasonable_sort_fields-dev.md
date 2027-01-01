@@ -189,60 +189,60 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Spoken language Explicit caption language wins over a labeled filename hint such as `.fr.srt`.
 
 - [ ] Audio
-  - [ ] General Audio Attributes
+  - [x] General Audio Attributes
     - [x] Duration
     - [x] Audio channels (1 Mono, 2 Stereo, 4 Quad, 6 5.1 Surround, 8 7.1)
-    - [ ] Channel configuration / Layout name
+    - [x] Channel configuration / Layout name
     - [x] Sample rate in Hz
-    - [ ] Bit depth (16-bit CD, 24-bit Hi-Res, 32-bit float)
-    - [ ] Audio bitrate (kbps: 128, 192, 256, 320 kbps, or average VBR bitrate)
-    - [ ] Bitrate mode (Constant Bitrate CBR vs Variable Bitrate VBR)
-    - [ ] Audio codec / Encoding format (FLAC, MP3, AAC, ALAC, Opus, Vorbis, PCM WAV, AIFF, DSD)
-    - [ ] Compression class (Lossless vs Lossy vs Uncompressed)
-  - [ ] Musical Metadata (ID3, Vorbis Comments, MP4 iTunes Atoms, RIFF INFO)
-    - [ ] Track title
+    - [x] Bit depth (16-bit CD, 24-bit Hi-Res, 32-bit float)
+    - [x] Audio bitrate (kbps: 128, 192, 256, 320 kbps, or average VBR bitrate)
+    - [x] Bitrate mode (Constant Bitrate CBR vs Variable Bitrate VBR)
+    - [x] Audio codec / Encoding format (FLAC, MP3, AAC, ALAC, Opus, Vorbis, PCM WAV, AIFF, DSD)
+    - [x] Compression class (Lossless vs Lossy vs Uncompressed)
+  - [x] Musical Metadata (ID3, Vorbis Comments, MP4 iTunes Atoms, RIFF INFO)
+    - [x] Track title
     - [x] Artist / Performer
     - [x] Album name
-    - [ ] Album artist
-    - [ ] Track number (track index within album / total tracks)
-    - [ ] Disc number (disc index within set / total discs)
-    - [ ] Release year / Date (YYYY or YYYY-MM-DD)
-    - [ ] Original release year
+    - [x] Album artist
+    - [x] Track number (track index within album / total tracks)
+    - [x] Disc number (disc index within set / total discs)
+    - [x] Release year / Date (YYYY or YYYY-MM-DD)
+    - [x] Original release year
     - [x] Genre
-    - [ ] Composer
-    - [ ] Lyricist / Songwriter
-    - [ ] Producer
-    - [ ] Publisher / Record label
-    - [ ] ISRC (International Standard Recording Code)
-    - [ ] Compilation flag (part of multi-artist compilation)
-    - [ ] User rating (1 to 5 stars)
-    - [ ] Embedded album art presence (has front cover thumbnail)
-    - [ ] Embedded lyrics presence (synchronized or unsynchronized lyrics)
+    - [x] Composer
+    - [x] Lyricist / Songwriter
+    - [x] Producer
+    - [x] Publisher / Record label
+    - [x] ISRC (International Standard Recording Code)
+    - [x] Compilation flag (part of multi-artist compilation)
+    - [x] User rating (1 to 5 stars)
+    - [x] Embedded album art presence (has front cover thumbnail)
+    - [x] Embedded lyrics presence (synchronized or unsynchronized lyrics)
   - [ ] Musical & Audio Analysis Properties
-    - [ ] Tempo / BPM (Beats per minute)
-    - [ ] Musical key / Pitch class (e.g. C major, A minor, Camelot wheel: 8B, 5A)
-    - [ ] Integrated loudness (LUFS / LKFS)
-    - [ ] Loudness range (LU)
-    - [ ] True peak level (dBTP)
-    - [ ] Dynamic range rating (DR value)
-    - [ ] ReplayGain track gain (dB)
-    - [ ] ReplayGain album gain (dB)
+    - [x] Tempo / BPM (Beats per minute)
+    - [x] Musical key / Pitch class (e.g. C major, A minor, Camelot wheel: 8B, 5A)
+    - [x] Integrated loudness (LUFS / LKFS) Saved loudness fields apply to the whole recording when available.
+    - [x] Loudness range (LU)
+    - [x] True peak level (dBTP)
+    - [x] Dynamic range rating (DR value)
+    - [x] ReplayGain track gain (dB)
+    - [x] ReplayGain album gain (dB)
     - [ ] Silence duration / Intro silence length
   - [ ] Audio Samples, Loops & One-Shots
-    - [ ] Root note / Unity pitch (MIDI note number e.g. 60 = C4, pitch name)
-    - [ ] Has loop points (boolean)
-    - [ ] Loop start and loop end markers
-    - [ ] Loop type (Forward, Ping-pong, Crossfaded)
-    - [ ] Beat count / Bar length in loop (1 bar, 2 bars, 4 bars)
+    - [x] Root note / Unity pitch (MIDI note number e.g. 60 = C4, pitch name)
+    - [x] Has loop points (boolean)
+    - [x] Loop start and loop end markers
+    - [x] Loop type (Forward, Ping-pong, Crossfaded)
+    - [x] Beat count / Bar length in loop (1 bar, 2 bars, 4 bars) ACID beat count and meter follow [libsndfile’s ACID reader](https://github.com/libsndfile/libsndfile/blob/master/src/wav.c#L1414-L1483).
     - [ ] Detected fundamental frequency (Hz)
-    - [ ] Tuning reference (A4 = 440 Hz, 432 Hz)
+    - [x] Tuning reference (A4 = 440 Hz, 432 Hz)
     - [ ] Transient attack time (percussive vs sustained)
     - [ ] Harmonicity / Inharmonicity score (tonal vs noisy / metallic)
-  - [ ] Audiobooks & Podcasts
-    - [ ] Audiobook chapter count
-    - [ ] Narrator / Reader
-    - [ ] Series name and book number
-    - [ ] Bookmark / Last played position
+  - [x] Audiobooks & Podcasts
+    - [x] Audiobook chapter count
+    - [x] Narrator / Reader
+    - [x] Series name and book number
+    - [x] Bookmark / Last played position Only explicit playback position tags in seconds are read. No player history is accessed.
   - [ ] Synthesizer Presets, Instruments & SoundFonts
     - [x] Instrument name from a saved preset
     - [x] Multisample instrument count, mapped regions and assigned pads
@@ -263,14 +263,14 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
   - [x] Audio patch nodes, connections and sheets
   - [x] VCV Rack modules, cables and rows
   - [x] Wavetable cycles, samples per cycle and sample depth
-  - [ ] Tracker Modules (MOD, S3M, XM, IT)
-    - [ ] Song title
-    - [ ] Channel count (4-channel Amiga, 8-channel, 16, 32, 64)
-    - [ ] Pattern count
-    - [ ] Order length / Song sequence length
-    - [ ] Instrument count
-    - [ ] Sample count
-    - [ ] Tracker software used (ProTracker, FastTracker 2, Scream Tracker 3, OpenMPT)
+  - [x] Tracker Modules (MOD, S3M, XM, IT)
+    - [x] Song title
+    - [x] Channel count (4-channel Amiga, 8-channel, 16, 32, 64) Tracker channels are separate from the rendered audio channel count.
+    - [x] Pattern count
+    - [x] Order length / Song sequence length
+    - [x] Instrument count
+    - [x] Sample count
+    - [x] Tracker software used (ProTracker, FastTracker 2, Scream Tracker 3, OpenMPT)
   - [ ] Musical Notation & Sheet Music (MusicXML, MIDI, MuseScore)
     - [ ] Composition / Piece title
     - [ ] Composer

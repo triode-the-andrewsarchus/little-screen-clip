@@ -1,8 +1,14 @@
 //! Passive transport, patch and preset metadata, independent of playback.
 use super::*;
+mod tags;
+mod wave;
 use clip_file_formats::inspection::{graph, projects, visual};
 
 pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
+    if input.family == Category::Audio {
+        tags::read(&input, out);
+        return Ok(());
+    }
     let Input {
         family,
         entry,
@@ -12,7 +18,6 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
         ..
     } = input;
     match family {
-        Category::Audio => audio(entry, cancel, out),
         Category::VcvRack => vcv_patch(entry, file, cancel, out)?,
         Category::Preset | Category::Multisample if ext == "pgm" => program(file, cancel, out)?,
         Category::Multisample if entry.size_bytes <= 4 << 20 => {

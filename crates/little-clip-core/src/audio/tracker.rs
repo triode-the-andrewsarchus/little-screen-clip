@@ -56,6 +56,10 @@ pub(super) fn format(header: &[u8]) -> Option<&'static str> {
 /// Counts declared patterns, instruments and samples in a tracker header.
 #[derive(Debug, PartialEq, Eq)]
 pub struct TrackerMetadata {
+    pub title: String,
+    pub tracker: Option<String>,
+    pub orders: u16,
+    pub channels: Option<u16>,
     pub patterns: u16,
     pub instruments: u16,
     pub samples: Option<u16>,
@@ -67,34 +71,112 @@ pub fn read_tracker_metadata(path: &Path) -> Option<TrackerMetadata> {
         return None;
     }
     let file: File = crate::kernel_interface::open_content(path, true).ok()?;
-    let mut bytes = [0u8; HEADER_BYTES];
-    let count = file.read_at(&mut bytes, 0).ok()?;
-    let bytes = &bytes[..count];
-    let word = |offset| {
-        Some(u16::from_le_bytes(
-            bytes.get(offset..offset + 2)?.try_into().ok()?,
-        ))
-    };
-    let (patterns, instruments, samples) = match format(bytes)? {
-        "mod" => {
-            let orders = bytes[950] as usize;
-            let patterns = u16::from(*bytes[952..952 + orders].iter().max()?) + 1;
-            let instruments = bytes[20..950]
-                .as_chunks::<30>()
-                .0
-                .iter()
-                .filter(|sample| sample[22..24] != [0, 0])
-                .count() as u16;
-            (patterns, instruments, None)
+    TrackerMetadata::read(&file)
+}
+
+fn mod_channels(header: &[u8]) -> Option<usize> {
+    Some(match header.get(1080..1084)? {
+        b"FLT8" | b"OCTA" | b"OKTA" | b"CD81" => 8,
+        [digit @ b'1'..=b'9', b'C', b'H', b'N'] => usize::from(digit - b'0'),
+        [tens @ b'1'..=b'3', ones @ b'0'..=b'9', b'C', b'H'] => {
+            usize::from(tens - b'0') * 10 + usize::from(ones - b'0')
         }
-        "xm" => (word(70)?, word(72)?, None),
-        "s3m" => (word(36)?, word(34)?, None),
-        "it" => (word(38)?, word(34)?, word(36)),
-        _ => return None,
-    };
-    Some(TrackerMetadata {
-        patterns,
-        instruments,
-        samples,
+        _ => 4,
     })
+}
+
+impl TrackerMetadata {
+    /// Read the fixed tracker header from an already guarded file.
+    pub fn read(file: &File) -> Option<Self> {
+        let mut bytes = [0u8; HEADER_BYTES];
+        let count = file.read_at(&mut bytes, 0).ok()?;
+        let bytes = &bytes[..count];
+        let word = |offset| {
+            Some(u16::from_le_bytes(
+                bytes.get(offset..offset + 2)?.try_into().ok()?,
+            ))
+        };
+        let text = |start, end| {
+            Some(
+                String::from_utf8_lossy(bytes.get(start..end)?)
+                    .trim_matches([' ', '\0'])
+                    .to_string(),
+            )
+        };
+        let kind = format(bytes)?;
+        let (title, orders, channels, tracker) = match kind {
+            "mod" => (
+                text(0, 20)?,
+                u16::from(bytes[950]),
+                Some(mod_channels(bytes)? as u16),
+                None,
+            ),
+            "xm" => (text(17, 37)?, word(64)?, word(68), text(38, 58)),
+            "it" => (
+                text(4, 30)?,
+                word(32)?,
+                bytes
+                    .get(64..128)
+                    .map(|pan| pan.iter().filter(|&&v| v < 128).count() as u16),
+                None,
+            ),
+            "s3m" => (
+                text(0, 28)?,
+                word(32)?,
+                bytes
+                    .get(64..96)
+                    .map(|pan| pan.iter().filter(|&&v| v < 32).count() as u16),
+                None,
+            ),
+            _ => return None,
+        };
+        let (patterns, instruments, samples) = match kind {
+            "mod" => {
+                let orders = bytes[950] as usize;
+                let patterns = u16::from(*bytes[952..952 + orders].iter().max()?) + 1;
+                let instruments = bytes[20..950]
+                    .as_chunks::<30>()
+                    .0
+                    .iter()
+                    .filter(|sample| sample[22..24] != [0, 0])
+                    .count() as u16;
+                (patterns, instruments, None)
+            }
+            "xm" => (word(70)?, word(72)?, None),
+            "s3m" => (word(36)?, word(34)?, None),
+            "it" => (word(38)?, word(34)?, word(36)),
+            _ => return None,
+        };
+        Some(TrackerMetadata {
+            title,
+            orders,
+            channels,
+            tracker,
+            patterns,
+            instruments,
+            samples,
+        })
+    }
+}
+
+#[test]
+fn order_and_voice_counts_are_independent_of_output_channels() {
+    use std::io::Write;
+    let mut file = tempfile::tempfile().unwrap();
+    let mut bytes = [0u8; HEADER_BYTES];
+    bytes[..4].copy_from_slice(b"Tide");
+    bytes[950] = 3;
+    bytes[953] = 2;
+    bytes[1080..].copy_from_slice(b"12CH");
+    file.write_all(&bytes).unwrap();
+    let info = TrackerMetadata::read(&file).unwrap();
+    assert_eq!(
+        (
+            info.title.as_str(),
+            info.channels,
+            info.orders,
+            info.patterns
+        ),
+        ("Tide", Some(12), 3, 3)
+    );
 }
