@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 mod inventory;
 mod ods;
-pub use inventory::{Inventory, inventory};
+pub use inventory::{Inventory, inventory, inventory_with_totals};
 
 /// A merged range in sheet-relative, zero-based coordinates.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -173,7 +173,7 @@ pub fn parse_csv_string(csv_text: &str) -> Vec<Vec<String>> {
 }
 
 fn detect_delimiter(text: &str) -> char {
-    let mut counts = [0; 3];
+    let mut counts = [0; 4];
     let mut quoted = false;
     let mut lines = 0;
     for character in text.chars().take(64 * 1024) {
@@ -182,6 +182,7 @@ fn detect_delimiter(text: &str) -> char {
             ',' if !quoted => counts[0] += 1,
             '\t' if !quoted => counts[1] += 1,
             ';' if !quoted => counts[2] += 1,
+            '|' if !quoted => counts[3] += 1,
             '\n' if !quoted => {
                 lines += 1;
                 if lines == 5 {
@@ -191,7 +192,9 @@ fn detect_delimiter(text: &str) -> char {
             _ => (),
         }
     }
-    if counts[1] > counts[0] && counts[1] > counts[2] {
+    if counts[..3].iter().all(|&n| counts[3] > n) {
+        '|'
+    } else if counts[1] > counts[0] && counts[1] > counts[2] {
         '\t'
     } else if counts[2] > counts[0] {
         ';'

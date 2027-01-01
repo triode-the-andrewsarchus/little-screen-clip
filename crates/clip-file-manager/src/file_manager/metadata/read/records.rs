@@ -196,30 +196,7 @@ fn office(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
         Category::Document | Category::Presentation => {
             properties(input.file, input.ext, input.family, out)
         }
-        Category::Spreadsheet => {
-            if matches!(
-                input.ext,
-                "xls" | "xlsb" | "xlsx" | "xlsm" | "xltx" | "xltm" | "ods" | "ots"
-            ) {
-                use std::io::Seek;
-                properties(input.file, input.ext, input.family, out);
-                input.file.rewind().map_err(|e| e.to_string())?;
-            }
-            if let Some(s) =
-                little_clip_core::spreadsheet::inventory(input.file, input.ext, input.cancel)
-            {
-                out.number(Field::Sheets, s.sheets);
-                for (key, value) in [
-                    (Field::Rows, s.rows),
-                    (Field::Columns, s.columns),
-                    (Field::Formulas, s.formulas),
-                ] {
-                    if let Some(n) = value {
-                        out.number(key, n)
-                    }
-                }
-            }
-        }
+        Category::Spreadsheet => spreadsheet(input, out)?,
         _ => {}
     }
     Ok(())
@@ -294,4 +271,53 @@ fn office_stats(
     } else if let Some(n) = s.pages {
         out.number(Field::Pages, n)
     }
+}
+
+fn spreadsheet(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
+    if matches!(
+        input.ext,
+        "xls" | "xlsb" | "xlsx" | "xlsm" | "xltx" | "xltm" | "ods" | "ots"
+    ) {
+        use std::io::Seek;
+        properties(input.file, input.ext, input.family, out);
+        input.file.rewind().map_err(|e| e.to_string())?;
+    }
+    let totals = input.wants(&[Field::WorkbookCells]);
+    if let Some(s) = little_clip_core::spreadsheet::inventory_with_totals(
+        input.file,
+        input.ext,
+        input.cancel,
+        totals,
+    ) {
+        out.number(Field::Sheets, s.sheets);
+        out.text(Field::SheetNames, s.names);
+        for (key, value) in [
+            (Field::Rows, s.rows),
+            (Field::Columns, s.columns),
+            (Field::Formulas, s.formulas),
+            (Field::Charts, s.charts),
+            (Field::FilledCells, s.filled),
+            (Field::WorkbookCells, s.total),
+        ] {
+            if let Some(n) = value {
+                out.number(key, n)
+            }
+        }
+        if let Some(c) = s.delimiter {
+            out.text(
+                Field::Delimiter,
+                match c {
+                    ',' => "Comma",
+                    '\t' => "Tab",
+                    ';' => "Semicolon",
+                    '|' => "Pipe",
+                    _ => "",
+                },
+            )
+        }
+        if let Some(has) = s.header {
+            out.flag(Field::HeaderHint, has)
+        }
+    }
+    Ok(())
 }

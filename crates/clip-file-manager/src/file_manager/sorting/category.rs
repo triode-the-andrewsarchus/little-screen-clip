@@ -95,7 +95,7 @@ categories! {
     Optical => "Optical data" [OpticKind, Width, Height, Wavelength, Pitch, Exposures, Resolution],
     Sensor => "Sensor recordings" [Duration, TrackStart, Topics, Messages],
     Medical => "Medical imaging" [Width, Height, Slices, Spacing, Frames],
-    Spreadsheet => "Spreadsheets" [Sheets, Rows, Columns, Formulas, Website, Title, Author, Language, SavedWith, Subject, Keywords, Authored, Saved, Revision, EditTime, Encrypted, SignaturePart],
+    Spreadsheet => "Spreadsheets" [Sheets, Rows, Columns, Formulas, Website, Title, Author, Language, SavedWith, Subject, Keywords, Authored, Saved, Revision, EditTime, Encrypted, SignaturePart, SheetNames, FilledCells, WorkbookCells, Charts, Delimiter, HeaderHint],
     Table => "Tabular datasets" [Rows, Columns, Batches],
     Database => "Databases" [Tables, Indexes, Views, Rows],
     Model => "AI models" [Architecture, Parameters, Quantization, Tensors, Nodes],

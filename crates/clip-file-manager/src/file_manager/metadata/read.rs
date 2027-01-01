@@ -622,6 +622,19 @@ mod tests {
     }
 
     #[test]
+    fn csv_dialect_and_header_evidence_are_not_assumed_from_suffix() {
+        let row = record("table.csv", "Shape|Pieces\n\"Round, small\"|7\nSquare|\n");
+        assert_eq!(row.cell(Field::HeaderHint), "Yes");
+        assert_eq!(row.cell(Field::Delimiter), "Pipe");
+        assert_eq!(row.count(Field::FilledCells), Some(5));
+        let numbers = record("plain.csv", "1,2\n3,4\n");
+        assert_eq!(numbers.cell(Field::HeaderHint), "No");
+        let words = record("maybe.csv", "a;b\nc;d\n");
+        assert_eq!(words.cell(Field::Delimiter), "Semicolon");
+        assert!(words.value(Field::HeaderHint).is_none());
+    }
+
+    #[test]
     fn scientific_fields_are_source_sizes_and_typed_keys() {
         let matrix = fixture_summary("tide.mat");
         assert_eq!(

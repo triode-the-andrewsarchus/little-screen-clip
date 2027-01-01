@@ -387,16 +387,16 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Master slide / Theme name
     - [x] Presentation notes presence (slide speaker notes count) Counts saved notes pages. A page can contain placeholders.
     - [x] Embedded video / audio count
-  - [ ] Spreadsheets (XLSX, ODS, Numbers, CSV, TSV)
+  - [x] Spreadsheets (XLSX, ODS, Numbers, CSV, TSV)
     - [x] Sheet / Tab count
-    - [ ] Sheet names
+    - [x] Sheet names
     - [x] Used rows on the first visible sheet
     - [x] Used columns on the first visible sheet
-    - [ ] Total non-empty cell count
+    - [x] Total non-empty cell count Filled cells describes the first visible sheet. The optional Workbook cells total includes hidden sheets. Multi-sheet Excel totals require all referenced worksheets to fit within 64 sheets and 4 MiB of XML.
     - [x] Formula count on the first visible sheet
-    - [ ] Embedded chart count
-    - [ ] Delimiter character (CSV, TSV, semicolon, pipe)
-    - [ ] Has header row
+    - [x] Embedded chart count
+    - [x] Delimiter character (CSV, TSV, semicolon, pipe)
+    - [x] Has header row Header hint uses saved table markers or a change from distinct text labels to numeric data. Ambiguous delimited rows are left blank.
   - [x] Tabular dataset rows, columns and batch or row group counts
   - [x] Database tables, indexes, views and row counts where available
   - [ ] eBooks & Scanned Documents (EPUB, MOBI, PDF, DjVu)

@@ -40,6 +40,9 @@ pub(super) fn legacy(bytes: &[u8]) -> Option<Inventory> {
         match kind {
             0x85 => {
                 out.sheets += 1;
+                if let Some(name) = biff_name(b) {
+                    super::push_name(&mut out.names, Some(&name))
+                }
                 if offset.is_none() && b.get(4..6) == Some(&[0, 0]) {
                     offset = u32_at(b, 0);
                 }
@@ -55,7 +58,29 @@ pub(super) fn legacy(bytes: &[u8]) -> Option<Inventory> {
     Some(out)
 }
 
-pub(super) fn directory(mut data: &[u8]) -> Option<(usize, Option<String>)> {
+fn biff_name(b: &[u8]) -> Option<String> {
+    let length = usize::from(*b.get(6)?);
+    let flags = *b.get(7)?;
+    match flags {
+        0 => Some(
+            b.get(8..8 + length)?
+                .iter()
+                .copied()
+                .map(char::from)
+                .collect(),
+        ),
+        1 => compound::wide(b.get(8..)?, length),
+        _ => None,
+    }
+}
+
+fn bundle_name(b: &[u8]) -> Option<String> {
+    let rel = u32_at(b, 8)?;
+    let start = 12 + rel.checked_mul(2).filter(|&n| n <= 512)?;
+    compound::wide(b.get(start + 4..)?, u32_at(b, start)?)
+}
+
+pub(super) fn directory(mut data: &[u8], names: &mut String) -> Option<(usize, Option<String>)> {
     let (mut count, mut id) = (0, None);
     loop {
         let (kind, b) = record(&mut data, true)?;
@@ -64,6 +89,9 @@ pub(super) fn directory(mut data: &[u8]) -> Option<(usize, Option<String>)> {
         }
         if kind == 0x9c {
             count += 1;
+            if let Some(name) = bundle_name(b) {
+                super::push_name(names, Some(&name))
+            }
             if id.is_none() && u32_at(b, 0) == Some(0) {
                 let len = u32_at(b, 8)?;
                 if len <= 256 {

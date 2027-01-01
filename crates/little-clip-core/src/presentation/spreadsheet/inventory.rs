@@ -5,6 +5,7 @@ use crate::{file_source::read_held_snapshot, zip_content};
 use roxmltree::{Document, Node};
 use std::{fs::File, sync::atomic::AtomicBool};
 mod binary;
+mod totals;
 
 #[derive(Default, Debug, PartialEq)]
 pub struct Inventory {
@@ -12,11 +13,29 @@ pub struct Inventory {
     pub rows: Option<usize>,
     pub columns: Option<usize>,
     pub formulas: Option<usize>,
+    pub names: String,
+    pub charts: Option<usize>,
+    pub filled: Option<usize>,
+    pub total: Option<usize>,
+    pub delimiter: Option<char>,
+    pub header: Option<bool>,
 }
 
 /// Inspect an admitted workbook. Missing or oversized worksheet streams don't
 /// prevent sorting by sheet count. Text records include any header row.
 pub fn inventory(file: &mut File, ext: &str, cancel: &AtomicBool) -> Option<Inventory> {
+    inventory_with_totals(file, ext, cancel, false)
+}
+
+/// Optionally include the total number of occupied cells across the workbook.
+/// A short or oversized sheet leaves the total unknown. A partial count is
+/// never published as the workbook total.
+pub fn inventory_with_totals(
+    file: &mut File,
+    ext: &str,
+    cancel: &AtomicBool,
+    totals: bool,
+) -> Option<Inventory> {
     check_cancelled(cancel).ok()?;
     if matches!(ext, "csv" | "tsv") {
         let (bytes, _) = read_held_snapshot(file, 4 << 20).ok()?;
@@ -33,12 +52,13 @@ pub fn inventory(file: &mut File, ext: &str, cancel: &AtomicBool) -> Option<Inve
         let data = zip_content::entry(&mut zip, "content.xml", 4 << 20).ok()?;
         return opendocument(&xml(&data)?, cancel);
     }
-    excel_package(zip, ext == "xlsb", cancel)
+    excel_package(zip, ext == "xlsb", cancel, totals)
 }
 fn excel_package(
     mut zip: zip::ZipArchive<File>,
     binary: bool,
     cancel: &AtomicBool,
+    totals: bool,
 ) -> Option<Inventory> {
     let path = if binary {
         "xl/workbook.bin"
@@ -46,27 +66,54 @@ fn excel_package(
         "xl/workbook.xml"
     };
     let bytes = zip_content::entry(&mut zip, path, 1 << 20).ok()?;
+    let mut out = Inventory::default();
     let (sheets, id) = if binary {
-        binary::directory(&bytes)?
+        binary::directory(&bytes, &mut out.names)?
     } else {
-        directory(&xml(&bytes)?)
+        directory(&xml(&bytes)?, &mut out.names)
     };
-    let mut out = Inventory {
-        sheets,
-        ..Inventory::default()
-    };
-    if let Some(data) = id.and_then(|id| worksheet_data(&mut zip, binary, &id)) {
+    out.sheets = sheets;
+    out.charts = Some(
+        zip.file_names()
+            .flatten()
+            .filter(|p| {
+                p.starts_with("xl/charts/chart") && (p.ends_with(".xml") || p.ends_with(".bin"))
+            })
+            .count(),
+    );
+    let first = id.and_then(|id| worksheet_data(&mut zip, binary, &id));
+    if let Some((_, data)) = &first {
         check_cancelled(cancel).ok()?;
         if binary {
-            binary::counts(&data, true, &mut out);
-        } else if let Some(doc) = xml(&data) {
+            binary::counts(data, true, &mut out);
+        } else if let Some(doc) = xml(data) {
             excel(&doc, &mut out)
         }
+    }
+    if sheets == 1 {
+        out.total = out.filled;
+    } else if totals && !binary {
+        out.total = totals::excel(&mut zip, &bytes, first.as_ref(), out.filled, cancel);
     }
     Some(out)
 }
 
-fn worksheet_data(zip: &mut zip::ZipArchive<File>, binary: bool, id: &str) -> Option<Vec<u8>> {
+fn push_name(names: &mut String, value: Option<&str>) {
+    if let Some(name) = value.filter(|s| !s.is_empty())
+        && names.len() < 512
+    {
+        if !names.is_empty() {
+            names.push_str(", ")
+        }
+        names.extend(name.chars().take(512 - names.len().min(512)));
+    }
+}
+
+fn worksheet_data(
+    zip: &mut zip::ZipArchive<File>,
+    binary: bool,
+    id: &str,
+) -> Option<(String, Vec<u8>)> {
     let rels = if binary {
         "xl/_rels/workbook.bin.rels"
     } else {
@@ -74,23 +121,59 @@ fn worksheet_data(zip: &mut zip::ZipArchive<File>, binary: bool, id: &str) -> Op
     };
     let data = zip_content::entry(zip, rels, 512 << 10).ok()?;
     let path = worksheet(&xml(&data)?, id)?;
-    zip_content::entry(zip, &path, 4 << 20).ok()
+    let data = zip_content::entry(zip, &path, 4 << 20).ok()?;
+    Some((path, data))
 }
 
 fn delimited(text: &str, tsv: bool, cancel: &AtomicBool) -> Option<Inventory> {
     let delimiter = if tsv { '\t' } else { detect_delimiter(text) };
-    let (mut rows, mut columns) = (0, 0);
+    let mut out = Inventory {
+        sheets: 1,
+        delimiter: Some(delimiter),
+        ..Default::default()
+    };
+    let (mut rows, mut columns, mut filled) = (0, 0, 0);
+    let mut first = None;
     for record in delimited_rows(text, delimiter) {
         check_cancelled(cancel).ok()?;
-        columns = columns.max(record.ok()?.len());
+        let row = record.ok()?;
+        columns = columns.max(row.len());
+        filled += row.iter().filter(|s| !s.is_empty()).count();
+        if rows == 0 && row.len() <= 256 {
+            first = Some(row);
+        } else if rows <= 12
+            && out.header.is_none()
+            && let Some(first) = &first
+        {
+            out.header = header(first, &row);
+        }
         rows += 1;
     }
-    Some(Inventory {
-        sheets: 1,
-        rows: Some(rows),
-        columns: Some(columns),
-        formulas: None,
-    })
+    out.rows = Some(rows);
+    out.columns = Some(columns);
+    out.filled = Some(filled);
+    out.total = Some(filled);
+    Some(out)
+}
+
+// A numeric first record is evidence against a heading. For a positive
+// result require distinct labels followed by a change in column type.
+fn header(first: &csv::StringRecord, next: &csv::StringRecord) -> Option<bool> {
+    if first.len() != next.len() || first.is_empty() {
+        return None;
+    }
+    let numeric = |v: &str| v.parse::<f64>().is_ok();
+    if first.iter().all(numeric) {
+        return Some(false);
+    }
+    let mut labels = std::collections::HashSet::new();
+    if !first
+        .iter()
+        .all(|s| !s.is_empty() && !numeric(s) && labels.insert(s))
+    {
+        return None;
+    }
+    next.iter().any(numeric).then_some(true)
 }
 
 fn xml(data: &[u8]) -> Option<Document<'_>> {
@@ -108,15 +191,17 @@ fn attr<'a>(node: Node<'a, '_>, key: &str) -> Option<&'a str> {
         .find(|a| a.name() == key)
         .map(|a| a.value())
 }
-fn directory(doc: &Document<'_>) -> (usize, Option<String>) {
-    let mut sheets = doc.descendants().filter(|n| n.has_tag_name("sheet"));
-    (
-        sheets.clone().count(),
-        sheets
-            .find(|n| matches!(n.attribute("state"), None | Some("visible")))
-            .and_then(|n| attr(n, "id"))
-            .map(str::to_owned),
-    )
+fn directory(doc: &Document<'_>, names: &mut String) -> (usize, Option<String>) {
+    let mut count = 0;
+    let mut first = None;
+    for sheet in doc.descendants().filter(|n| n.has_tag_name("sheet")) {
+        count += 1;
+        push_name(names, sheet.attribute("name"));
+        if first.is_none() && matches!(sheet.attribute("state"), None | Some("visible")) {
+            first = attr(sheet, "id").map(str::to_owned);
+        }
+    }
+    (count, first)
 }
 fn worksheet(doc: &Document<'_>, id: &str) -> Option<String> {
     let node = doc.descendants().find(|n| {
@@ -160,13 +245,22 @@ impl Span {
 
 fn excel(doc: &Document<'_>, out: &mut Inventory) {
     let mut formulas = 0;
+    let mut populated = 0;
     let (mut rows, mut columns) = (Span::default(), Span::default());
     for cell in doc.descendants().filter(|n| n.has_tag_name("c")) {
         formulas += usize::from(cell.children().any(|n| n.has_tag_name("f")));
+        populated += usize::from(
+            cell.children()
+                .any(|n| matches!(n.tag_name().name(), "f" | "v" | "is")),
+        );
         if let Some((row, col)) = cell.attribute("r").and_then(address) {
             rows.include(row - 1, row);
             columns.include(col - 1, col);
         }
+    }
+    out.filled = Some(populated);
+    if doc.descendants().any(|n| n.has_tag_name("autoFilter")) {
+        out.header = Some(true)
     }
     out.rows = rows.length();
     out.columns = columns.length();
@@ -181,9 +275,9 @@ fn repeat(node: Node<'_, '_>, name: &str) -> Option<usize> {
         .filter(|&n| n > 0)
 }
 
-fn row_statistics(row: Node<'_, '_>, columns: &mut Span) -> Option<(bool, usize)> {
+fn row_statistics(row: Node<'_, '_>, columns: &mut Span) -> Option<(usize, usize)> {
     let (mut x, mut formulas) = (0usize, 0usize);
-    let mut occupied = false;
+    let mut occupied = 0usize;
     for cell in row
         .children()
         .filter(|n| n.has_tag_name("table-cell") || n.has_tag_name("covered-table-cell"))
@@ -199,7 +293,7 @@ fn row_statistics(row: Node<'_, '_>, columns: &mut Span) -> Option<(bool, usize)
             || cell.children().any(|n| n.has_tag_name("p"))
         {
             columns.include(x, end);
-            occupied = true;
+            occupied = occupied.checked_add(width)?;
         }
         x = end;
     }
@@ -214,26 +308,54 @@ fn opendocument(doc: &Document<'_>, cancel: &AtomicBool) -> Option<Inventory> {
         sheets: tables.clone().count(),
         ..Inventory::default()
     };
-    let Some(sheet) = tables.find(|n| attr(*n, "display") != Some("false")) else {
-        return Some(out);
-    };
+    let mut total = 0usize;
+    for sheet in tables.by_ref() {
+        push_name(&mut out.names, attr(sheet, "name"));
+        let first = out.filled.is_none() && attr(sheet, "display") != Some("false");
+        let values = ods_sheet(sheet, cancel)?;
+        total = total.checked_add(values.occupied)?;
+        if first {
+            out.rows = Some(values.rows);
+            out.columns = Some(values.columns);
+            out.formulas = Some(values.formulas);
+            out.filled = Some(values.occupied);
+            out.header = sheet
+                .descendants()
+                .any(|n| n.has_tag_name("table-header-rows"))
+                .then_some(true);
+        }
+    }
+    out.total = Some(total);
+    Some(out)
+}
+
+#[derive(Default)]
+struct OdsSheet {
+    rows: usize,
+    columns: usize,
+    formulas: usize,
+    occupied: usize,
+}
+
+fn ods_sheet(sheet: Node<'_, '_>, cancel: &AtomicBool) -> Option<OdsSheet> {
     let (mut rows, mut columns) = (Span::default(), Span::default());
-    let (mut formulas, mut y) = (0usize, 0usize);
+    let mut y = 0usize;
+    let mut result = OdsSheet::default();
     for row in sheet.descendants().filter(|n| n.has_tag_name("table-row")) {
         check_cancelled(cancel).ok()?;
         let height = repeat(row, "number-rows-repeated")?;
         let end = y.checked_add(height)?;
         let (occupied, n) = row_statistics(row, &mut columns)?;
-        if occupied {
+        if occupied > 0 {
             rows.include(y, end);
-            formulas = formulas.checked_add(height.checked_mul(n)?)?;
+            result.formulas = result.formulas.checked_add(height.checked_mul(n)?)?;
+            result.occupied = result.occupied.checked_add(height.checked_mul(occupied)?)?;
         }
         y = end;
     }
-    out.rows = Some(rows.length().unwrap_or(0));
-    out.columns = Some(columns.length().unwrap_or(0));
-    out.formulas = Some(formulas);
-    Some(out)
+    result.rows = rows.length().unwrap_or(0);
+    result.columns = columns.length().unwrap_or(0);
+    Some(result)
 }
 
 #[cfg(test)]
@@ -261,7 +383,13 @@ mod tests {
         .unwrap();
         assert_eq!(xlsx.rows, Some(2));
         assert_eq!(xlsx.columns, Some(3));
-        assert_eq!(opendocument(&ods, &false.into()), Some(xlsx));
+        let ods = opendocument(&ods, &false.into()).unwrap();
+        assert_eq!(
+            (ods.rows, ods.columns, ods.formulas),
+            (xlsx.rows, xlsx.columns, xlsx.formulas)
+        );
+        assert_eq!(ods.total, Some(6));
+        assert_eq!(xlsx.filled, Some(0));
         let invalid = xml(
             br#"<spreadsheet><table><table-row number-rows-repeated="18446744073709551615">
             <table-cell formula="of:=1" number-columns-repeated="3"/>
@@ -290,7 +418,10 @@ mod tests {
                 sheets: 2,
                 rows: Some(50),
                 columns: Some(4),
-                formulas: Some(200)
+                formulas: Some(200),
+                filled: Some(200),
+                total: Some(200),
+                ..Default::default()
             }
         );
     }

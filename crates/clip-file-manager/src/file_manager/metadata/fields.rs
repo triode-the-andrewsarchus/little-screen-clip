@@ -419,6 +419,12 @@ fields! {
     SlideTheme => "Theme" [148.0],
     SpeakerNotes => "Notes pages",
     MediaClips => "Media clips",
+    SheetNames => "Sheet names" [183.0],
+    Charts => "Charts",
+    FilledCells => "Filled cells",
+    WorkbookCells => "Workbook cells" [130.0],
+    Delimiter => "Delimiter",
+    HeaderHint => "Header hint",
     Filename => "Filename",
 }
 
@@ -442,6 +448,7 @@ impl Field {
         Self::Sha256,
     ];
     pub const OPTIONAL: &[Self] = &[
+        Self::WorkbookCells,
         Self::IntroSilence,
         Self::Attack,
         Self::PitchHz,
