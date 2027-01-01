@@ -132,6 +132,17 @@ enum Preview {
     Card(cards::Card),
 }
 
+// Blender takes the saved-picture path first. On focus its full studio
+// can also keep that picture if the isolated copy has no importable mesh.
+pub(super) fn spatial_asset(path: &Path, file: &File) -> bool {
+    use little_clip_core::model3d;
+    (model3d::is_spatial(path)
+        && !path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("blend")))
+        || model3d::colmap_input(path, file)
+}
+
 // Both board tiles and focused models resolve meshes relative to the robot,
 // never the process working directory. The board also charges its byte budget.
 pub(super) fn spatial_model(
@@ -310,8 +321,7 @@ impl Sources {
 
     fn card(&self, mut file: File, name: &str, cancel: &AtomicBool) -> Option<Preview> {
         let path = Path::new(name);
-        if little_clip_core::model3d::is_spatial(path)
-            || little_clip_core::model3d::colmap_input(path, &file)
+        if spatial_asset(path, &file)
             || little_clip_core::model3d::materials::is_material_file(path)
         {
             return self.scene_tile(file, path, cancel);
@@ -771,6 +781,46 @@ fn example_sources(dir: &Path) -> Arc<Sources> {
         note_images: Default::default(),
         edge: 120,
     })
+}
+
+#[cfg(test)]
+#[test]
+fn blender_tiles_keep_the_saved_picture_without_an_importable_mesh() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("saved.BLEND");
+    // A 64-bit little-endian TEST block with a 2×1 picture, no scene data.
+    let mut bytes = b"BLENDER-v300TEST".to_vec();
+    bytes.extend_from_slice(&16_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 16]);
+    bytes.extend_from_slice(&[2, 0, 0, 0, 1, 0, 0, 0, 255, 0, 0, 255, 0, 0, 255, 255]);
+    std::fs::write(&file, bytes).unwrap();
+    let tile = example_sources(dir.path()).load(
+        "saved.BLEND",
+        Kind::of("saved.BLEND").unwrap(),
+        &false.into(),
+    );
+    let Some(Preview::Image(image, _)) = tile else {
+        panic!("Missing Blender picture")
+    };
+    assert_eq!(image.resolution(), [2, 1]);
+    assert_eq!(image.pixels(), &[egui::Color32::RED, egui::Color32::BLUE]);
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires BLEND_TEST_FILE with importable meshes and no saved preview, Assimp and bubblewrap"]
+fn blender_mesh_can_supply_the_missing_cover_in_files_and_canvas() {
+    let project = PathBuf::from(std::env::var_os("BLEND_TEST_FILE").unwrap());
+    let name = project.file_name().unwrap().to_str().unwrap();
+    let token = AtomicBool::new(false);
+    assert!(little_clip_core::blend_image::thumbnail(&project, &token).is_err());
+    let strip = crate::file_manager::blend_preview::load(&project, &token);
+    assert!(strip.image.is_some(), "{}", strip.detail);
+    let tile = example_sources(project.parent().unwrap()).load(name, Kind::Card, &token);
+    let Some(Preview::Image(image, _)) = tile else {
+        panic!("Missing mesh tile")
+    };
+    assert!(image.pixels().iter().any(|p| *p != image.pixels()[0]));
 }
 
 #[cfg(test)]

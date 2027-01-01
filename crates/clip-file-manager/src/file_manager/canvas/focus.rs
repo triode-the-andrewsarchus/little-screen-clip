@@ -436,9 +436,7 @@ fn media(
     if let Some(viewer) = map_view(path, file, token, root)? {
         return Ok(View::Map(viewer));
     }
-    if little_clip_core::model3d::is_spatial(path)
-        || little_clip_core::model3d::colmap_input(path, file)
-    {
+    if assets::spatial_asset(path, file) {
         let model = assets::spatial_model(path, file, false, token, |name| {
             root.open_reference(name).ok()
         })?;

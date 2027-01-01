@@ -1,21 +1,22 @@
-//! Saved Blender thumbnails from the shared bounded native reader.
+//! Prefer the saved Blender picture, falling back to a single isolated mesh view.
 use super::{filesystem::Entry, media::PreviewData, shelf::preview::Ready};
 use crate::{icons::Icon, ui_appearance::WorkbenchColors};
 use egui::{Align2, FontId, Rect, Ui, pos2, vec2};
-use little_clip_core::ImageThumbnail;
 use std::{path::Path, sync::atomic::AtomicBool};
 
 pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
     let mut data = PreviewData::new(String::new(), "Blender project".into(), Icon::Model3d);
-    match thumbnail(path, token) {
+    match little_clip_core::blend_image::thumbnail(path, token) {
         Ok(image) => data.image = Some(image),
-        Err(error) => data.detail = error,
+        Err(error) => match super::scene_strip::thumbnail(path, 384, token) {
+            Ok(image) => {
+                data.image = Some(image);
+                data.detail = "Blender project · 3D preview".into();
+            }
+            Err(_) => data.detail = error,
+        },
     }
     data
-}
-
-fn thumbnail(path: &Path, token: &AtomicBool) -> Result<ImageThumbnail, String> {
-    little_clip_core::blend_image::thumbnail(path, token)
 }
 
 pub(super) fn show(

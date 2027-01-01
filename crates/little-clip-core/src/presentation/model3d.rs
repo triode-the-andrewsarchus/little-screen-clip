@@ -568,7 +568,7 @@ impl ModelFormat {
                 | Self::Parasolid
                 | Self::Brep
                 | Self::StepZip
-                | Self::Scene(SceneFormat::Rhino | SceneFormat::Dgn)
+                | Self::Scene(SceneFormat::Rhino | SceneFormat::Dgn | SceneFormat::Blend)
                 | Self::Step
                 | Self::Scad
                 | Self::Iges
@@ -670,6 +670,7 @@ impl ModelFormat {
             "3dm" => Some(Self::Scene(SceneFormat::Rhino)),
             "sldprt" => Some(Self::Scene(SceneFormat::SolidPart)),
             "sldasm" => Some(Self::Scene(SceneFormat::SolidAssembly)),
+            "blend" => Some(Self::Scene(SceneFormat::Blend)),
             "3ds" => Some(Self::Scene(SceneFormat::ThreeDs)),
             "dae" => Some(Self::Scene(SceneFormat::Collada)),
             "x3d" => Some(Self::Scene(SceneFormat::X3d)),

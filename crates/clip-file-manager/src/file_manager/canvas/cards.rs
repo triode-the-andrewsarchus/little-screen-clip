@@ -78,9 +78,6 @@ pub(super) fn accepts(path: &Path) -> bool {
         || files::reference::probe::candidate(path)
         || Format::for_path(path).is_some()
         || little_clip_core::diagram::Format::from_path(path).is_some()
-        || path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("blend"))
         || HINTS.iter().any(|hint| hint(path))
 }
 
@@ -205,10 +202,10 @@ fn load_named(
         .to_ascii_lowercase()
         .as_str()
     {
-        "blend" => pixels(
-            little_clip_core::blend_image::thumbnail(held, token).ok()?,
-            edge,
-        ),
+        "blend" => little_clip_core::blend_image::thumbnail(held, token)
+            .ok()
+            .and_then(|image| pixels(image, edge))
+            .or_else(|| isolated(file, path, edge, token, None)),
         "pdf" => pixels(
             files::pdf_strip::load_page(held, 1, edge, token).image?,
             edge,
@@ -361,9 +358,7 @@ fn artwork(path: &Path, edge: u32, token: &AtomicBool) -> Option<Output> {
         || model3d::is_3d_model_file(path)
         || model3d::recognize_nx(path)
     {
-        return Some(Output::Pixels(
-            files::scene_strip::thumbnail(path, edge, token).ok()?,
-        ));
+        return pixels(files::scene_strip::thumbnail(path, edge, token).ok()?, edge);
     }
     if brushes::is_brush_file(path) && !files::eda::is_gerber_gbr_file(path) {
         let library = brushes::load_brush_library(path, 1, token).ok()?;

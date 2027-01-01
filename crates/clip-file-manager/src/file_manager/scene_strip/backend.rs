@@ -159,12 +159,12 @@ pub(super) fn load(
     Ok(Loaded { renderer, frame })
 }
 
-/// A single framed view for an already isolated attachment.
+/// A single framed view for a Blender project or isolated Canvas attachment.
 pub(in crate::file_manager) fn thumbnail(
     path: &Path,
     edge: u32,
     token: &AtomicBool,
-) -> Result<egui::ColorImage, String> {
+) -> Result<little_clip_core::ImageThumbnail, String> {
     let source = FileSource::capture(path)?;
     let camera = camera(0, 0.);
     let image = match Asset::open(path, &source, token)? {
@@ -177,10 +177,7 @@ pub(in crate::file_manager) fn thumbnail(
         }
     };
     source.check()?;
-    Ok(egui::ColorImage::from_rgba_unmultiplied(
-        [image.width() as _, image.height() as _],
-        image.as_raw(),
-    ))
+    Ok(little_clip_core::ImageThumbnail::from_rgba(image))
 }
 
 fn splat(path: &Path) -> Result<Option<SplatScene>, String> {

@@ -201,7 +201,7 @@ Each row fits its subject into the available space. Use the dimensions and units
 | [Published drawings](strip:dwf) | .dwf .dwfx | Browse saved views and inspect sheet, model and resource details. |
 | [CAD drawings](strip:cad-drawing) | .dxf | Follow outlines, curved polylines, block instances and saved dimension geometry in ASCII drawings. |
 | [FreeCAD packages](strip:cad-package) | .fcstd | Saved thumbnail and feature properties from the project package. |
-| [Blender](strip:blender) | .blend | Saved preview when embedded in the project. |
+| [Blender](strip:blender) | .blend | Shows the saved picture or a view of the mesh if there’s no picture. Open the file to orbit compatible meshes. If the scene can’t be imported, the viewer keeps the saved picture. |
 | [Wavefront materials](strip:materials) | .mtl | Move across a material to change the light on the sphere. Select it to inspect colors and texture references. Click a hex value to copy it. Choose **Source** for the text. |
 | [G-code](strip:toolpath) | .gcode .gco | Inspect the toolpath and read the slicer’s reported time, material and temperatures when available. |
 | [GIS layers](strip:gis) | .osm .gpkg .shp .shx .dbf .prj | Inspect local vector layers and feature properties. Keep shapefile companions together. |

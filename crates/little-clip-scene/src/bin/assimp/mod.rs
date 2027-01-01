@@ -47,7 +47,7 @@ pub(super) fn convert(path: &Path) -> Result<ExitCode, String> {
     let kind = name
         .strip_prefix("/asset/__preview__.")
         .ok_or("Invalid asset path")?;
-    if !matches!(kind, "ifc" | "x3d" | "3ds" | "dae") {
+    if !matches!(kind, "ifc" | "x3d" | "3ds" | "dae" | "blend") {
         return Err("Unsupported Assimp input".into());
     }
     let source = if matches!(kind, "ifc" | "x3d") {

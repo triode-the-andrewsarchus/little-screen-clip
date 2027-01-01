@@ -1,4 +1,4 @@
-//! Bounded extraction of saved scene previews, without loading Blender scene data.
+//! Bounded Blender thumbnails and input validation for the isolated scene importer.
 use crate::{ImageThumbnail, file_source::FileSource};
 use std::{
     fs::File,
@@ -69,22 +69,38 @@ pub fn thumbnail(path: &Path, cancelled: &AtomicBool) -> Result<ImageThumbnail, 
         return Err("Blend preview cancelled".into());
     }
     let input = crate::kernel_interface::open_content(path, true).map_err(|e| e.to_string())?;
-    let source = FileSource::capture_file(&input)?;
-    let result = load(&input, cancelled).map_err(|e| e.to_string())?;
-    let image = image::DynamicImage::ImageRgba8(result)
-        .thumbnail(512, 512)
-        .to_rgba8();
-    let thumbnail = ImageThumbnail::from_rgba(image);
+    thumbnail_input(&input, cancelled)
+}
+
+/// Read only the saved preview from the start of a pinned Blender project.
+/// A caller reusing this handle must rewind it before importing the scene.
+///
+/// # Errors
+/// Rejects protected, stale, cancelled, malformed and coverless sources.
+pub fn thumbnail_input(input: &File, cancelled: &AtomicBool) -> Result<ImageThumbnail, String> {
+    let source = FileSource::capture_file(input)?;
+    let result = load(input, cancelled).map_err(|e| e.to_string())?;
+    let thumbnail = ImageThumbnail::from_rgba(if result.width().max(result.height()) > 512 {
+        image::DynamicImage::ImageRgba8(result)
+            .thumbnail(512, 512)
+            .into_rgba8()
+    } else {
+        result
+    });
     if cancelled.load(Ordering::Relaxed) {
         return Err("Blend preview cancelled".into());
     }
-    source.check_file(&input)?;
+    source.check_file(input)?;
     Ok(thumbnail)
 }
 
 fn load(input: &File, cancelled: &AtomicBool) -> io::Result<image::RgbaImage> {
     let deadline = Instant::now() + Duration::from_secs(8);
-    let mut input = BufReader::new(PreviewRead::new(input, cancelled, deadline));
+    let input = BufReader::new(PreviewRead::new(input, cancelled, deadline));
+    preview(&mut PreviewRead::new(decoder(input)?, cancelled, deadline))
+}
+
+fn decoder<'a>(mut input: impl BufRead + 'a) -> io::Result<Box<dyn Read + 'a>> {
     let compression = {
         let signature = input.fill_buf()?;
         if signature.starts_with(&[0x1f, 0x8b]) {
@@ -95,7 +111,7 @@ fn load(input: &File, cancelled: &AtomicBool) -> io::Result<image::RgbaImage> {
             0
         }
     };
-    let reader: Box<dyn Read + '_> = match compression {
+    Ok(match compression {
         1 => Box::new(flate2::read::MultiGzDecoder::new(input)),
         2 => {
             let mut decoder = zstd::stream::read::Decoder::with_buffer(input)?;
@@ -103,8 +119,34 @@ fn load(input: &File, cancelled: &AtomicBool) -> io::Result<image::RgbaImage> {
             Box::new(decoder)
         }
         _ => Box::new(input),
+    })
+}
+
+// Expanded bytes have their own quota. A tiny compressed project must not
+// bypass the mesh importer's input cap. No scene blocks are interpreted here.
+pub(crate) fn scene_input(
+    bytes: Vec<u8>,
+    limit: usize,
+    cancelled: &AtomicBool,
+) -> io::Result<Vec<u8>> {
+    if cancelled.load(Ordering::Relaxed) || bytes.len() > limit {
+        return Err(invalid("Blender import cancelled or over budget"));
+    }
+    let data = if bytes.starts_with(b"BLENDER") {
+        bytes
+    } else {
+        let mut read = PreviewRead {
+            inner: decoder(bytes.as_slice())?,
+            cancelled,
+            deadline: Instant::now() + Duration::from_secs(8),
+            remaining: limit.saturating_add(1),
+        };
+        let mut expanded = Vec::new();
+        read.read_to_end(&mut expanded)?;
+        expanded
     };
-    preview(&mut PreviewRead::new(reader, cancelled, deadline))
+    header(&mut data.as_slice())?;
+    Ok(data)
 }
 
 fn array<const N: usize>(reader: &mut impl Read) -> io::Result<[u8; N]> {
@@ -301,9 +343,14 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("scene.blend");
         for content in [&bytes, &gzip, &zstd] {
+            assert_eq!(
+                scene_input(content.clone(), 4096, &false.into()).unwrap(),
+                bytes
+            );
+            assert!(scene_input(content.clone(), 4096, &true.into()).is_err());
             std::fs::write(&path, content).unwrap();
             let result = thumbnail(&path, &AtomicBool::new(false)).unwrap();
-            assert_eq!((result.width, result.height), (512, 512));
+            assert_eq!((result.width, result.height), (2, 2));
             assert_eq!(&result.premultiplied_rgba[..4], &[255, 0, 0, 255]);
         }
         std::fs::write(&path, bytes).unwrap();
@@ -347,6 +394,16 @@ mod tests {
                 .contains("no saved scene preview")
         );
     }
+    #[test]
+    fn scene_import_requires_a_header_and_bounds_decoded_bytes() {
+        let mut data = fixture(4, true, false);
+        data.resize(8192, 0);
+        let compressed = zstd::stream::encode_all(data.as_slice(), 1).unwrap();
+        assert!(compressed.len() < 512);
+        assert!(scene_input(compressed, 512, &false.into()).is_err());
+        assert!(scene_input(b"BLENDERnot-a-project".to_vec(), 512, &false.into()).is_err());
+    }
+
     #[test]
     fn compressed_prefix_bombs_and_expired_reads_are_bounded() {
         let mut bomb = b"BLENDER_v276".to_vec();

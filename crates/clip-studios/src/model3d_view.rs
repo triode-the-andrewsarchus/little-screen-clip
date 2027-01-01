@@ -16,7 +16,7 @@ use crate::ui_ext::StatusToast;
 use egui::{self, Color32, CornerRadius, Pos2, Stroke, Vec2};
 use little_clip_core::JobTicket;
 use little_clip_core::palette::AppPalette;
-use little_clip_core::presentation::model3d::{Model3d, ModelFormat, Vec3};
+use little_clip_core::presentation::model3d::{Model3d, ModelFormat, SceneFormat, Vec3};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -58,6 +58,7 @@ pub struct Model3dViewerState {
     pub mesh: Option<Arc<Model3d>>,
     pub rx: Option<little_clip_core::jobs::JobReceiver<Result<Arc<Model3d>, String>>>,
     outline: Option<std::sync::mpsc::Receiver<Arc<Model3d>>>,
+    cover: Option<SavedPreview>,
     load_ticket: Option<JobTicket>,
     cancelled: Arc<std::sync::atomic::AtomicBool>,
     plates: Vec<egui::TextureHandle>,
@@ -72,6 +73,13 @@ pub struct Model3dViewerState {
     pub up_axis: UpAxis,
     pub status_toast: StatusToast,
     pub config: Option<little_clip_core::config::Model3dConfig>,
+}
+
+// Saved project pictures are distinct from interactive geometry. A cover
+// can still be useful when the converter doesn't support the file version.
+enum SavedPreview {
+    Pending(std::sync::mpsc::Receiver<little_clip_core::ImageThumbnail>),
+    Ready(egui::TextureHandle),
 }
 
 /// Compact 3D mesh preview for embedding in another view.
@@ -203,13 +211,33 @@ impl InlineModel3dPreview {
     }
 }
 
+fn publish_blend_cover(
+    input: &mut std::fs::File,
+    check: &crate::file_source::ReadCheck,
+    token: &std::sync::atomic::AtomicBool,
+    tx: std::sync::mpsc::SyncSender<little_clip_core::ImageThumbnail>,
+) -> Result<(), String> {
+    use std::io::Seek;
+    let cover = little_clip_core::blend_image::thumbnail_input(input, token);
+    input.rewind().map_err(|err| err.to_string())?;
+    check.validate(token)?;
+    if let Ok(image) = cover {
+        tx.try_send(image).map_err(|_| "Model viewer closed")?;
+    }
+    Ok(())
+}
+
 fn load_cached_model(
     path: &std::path::Path,
     check: &crate::file_source::ReadCheck,
     token: &std::sync::atomic::AtomicBool,
     outline: Option<std::sync::mpsc::SyncSender<Arc<Model3d>>>,
+    cover: Option<std::sync::mpsc::SyncSender<little_clip_core::ImageThumbnail>>,
 ) -> Result<Arc<Model3d>, String> {
     let (mut input, source) = check.open(path, None, token)?;
+    if let Some(tx) = cover {
+        publish_blend_cover(&mut input, check, token, tx)?;
+    }
     if let Some(tx) = outline
         && let Some(mesh) = Model3d::step_preview_input(path, &mut input, token)?
     {
@@ -239,15 +267,21 @@ impl Model3dViewerState {
             viewer.outline = Some(rx);
             tx
         });
+        let cover = (format == Some(ModelFormat::Scene(SceneFormat::Blend))).then(|| {
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            viewer.cover = Some(SavedPreview::Pending(rx));
+            tx
+        });
         let (ticket, rx) =
             little_clip_core::BackgroundJobs::global().submit(Duration::from_secs(30), move || {
                 check.read(&token, || {
-                    if outline.is_none()
+                    if cover.is_none()
+                        && outline.is_none()
                         && !matches!(format, Some(ModelFormat::Scad | ModelFormat::Obj))
                     {
                         return Model3d::load_file_cancellable(&path, &token).map(Arc::new);
                     }
-                    load_cached_model(&path, &check, &token, outline)
+                    load_cached_model(&path, &check, &token, outline, cover)
                 })
             });
 
@@ -301,6 +335,7 @@ impl Model3dViewerState {
             mesh,
             rx: None,
             outline: None,
+            cover: None,
             load_ticket: None,
             cancelled: Default::default(),
             pitch: 0.4,
@@ -327,6 +362,7 @@ impl Model3dViewerState {
             // up-axis or pan adjustments the user made on the boundary.
             match result.map_err(|e| e.to_string()).and_then(|model| model) {
                 Ok(mesh) => {
+                    self.cover = None;
                     self.mesh = Some(mesh);
                     self.status = ModelLoadingStatus::Ready;
                 }
@@ -350,6 +386,23 @@ impl Model3dViewerState {
 
     pub fn tick(&mut self, ctx: &egui::Context) {
         self.poll_loader();
+        if let Some(SavedPreview::Pending(rx)) = &self.cover {
+            match rx.try_recv() {
+                Ok(image) => {
+                    let pixels = egui::ColorImage::from_rgba_premultiplied(
+                        [image.width as usize, image.height as usize],
+                        &image.premultiplied_rgba,
+                    );
+                    self.cover = Some(SavedPreview::Ready(ctx.load_texture(
+                        "Saved Blender preview",
+                        pixels,
+                        Default::default(),
+                    )));
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.cover = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
         if self.rx.is_some() {
             let wait = if self.outline.is_some() { 8 } else { 50 };
             ctx.request_repaint_after(Duration::from_millis(wait));
@@ -553,7 +606,14 @@ impl Model3dViewerState {
                     b_low,
                 );
 
-                if show_busy {
+                if let Some(SavedPreview::Ready(cover)) = &self.cover {
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.label("Saved preview · Loading 3D model…");
+                            saved_preview(ui, cover);
+                        });
+                    });
+                } else if show_busy {
                     let size =
                         egui::vec2(180.0_f32.min(rect.width()), crate::ui_ext::CONTROL_HEIGHT);
                     ui.scope_builder(
@@ -598,7 +658,15 @@ impl Model3dViewerState {
         egui::Frame::NONE.fill(bg).show(ui, |ui| {
             let external = self.external();
             let mut shell = StudioShell::new(&self.title, Icon::Alert, palette, close)
-                .with_badge("Failed to load".to_string(), None)
+                .with_badge(
+                    if self.cover.is_some() {
+                        "Saved preview"
+                    } else {
+                        "Failed to load"
+                    }
+                    .to_owned(),
+                    None,
+                )
                 .with_footer_hints("Press Esc to close");
 
             shell.escape_hatches.extend(external);
@@ -611,6 +679,17 @@ impl Model3dViewerState {
             );
 
             shell.body_above_footer(ui, self.status_toast.active(now).cloned(), now, |ui| {
+                if let Some(SavedPreview::Ready(cover)) = &self.cover {
+                    ui.vertical_centered(|ui| {
+                        ui.add(
+                            egui::Label::new("3D import unavailable · Showing the saved picture")
+                                .truncate(),
+                        )
+                        .on_hover_text(err);
+                        saved_preview(ui, cover);
+                    });
+                    return;
+                }
                 crate::ui_ext::empty_state(
                     ui,
                     Icon::Alert,
@@ -825,6 +904,22 @@ fn launch_original(
     }
 }
 
+fn saved_preview(ui: &mut egui::Ui, texture: &egui::TextureHandle) {
+    let rect = ui
+        .available_rect_before_wrap()
+        .shrink(crate::ui_ext::SPACE_XS);
+    if rect.is_positive() {
+        let [width, height] = texture.resolution();
+        let fit = crate::page_view::fitted_page_rect(rect, (width as u32, height as u32));
+        ui.put(
+            fit,
+            egui::Image::from_texture(texture)
+                .fit_to_exact_size(fit.size())
+                .alt_text("Saved Blender preview"),
+        );
+    }
+}
+
 fn source_details(ui: &mut egui::Ui, mesh: &Model3d, plates: &mut Vec<egui::TextureHandle>) {
     if mesh.details.properties.is_empty() && mesh.details.plates.is_empty() {
         return;
@@ -876,6 +971,70 @@ impl Drop for Model3dViewerState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn paint_model(
+        ctx: &egui::Context,
+        viewer: &mut Model3dViewerState,
+        input: egui::RawInput,
+    ) -> egui::FullOutput {
+        let palette = AppPalette::default();
+        clip_ui::test_support::run_ui(ctx, input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let mut close = false;
+                viewer.render_ui(ui, &palette, &mut close);
+            });
+        })
+    }
+
+    #[test]
+    fn blend_cover_fits_while_loading_and_after_an_unsupported_scene() {
+        let ctx = egui::Context::default();
+        crate::ui_ext::configure_workbench_style(&ctx);
+        let mut viewer = Model3dViewerState::new(Some("sample.BLEND".into()), None);
+        assert_eq!(viewer.up_axis, UpAxis::ZUp);
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        viewer.cover = Some(SavedPreview::Pending(rx));
+        tx.send(little_clip_core::ImageThumbnail {
+            width: 80,
+            height: 40,
+            premultiplied_rgba: vec![255; 80 * 40 * 4],
+        })
+        .unwrap();
+        drop(tx);
+        let mut previous = None;
+        for (state, width) in [
+            (ModelLoadingStatus::Loading, 460.),
+            (ModelLoadingStatus::Error("No mesh".into()), 1000.),
+        ] {
+            viewer.status = state;
+            let host = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 500.));
+            viewer.tick(&ctx);
+            let frame = paint_model(
+                &ctx,
+                &mut viewer,
+                egui::RawInput {
+                    screen_rect: Some(host),
+                    ..Default::default()
+                },
+            );
+            let Some(SavedPreview::Ready(image)) = &viewer.cover else {
+                panic!("no saved picture")
+            };
+            assert_eq!(*previous.get_or_insert(image.id()), image.id());
+            let picture = ctx
+                .tessellate(frame.shapes, frame.pixels_per_point)
+                .into_iter()
+                .find_map(|shape| match shape.primitive {
+                    egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == image.id() => {
+                        Some(mesh.calc_bounds())
+                    }
+                    _ => None,
+                })
+                .expect("painted saved preview");
+            assert!(host.contains_rect(picture));
+            assert!(picture.width() > 100. && (picture.aspect_ratio() - 2.).abs() < 0.03);
+        }
+    }
 
     pub(super) fn inline_test_mesh() -> Arc<Model3d> {
         let triangle = little_clip_core::presentation::model3d::Triangle::new(
@@ -1142,23 +1301,15 @@ endsolid test_cache
     ) -> Vec<(String, egui::Rect, bool, egui::Rect)> {
         let ctx = egui::Context::default();
         crate::ui_ext::configure_workbench_style(&ctx);
-        let palette = AppPalette::default();
         let host = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
         let mut frame = |time| {
-            clip_ui::test_support::run_frame(
+            paint_model(
                 &ctx,
+                viewer,
                 egui::RawInput {
                     screen_rect: Some(host),
                     time: Some(time),
                     ..Default::default()
-                },
-                |ctx| {
-                    ctx.root_ui(|ui| {
-                        egui::CentralPanel::default().show(ui, |ui| {
-                            let mut close = false;
-                            viewer.render_ui(ui, &palette, &mut close);
-                        })
-                    });
                 },
             )
         };
@@ -1216,8 +1367,9 @@ endsolid test_cache
     ) -> egui::Rect {
         let palette = AppPalette::default();
         let canvas_fill = crate::hex_to_c32(&palette.colors.surface_recessed);
-        let output = clip_ui::test_support::run_frame(
+        let output = paint_model(
             ctx,
+            viewer,
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
@@ -1226,14 +1378,6 @@ endsolid test_cache
                 time: Some(time),
                 events,
                 ..Default::default()
-            },
-            |ctx| {
-                ctx.root_ui(|ui| {
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        let mut close = false;
-                        viewer.render_ui(ui, &palette, &mut close);
-                    })
-                });
             },
         );
         output

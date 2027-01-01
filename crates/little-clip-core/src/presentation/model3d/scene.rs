@@ -35,11 +35,13 @@ pub enum SceneFormat {
     SolidAssembly,
     Dgn,
     Jt,
+    Blend,
 }
 
 impl SceneFormat {
     pub(super) fn badge(self) -> &'static str {
         match self {
+            Self::Blend => "BLEND",
             Self::Dgn => "DGN",
             Self::Jt => "JT",
             Self::Ifc => "IFC",
@@ -58,12 +60,15 @@ impl SceneFormat {
         }
     }
     /// Validate converter-specific signatures before starting a helper.
-    fn input(self, bytes: Vec<u8>) -> Result<(Vec<u8>, Self), String> {
+    fn input(self, bytes: Vec<u8>, token: &AtomicBool) -> Result<(Vec<u8>, Self), String> {
         if bytes.is_empty() || bytes.len() > INPUT {
             return Err("Expected a nonempty scene up to 96 MiB".into());
         }
         const JT: &[&[u8]] = &[b"Version 9.5 ", b"Version 10.0 ", b"Version 10.3 "];
         match self {
+            Self::Blend => crate::blend_image::scene_input(bytes, INPUT, token)
+                .map(|bytes| (bytes, self))
+                .map_err(|e| e.to_string()),
             Self::IfcZip => Ok((super::cad::unpack(&bytes, &["ifc"], INPUT)?, Self::Ifc)),
             Self::Dgn if !matches!(bytes.as_slice(), [0x08 | 0xc8, 0x09, 0xfe, 0x02, ..]) => {
                 Err("Only MicroStation V7 DGN drawings are supported".into())
@@ -82,7 +87,11 @@ impl SceneFormat {
         };
         let path = format!("/asset/__preview__.{extension}");
         let request = request.args(["--ro-bind-data", "0", &path, "--chdir", "/asset"]);
-        if (self.is_usd() || matches!(self, Self::Ifc | Self::Collada | Self::ThreeDs | Self::X3d))
+        if (self.is_usd()
+            || matches!(
+                self,
+                Self::Ifc | Self::Collada | Self::ThreeDs | Self::X3d | Self::Blend
+            ))
             && let Some(worker) = super::model_worker("clip-scene-worker")
         {
             let request = request.arg("--ro-bind").arg(worker).arg("/scene").args([
@@ -182,7 +191,7 @@ pub(super) fn load(
     token: &AtomicBool,
 ) -> Result<super::Model3d, String> {
     let model_format = super::ModelFormat::Scene(format);
-    let (bytes, format) = format.input(bytes)?;
+    let (bytes, format) = format.input(bytes, token)?;
     if rustix::process::geteuid().is_root() {
         return Err("Scene previews require an unprivileged session".into());
     }
@@ -518,6 +527,8 @@ mod tests {
             ["tile.jpg"]
         );
         assert!(resources(b"@source.png@", SceneFormat::Usdc).is_empty());
+        assert!(resources(references, SceneFormat::Blend).is_empty());
+        assert!(resources(b"url='materials/diffuse.png'", SceneFormat::Blend).is_empty());
     }
 
     #[test]

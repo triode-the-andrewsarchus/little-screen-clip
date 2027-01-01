@@ -533,7 +533,7 @@ impl<'a> ListPreviews<'a> {
             self.paths.insert(entry.path.clone());
             self.files
                 .show_visual(ui, rect, entry, Some(self.columns), colors, palette);
-        } else if entry.is_scene() {
+        } else if entry.is_scene() && !entry.is_blend() {
             self.paths.insert(entry.path.clone());
             self.files
                 .show_scene(ui, rect, entry, Some(self.columns), colors, palette);

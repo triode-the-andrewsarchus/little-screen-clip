@@ -2034,6 +2034,11 @@ mod tests {
     }
 
     #[test]
+    fn blender_projects_open_in_the_model_studio() {
+        assert!(matches!(kind(Path::new("kettle.BLEND")), Kind::Model));
+    }
+
+    #[test]
     fn audio_headers_route_files_strips_and_studios() {
         let root = tempfile::tempdir().unwrap();
         let config = AppConfig::default();
