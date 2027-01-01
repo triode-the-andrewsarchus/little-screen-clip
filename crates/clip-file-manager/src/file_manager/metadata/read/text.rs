@@ -1,6 +1,7 @@
 //! Line and log statistics from complete bounded snapshots. A large file still
 //! gets its language and BOM but a prefix is never presented as a total.
 mod code;
+mod structure;
 use super::{Field, Input, Ordering, Summary, prefix};
 use little_clip_core::syntax;
 use std::borrow::Cow;
@@ -52,6 +53,7 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
         }
     }
     shape.report(out);
+    structure::inspect(&text, language, input.wants(&[Field::SchemaCheck]), out);
     if input.wants(&[
         Field::CodeLines,
         Field::CommentLines,

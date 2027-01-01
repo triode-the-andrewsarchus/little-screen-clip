@@ -150,6 +150,7 @@ impl Metadata {
                 if Field::OPTIONAL.contains(&field) {
                     response.on_hover_text(match family{
                         Category::Audio|Category::Video=>"Optional estimate from up to the first 30 seconds. Decodes a small sample on a background worker.",
+                        Category::Text if field==Field::SchemaCheck=>"Checks JSON Schema documents against built-in drafts offline. Other schemas stay unvalidated.",
                         Category::Text=>"Optional syntax-based counts for files up to 256 KiB. Declaration, documentation and decision estimates cover Rust and Python. No code runs.",
                         Category::Spreadsheet=>"Includes hidden sheets when readable. Excel totals scan up to 64 sheets and 4 MiB of worksheet XML.",
                         _=>"This column is read only when selected.",

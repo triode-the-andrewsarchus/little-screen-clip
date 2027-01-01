@@ -459,6 +459,13 @@ fields! {
     Assertions => "Assertions",
     Imports => "Imports",
     DocRatio => "Doc coverage",
+    StructRoot => "Root" [146.0],
+    StructKeys => "Keys",
+    StructDepth => "Depth",
+    SchemaUri => "Schema URI" [183.0],
+    SchemaCheck => "Schema check" [143.0],
+    FrontMatter => "Front matter",
+    FrontKeys => "Front fields",
     Filename => "Filename",
 }
 
@@ -482,6 +489,7 @@ impl Field {
         Self::Sha256,
     ];
     pub const OPTIONAL: &[Self] = &[
+        Self::SchemaCheck,
         Self::CodeLines,
         Self::CommentLines,
         Self::CodeMarkers,

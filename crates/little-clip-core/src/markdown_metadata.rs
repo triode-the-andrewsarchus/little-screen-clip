@@ -161,7 +161,13 @@ fn bare_json(input: &str, prefix: &str, start: usize) -> Option<FrontMatter> {
     })
 }
 
-fn decode(source: &str, format: Format) -> Result<Value, String> {
+/// Decode a small structured document using the same limits and datetime
+/// representation as Markdown headers. A standalone root may also be a scalar
+/// or sequence. YAML includes are disabled and aliases have a shared budget.
+pub fn decode_value(source: &str, format: Format) -> Result<Value, String> {
+    if source.len() > MAX_BYTES {
+        return Err("Structured document exceeds 64 KiB".into());
+    }
     let value = match format {
         Format::Yaml => {
             let options = serde_saphyr::options! {
@@ -190,6 +196,11 @@ fn decode(source: &str, format: Format) -> Result<Value, String> {
         }
         Format::Json => serde_json::from_str(source).map_err(|error| error.to_string())?,
     };
+    Ok(value)
+}
+
+fn decode(source: &str, format: Format) -> Result<Value, String> {
+    let value = decode_value(source, format)?;
     if value.is_null() && format == Format::Yaml {
         return Ok(Value::Object(serde_json::Map::new()));
     }

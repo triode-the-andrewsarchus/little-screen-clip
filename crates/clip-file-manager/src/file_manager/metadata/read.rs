@@ -783,6 +783,51 @@ fn should_work() {
         assert_eq!(py.count(Field::Complexity), Some(3));
     }
     #[test]
+    fn markup_uses_structural_counts_and_only_bundled_meta_schemas() {
+        let md = record(
+            "page.md",
+            "+++\ntitle='Page'\n[params]\ntag='x'\n+++\n# Test\n",
+        );
+        assert_eq!(md.cell(Field::FrontMatter), "TOML");
+        assert_eq!(md.count(Field::FrontKeys), Some(2));
+        let y = record("config.yml", "- name: one\n- name: two\n");
+        assert_eq!(y.cell(Field::StructRoot), "Array");
+        assert_eq!(y.count(Field::StructKeys), Some(2));
+        assert_eq!(y.count(Field::StructDepth), Some(3));
+        let x = record(
+            "data.xml",
+            "<x:root xmlns:x='urn:example'><x:entry a='1'>value</x:entry><!--hi--></x:root>",
+        );
+        assert_eq!(x.cell(Field::StructRoot), "root");
+        assert_eq!(x.cell(Field::SchemaUri), "urn:example");
+        assert_eq!(x.count(Field::Nodes), Some(2));
+        assert_eq!(x.count(Field::StructDepth), Some(2));
+        for (uri, ty, status) in [
+            (
+                "https://json-schema.org/draft/2020-12/schema",
+                "string",
+                "Valid",
+            ),
+            (
+                "http://json-schema.org/draft-07/schema#",
+                "banana",
+                "Invalid",
+            ),
+            ("file:///missing", "banana", "Unvalidated"),
+            ("https://example.org/x", "string", "Unvalidated"),
+        ] {
+            let json = serde_json::json!({"$schema":uri,"items":{"type":ty}}).to_string();
+            let doc = requested(
+                "data.json",
+                json.as_bytes(),
+                Category::Text,
+                Field::SchemaCheck,
+            );
+            assert_eq!(doc.count(Field::Nodes), Some(4));
+            assert_eq!(doc.cell(Field::SchemaCheck), status);
+        }
+    }
+    #[test]
     fn csv_dialect_and_header_evidence_are_not_assumed_from_suffix() {
         let row = record("table.csv", "Shape|Pieces\n\"Round, small\"|7\nSquare|\n");
         assert_eq!(row.cell(Field::HeaderHint), "Yes");

@@ -349,14 +349,14 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] External dependency / Import statement count
     - [x] Documentation comment coverage percentage Estimates the share of declarations with Rust documentation or a leading Python docstring.
     - [x] TODO / FIXME / HACK comment count Counts TODO, FIXME and HACK markers inside comments.
-  - [ ] Markup, Structured Data & Schemas
-    - [ ] Root element / Object type
-    - [ ] Node / Element / Key count
-    - [ ] Maximum hierarchy depth / Nesting level
-    - [ ] Validation status against schema (Valid, Invalid, Unvalidated)
-    - [ ] Associated schema URI / Namespace
-    - [ ] Front matter format (YAML, TOML, JSON, None)
-    - [ ] Front matter field count
+  - [x] Markup, Structured Data & Schemas
+    - [x] Root element / Object type JSON, YAML and TOML up to 64 KiB, and XML up to 1 MiB.
+    - [x] Node / Element / Key count Root counts as a node. XML counts elements, and structured keys include nested objects.
+    - [x] Maximum hierarchy depth / Nesting level
+    - [x] Validation status against schema (Valid, Invalid, Unvalidated) Optional offline [JSON Schema](https://docs.rs/jsonschema/0.59.0/jsonschema/) meta-validation for declared drafts 4, 6, 7, 2019-09 and 2020-12 through depth 24. No external references are loaded.
+    - [x] Associated schema URI / Namespace
+    - [x] Front matter format (YAML, TOML, JSON, None)
+    - [x] Front matter field count Top-level Markdown header fields.
   - [x] Data Science Notebooks & Computational Workspaces (Jupyter, Mathematica, MATLAB)
     - [x] Total cell count
     - [x] Code cell count
