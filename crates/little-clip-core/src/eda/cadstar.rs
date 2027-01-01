@@ -30,6 +30,31 @@ pub(super) fn xy(pt: &SExp) -> Option<Point> {
     Some([mm(pt, 0)?, mm(pt, 1)?])
 }
 
+pub(super) fn metrics(text: &str, out: &mut super::Inventory) -> Result<(), String> {
+    let root = metric(text)?;
+    if let Some(header) = root.get("HEADER") {
+        out.title = header.child_str("JOBTITLE").unwrap_or_default().into();
+    }
+    if let Some(layout) = root.get("LAYOUT") {
+        out.components = Some(layout.children_named("COMP").count());
+        out.nets = Some(layout.children_named("NET").count());
+        out.copper = root
+            .get("ASSIGNMENTS")
+            .and_then(|n| n.get("LAYERDEFS"))
+            .map(|defs| electrical(defs).len());
+        if let Some(edges) = layout.get("BOARD").and_then(|n| n.get("OUTLINE")) {
+            out.outline(edges.children_named("PT").filter_map(xy));
+        }
+    } else if let Some(sheet) = root.get("SCHEMATIC") {
+        out.components = Some(sheet.children_named("SYMBOL").count());
+        out.nets = Some(sheet.children_named("NET").count());
+        out.sheets = root
+            .get("SHEETS")
+            .map(|n| n.children_named("SHEET").count());
+    }
+    Ok(())
+}
+
 pub(super) fn draw(bytes: &[u8], out: &mut Drawing, cancel: &AtomicBool) -> Option<()> {
     let root = metric(std::str::from_utf8(bytes).ok()?).ok()?;
     if !root.has_tag("CADSTARPCB") || root.get("HEADER")?.get("FORMAT")?.string_at(0)? != "LAYOUT" {

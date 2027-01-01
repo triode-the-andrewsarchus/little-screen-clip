@@ -111,17 +111,21 @@ enum Reader {
     Spice,
 }
 
-fn reader(path: &Path, bytes: &[u8]) -> Option<Reader> {
+fn reader(path: &Path, bytes: &[u8]) -> Option<(&'static str, Reader)> {
     let head = &bytes[..bytes.len().min(PREFIX)];
-    if foreign::detect(path, head).is_some() {
-        return Some(Reader::Board);
+    if let Some(name) = foreign::detect(path, head) {
+        return Some((name, Reader::Board));
     }
     for &(detect, read) in READERS {
-        if detect(path, head).is_some() {
-            return Some(Reader::Drawing(read));
+        if let Some(name) = detect(path, head) {
+            return Some((name, Reader::Drawing(read)));
         }
     }
-    spice(path, head).then_some(Reader::Spice)
+    spice(path, head).then_some(("SPICE Netlist", Reader::Spice))
+}
+
+pub(super) fn name(path: &Path, bytes: &[u8]) -> Option<&'static str> {
+    reader(path, bytes).map(|(label, _)| label)
 }
 
 pub fn recognizes(path: &Path, prefix: &[u8]) -> bool {
@@ -154,7 +158,7 @@ pub(super) fn parse(path: &Path, bytes: &[u8], cancel: &AtomicBool) -> Result<Do
     if bytes.len() > super::MAX_BYTES {
         return Err("Design exceeds the 32 MiB import limit".into());
     }
-    let drawing = match reader(path, bytes).ok_or("Unrecognized design header")? {
+    let drawing = match reader(path, bytes).ok_or("Unrecognized design header")?.1 {
         Reader::Drawing(read) => read(path, bytes, cancel)?,
         Reader::Board => return foreign::read(path, bytes, cancel),
         Reader::Spice => {

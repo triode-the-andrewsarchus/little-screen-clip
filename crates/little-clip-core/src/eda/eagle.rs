@@ -122,10 +122,13 @@ fn library(
     Ok(())
 }
 
-pub(super) fn read(d: &mut Drawing, text: &str, cancel: &AtomicBool) -> Result<(), String> {
-    let text = text.replacen(r#"<!DOCTYPE eagle SYSTEM "eagle.dtd">"#, "", 1);
+fn source(text: &str) -> String {
+    text.replacen(r#"<!DOCTYPE eagle SYSTEM "eagle.dtd">"#, "", 1)
+}
+
+fn document(text: &str) -> Result<roxmltree::Document<'_>, String> {
     let doc = roxmltree::Document::parse_with_options(
-        &text,
+        text,
         roxmltree::ParsingOptions {
             nodes_limit: 400_000,
             ..Default::default()
@@ -135,6 +138,70 @@ pub(super) fn read(d: &mut Drawing, text: &str, cancel: &AtomicBool) -> Result<(
     if !doc.root_element().has_tag_name("eagle") {
         return Err("Expected EAGLE XML".into());
     }
+    Ok(doc)
+}
+
+pub(super) fn metrics(ext: &str, bytes: &[u8], out: &mut super::Inventory) -> Result<(), String> {
+    let text = source(std::str::from_utf8(bytes).map_err(|e| e.to_string())?);
+    let doc = document(&text)?;
+    out.version = doc
+        .root_element()
+        .attribute("version")
+        .unwrap_or_default()
+        .into();
+    let nodes = |tag: &'static str| doc.descendants().filter(move |n| n.has_tag_name(tag));
+    match ext {
+        "brd" => {
+            let board = nodes("board").next().ok_or("Missing EAGLE board")?;
+            let items =
+                |tag: &'static str| board.descendants().filter(move |n| n.has_tag_name(tag));
+            out.components = Some(items("element").count());
+            out.vias = Some(items("via").count());
+            out.nets = Some(items("signal").count());
+            let layers = nodes("layer")
+                .filter(|n| n.attribute("active") == Some("yes"))
+                .filter_map(|n| n.attribute("number")?.parse::<u8>().ok())
+                .filter(|n| (1..=16).contains(n))
+                .count();
+            out.copper = (layers > 0).then_some(layers);
+            let edges = items("plain")
+                .flat_map(|n| n.children())
+                .filter(|n| n.has_tag_name("wire") && n.attribute("layer") == Some("20"));
+            out.outline(
+                edges
+                    .flat_map(|n| [xy(n, "x1", "y1"), xy(n, "x2", "y2")])
+                    .flatten(),
+            );
+        }
+        "lbr" => {
+            out.footprints = Some(nodes("package").count());
+            out.symbols = Some(nodes("symbol").count());
+            out.pads = Some(nodes("pad").count() + nodes("smd").count());
+            out.pins = Some(nodes("pin").count());
+        }
+        _ => {
+            out.components = Some(nodes("part").count());
+            out.sheets = Some(nodes("sheet").count());
+            out.nets = Some(
+                nodes("net")
+                    .filter_map(|n| n.attribute("name"))
+                    .collect::<std::collections::HashSet<_>>()
+                    .len(),
+            );
+            out.wires = Some(
+                nodes("segment")
+                    .flat_map(|n| n.children())
+                    .filter(|n| n.has_tag_name("wire"))
+                    .count(),
+            );
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn read(d: &mut Drawing, text: &str, cancel: &AtomicBool) -> Result<(), String> {
+    let text = source(text);
+    let doc = document(&text)?;
     if d.name == super::strip::ROUTING {
         return board::draw(d, &doc, cancel);
     }

@@ -606,6 +606,41 @@ impl PcbAccum {
     }
 }
 
+/// Dimensions follow the drawn contour. Silkscreen labels and unplaced
+/// components can sit well outside it. Do not build pads, zones or tracks.
+pub(in crate::eda) fn metrics(
+    root: &SExp,
+    out: &mut crate::eda::Inventory,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    out.copper = Some(
+        collect_pcb_layers(root)
+            .iter()
+            .filter(|l| l.name.ends_with(".Cu"))
+            .count(),
+    );
+    out.nets = Some(net_names(root).len());
+    out.vias = Some(root.children_named("via").count());
+    out.components =
+        Some(root.children_named("footprint").count() + root.children_named("module").count());
+    out.thickness = root.get("general").and_then(|g| g.child_f64("thickness"));
+    let mut bounds = None;
+    let mut graphics = Vec::new();
+    for item in &root.children {
+        let tag = item.tag().unwrap_or_default();
+        if !tag.starts_with("gr_") || item.child_str("layer") != Some("Edge.Cuts") {
+            continue;
+        }
+        check_cancelled(cancel, "KiCad inventory cancelled")?;
+        collect_graphic_node(item, tag, [0.; 3], &mut graphics);
+        for prim in graphics.drain(..) {
+            prim.extend_bounds(&mut bounds)
+        }
+    }
+    out.size = bounds.map(|[l, t, r, b]| [r - l, b - t]);
+    Ok(())
+}
+
 fn collect_pcb_layers(root: &SExp) -> Vec<PcbLayerInfo> {
     let Some(layers) = root.get("layers") else {
         return Vec::new();
@@ -622,7 +657,7 @@ fn collect_pcb_layers(root: &SExp) -> Vec<PcbLayerInfo> {
         .collect()
 }
 
-fn collect_nets(root: &SExp) -> (usize, Vec<PcbNetInfo>) {
+fn net_names(root: &SExp) -> BTreeMap<&str, Option<i64>> {
     let mut names: BTreeMap<&str, Option<i64>> = root
         .children_named("net")
         .filter_map(|net| Some((net.string_at(1)?, Some(net.int_at(0)?))))
@@ -650,6 +685,11 @@ fn collect_nets(root: &SExp) -> (usize, Vec<PcbNetInfo>) {
     {
         names.entry(name).or_insert(None);
     }
+    names
+}
+
+fn collect_nets(root: &SExp) -> (usize, Vec<PcbNetInfo>) {
+    let names = net_names(root);
     let count = names.len();
     let sample = names
         .into_iter()

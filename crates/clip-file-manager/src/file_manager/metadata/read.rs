@@ -1,5 +1,6 @@
 //! Reuses each format's bounded header/package reader, never rendered previews.
 mod data;
+mod electronics;
 mod games;
 mod geometry;
 mod graphics;
@@ -171,6 +172,9 @@ fn read_tags(
         | Category::Daw
         | Category::AudioPatch
         | Category::Wavetable => sound::read(input, out)?,
+        Category::Pcb | Category::Schematic | Category::Component | Category::EdaProject => {
+            electronics::read(input, out)?
+        }
         Category::Scene
         | Category::Material
         | Category::Motion
@@ -426,6 +430,29 @@ mod tests {
         let path = dir.path().join(name);
         std::fs::write(&path, content).unwrap();
         load(&entry(&path), &false.into()).unwrap()
+    }
+
+    #[test]
+    fn electronics_columns_sort_saved_counts_and_real_board_units() {
+        let pcb = record(
+            "demo.kicad_pcb",
+            r#"(kicad_pcb (version 20221018)
+         (general (thickness 1.6)) (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+         (net 0 "") (net 1 "PWR") (footprint "test" (pad 1 smd)) (via)
+         (gr_line (start 0 0) (end 4 9) (layer "Edge.Cuts"))
+         (gr_line (start 0 0) (end 400 90) (layer "F.SilkS")))"#,
+        );
+        assert_eq!(pcb.value(Field::Copper), Some(&Value::Number(2)));
+        assert_eq!(pcb.value(Field::Components), Some(&Value::Number(1)));
+        assert_eq!(pcb.cell(Field::BoardWidth), "4.00 mm");
+        assert_eq!(pcb.cell(Field::Thickness), "1.60 mm");
+        let sch = record(
+            "amp.asc",
+            "Version 4\nSHEET 1 880 680\nWIRE 0 0 0 10\nSYMBOL res 16 32 R0\n",
+        );
+        assert_eq!(sch.value(Field::Wires), Some(&Value::Number(1)));
+        assert_eq!(sch.value(Field::Components), Some(&Value::Number(1)));
+        assert!(sch.value(Field::Copper).is_none());
     }
 
     #[test]

@@ -114,21 +114,25 @@ fn text(
     Ok(())
 }
 
-pub(super) fn board(bytes: &[u8], out: &mut Drawing, cancel: &AtomicBool) -> Result<(), String> {
-    let mut src = &bytes[4..];
-    let boards = count(&mut src)?;
-    let header = take(&mut src, 530)?;
-    let n = count(&mut src)?;
+pub(in crate::eda) fn header(src: &mut &[u8]) -> Result<(usize, String, usize), String> {
+    take(src, 4)?;
+    let boards = count(src)?;
+    let header = take(src, 530)?;
+    let n = count(src)?;
     if boards == 0 || header[0] > 30 || n > 100_000 {
         return Err("Invalid Sprint Layout board header".into());
     }
-    out.details.push((
-        "Board".into(),
-        encoding_rs::WINDOWS_1251
-            .decode(&header[1..1 + usize::from(header[0])])
-            .0
-            .into_owned(),
-    ));
+    let name = encoding_rs::WINDOWS_1251
+        .decode(&header[1..1 + usize::from(header[0])])
+        .0
+        .into_owned();
+    Ok((boards, name, n))
+}
+
+pub(super) fn board(bytes: &[u8], out: &mut Drawing, cancel: &AtomicBool) -> Result<(), String> {
+    let mut src = bytes;
+    let (boards, name, n) = header(&mut src)?;
+    out.details.push(("Board".into(), name));
     out.details.push(("Boards".into(), boards.to_string()));
     out.details.push(("Objects".into(), n.to_string()));
     for _ in 0..n {

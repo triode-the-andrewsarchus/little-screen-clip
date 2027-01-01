@@ -83,6 +83,17 @@ fn at(row: &Row, offset: usize) -> Point {
 fn width(row: &Row, offset: usize) -> f64 {
     f64::from(u16::from_le_bytes([row[offset], row[offset + 1]])) / 5000.
 }
+pub(in crate::eda) fn eagle_metrics(
+    bytes: &[u8],
+    out: &mut crate::eda::Inventory,
+) -> Result<(), String> {
+    let rows = sheet_rows(bytes)?;
+    out.version = format!("{}.{}", bytes[8], bytes[9]);
+    out.components = Some(rows.iter().filter(|r| r[0] == 0x38).count());
+    out.wires = Some(rows.iter().filter(|r| r[0] == 0x22 && r[3] == 91).count());
+    out.nets = Some(rows.iter().filter(|r| r[0] == 0x1f).count());
+    Ok(())
+}
 pub(super) fn eagle(bytes: &[u8], out: &mut Drawing, cancel: &AtomicBool) -> Result<(), String> {
     let rows = sheet_rows(bytes)?;
     out.details
@@ -207,20 +218,39 @@ impl<'a> Sections<'a> {
     }
 }
 
+fn row_sizes(version: u16) -> Option<(&'static [usize], usize, usize)> {
+    Some(match version {
+        0x2011 => (&[84], 124, 24),
+        0x2017 | 0x2019 | 0x2020..=0x2022 => (&[96], 144, 32),
+        0x2024 => (&[96, 112], 416, 32),
+        0x2025..=0x2027 => (&[112], 424, 32),
+        _ => return None,
+    })
+}
+
+pub(in crate::eda) fn pad_metrics(
+    bytes: &[u8],
+    out: &mut crate::eda::Inventory,
+) -> Result<(), String> {
+    let sections = Sections::open(bytes)?;
+    let version = sections.version();
+    out.version = format!("SDB 0x{version:04X}");
+    if let Some((part_sizes, net_width, _)) = row_sizes(version) {
+        out.components = sections.rows(22, part_sizes).map(|rows| rows.len());
+        out.nets = sections.rows(23, &[net_width]).map(|rows| rows.len());
+        out.copper = Some(sections.bottom()).filter(|n| (1..=64).contains(n));
+    }
+    Ok(())
+}
+
 pub(super) fn pads(bytes: &[u8], out: &mut Drawing, cancel: &AtomicBool) -> Result<(), String> {
     let mut s = Sections::open(bytes)?;
     let version = s.version();
     out.details
         .push(("PADS database".into(), format!("SDB 0x{version:04X}")));
-    let (part_widths, net_width, net_name): (&[usize], _, _) = match version {
-        0x2011 => (&[84], 124, 24),
-        0x2017 | 0x2019 | 0x2020..=0x2022 => (&[96], 144, 32),
-        0x2024 => (&[96, 112], 416, 32),
-        0x2025..=0x2027 => (&[112], 424, 32),
-        _ => {
-            s.inventory(out);
-            return Ok(());
-        }
+    let Some((part_widths, net_width, net_name)) = row_sizes(version) else {
+        s.inventory(out);
+        return Ok(());
     };
     let origin = draw_board(&s, version, out, cancel)?;
     if let Some(origin) = origin {
@@ -499,6 +529,9 @@ mod tests {
                     (23, 1, &net[..net_size]),
                 ],
             );
+            let mut info = crate::eda::Inventory::default();
+            super::pad_metrics(&data, &mut info).unwrap();
+            assert_eq!((info.components, info.nets), (Some(1), Some(1)));
             let drawing = read("board.PCB", &data).unwrap();
             assert_eq!(drawing.layers["Top"], 1);
             assert_eq!(drawing.layers["Board outline"], 1);

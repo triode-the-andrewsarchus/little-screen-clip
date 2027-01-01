@@ -1,5 +1,6 @@
 //! Text-based pcb-rnd board and PADS Logic schematic imports.
 mod lihata;
+pub(super) use lihata::metrics as board_metrics;
 mod logic;
 
 use super::{MAX_BYTES, check_cancelled, drawing::Drawing, fabrication::Placement};

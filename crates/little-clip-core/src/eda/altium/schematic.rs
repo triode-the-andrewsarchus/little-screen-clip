@@ -66,30 +66,63 @@ struct Sheet {
     images: bool,
 }
 
-pub(super) fn binary(
-    out: &mut Drawing,
+fn records(
     mut data: &[u8],
+    binary: bool,
+    mut add: impl FnMut(u8, &[u8]) -> Result<(), String>,
+) -> Result<(), String> {
+    if binary {
+        while !data.is_empty() {
+            let (kind, body) = frame(&mut data)?;
+            add(kind, body)?;
+        }
+    } else {
+        for line in data
+            .split(|b| *b == b'\n')
+            .skip(1)
+            .map(<[u8]>::trim_ascii)
+            .filter(|s| !s.is_empty())
+        {
+            add(0, line)?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn draw(
+    out: &mut Drawing,
+    data: &[u8],
+    binary: bool,
     cancel: &AtomicBool,
 ) -> Result<(), String> {
     let mut sheet = Sheet::default();
-    while !data.is_empty() {
-        let (kind, body) = frame(&mut data)?;
-        sheet.add(out, kind, body, cancel)?;
-    }
+    records(data, binary, |kind, body| {
+        sheet.add(out, kind, body, cancel)
+    })?;
     sheet.describe(out);
     Ok(())
 }
 
-pub(super) fn text(out: &mut Drawing, bytes: &[u8], cancel: &AtomicBool) -> Result<(), String> {
-    let mut sheet = Sheet::default();
-    for line in bytes
-        .split(|b| *b == b'\n')
-        .skip(1)
-        .filter(|s| !s.trim_ascii().is_empty())
-    {
-        sheet.add(out, 0, line.trim_ascii(), cancel)?;
-    }
-    sheet.describe(out);
+pub(super) fn metrics(
+    data: &[u8],
+    binary: bool,
+    out: &mut crate::eda::Inventory,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    let (mut components, mut wires) = (0, 0);
+    records(data, binary, |kind, body| {
+        check_cancelled(cancel, "Altium inventory cancelled")?;
+        if kind == 0 {
+            match Properties::parse(body)?.num("RECORD") as u32 {
+                1 => components += 1,
+                27 => wires += 1,
+                _ => {}
+            }
+        }
+        Ok(())
+    })?;
+    out.components = Some(components);
+    out.wires = Some(wires);
     Ok(())
 }
 
@@ -154,13 +187,13 @@ impl Sheet {
             }
         } else if self.visible(&r) {
             self.images |= kind == 30;
-            draw(out, kind, &r);
+            draw_record(out, kind, &r);
         }
         Ok(())
     }
 }
 
-fn draw(out: &mut Drawing, kind: u32, r: &Properties<'_>) {
+fn draw_record(out: &mut Drawing, kind: u32, r: &Properties<'_>) {
     let at = r.at();
     match kind {
         2 => pin(

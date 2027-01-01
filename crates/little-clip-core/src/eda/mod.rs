@@ -9,6 +9,8 @@ mod fabrication;
 mod foreign;
 pub use foreign::EasyEdaLayout;
 mod imports;
+mod inventory;
+pub use inventory::{Inventory, inventory};
 mod interchange;
 mod layout;
 mod legacy;

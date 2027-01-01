@@ -88,11 +88,53 @@ pub fn read(path: &Path, bytes: &[u8], cancel: &AtomicBool) -> Result<Drawing, S
     if kind == PROJECT {
         project(&mut drawing, bytes, cancel)?;
     } else if !bytes.starts_with(OLE) {
-        schematic::text(&mut drawing, text_head(bytes), cancel)?;
+        schematic::draw(&mut drawing, text_head(bytes), false, cancel)?;
     } else {
         compound_document(&mut drawing, bytes, cancel)?;
     }
     Ok(drawing)
+}
+
+pub(super) fn metrics(
+    ext: &str,
+    bytes: &[u8],
+    out: &mut super::Inventory,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    if ext == "prjpcb" {
+        let text = decode(text_head(bytes));
+        let docs = documents(&text, 4096, cancel)?;
+        if docs.len() <= 4096 {
+            out.files = Some(docs.len());
+            out.sheets = Some(
+                docs.iter()
+                    .filter(|s| family(Path::new(s)) == Some(DOC))
+                    .count(),
+            );
+            out.boards = Some(
+                docs.iter()
+                    .filter(|s| s.to_ascii_lowercase().ends_with(".pcbdoc"))
+                    .count(),
+            );
+        }
+        return Ok(());
+    }
+    if ext == "schdoc" && !bytes.starts_with(OLE) {
+        return schematic::metrics(text_head(bytes), false, out, cancel);
+    }
+    let mut file = CompoundFile::open(Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    match ext {
+        "schdoc" => {
+            let header = stream(&mut file, Path::new("FileHeader"), &mut (4 << 20))?;
+            let mut records = &header[..];
+            frame(&mut records)?;
+            schematic::metrics(records, true, out, cancel)?;
+        }
+        "schlib" => out.symbols = Some(library_paths(4096, &file, true, cancel)?.len()),
+        "pcblib" => out.footprints = Some(library_paths(4096, &file, false, cancel)?.len()),
+        _ => board::metrics(&mut file, out),
+    }
+    Ok(())
 }
 
 fn compound_document(
@@ -109,7 +151,7 @@ fn compound_document(
     let (_, first) = frame(&mut records)?;
     match kind {
         DOC if first.starts_with(b"|HEADER=Protel for Windows - Schematic Capture") => {
-            schematic::binary(drawing, records, cancel)?
+            schematic::draw(drawing, records, true, cancel)?
         }
         SYMBOLS if first.starts_with(b"|HEADER=Protel for Windows - Schematic Library") => {
             library(drawing, &mut compound, budget, cancel)?
@@ -152,18 +194,21 @@ fn stream(
     Ok(data)
 }
 
-fn library_index(
-    out: &mut Drawing,
+fn library_paths(
+    limit: usize,
     compound: &Container<'_>,
     is_symbol: bool,
     cancel: &AtomicBool,
 ) -> Result<Vec<(String, std::path::PathBuf)>, String> {
     let mut paths = Vec::new();
-    for item in compound
+    for (index, item) in compound
         .read_root_storage()
         .filter(|e| e.is_storage())
-        .take(4096)
+        .enumerate()
     {
+        if index >= 4096 {
+            return Err("Excessive library directory entries".into());
+        }
         check_cancelled(cancel, "Library preview cancelled")?;
         let data = item.path().join("Data");
         if !compound.is_stream(&data)
@@ -172,14 +217,9 @@ fn library_index(
             continue;
         }
         paths.push((item.name().to_owned(), data));
-        if paths.len() > SYMBOL_LIMIT {
+        if paths.len() > limit {
             break;
         }
-    }
-    if paths.len() > SYMBOL_LIMIT {
-        paths.truncate(SYMBOL_LIMIT);
-        out.notes
-            .push("Showing the first 64 library entries.".into());
     }
     Ok(paths)
 }
@@ -191,7 +231,12 @@ fn library(
     cancel: &AtomicBool,
 ) -> Result<(), String> {
     let is_symbol = out.name == SYMBOLS;
-    let paths = library_index(out, compound, is_symbol, cancel)?;
+    let mut paths = library_paths(SYMBOL_LIMIT, compound, is_symbol, cancel)?;
+    if paths.len() > SYMBOL_LIMIT {
+        paths.truncate(SYMBOL_LIMIT);
+        out.notes
+            .push("Showing the first 64 library entries.".into());
+    }
     let columns = (paths.len() as f64).sqrt().ceil() as usize;
     let mut displayed = 0;
     for (name, path) in paths {
@@ -199,7 +244,7 @@ fn library(
         let data = stream(compound, &path, &mut budget)?;
         let mut tile = Drawing::new(out.name, name, "mm");
         if is_symbol {
-            schematic::binary(&mut tile, &data, cancel)?;
+            schematic::draw(&mut tile, &data, true, cancel)?;
         } else {
             footprint::decode(&mut tile, &data, cancel)?;
         }
@@ -229,8 +274,8 @@ fn library(
     Ok(())
 }
 
-fn project(out: &mut Drawing, bytes: &[u8], cancel: &AtomicBool) -> Result<(), String> {
-    let text = decode(text_head(bytes));
+fn documents<'a>(text: &'a str, limit: usize, cancel: &AtomicBool) -> Result<Vec<&'a str>, String> {
+    let mut docs = Vec::new();
     let mut is_document = false;
     for (i, line) in text.lines().enumerate() {
         if i.is_multiple_of(256) {
@@ -247,27 +292,37 @@ fn project(out: &mut Drawing, bytes: &[u8], cancel: &AtomicBool) -> Result<(), S
                 .map(str::trim)
                 .filter(|v| !v.is_empty())
         {
-            let i = out.details.len();
-            if i == 128 {
-                out.notes.push("Showing the first 128 documents.".into());
+            docs.push(path);
+            if docs.len() > limit {
                 break;
             }
-            let layer = match family(Path::new(path)) {
-                Some(DOC) => "Schematics",
-                Some(SYMBOLS | FOOTPRINTS) => "Libraries",
-                _ if path.to_ascii_lowercase().ends_with(".pcbdoc") => "Boards",
-                _ => "Other documents",
-            };
-            let y = -(i as f64);
-            out.rect(layer, [0., y], [18., y - 0.88]);
-            out.label(
-                layer,
-                [0.38, y - 0.43],
-                path.rsplit(['/', '\\']).next().unwrap_or(path),
-            );
-            out.details
-                .push((layer.into(), path.chars().take(512).collect()));
         }
+    }
+    Ok(docs)
+}
+
+fn project(out: &mut Drawing, bytes: &[u8], cancel: &AtomicBool) -> Result<(), String> {
+    let text = decode(text_head(bytes));
+    for (i, path) in documents(&text, 128, cancel)?.into_iter().enumerate() {
+        if i == 128 {
+            out.notes.push("Showing the first 128 documents.".into());
+            break;
+        }
+        let layer = match family(Path::new(path)) {
+            Some(DOC) => "Schematics",
+            Some(SYMBOLS | FOOTPRINTS) => "Libraries",
+            _ if path.to_ascii_lowercase().ends_with(".pcbdoc") => "Boards",
+            _ => "Other documents",
+        };
+        let y = -(i as f64);
+        out.rect(layer, [0., y], [18., y - 0.88]);
+        out.label(
+            layer,
+            [0.38, y - 0.43],
+            path.rsplit(['/', '\\']).next().unwrap_or(path),
+        );
+        out.details
+            .push((layer.into(), path.chars().take(512).collect()));
     }
     if out.details.is_empty() {
         return Err("Altium project lists no documents".into());

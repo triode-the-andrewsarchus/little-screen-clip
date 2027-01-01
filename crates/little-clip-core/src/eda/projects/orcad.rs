@@ -81,6 +81,43 @@ fn directory(
     Ok(n)
 }
 
+fn page_stream(path: &Path) -> bool {
+    path.starts_with("/Views") && path.parent().and_then(Path::file_name) == Some("Pages".as_ref())
+}
+
+pub(in crate::eda) fn metrics(
+    bytes: &[u8],
+    out: &mut crate::eda::Inventory,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    let mut file = CompoundFile::open(Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    if out.format == DESIGN {
+        let mut sheets = 0;
+        for (index, item) in file.walk().enumerate() {
+            if index >= 8192 {
+                return Ok(());
+            }
+            check_cancelled(cancel, "OrCAD inspection cancelled")?;
+            if item.is_stream() && page_stream(item.path()) {
+                sheets += 1
+            }
+        }
+        out.sheets = Some(sheets);
+    } else {
+        for (name, target) in [
+            ("Symbols Directory", &mut out.symbols),
+            ("Parts Directory", &mut out.components),
+        ] {
+            let path = Path::new(name);
+            if file.is_stream(path) {
+                let data = stream(&mut file, path, 2 << 20)?;
+                *target = Some(directory(&data, name, &mut Vec::new())?);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn pages(
     file: &Container<'_>,
     out: &mut Drawing,
@@ -93,9 +130,7 @@ fn pages(
             continue;
         }
         let path = item.path();
-        if !path.starts_with("/Views")
-            || path.parent().and_then(Path::file_name) != Some("Pages".as_ref())
-        {
+        if !page_stream(path) {
             continue;
         }
         let view = path.iter().nth(2).unwrap_or_default().to_string_lossy();

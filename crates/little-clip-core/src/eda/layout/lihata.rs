@@ -100,6 +100,32 @@ fn tree<'a>(text: &'a str, cancel: &AtomicBool) -> Result<Block<'a>, String> {
         .ok_or("Missing board".into())
 }
 
+pub(in crate::eda) fn metrics(
+    text: &str,
+    out: &mut crate::eda::Inventory,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    let root = tree(text, cancel)?;
+    out.version = root.name.trim_start_matches("ha:pcb-rnd-board-v").into();
+    if let Some(size) = root.child("ha:meta").and_then(|n| n.child("ha:size")) {
+        out.size = size.xy("x", "y").map(|[x, y]| [x, y.abs()]);
+    }
+    if let Some(items) = root.child("ha:data").and_then(|n| n.child("li:objects")) {
+        out.components = Some(
+            items
+                .children
+                .iter()
+                .filter(|i| i.name.starts_with("ha:subc.") || i.name.starts_with("ha:element."))
+                .count(),
+        );
+    }
+    out.nets = root
+        .child("ha:netlists")
+        .and_then(|n| n.child("li:input"))
+        .map(|n| n.children.len());
+    Ok(())
+}
+
 pub(super) fn read(drawing: &mut Drawing, text: &str, cancel: &AtomicBool) -> Result<(), String> {
     let root = tree(text, cancel)?;
     let data = root.child("ha:data").ok_or("Missing board data")?;

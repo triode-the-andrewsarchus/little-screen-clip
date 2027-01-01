@@ -8,9 +8,13 @@ use std::{
     sync::atomic::AtomicBool,
 };
 mod legacy;
+pub(super) use legacy::{eagle_metrics, pad_metrics};
+pub(super) use orcad::metrics as orcad_metrics;
+pub(super) use workbench::metrics as ni_metrics;
 mod orcad;
 mod proteus;
 mod sprint;
+pub(super) use sprint::header as sprint_header;
 mod workbench;
 
 fn ext(path: &Path) -> String {

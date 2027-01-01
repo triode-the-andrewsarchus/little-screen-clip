@@ -37,6 +37,9 @@ fn cfb_sheet_preserves_active_parts_and_fractional_wire_locations() {
     ]
     .concat();
     let bytes = container(&data, None);
+    let mut info = crate::eda::Inventory::default();
+    metrics("schdoc", &bytes, &mut info, &false.into()).unwrap();
+    assert_eq!((info.components, info.wires), (Some(1), Some(1)));
     let drawing = parse("R.SchDoc", &bytes).unwrap();
     assert!(!drawing.layers.contains_key("Symbol outlines"));
     assert_eq!(drawing.layers["Wires"], 1);
@@ -49,6 +52,12 @@ fn cfb_sheet_preserves_active_parts_and_fractional_wire_locations() {
 #[test]
 fn project_lists_path_references_without_resolving_any_of_them() {
     let bytes=b"[Design]\r\n[Document1]\r\nDocumentPath=..\\board.PcbDoc\r\n[Document2]\r\nDocumentPath=/dev/null.schdoc\r\n[OutputGroup]\r\nDocumentPath=not-a-source";
+    let mut info = crate::eda::Inventory::default();
+    metrics("prjpcb", bytes, &mut info, &false.into()).unwrap();
+    assert_eq!(
+        (info.files, info.boards, info.sheets),
+        (Some(2), Some(1), Some(1))
+    );
     let drawing = parse("sample.prjPCB", bytes).unwrap();
     assert_eq!(drawing.details.len(), 2);
     assert_eq!(drawing.details[1].1, "/dev/null.schdoc");

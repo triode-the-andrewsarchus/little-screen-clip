@@ -5,13 +5,13 @@ use roxmltree::Node;
 pub(super) const MSM: &[u8] = b"MSMCompressedElectronicsWorkbenchXML";
 pub(super) const ULTI: &[u8] = b"CompressedElectronicsWorkbenchXML";
 
-fn decode(data: &[u8], cancel: &AtomicBool) -> Result<Vec<u8>, String> {
+fn decode(data: &[u8], limit: u64, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
     let mut src = data
         .strip_prefix(MSM)
         .or_else(|| data.strip_prefix(ULTI))
         .ok_or("Bad NI header")?;
     let size = u64::from_le_bytes(take(&mut src, 8)?.try_into().unwrap());
-    if !(1..=16 * 1024 * 1024).contains(&size) {
+    if !(1..=limit).contains(&size) {
         return Err("NI XML exceeds preview limit".into());
     }
     let mut out = Vec::new();
@@ -81,13 +81,41 @@ fn link(node: Node<'_, '_>, out: &mut Drawing) {
     }
 }
 
-pub(super) fn project(data: &[u8], out: &mut Drawing, cancel: &AtomicBool) -> Result<(), String> {
-    let bytes = decode(data, cancel)?;
-    let doc = xml(&bytes)?;
-    let project = doc
-        .descendants()
+fn project_node<'a>(doc: &'a roxmltree::Document<'_>) -> Result<Node<'a, 'a>, String> {
+    doc.descendants()
         .find(|n| n.has_tag_name("Project"))
-        .ok_or("Missing NI Project")?;
+        .ok_or_else(|| "Missing NI Project".into())
+}
+
+pub(in crate::eda) fn metrics(
+    data: &[u8],
+    out: &mut crate::eda::Inventory,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    let bytes = decode(data, 4 << 20, cancel)?;
+    let doc = xml(&bytes)?;
+    let project = project_node(&doc)?;
+    out.title = text(project, "Name");
+    out.version = text(project, "ProgramVersion");
+    let count = |tag: &str| {
+        project
+            .descendants()
+            .filter(|n| n.has_tag_name(tag))
+            .count()
+    };
+    if data.starts_with(ULTI) {
+        out.layers = Some(count("LayerInfo"));
+    } else {
+        out.components = Some(count("CIITSymbolComp"));
+        out.wires = Some(count("CIITLinkComp"));
+    }
+    Ok(())
+}
+
+pub(super) fn project(data: &[u8], out: &mut Drawing, cancel: &AtomicBool) -> Result<(), String> {
+    let bytes = decode(data, 16 << 20, cancel)?;
+    let doc = xml(&bytes)?;
+    let project = project_node(&doc)?;
     let title = text(project, "Name");
     if !title.is_empty() {
         out.title = title

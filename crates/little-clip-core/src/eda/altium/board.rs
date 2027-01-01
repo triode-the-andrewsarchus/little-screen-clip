@@ -13,6 +13,24 @@ const STREAMS: [(&str, u8); 5] = [
     ("Vias6/Data", 3),
 ];
 
+pub(super) fn metrics(board: &mut super::Container<'_>, out: &mut crate::eda::Inventory) {
+    // PCB 6 sections store their record count in a separate four-byte
+    // Header stream, so the routing streams can stay unopened.
+    let mut count = |name: &str| -> Option<usize> {
+        let data = stream(board, Path::new(name), &mut 4).ok()?;
+        Some(u32::from_le_bytes(data.try_into().ok()?) as usize)
+    };
+    out.components = count("Components6/Header");
+    out.vias = count("Vias6/Header");
+    out.nets = count("Nets6/Header");
+    if let Ok(info) = stream(board, Path::new("Board6/Data"), &mut (1 << 20))
+        && let Ok((_, fields)) = frame(&mut info.as_slice())
+        && let Some(points) = outline(fields)
+    {
+        out.outline(points);
+    }
+}
+
 pub(in crate::eda) fn draw(
     bytes: &[u8],
     out: &mut Drawing,
