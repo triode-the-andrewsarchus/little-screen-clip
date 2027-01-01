@@ -19,7 +19,7 @@ Time runs from left to right. Each timeline fits its own duration, so the same d
 | --- | --- | --- |
 | [Subtitle cues](strip:subtitles) | .srt .vtt .ass .ssa | SubRip, WebVTT and SubStation Alpha cue coverage and overlaps. Hover over a bar to read its caption. Taller bars show simultaneous captions. |
 | [TTML captions](strip:ttml) | .ttml | Timed Text paragraphs on the cue timeline. Open a cue to inspect its text and source. |
-| [Audio](strip:audio) | .mp2 .mp3 .wav .wave .flac .ogg .oga .m4a .m4b .aac .adts .caf .mka .alac .aiff .aif .aifc .opus .wma .xwma .xwm .ncw .ac3 .ape .mpc .tta .wv .au .dsf .dff | Waveform or [Dadaspec](../dadaspec-user.md) spectrogram. Drag to select a range. |
+| [Audio](strip:audio) | .mp2 .mp3 .wav .wave .flac .ogg .oga .m4a .m4b .aac .adts .caf .mka .alac .aiff .aif .aifc .opus .wma .xwma .xwm .ncw .ac3 .ape .mpc .tta .wv .au .snd .dsf .dff .amr .dts | Waveform or [Dadaspec](../dadaspec-user.md) spectrogram. Drag to select a range. An audio header distinguishes Sun/NeXT `.snd` and raw DTS from other uses of these names. |
 | [Tracker audio](strip:tracker) | .mod .xm .s3m .it | Rendered waveform. Hover to see a pattern excerpt and instrument names for supported module layouts. Open the Audio Studio or focus a Canvas attachment for more pattern rows and the saved order excerpt. Playback uses the media worker and an FFmpeg build with libopenmpt. |
 | [Staff notation](strip:notation) | .musicxml .mxl .abc .ly .ily | Quick staff excerpt. Open the file and choose **Engrave full score** for paginated notation. |
 | [HLS playlists](strip:hls) | .m3u8 .m3u | Read segment durations or compare variant bitrates. Media and encryption keys stay offline. |

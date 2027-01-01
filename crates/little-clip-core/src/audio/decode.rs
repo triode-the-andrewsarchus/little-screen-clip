@@ -45,7 +45,8 @@ pub fn is_audio_path(path: &Path) -> bool {
                 | "aifc"
                 | "opus",
         )
-    ) || super::source::needs_audio_preparation(path)
+    ) || (!super::source::is_ambiguous_audio_path(path)
+        && super::source::needs_audio_preparation(path))
 }
 
 pub fn read_audio_metadata(path: &Path) -> Option<AudioMetadata> {

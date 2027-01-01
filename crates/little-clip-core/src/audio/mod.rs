@@ -19,8 +19,9 @@ mod source;
 pub(crate) use source::release_pcm;
 pub use source::{
     AudioInput, PreparedWaveform, SeekableAudio, ToolAudioInput,
-    from_file as audio_input_from_file, inspect_audio_streams, needs_audio_preparation,
-    open_audio_input, open_tool_audio_input,
+    from_file as audio_input_from_file, inspect_audio_streams, is_ambiguous_audio_path,
+    is_audio_file, is_audio_input, needs_audio_preparation, open_audio_input,
+    open_tool_audio_input,
 };
 mod tracker;
 pub use tracker::{

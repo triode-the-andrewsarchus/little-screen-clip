@@ -1049,8 +1049,7 @@ impl FileManager {
         if let Some(directory) = &self.directory {
             for index in &self.visible {
                 let entry = &directory.entries[*index];
-                let audio =
-                    entry.regular_file && little_clip_core::audio::is_audio_path(&entry.path);
+                let audio = entry.is_audio();
                 if audio {
                     self.audio_entries.push(entry.path.clone());
                 }

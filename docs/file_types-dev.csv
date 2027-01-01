@@ -111,13 +111,13 @@ Audio,.aif,TRUE,TRUE,TRUE,TRUE,TRUE,0.821,4.491,"AIFF/AIFC PCM and floating-poin
 Audio,.aifc,TRUE,TRUE,TRUE,TRUE,TRUE,0.78,4.102,"AIFF/AIFC PCM and floating-point audio. Audio Studio, playback, waveform strips and region export.","AIFF annotation (ANNO), comment (COMT), and embedded ID3 chunks."
 Audio,.aiff,TRUE,TRUE,TRUE,TRUE,TRUE,0.886,4.2,"AIFF/AIFC PCM and floating-point audio. Audio Studio, playback, waveform strips and region export.","AIFF annotation (ANNO), comment (COMT), and embedded ID3 chunks."
 Audio,.alac,TRUE,TRUE,TRUE,TRUE,TRUE,1.474,4.695,Apple Lossless audio sources supported by the audio decoder.,
-Audio,.amr,FALSE,FALSE,FALSE,FALSE,FALSE,,,Adaptive Multi-Rate voice recording.,"Duration, encoding mode and waveform."
+Audio,.amr,TRUE,TRUE,TRUE,TRUE,TRUE,,,Adaptive Multi-Rate voice recording. Waveform and seekable PCM with region export.,
 Audio,.ape,TRUE,TRUE,TRUE,TRUE,TRUE,4.964,4.964,Monkey’s Audio. PCM preparation is limited to 512 MiB encoded and 256 MiB decoded. Region export preserves the source.,
 Audio,.au,TRUE,TRUE,TRUE,TRUE,TRUE,4.603,4.603,Sun/NeXT audio. PCM preparation is limited to 512 MiB encoded and 256 MiB decoded. Region export preserves the source.,
 Audio,.caf,TRUE,TRUE,TRUE,TRUE,TRUE,0.568,4.199,"Apple Core Audio Format. PCM and Apple Lossless in Audio Studio, playback, waveform strips and region export.",
 Audio,.dff,TRUE,TRUE,TRUE,TRUE,TRUE,5.315,5.315,"DSD64 converted to PCM for the waveform, playback and region export. PCM preparation is limited to 512 MiB encoded and 256 MiB decoded. Region export preserves the source.","Higher DSD rates, DoP output and detailed DSD/ID3 metadata."
 Audio,.dsf,TRUE,TRUE,TRUE,TRUE,TRUE,5.334,5.334,"DSD64 converted to PCM for the waveform, playback and region export. PCM preparation is limited to 512 MiB encoded and 256 MiB decoded. Region export preserves the source.","Higher DSD rates, DoP output and detailed DSD/ID3 metadata."
-Audio,.dts,FALSE,FALSE,FALSE,FALSE,FALSE,,,DTS / DTS-HD audio.,Distinguish Device Tree Source and decode audio.
+Audio,.dts,TRUE,TRUE,TRUE,TRUE,TRUE,,,Raw DTS core streams with a recognized sync word. Very short streams can fail probing. Text Device Tree Source keeps its own inspector.,DTS-HD extensions.
 Audio,.dtshd,FALSE,FALSE,FALSE,FALSE,FALSE,,,DTS / DTS-HD audio.,Distinguish Device Tree Source and decode audio.
 Audio,.flac,TRUE,TRUE,TRUE,TRUE,TRUE,0.927,4.289,"FLAC waveform, playback and Audio Studio.","Vorbis comments, embedded cover art (METADATA_BLOCK_PICTURE), and cue sheets."
 Audio,.m4a,TRUE,TRUE,TRUE,TRUE,TRUE,1.221,5.665,MPEG-4 audio. Waveform and Audio Studio.,
@@ -130,7 +130,7 @@ Audio,.ncw,TRUE,TRUE,TRUE,TRUE,TRUE,1.752,1.752,"Kontakt sample. Native decoding
 Audio,.oga,TRUE,TRUE,TRUE,TRUE,TRUE,1.794,4.779,"Vorbis and mono/stereo Opus. Audio Studio, waveform strips, playback and region export.",Vorbis comments and Opus identification / comment headers.
 Audio,.ogg,TRUE,TRUE,TRUE,TRUE,TRUE,1.751,4.621,"Vorbis and mono/stereo Opus. Audio Studio, waveform strips, playback and region export.",Vorbis comments and Opus identification / comment headers.
 Audio,.opus,TRUE,TRUE,TRUE,TRUE,TRUE,2.058,5.273,"Vorbis and mono/stereo Opus. Audio Studio, waveform strips, playback and region export.",Vorbis comments and Opus identification / comment headers.
-Audio,.snd,FALSE,FALSE,FALSE,FALSE,FALSE,,,Sun/NeXT or Akai MPC sample.,Distinguish headers and preview the recording.
+Audio,.snd,TRUE,TRUE,TRUE,TRUE,TRUE,,,Sun/NeXT AU with a valid audio header. Waveform and seekable PCM with region export.,Akai MPC samples.
 Audio,.tta,TRUE,TRUE,TRUE,TRUE,TRUE,5.145,5.145,True Audio. PCM preparation is limited to 512 MiB encoded and 256 MiB decoded. Region export preserves the source.,
 Audio,.wav,TRUE,TRUE,TRUE,TRUE,TRUE,0.907,0.907,PCM waveform and Audio Studio.,"Read RIFF INFO, Broadcast Wave bext, embedded ID3, iXML production and track metadata, cue points, LIST/adtl labels, regions and smpl loop and root-note information."
 Audio,.wave,TRUE,TRUE,TRUE,TRUE,TRUE,0.801,6.792,PCM waveform and Audio Studio.,"Read RIFF INFO, Broadcast Wave bext, embedded ID3, iXML production and track metadata, cue points, LIST/adtl labels, regions and smpl loop and root-note information."

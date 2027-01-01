@@ -12,7 +12,7 @@ fn reflowable_book(entry: &Entry) -> bool {
 }
 pub(super) fn supported(entry: &Entry) -> bool {
     super::identify::candidate(entry)
-        || little_clip_core::audio::is_audio_path(&entry.path)
+        || entry.is_audio()
         || entry.is_vcv_patch()
         || entry.is_photo()
         || entry.is_video()

@@ -453,7 +453,7 @@ fn media(
             crate::midi_view::MidiViewerState::from_shared(Arc::new(score), None, name.to_owned()),
         )));
     }
-    if little_clip_core::audio::is_audio_path(path) {
+    if little_clip_core::audio::is_audio_input(path, file) {
         let tracker = little_clip_core::audio::is_tracker_path(path)
             .then(|| little_clip_core::audio::read_tracker_preview(file, token))
             .flatten();

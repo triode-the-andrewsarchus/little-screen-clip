@@ -571,7 +571,7 @@ impl EntryPreviews {
                     Source::Material(super::material_strip::Request::Library(entry.path.clone()))
                 } else if super::midi_strip::is_midi(&entry.path) {
                     Source::Midi(entry.path.clone())
-                } else if little_clip_core::audio::is_audio_path(&entry.path) {
+                } else if entry.is_audio() {
                     if self.audio_dadaspec {
                         Source::Dadaspec {
                             path: entry.path.clone(),

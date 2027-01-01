@@ -630,7 +630,7 @@ impl ClipItem {
                 crate::document::is_office_document(path),
                 Self::from_office_document_file,
             ),
-            (crate::audio::is_audio_path(path), |p| {
+            (crate::audio::is_audio_file(path, &false.into()), |p| {
                 Self::from_audio(p.to_path_buf())
             }),
         ];
@@ -1236,7 +1236,7 @@ impl ClipItem {
             }
         }
 
-        if crate::audio::is_audio_path(p)
+        if crate::audio::is_audio_file(p, &false.into())
             && let Some(item) = Self::from_audio(p.to_path_buf())
         {
             return item;

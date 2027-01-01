@@ -68,6 +68,7 @@ pub(super) fn accepts(path: &Path) -> bool {
         |path| model3d::is_3d_model_file(path),
         brushes::is_brush_file,
         little_clip_core::audio::is_audio_path,
+        little_clip_core::audio::is_ambiguous_audio_path,
         little_clip_core::pdf::is_pdf_path,
         little_clip_core::document::is_office_document,
         little_clip_core::notebook::is_candidate_path,
@@ -221,7 +222,7 @@ fn load_named(
             let data = super::load(held, token);
             Some(Output::Card(Card::Board(data.canvas()?.clone())))
         }
-        _ if little_clip_core::audio::is_audio_path(path) => {
+        _ if little_clip_core::audio::is_audio_input(path, file) => {
             let data = files::music::preview::load(held, false, token);
             (!data.waveform.is_empty()).then_some(Output::Card(Card::Wave(
                 data.waveform,

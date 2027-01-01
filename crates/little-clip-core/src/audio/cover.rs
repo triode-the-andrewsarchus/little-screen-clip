@@ -55,17 +55,19 @@ impl AudioHeader {
     ) -> Result<(Self, Option<PreparedWaveform>), String> {
         check_cancelled(cancelled)?;
         let probed = probe_audio_header(path, &ARTWORK_OPTIONS);
-        let (metadata, samples) = if needs_audio_preparation(path) {
-            prepared_header(path, waveform, cancelled)
-                .ok()
-                .map_or((None, None), |(meta, samples)| (Some(meta), samples))
-        } else {
-            let metadata = probed
-                .as_ref()
-                .ok()
-                .and_then(|(probe, size)| metadata_from_header(path, &*probe.format, *size));
-            (metadata, None)
-        };
+        // Canvas sends retained file descriptors whose paths have no suffix.
+        let (metadata, samples) =
+            if needs_audio_preparation(path) || (path.extension().is_none() && probed.is_err()) {
+                prepared_header(path, waveform, cancelled)
+                    .ok()
+                    .map_or((None, None), |(meta, samples)| (Some(meta), samples))
+            } else {
+                let metadata = probed
+                    .as_ref()
+                    .ok()
+                    .and_then(|(probe, size)| metadata_from_header(path, &*probe.format, *size));
+                (metadata, None)
+            };
         check_cancelled(cancelled)?;
         Ok((
             Self {

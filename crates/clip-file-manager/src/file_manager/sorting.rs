@@ -376,7 +376,7 @@ fn named_family(ext: &str) -> Option<Category> {
 
 fn ordinary_family(entry: &Entry, format: Option<Format>) -> Category {
     let path = &entry.path;
-    if little_clip_core::audio::is_audio_path(path) {
+    if entry.is_audio() {
         Category::Audio
     } else if entry.is_photo() {
         Category::Image

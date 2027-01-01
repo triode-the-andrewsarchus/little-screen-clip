@@ -1632,7 +1632,7 @@ pub(super) fn entry_icon(entry: &super::filesystem::Entry) -> Icon {
         Icon::Layers
     } else if super::container_preview::inventory::archive(&entry.path) {
         Icon::FolderZip
-    } else if little_clip_core::audio::is_audio_path(&entry.path) {
+    } else if entry.is_audio() {
         Icon::Audio
     } else if entry.is_video() {
         Icon::Film

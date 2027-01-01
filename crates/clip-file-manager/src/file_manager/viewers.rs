@@ -1370,6 +1370,11 @@ fn checked_file_kind(
     length: u64,
     cancelled: &std::sync::atomic::AtomicBool,
 ) -> Result<Kind, String> {
+    if little_clip_core::audio::is_ambiguous_audio_path(path)
+        && little_clip_core::audio::is_audio_file(path, cancelled)
+    {
+        return Ok(Kind::Audio);
+    }
     let format = little_clip_core::file_format::recognize_engineering(path, cancelled)
         .or_else(|| little_clip_core::eda::is_import_path(path, cancelled).then_some(Format::Eda));
     // A cancelled probe also returns None. Do not open a fallback decoder in that case.
@@ -2025,6 +2030,66 @@ mod tests {
             viewers.poll(ctx);
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn audio_headers_route_files_strips_and_studios() {
+        let root = tempfile::tempdir().unwrap();
+        let config = AppConfig::default();
+        let token = false.into();
+        for (fixture, name, format) in [
+            ("tones.au", "sun.SND", "AU"),
+            ("tones.dts", "surround.DTS", "DTS"),
+            ("tones.amr", "speech.AMR", "AMR"),
+        ] {
+            let path = root.path().join(name);
+            std::fs::copy(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../little-clip-core/tests/fixtures/audio")
+                    .join(fixture),
+                &path,
+            )
+            .unwrap();
+            assert!(matches!(
+                load(&path, &config, &token).unwrap(),
+                Loaded::Audio(Some(meta), _) if meta.format == format
+            ));
+        }
+        let tree = root.path().join("board.dts");
+        std::fs::write(&tree, "/dts-v1/;\n/ { model = \"Board\"; };").unwrap();
+        assert!(matches!(
+            load(&tree, &config, &token).unwrap(),
+            Loaded::Reference(_)
+        ));
+        let sample = root.path().join("akai.snd");
+        std::fs::write(&sample, b"\x01\x04SYNTH SAMPLE\0\xff").unwrap();
+        assert!(!matches!(
+            load(&sample, &config, &token).unwrap(),
+            Loaded::Audio(..)
+        ));
+
+        let directory = super::super::filesystem::read_directory(root.path(), &token).unwrap();
+        let ctx = Context::default();
+        let mut previews = super::super::previews::EntryPreviews::default();
+        for entry in &directory.entries {
+            assert_eq!(
+                entry.is_audio(),
+                matches!(
+                    entry.name.as_str(),
+                    "sun.SND" | "surround.DTS" | "speech.AMR"
+                ),
+                "{}",
+                entry.name
+            );
+            if entry.is_audio() {
+                super::super::tests::wait_for_preview(|| {
+                    previews.poll(&ctx);
+                    previews
+                        .listing(entry)
+                        .is_some_and(|ready| ready.data.waveform.iter().any(|peak| *peak > 0.05))
+                });
+            }
         }
     }
 

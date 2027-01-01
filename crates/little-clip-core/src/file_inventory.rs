@@ -15,6 +15,7 @@ use std::{
 /// Runtime-only resolved content and any separately observed companion.
 #[derive(Clone, Copy, Debug)]
 pub enum FormatHint {
+    Audio,
     Document(file_format::Format),
     PhaseOneCapture,
     NxPart,
@@ -39,7 +40,7 @@ pub struct Entry {
     pub regular_file: bool,
     pub system: Option<crate::kernel_interface::Kind>,
     pub typescript: bool,
-    /// Positive engineering signature, populated for ordinary browser listings.
+    /// Positive content signature, populated for ordinary browser listings.
     #[serde(skip)]
     pub recognized_format: Option<FormatHint>,
     pub symlink: bool,
@@ -79,7 +80,10 @@ impl Entry {
                 Some(FormatHint::Document(format)) => Some(format),
                 Some(FormatHint::IqCapture { .. }) => Some(file_format::Format::IqCapture),
                 Some(
-                    FormatHint::Colmap { .. } | FormatHint::NxPart | FormatHint::PhaseOneCapture,
+                    FormatHint::Audio
+                    | FormatHint::Colmap { .. }
+                    | FormatHint::NxPart
+                    | FormatHint::PhaseOneCapture,
                 ) => None,
                 None => file_format::Format::for_path(&self.path),
             })
@@ -168,11 +172,14 @@ impl Entry {
     pub fn is_video(&self) -> bool {
         self.regular_file && !self.typescript && crate::animation::is_video_path(&self.path)
     }
+    pub fn is_audio(&self) -> bool {
+        self.regular_file
+            && (matches!(self.recognized_format, Some(FormatHint::Audio))
+                || crate::audio::is_audio_path(&self.path))
+    }
     pub fn is_playable_media(&self) -> bool {
         self.regular_file
-            && (self.is_video()
-                || file_format::is_midi(&self.path)
-                || crate::audio::is_audio_path(&self.path))
+            && (self.is_video() || file_format::is_midi(&self.path) || self.is_audio())
     }
     /// Key for preview reuse. Source identity checks still use `revision`.
     pub fn scene_revision(&self) -> u64 {
@@ -368,6 +375,9 @@ fn colmap_revisions(entries: &mut [Entry]) {
 fn format_hint(path: &Path, cancelled: &AtomicBool) -> Option<FormatHint> {
     use crate::file_format::Format;
 
+    if crate::audio::is_ambiguous_audio_path(path) && crate::audio::is_audio_file(path, cancelled) {
+        return Some(FormatHint::Audio);
+    }
     if crate::model3d::recognize_colmap(path) {
         return Some(FormatHint::Colmap { group_revision: 0 });
     }

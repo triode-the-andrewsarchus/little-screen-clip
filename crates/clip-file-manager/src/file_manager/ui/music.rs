@@ -178,7 +178,7 @@ fn music_card<'a>(
     colors: WorkbenchColors,
     selection: Option<&MusicRange>,
 ) -> Option<(Rect, f32, &'a crate::file_source::FileSource)> {
-    let audio = entry.regular_file && little_clip_core::audio::is_audio_path(&entry.path);
+    let audio = entry.is_audio();
     let art = Rect::from_min_size(
         rect.min + vec2(6.0, if audio { 32.0 } else { 4.0 }),
         if audio {

@@ -121,7 +121,7 @@ impl<'a> ListPreviews<'a> {
                 false,
             );
         }
-        let is_audio = entry.regular_file && little_clip_core::audio::is_audio_path(&entry.path);
+        let is_audio = entry.is_audio();
         let mut response = self.response(ui, rect, entry, marked, colors);
         let engaged;
         if entry.regular_file && super::super::midi_strip::is_midi(&entry.path) {

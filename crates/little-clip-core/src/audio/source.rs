@@ -18,6 +18,19 @@ const MAX_PCM: usize = clip_media_protocol::MAX_PCM_BYTES;
 const MAX_INPUT: u64 = 512 * 1024 * 1024;
 const PCM_WAV_HEADER_LEN: usize = 56;
 const ASF: &[u8] = b"\x30\x26\xb2\x75\x8e\x66\xcf\x11\xa6\xd9\x00\xaa\x00\x62\xce\x6c";
+
+fn au_data_offset(header: &[u8]) -> Option<u64> {
+    let [b'.', b's', b'n', b'd', offset @ ..] = header.first_chunk::<24>()? else {
+        return None;
+    };
+    let offset_bytes = offset.first_chunk::<4>()?;
+    let offset = u32::from_be_bytes(*offset_bytes);
+    let encoding = u32::from_be_bytes(header[12..16].try_into().ok()?);
+    let sample_rate = u32::from_be_bytes(header[16..20].try_into().ok()?);
+    let channels = u32::from_be_bytes(header[20..24].try_into().ok()?);
+    (offset >= 24 && encoding != 0 && sample_rate != 0 && channels != 0).then_some(offset.into())
+}
+
 fn container_format(header: &[u8]) -> Option<&'static str> {
     const SIGNATURES: &[(&[u8], &str)] = &[
         (ASF, "asf"),
@@ -26,7 +39,8 @@ fn container_format(header: &[u8]) -> Option<&'static str> {
         (b"MPCK", "mpc8"),
         (b"TTA1", "tta"),
         (b"wvpk", "wv"),
-        (b".snd", "au"),
+        (b"#!AMR\n", "amr"),
+        (b"#!AMR-WB\n", "amr"),
     ];
     match header {
         _ if header.starts_with(b"RIFF") && header.get(8..12) == Some(b"XWMA") => Some("xwma"),
@@ -39,11 +53,69 @@ fn container_format(header: &[u8]) -> Option<&'static str> {
         {
             Some("ac3")
         }
+        // Raw DTS core has four wire representations (16/14 bit, big/little endian).
+        header
+            if header.len() >= 12
+                && matches!(
+                    header.first_chunk::<4>(),
+                    Some(
+                        b"\x7f\xfe\x80\x01"
+                            | b"\xfe\x7f\x01\x80"
+                            | b"\x1f\xff\xe8\x00"
+                            | b"\xff\x1f\x00\xe8"
+                    )
+                ) =>
+        {
+            Some("dts")
+        }
         header if ncw::recognizes(header) => Some("ncw"),
         _ => SIGNATURES
             .iter()
             .find_map(|(prefix, format)| header.starts_with(prefix).then_some(*format)),
     }
+}
+
+fn ambiguous_demuxer(path: &Path) -> Option<&'static str> {
+    let extension = path.extension()?;
+    if extension.eq_ignore_ascii_case("snd") {
+        Some("au")
+    } else if extension.eq_ignore_ascii_case("dts") {
+        Some("dts")
+    } else {
+        None
+    }
+}
+
+/// A filename whose audio interpretation requires a positive header match.
+pub fn is_ambiguous_audio_path(path: &Path) -> bool {
+    ambiguous_demuxer(path).is_some()
+}
+
+/// Tests a filename and an already guarded, retained input on a worker.
+/// This reads only a bounded prefix and leaves the file offset unchanged.
+pub fn is_audio_input(path: &Path, file: &File) -> bool {
+    super::is_audio_path(path)
+        || ambiguous_demuxer(path)
+            .is_some_and(|format| read_container(file).is_ok_and(|actual| actual == Some(format)))
+}
+
+/// Recognizes a file on a worker, using a guarded open for ambiguous names.
+pub fn is_audio_file(path: &Path, cancelled: &AtomicBool) -> bool {
+    !cancelled.load(Ordering::Relaxed)
+        && (super::is_audio_path(path)
+            || (is_ambiguous_audio_path(path)
+                && crate::kernel_interface::open_content(path, true)
+                    .is_ok_and(|file| is_audio_input(path, &file))))
+}
+
+fn container_for_path(file: &File, path: &Path) -> Result<Option<&'static str>, String> {
+    let container = read_container(file)?;
+    if let Some(expected) = ambiguous_demuxer(path)
+        && container != Some(expected)
+    {
+        return Err("Audio input header does not match its format".into());
+    }
+    Ok(container)
 }
 
 fn read_container(file: &File) -> Result<Option<&'static str>, String> {
@@ -65,15 +137,22 @@ fn read_container(file: &File) -> Result<Option<&'static str>, String> {
         );
     }
     let header = &header[..count];
+    if let Some(offset) = au_data_offset(header)
+        && offset < file.metadata().map_err(|e| e.to_string())?.len()
+    {
+        return Ok(Some("au"));
+    }
     Ok(container_format(header).or_else(|| tracker::format(header)))
 }
 /// Identifies formats whose metadata/PCM preparation belongs on a worker.
 /// This filename hint does not replace content identification on the pinned input.
 pub fn needs_audio_preparation(path: &Path) -> bool {
-    tracker::is_tracker_path(path)
+    is_ambiguous_audio_path(path)
+        || tracker::is_tracker_path(path)
         || path.extension().is_some_and(|extension| {
             [
                 "wma", "xwma", "xwm", "ncw", "ac3", "ape", "mpc", "tta", "wv", "au", "dsf", "dff",
+                "amr",
             ]
             .iter()
             .any(|hint| extension.eq_ignore_ascii_case(hint))
@@ -105,7 +184,11 @@ pub fn open_tool_audio_input(
     cancelled: &AtomicBool,
 ) -> Result<ToolAudioInput, String> {
     let file = crate::kernel_interface::open_content(path, true).map_err(|e| e.to_string())?;
-    let input = from_file(file.try_clone().map_err(|e| e.to_string())?, cancelled)?;
+    let input = from_named_file(
+        file.try_clone().map_err(|e| e.to_string())?,
+        Some(path),
+        cancelled,
+    )?;
     if let Some(bytes) = input.decoded {
         let mut snapshot = tempfile::tempfile().map_err(|e| e.to_string())?;
         snapshot.write_all(&bytes).map_err(|e| e.to_string())?;
@@ -135,7 +218,11 @@ pub(super) fn format_reader(
     if !file.metadata().map_err(|e| e.to_string())?.is_file() {
         return Err("Audio source is not a regular file".into());
     }
-    format_stream(from_file(file, cancelled)?.stream, path, probe)
+    format_stream(
+        from_named_file(file, Some(path), cancelled)?.stream,
+        path,
+        probe,
+    )
 }
 
 fn format_stream(
@@ -236,13 +323,21 @@ pub fn open_audio_input(path: &Path, cancelled: &AtomicBool) -> Result<AudioInpu
         return Err("Audio opening cancelled".into());
     }
     let file = crate::kernel_interface::open_content(path, true).map_err(|e| e.to_string())?;
-    from_file(file, cancelled)
+    from_named_file(file, Some(path), cancelled)
 }
 /// Prepares audio from one retained ordinary file handle.
 ///
 /// # Errors
 /// Rejects protected/nonregular handles, cancellation, changed inputs and decoder budgets.
-pub fn from_file(mut file: File, cancelled: &AtomicBool) -> Result<AudioInput, String> {
+pub fn from_file(file: File, cancelled: &AtomicBool) -> Result<AudioInput, String> {
+    from_named_file(file, None, cancelled)
+}
+
+fn from_named_file(
+    mut file: File,
+    path: Option<&Path>,
+    cancelled: &AtomicBool,
+) -> Result<AudioInput, String> {
     if cancelled.load(Ordering::Relaxed) {
         return Err("Audio opening cancelled".into());
     }
@@ -253,7 +348,10 @@ pub fn from_file(mut file: File, cancelled: &AtomicBool) -> Result<AudioInput, S
     {
         return Err("Audio source is not ordinary file content".into());
     }
-    let container = read_container(&file)?;
+    let container = match path {
+        Some(path) => container_for_path(&file, path)?,
+        None => read_container(&file)?,
+    };
     file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
     let Some(container) = container else {
         return Ok(AudioInput {
@@ -325,7 +423,7 @@ pub fn inspect_audio_streams(
     cancelled: &AtomicBool,
 ) -> Result<serde_json::Value, String> {
     let file = crate::kernel_interface::open_content(path, true).map_err(|e| e.to_string())?;
-    let demuxer = match read_container(&file)? {
+    let demuxer = match container_for_path(&file, path)? {
         Some("ncw") => return Err("NCW uses the native audio reader".into()),
         Some(format) => audio_demuxer(&file, format)?,
         None => crate::media_backend::AUDIO_FORMATS,
@@ -440,7 +538,7 @@ pub(super) fn prepared_header(
     }
     let file = crate::kernel_interface::open_content(path, true).map_err(|e| e.to_string())?;
     let key = revision(&file)?;
-    let container = read_container(&file)?.ok_or("Unrecognized audio input header")?;
+    let container = container_for_path(&file, path)?.ok_or("Unrecognized audio input header")?;
     if container == "ncw" {
         return Ok((ncw::metadata(&file)?, None));
     }
@@ -809,8 +907,11 @@ mod tests {
         // Original 440 Hz and 670 Hz sine tones. AC-3, AU, TTA and WavPack
         // were encoded with FFmpeg, APE with Monkey's Audio 12.95 and SV8
         // with mpcenc 1.30.1. DSF/DFF use synthesized pulse-density modulation.
+        // AMR and DTS are generated 440 Hz test tones encoded with FFmpeg.
         for (extension, rate, channels) in [
             ("ac3", 48_000, 2),
+            ("amr", 8_000, 1),
+            ("dts", 48_000, 1),
             ("ape", 44_100, 2),
             ("mpc", 44_100, 2),
             ("tta", 44_100, 2),
@@ -820,7 +921,7 @@ mod tests {
             ("dff", 352_800, 2),
         ] {
             let path = path(&format!("tones.{extension}"));
-            assert!(super::super::is_audio_path(&path));
+            assert!(is_audio_file(&path, &cancelled));
             let metadata = read_prepared_audio_metadata(&path, &cancelled)
                 .unwrap_or_else(|error| panic!("{extension}: {error}"));
             assert_eq!(metadata.format, extension.to_ascii_uppercase());
@@ -845,6 +946,52 @@ mod tests {
             .unwrap_or_else(|error| panic!("{extension}: {error}"));
             assert_eq!(peaks.len(), colors.len());
             assert!(peaks.iter().any(|peak| *peak > 0.1), "{extension}");
+            assert!(matches!(
+                crate::item::ClipItem::from_single_file(&path).payload,
+                crate::item::ClipPayload::AudioRef { .. }
+            ));
+        }
+    }
+
+    #[test]
+    fn ambiguous_audio_requires_its_own_valid_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let stop = AtomicBool::new(false);
+        let sample = dir.path().join("sample.SND");
+        std::fs::copy(path("tones.au"), &sample).unwrap();
+        let file = crate::kernel_interface::open_content(&sample, true).unwrap();
+        assert!(is_audio_input(&sample, &file));
+        assert!(is_audio_file(&sample, &stop));
+        assert!(!is_audio_file(&sample, &true.into()));
+        assert_eq!(
+            read_prepared_audio_metadata(&sample, &stop).unwrap().format,
+            "AU"
+        );
+        assert!(open_tool_audio_input(&sample, &stop).unwrap().prepared_wav);
+        assert!(matches!(
+            crate::item::ClipItem::from_text(sample.to_str().unwrap()).payload,
+            crate::item::ClipPayload::AudioRef { .. }
+        ));
+
+        for (name, bytes) in [
+            ("board.dts", b"/dts-v1/;\n/ {};" as &[u8]),
+            ("truncated.dts", b"\x7f\xfe\x80\x01"),
+            ("akai.snd", b"\x01\x04SYNTH SAMPLE\0\xff"),
+            ("truncated.snd", b".snd"),
+            ("unrelated.snd", b"#!AMR\n"),
+        ] {
+            let source = dir.path().join(name);
+            std::fs::write(&source, bytes).unwrap();
+            assert!(!is_audio_file(&source, &stop), "{name}");
+            assert!(
+                read_prepared_audio_metadata(&source, &stop).is_err(),
+                "{name}"
+            );
+            assert!(open_audio_input(&source, &stop).is_err(), "{name}");
+            assert!(!matches!(
+                crate::item::ClipItem::from_text(source.to_str().unwrap()).payload,
+                crate::item::ClipPayload::AudioRef { .. }
+            ));
         }
     }
 

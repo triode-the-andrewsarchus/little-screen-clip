@@ -1503,7 +1503,7 @@ fn preview_regular_file(path: &Path, scope: CompanionScope, data: &mut Data, tok
                     Some(&little_clip_core::item::guess_image_mime(path)),
                 )
             });
-    } else if little_clip_core::audio::is_audio_path(path) {
+    } else if little_clip_core::audio::is_audio_file(path, token) {
         data.icon = Icon::Audio;
         (data.waveform, data.waveform_colors) = audio_excerpt(path);
         if let Some(metadata) = little_clip_core::audio::read_audio_metadata(path)
