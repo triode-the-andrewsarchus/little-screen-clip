@@ -149,6 +149,7 @@ fn read_tags(
         | Category::Calendar
         | Category::Base
         | Category::Canvas
+        | Category::Workflow
         | Category::Document
         | Category::Presentation
         | Category::Spreadsheet
@@ -188,7 +189,7 @@ fn read_tags(
         | Category::Fabrication
         | Category::Laser => geometry::read(input, out)?,
         Category::Video => video(entry, cancel, out)?,
-        Category::Book | Category::Handwriting => document(entry, input.file, cancel, out)?,
+        Category::Book | Category::Handwriting => document(input, out)?,
         Category::Gps | Category::VectorMap | Category::RasterMap => geography(input, out)?,
         _ => {}
     }
@@ -270,32 +271,33 @@ fn video(entry: &Entry, cancel: &AtomicBool, out: &mut Summary) -> Result<(), St
     Ok(())
 }
 
-fn document(
-    entry: &Entry,
-    file: &File,
-    cancel: &AtomicBool,
-    out: &mut Summary,
-) -> Result<(), String> {
+fn document(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
+    let Input {
+        entry,
+        file,
+        cancel,
+        ext,
+        ..
+    } = input;
     let path = &entry.path;
     if little_clip_core::pdf::is_pdf_path(path) {
         let metadata = little_clip_core::pdf::get_pdf_info_cancellable(path, cancel)?;
         out.text(Field::Title, metadata.title.unwrap_or_default());
         out.text(Field::Author, metadata.author.unwrap_or_default());
         out.number(Field::Pages, metadata.page_count);
-    } else if matches!(
-        little_clip_core::file_format::lowercase_extension(path).as_deref(),
-        Some("epub" | "fb2")
-    ) {
+    } else if matches!(ext, "xps" | "oxps" | "djv" | "djvu") {
+        out.number(
+            Field::Pages,
+            clip_file_formats::inspection::paging::page_count(file, ext, cancel)?,
+        );
+    } else if matches!(ext, "epub" | "fb2") {
         let metadata = clip_file_formats::ebook::read_metadata(path, cancel)?;
         out.text(Field::Title, metadata.title);
         out.text(Field::Author, metadata.authors.join("; "));
         if let Some(lang) = metadata.language {
             out.text(Field::Language, lang);
         }
-    } else if matches!(
-        little_clip_core::file_format::lowercase_extension(path).as_deref(),
-        Some("cbz" | "cbt" | "cbr" | "cb7")
-    ) {
+    } else if matches!(ext, "cbz" | "cbt" | "cbr" | "cb7") {
         out.number(
             Field::Pages,
             super::super::ebook::comic_page_count(file, path, cancel)?,
@@ -400,8 +402,10 @@ mod tests {
     fn fabrication_inventory_shares_units_and_never_needs_toolpath_or_raster_data() {
         let job = record(
             "demo.gcode",
-            ";TIME:112\n;LAYER_COUNT:14\n;Layer height: 0.10\nM98 P3\n",
+            ";TIME:112\n;LAYER_COUNT:14\n;Layer height: 0.10\nM98 P3\n; printer_model = MK4\n; filament_type = PETG\n",
         );
+        assert_eq!(job.cell(Field::Printer), "MK4");
+        assert_eq!(job.cell(Field::Filament), "PETG");
         let resin = fixture_summary("reef.ctb");
         for f in [Field::PrintTime, Field::Layers, Field::LayerHeight] {
             assert!(job.value(f).is_some());
@@ -456,6 +460,14 @@ mod tests {
         assert_eq!(url.cell(Field::Website), "example.org");
         assert_eq!(url.cell(Field::Scheme), "https");
         assert!(url.value(Field::Links).is_none());
+        for name in ["demo.gdoc", "demo.gslides", "demo.gsheet"] {
+            let shortcut = record(
+                name,
+                r#"{"url":"https://example.org/one?secret=false","doc_id":"demo"}"#,
+            );
+            assert_eq!(shortcut.cell(Field::Website), "example.org");
+            assert_eq!(shortcut.fields().count(), 1);
+        }
         let archive = record(
             "demo.mht",
             "Subject: Saved\r\nContent-Type: text/html\r\nContent-Location: https://local.example/link\r\n\r\n<body>Hello</body>",
@@ -576,6 +588,27 @@ mod tests {
             fixture_summary("rover.bag").value(Field::Duration),
             Some(&Value::Number(9750))
         );
+    }
+
+    #[test]
+    fn fits_observation_preserves_instrument_names_and_numeric_exposure() {
+        let header = [
+            "SIMPLE  = T",
+            "BITPIX  = 8",
+            "NAXIS   = 2",
+            "NAXIS1  = 1",
+            "NAXIS2  = 1",
+            "TELESCOP= 'West / 2' / Optical tube",
+            "FILTER  = 'O-III   '",
+            "EXPTIME = 0.125",
+            "END",
+        ]
+        .map(|card| format!("{card:<80}"))
+        .concat();
+        let image = record("night.fits", &format!("{header:<2880}{:2880}", " "));
+        assert_eq!(image.cell(Field::Telescope), "West / 2");
+        assert_eq!(image.cell(Field::Filter), "O-III");
+        assert_eq!(image.value(Field::Exposure), Some(&Value::Signed(125_000)));
     }
 
     #[test]
@@ -719,7 +752,28 @@ mod tests {
     }
 
     #[test]
+    fn workflows_count_only_connected_blocks_and_active_inputs() {
+        for (name, nodes, links) in [("harbor.sb3", 5, 4), ("harbor.blocks", 6, 5)] {
+            let counts = fixture_summary(name);
+            assert_eq!(
+                counts.value(Field::Nodes),
+                Some(&Value::Number(nodes)),
+                "{name}"
+            );
+            assert_eq!(
+                counts.value(Field::Links),
+                Some(&Value::Number(links)),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn ordinary_books_and_video_headers_share_their_existing_source_readers() {
+        assert_eq!(
+            fixture_summary("harbor.xps").value(Field::Pages),
+            Some(&Value::Number(2))
+        );
         let directory = tempfile::tempdir().unwrap();
         let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../little-clip-core/tests/fixtures");

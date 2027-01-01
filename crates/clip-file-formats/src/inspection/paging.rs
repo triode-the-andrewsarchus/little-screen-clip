@@ -2,6 +2,7 @@
 use super::*;
 use std::sync::Arc;
 mod documents;
+pub use documents::page_count;
 #[path = "heif.rs"]
 mod heif;
 pub use heif::sequence_dimensions;

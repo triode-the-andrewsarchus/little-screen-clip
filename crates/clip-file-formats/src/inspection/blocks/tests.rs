@@ -94,6 +94,13 @@ fn blockly_xml_and_json_share_nested_positions_and_shadow_rules() {
         data.as_slice(),
         include_bytes!("../../../tests/fixtures/harbor.blocks"),
     ] {
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(source).unwrap();
+        file.rewind().unwrap();
+        assert_eq!(
+            connection_counts(&mut file, "blocks", &AtomicBool::new(false)).unwrap(),
+            [6, 5]
+        );
         let report = parse(source, "blocks").unwrap().report;
         let Visual::Blocks(b) = report.visual else {
             panic!()

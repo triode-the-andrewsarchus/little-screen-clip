@@ -68,13 +68,42 @@ fn import(file: &File, tool: &str, doc: &mut Drawing, cancel: &AtomicBool) -> Re
     Ok(output.stdout)
 }
 
-fn wordperfect(doc: &mut Drawing, file: &File, size: u64) -> Result<String> {
+pub struct WordPerfectHeader {
+    pub version: String,
+    offset: u32,
+    product: u8,
+    kind: u8,
+}
+
+/// Older streams have no WPC header. Only the full importer can identify them.
+pub fn wordperfect_header(file: &File, size: u64) -> Result<Option<WordPerfectHeader>> {
     let mut header = [0; 16];
     let n = size.min(16) as usize;
     file.read_exact_at(&mut header[..n], 0)
         .map_err(|e| e.to_string())?;
     if !header.starts_with(b"\xffWPC") {
-        // Older streams have no WPC header. Require a successful libwpd import.
+        return Ok(None);
+    }
+    let offset = u32::from_le_bytes(header[4..8].try_into().unwrap());
+    if header[12..14] != [0; 2] || !(16..=size).contains(&u64::from(offset)) {
+        return Err("Encrypted or invalid WordPerfect document".into());
+    }
+    Ok(Some(WordPerfectHeader {
+        version: format!("{}.{}", header[10], header[11]),
+        offset,
+        product: header[8],
+        kind: header[9],
+    }))
+}
+
+fn wordperfect(doc: &mut Drawing, file: &File, size: u64) -> Result<String> {
+    let Some(WordPerfectHeader {
+        version,
+        offset,
+        product,
+        kind,
+    }) = wordperfect_header(file, size)?
+    else {
         doc.row(
             "Format",
             "Legacy WordPerfect",
@@ -82,12 +111,7 @@ fn wordperfect(doc: &mut Drawing, file: &File, size: u64) -> Result<String> {
             None,
         );
         return Ok("Legacy".into());
-    }
-    let offset = u32::from_le_bytes(header[4..8].try_into().unwrap());
-    if header[12..14] != [0; 2] || !(16..=size).contains(&u64::from(offset)) {
-        return Err("Encrypted or invalid WordPerfect document".into());
-    }
-    let version = format!("{}.{}", header[10], header[11]);
+    };
     doc.row(
         "Format version",
         &version,
@@ -99,7 +123,7 @@ fn wordperfect(doc: &mut Drawing, file: &File, size: u64) -> Result<String> {
         format!("Byte {offset}"),
         format!(
             "Product 0x{:02X} · File type 0x{:02X} · {size} bytes",
-            header[8], header[9]
+            product, kind
         ),
         None,
     );

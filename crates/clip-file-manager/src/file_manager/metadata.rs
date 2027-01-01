@@ -609,7 +609,10 @@ mod tests {
                 Field::Author,
                 Field::Pages,
                 Field::Words,
-                Field::Language
+                Field::Language,
+                Field::SavedWith,
+                Field::Version,
+                Field::Website
             ]
         );
         assert_eq!(

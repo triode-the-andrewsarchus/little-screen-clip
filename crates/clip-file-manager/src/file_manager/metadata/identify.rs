@@ -133,9 +133,19 @@ fn mapping(instruments: usize, regions: usize) -> Summary {
 }
 
 fn workflow(graph: &Graph) -> Summary {
+    connections([graph.nodes.len(), graph.edges.len()])
+}
+
+pub(super) fn program(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Summary, String> {
+    use std::io::Seek;
+    file.rewind().map_err(|e| e.to_string())?;
+    inspection::blocks::connection_counts(file, ext, cancel).map(connections)
+}
+
+fn connections([nodes, links]: [usize; 2]) -> Summary {
     let mut out = Summary::group(Category::Workflow);
-    out.number(Field::Nodes, graph.nodes.len());
-    out.number(Field::Links, graph.edges.len());
+    out.number(Field::Nodes, nodes);
+    out.number(Field::Links, links);
     out
 }
 
@@ -205,39 +215,30 @@ fn drawing(entry: &Entry, file: &mut File, cancel: &AtomicBool) -> Option<Summar
     if diagram::Format::from_source_path(path, &text).is_some() {
         return Some(Summary::group(Category::Diagram));
     }
-    if path.extension()?.eq_ignore_ascii_case("xml")
-        && (text.contains("<DecentSampler") || text.contains("<multisample"))
-    {
-        let (instruments, regions) = multisample::inventory(path, cancel).ok()?;
-        return (regions > 0).then(|| mapping(instruments, regions));
+    let ext = path.extension()?;
+    if ext.eq_ignore_ascii_case("xml") {
+        if text.contains("<DecentSampler") || text.contains("<multisample") {
+            let (instruments, regions) = multisample::inventory(path, cancel).ok()?;
+            return (regions > 0).then(|| mapping(instruments, regions));
+        }
+        return text
+            .contains("<block")
+            .then(|| program(file, "blocks", cancel).ok())
+            .flatten();
     }
-    if !path.extension()?.eq_ignore_ascii_case("json") {
+    if !ext.eq_ignore_ascii_case("json") {
         return None;
     }
-    if let Some(program) = visual_program(file, &text, cancel) {
-        return Some(program);
+    if ["\"wires\"", "\"connections\"", "\"blocks\""]
+        .iter()
+        .any(|key| text.contains(key))
+        && let Ok(summary) = program(file, "blocks", cancel)
+    {
+        return Some(summary);
     }
     Graph::read_json(path, file, entry.size_bytes, cancel)
         .as_ref()
         .map(workflow)
-}
-
-fn visual_program(file: &mut File, text: &str, cancel: &AtomicBool) -> Option<Summary> {
-    use std::io::Seek;
-    if !["\"wires\"", "\"connections\"", "\"blocks\""]
-        .iter()
-        .any(|key| text.contains(key))
-    {
-        return None;
-    }
-    file.rewind().ok()?;
-    let report = inspection::read_strip(file, "blocks", cancel).ok()?.report;
-    let mut result = Summary::group(Category::Workflow);
-    if let inspection::Visual::Graph(graph) = report.visual {
-        result.number(Field::Nodes, graph.nodes.len());
-        result.number(Field::Links, graph.edges.len());
-    }
-    Some(result)
 }
 
 #[cfg(test)]
@@ -274,6 +275,11 @@ mod tests {
                 "# Sun-centered J2000 ecliptic\nutc,x_au,y_au,z_au\n2024-01-01T00:00:00Z,1,0,0\n2024-01-02T00:00:00Z,1,1,0",
             ),
             ("data.csv", "utc,x,y\n10,20,30\n"),
+            (
+                "flow.xml",
+                r#"<xml><block type="move"><next><block type="wait"/></next></block></xml>"#,
+            ),
+            ("empty.json", r#"{"blocks":[]}"#),
             (
                 "graph.json",
                 r#"{"nodes":[{"id":1,"type":"Resize","pos":[20,30]}],"links":[]}"#,
@@ -312,12 +318,15 @@ mod tests {
             ("scale.scala", Category::Notation),
             ("code.scala", Category::Text),
             ("graph.json", Category::Workflow),
+            ("flow.xml", Category::Workflow),
+            ("empty.json", Category::Text),
             ("track.csv", Category::Orbit),
             ("data.csv", Category::Spreadsheet),
             ("vector.xml", Category::Diagram),
         ] {
             assert_eq!(meta.families[id(name)], group, "{name}");
         }
+        assert_eq!(meta.cell(&dir.entries[id("flow.xml")], Field::Links), "1");
         let card = id("first.png");
         assert_eq!(meta.cell(&dir.entries[card], Field::Creator), "Studio");
         assert_eq!(meta.cell(&dir.entries[card], Field::Greetings), "11");

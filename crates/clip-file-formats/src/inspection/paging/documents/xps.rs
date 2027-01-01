@@ -118,6 +118,10 @@ struct Page {
     total: usize,
 }
 
+pub(super) fn page_count(file: &File, token: &AtomicBool) -> Result<usize, String> {
+    Ok(Index::open(file)?.locate(0, token)?.total)
+}
+
 pub(super) fn render(
     file: &File,
     page: usize,
@@ -187,6 +191,7 @@ mod tests {
         let offset = file.stream_position().unwrap();
         let mut index = Index::open(&file).unwrap();
         let token = AtomicBool::new(false);
+        assert_eq!(page_count(&file, &token).unwrap(), 3);
         for (page, doc, local) in [(0, 1, 1), (1, 1, 2), (2, 2, 1)] {
             let p = index.locate(page, &token).unwrap();
             assert_eq!((p.doc, p.index, p.total), (doc, local, 3));

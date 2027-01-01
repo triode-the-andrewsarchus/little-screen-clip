@@ -4,10 +4,14 @@ use super::*;
 use little_clip_core::zip_content::{archive_file, entry};
 use resvg::tiny_skia::{Color, FilterQuality, Pixmap, PixmapPaint, PixmapRef, Rect, Transform};
 
-pub(super) fn read(file: &File, cancel: &AtomicBool) -> Result<Inspection, String> {
+pub(super) fn open(file: &File) -> Result<(zip::ZipArchive<File>, Value), String> {
     let mut zip = archive_file(file.try_clone().map_err(|e| e.to_string())?, 256 << 20)?;
     let doc = json(&entry(&mut zip, "project.json", 8 << 20)?)?;
-    let mut actors: Vec<_> = doc["targets"]
+    Ok((zip, doc))
+}
+
+pub(super) fn actors(doc: &Value) -> Result<Vec<&Value>, String> {
+    let actors: Vec<_> = doc["targets"]
         .as_array()
         .ok_or("Missing Scratch targets")?
         .iter()
@@ -15,6 +19,12 @@ pub(super) fn read(file: &File, cancel: &AtomicBool) -> Result<Inspection, Strin
     if actors.len() > 256 || actors.iter().filter(|a| a["isStage"] == true).count() != 1 {
         return Err("Expected one stage and at most 255 sprites".into());
     }
+    Ok(actors)
+}
+
+pub(super) fn read(file: &File, cancel: &AtomicBool) -> Result<Inspection, String> {
+    let (zip, doc) = open(file)?;
+    let mut actors = actors(&doc)?;
     actors.sort_by_key(|a| {
         (
             a["isStage"] != true,

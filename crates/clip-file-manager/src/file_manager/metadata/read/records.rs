@@ -6,24 +6,9 @@ use little_clip_core::file_format::MailKind;
 
 pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     match input.family {
-        Category::Document | Category::Presentation => {
-            office(input.file, input.ext, input.family, out)
-        }
-        Category::Spreadsheet => {
-            if let Some(s) =
-                little_clip_core::spreadsheet::inventory(input.file, input.ext, input.cancel)
-            {
-                out.number(Field::Sheets, s.sheets);
-                for (key, value) in [
-                    (Field::Rows, s.rows),
-                    (Field::Columns, s.columns),
-                    (Field::Formulas, s.formulas),
-                ] {
-                    if let Some(n) = value {
-                        out.number(key, n)
-                    }
-                }
-            }
+        Category::Document | Category::Presentation | Category::Spreadsheet => office(input, out)?,
+        Category::Workflow => {
+            *out = super::super::identify::program(input.file, input.ext, input.cancel)?;
         }
         Category::Mail => mail(input.entry, input.file, input.cancel, out)?,
         Category::Contact => contact(input.file, out)?,
@@ -110,7 +95,9 @@ fn web(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     };
     out.text(Field::Title, page.title);
     out.text(Field::Website, page.host);
-    out.text(Field::Scheme, page.scheme);
+    if input.family == Category::Web {
+        out.text(Field::Scheme, page.scheme);
+    }
     out.text(Field::Language, page.language);
     if let Some(links) = page.links
         && complete
@@ -193,13 +180,53 @@ fn events(file: &mut File, out: &mut Summary) -> Result<(), String> {
     Ok(())
 }
 
-fn office(file: &mut File, ext: &str, family: Category, out: &mut Summary) {
+fn office(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
+    if matches!(input.ext, "gdoc" | "gsheet" | "gslides") {
+        return web(input, out);
+    }
+    match input.family {
+        Category::Document if input.ext == "wpd" => {
+            if let Some(header) = clip_file_formats::inspection::artwork::wordperfect_header(
+                input.file,
+                input.entry.size_bytes,
+            )? {
+                out.text(Field::Version, header.version);
+            }
+        }
+        Category::Document | Category::Presentation => {
+            properties(input.file, input.ext, input.family, out)
+        }
+        Category::Spreadsheet => {
+            if let Some(s) =
+                little_clip_core::spreadsheet::inventory(input.file, input.ext, input.cancel)
+            {
+                out.number(Field::Sheets, s.sheets);
+                for (key, value) in [
+                    (Field::Rows, s.rows),
+                    (Field::Columns, s.columns),
+                    (Field::Formulas, s.formulas),
+                ] {
+                    if let Some(n) = value {
+                        out.number(key, n)
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn properties(file: &mut File, ext: &str, family: Category, out: &mut Summary) {
     if let Some(s) = little_clip_core::document::office_properties(file, ext) {
         if let Some(title) = s.title {
             out.text(Field::Title, title)
         }
         if let Some(author) = s.author {
             out.text(Field::Author, author)
+        }
+        if let Some(application) = s.application {
+            out.text(Field::SavedWith, application)
         }
         if let Some(lang) = s.language {
             out.text(Field::Language, lang)

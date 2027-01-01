@@ -6,6 +6,7 @@ pub use film::frame_dimensions;
 mod layout;
 pub use layout::{LayoutInfo, layout_info};
 mod office;
+pub use office::{WordPerfectHeader, wordperfect_header};
 pub(super) mod vector;
 use super::{AtomicBool, File, ImageThumbnail, Inspection, Report, Visual, sandbox};
 use serde::Deserialize;
@@ -389,6 +390,20 @@ mod tests {
             .write_all(b"-----BEGIN PRIVATE KEY-----\nSample")
             .unwrap();
         assert!(read(unrelated.as_file(), "key", &stopped).is_err());
+    }
+
+    #[test]
+    fn wordperfect_sort_version_requires_a_valid_unencrypted_header() {
+        let mut file = tempfile::tempfile().unwrap();
+        let header = b"\xffWPC\x10\0\0\0\x01\x2c\x02\x02\0\0\0\0";
+        file.write_all(header).unwrap();
+        assert_eq!(
+            wordperfect_header(&file, 16).unwrap().unwrap().version,
+            "2.2"
+        );
+        assert!(wordperfect_header(&file, 12).is_err());
+        std::os::unix::fs::FileExt::write_all_at(&file, &[1], 12).unwrap();
+        assert!(wordperfect_header(&file, 16).is_err());
     }
 
     #[test]

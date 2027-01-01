@@ -9,6 +9,29 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Count only pages in reading order. DjVuLibre also recognizes legacy NDIR
+/// indexes embedded within what looks like a single-page document.
+/// See https://github.com/DjVuLibre/djvulibre/blob/master/libdjvu/DjVuDocument.cpp
+pub fn page_count(file: &File, ext: &str, token: &AtomicBool) -> Result<usize, String> {
+    match ext {
+        "xps" | "oxps" => xps::page_count(file, token),
+        "djv" | "djvu" => djvu_pages(file, token),
+        _ => Err("Unknown paged document".into()),
+    }
+}
+
+fn djvu_pages(file: &File, token: &AtomicBool) -> Result<usize, String> {
+    let count = sandbox::input(file)?
+        .args(["/usr/bin/djvused", "/input", "-e", "n"])
+        .max_output_bytes(64);
+    let bytes = sandbox::output(count, token)?;
+    std::str::from_utf8(&bytes)
+        .ok()
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        .filter(|&n| (1..=100_000_000).contains(&n))
+        .ok_or_else(|| "Invalid DjVu page count".into())
+}
+
 fn djvu(
     file: &File,
     page: usize,
@@ -16,15 +39,10 @@ fn djvu(
     token: &AtomicBool,
 ) -> Result<(usize, Vec<u8>), String> {
     let start = Instant::now();
-    let count = sandbox::input(file)?
-        .args(["/usr/bin/djvused", "/input", "-e", "n"])
-        .max_output_bytes(64);
-    let bytes = sandbox::output(count, token)?;
-    let pages = std::str::from_utf8(&bytes)
-        .ok()
-        .and_then(|s| s.trim().parse::<usize>().ok())
-        .filter(|&n| page < n && n <= 100_000_000)
-        .ok_or("Invalid DjVu page count or requested page")?;
+    let pages = djvu_pages(file, token)?;
+    if page >= pages {
+        return Err("Page outside DjVu document".into());
+    }
     let remaining = Duration::from_secs(12)
         .checked_sub(start.elapsed())
         .ok_or("DjVu inspection timed out")?;

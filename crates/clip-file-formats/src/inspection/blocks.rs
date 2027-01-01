@@ -2,6 +2,7 @@
 //! worker, then shared by the strip and the viewer. No project code runs.
 mod layout;
 mod scratch;
+pub use layout::connection_counts;
 #[cfg(test)]
 mod tests;
 

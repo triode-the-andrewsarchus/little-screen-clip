@@ -145,6 +145,19 @@ struct Layout<'a> {
 }
 
 impl<'a> Layout<'a> {
+    fn step(&mut self, source: Source<'a>) -> Result<Step<'a>, String> {
+        match source {
+            Source::Xml(n) => Step::xml(n),
+            Source::Blockly(v) => Step::blockly(v),
+            Source::Scratch(table, id) => {
+                if !self.visited.insert(id) {
+                    return Err("Repeated Scratch block or cycle".into());
+                }
+                Step::scratch(table, id)
+            }
+        }
+    }
+
     fn stack(
         &mut self,
         p: &mut Project,
@@ -175,16 +188,7 @@ impl<'a> Layout<'a> {
         let mut next = Some(first);
         let mut inlet = socket;
         while let Some(source) = next {
-            let step = match source {
-                Source::Xml(n) => Step::xml(n)?,
-                Source::Blockly(v) => Step::blockly(v)?,
-                Source::Scratch(table, id) => {
-                    if !self.visited.insert(id) {
-                        return Err("Repeated Scratch block or cycle".into());
-                    }
-                    Step::scratch(table, id)?
-                }
-            };
+            let step = self.step(source)?;
             let index = place(p, &step, [x, y], inlet)?;
             y += 30.;
             for (name, child) in step.inputs {
@@ -199,6 +203,87 @@ impl<'a> Layout<'a> {
         }
         Ok(y)
     }
+}
+
+/// Count reachable nodes and their connections without placing bricks,
+/// loading costumes and sounds, or composing the Scratch stage.
+pub fn connection_counts(
+    file: &mut File,
+    ext: &str,
+    cancel: &AtomicBool,
+) -> Result<[usize; 2], String> {
+    if ext == "sb3" {
+        return scratch_counts(file, cancel);
+    }
+    let mut stats = [0, 0];
+    let data = bytes(file, 8 << 20)?;
+    let text = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data);
+    if text.trim_ascii_start().starts_with(b"<") {
+        let doc = crate::xml(text)?;
+        let root = doc.root_element();
+        if !root.has_tag_name("xml") {
+            return Err("Expected Blockly XML".into());
+        }
+        let roots = root
+            .children()
+            .filter(|n| n.has_tag_name("block"))
+            .map(Source::Xml);
+        count(roots, cancel, &mut stats)?;
+    } else {
+        let doc = json(text)?;
+        if let Some(roots) = workspace(&doc) {
+            count(roots.iter().map(Source::Blockly), cancel, &mut stats)?;
+        } else if let Visual::Graph(g) = graph::workflow(&doc, cancel)?.visual {
+            return Ok([g.nodes.len(), g.edges.len()]);
+        }
+    }
+    if stats[0] == 0 {
+        return Err("No program blocks".into());
+    }
+    Ok(stats)
+}
+
+fn scratch_counts(file: &File, cancel: &AtomicBool) -> Result<[usize; 2], String> {
+    let mut stats = [0, 0];
+    let (_, doc) = scratch::open(file)?;
+    for actor in scratch::actors(&doc)? {
+        let table = actor["blocks"]
+            .as_object()
+            .ok_or("Missing Scratch blocks")?;
+        let roots = table
+            .iter()
+            .filter_map(|(id, block)| origin(block).map(|_| Source::Scratch(table, id)));
+        count(roots, cancel, &mut stats)?;
+    }
+    Ok(stats)
+}
+
+fn count<'a>(
+    roots: impl Iterator<Item = Source<'a>>,
+    cancel: &AtomicBool,
+    [nodes, links]: &mut [usize; 2],
+) -> Result<(), String> {
+    // Scratch IDs are local to each actor. Reuse the layout's cycle and
+    // shadow handling, with an explicit stack for deeply nested XML.
+    let mut layout = Layout::default();
+    let mut stack = Vec::new();
+    for root in roots {
+        stack.push(root);
+        while let Some(source) = stack.pop() {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Program inventory cancelled".into());
+            }
+            if *nodes >= 100_000 {
+                return Err("Program exceeds block budget".into());
+            }
+            let step = layout.step(source)?;
+            *nodes += 1;
+            *links += step.inputs.len() + usize::from(step.next.is_some());
+            stack.extend(step.next);
+            stack.extend(step.inputs.into_iter().map(|(_, child)| child));
+        }
+    }
+    Ok(())
 }
 
 fn place(p: &mut Project, step: &Step, pos: [f32; 2], socket: &str) -> Result<usize, String> {
