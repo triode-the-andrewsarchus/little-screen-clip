@@ -7,22 +7,73 @@ const MAX_RECORD: usize = 256 << 10;
 const MAX_FIELDS: usize = 512;
 
 pub(super) fn read(input: &[u8], ext: &str) -> Result<Report, String> {
+    let mut report = Report::new(if ext == "bib" {
+        "BibTeX bibliography"
+    } else {
+        "RIS bibliography"
+    });
+    visit(input, ext, |entry| entry.append(&mut report))?;
+    report.summary = format!("{} references", report.rows.len());
+    Ok(report)
+}
+
+fn visit(input: &[u8], ext: &str, mut accept: impl FnMut(Reference) -> bool) -> Result<(), String> {
     if input.len() > 16 << 20 {
         return Err("Bibliography exceeds 16 MiB".into());
     }
     let text = std::str::from_utf8(input)
         .map_err(|_| "Expected a UTF-8 bibliography")?
         .trim_start_matches('\u{feff}');
-    let mut report = match ext {
-        "bib" => bibtex(text)?,
-        "ris" => ris(text)?,
-        _ => return Err("Unknown bibliography format".into()),
+    let mut found = false;
+    let mut record = |entry| {
+        found = true;
+        accept(entry)
     };
-    if report.rows.is_empty() {
+    match ext {
+        "bib" => bibtex(text, &mut record)?,
+        "ris" => ris(text, &mut record)?,
+        _ => return Err("Unknown bibliography format".into()),
+    }
+    if !found {
         return Err("No citation records found".into());
     }
-    report.summary = format!("{} references", report.rows.len());
-    Ok(report)
+    Ok(())
+}
+
+/// Summary of complete records, excluding BibTeX directives and comments.
+#[derive(Default)]
+pub struct CitationInventory {
+    pub references: usize,
+    pub with_doi: usize,
+    pub earliest: Option<u16>,
+    pub latest: Option<u16>,
+}
+
+/// Read publication years without retaining formatted citations or expanding macros.
+pub fn citation_inventory(
+    input: &[u8],
+    ext: &str,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<CitationInventory, String> {
+    let mut stats = CitationInventory::default();
+    visit(input, ext, |entry| {
+        stats.references += 1;
+        stats.with_doi += usize::from(entry.first(&["doi", "do"]).is_some());
+        if let Some(year) = entry
+            .date()
+            .get(..4)
+            .and_then(|s| s.parse::<u16>().ok())
+            .filter(|y| *y > 0)
+        {
+            stats.earliest = Some(stats.earliest.unwrap_or(year).min(year));
+            stats.latest = Some(stats.latest.unwrap_or(year).max(year));
+        }
+        !cancel.load(std::sync::atomic::Ordering::Relaxed)
+    })?;
+    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err("Bibliography cancelled".into());
+    }
+    Ok(stats)
 }
 
 #[derive(Default)]
@@ -50,6 +101,12 @@ impl Reference {
         })
     }
 
+    fn date(&self) -> &str {
+        self.first(&["year", "date", "py", "y1", "da"])
+            .unwrap_or("")
+            .trim_end_matches('/')
+    }
+
     fn append(self, report: &mut Report) -> bool {
         let title = self
             .first(&["title", "ti", "t1", "ct", "bt", "key", "id"])
@@ -63,10 +120,7 @@ impl Reference {
             .collect::<Vec<_>>()
             .join("; ")
             .replace(['{', '}'], "");
-        let date = self
-            .first(&["year", "date", "py", "y1", "da"])
-            .unwrap_or("")
-            .trim_end_matches('/');
+        let date = self.date();
         let value = nonempty(&[&authors, date], " · ");
         let venue = self
             .first(&["journal", "booktitle", "jo", "jf", "t2", "publisher", "pb"])
@@ -101,14 +155,13 @@ fn nonempty(parts: &[&str], sep: &str) -> String {
         .join(sep)
 }
 
-fn ris(text: &str) -> Result<Report, String> {
-    let mut report = Report::new("RIS bibliography");
+fn ris(text: &str, accept: &mut impl FnMut(Reference) -> bool) -> Result<(), String> {
     let mut reference = Reference::default();
     for line in text.lines().map(str::trim_end).filter(|s| !s.is_empty()) {
         if let Some((tag, value)) = ris_field(line) {
             match tag {
                 "ER" if !reference.fields.is_empty() => {
-                    if !std::mem::take(&mut reference).append(&mut report) {
+                    if !accept(std::mem::take(&mut reference)) {
                         break;
                     }
                 }
@@ -132,7 +185,7 @@ fn ris(text: &str) -> Result<Report, String> {
     if !reference.fields.is_empty() {
         return Err("Missing RIS end marker".into());
     }
-    Ok(report)
+    Ok(())
 }
 
 fn ris_field(line: &str) -> Option<(&str, &str)> {
@@ -146,8 +199,7 @@ fn ris_field(line: &str) -> Option<(&str, &str)> {
     Some((tag, rest.strip_prefix("  -")?.trim()))
 }
 
-fn bibtex(mut text: &str) -> Result<Report, String> {
-    let mut report = Report::new("BibTeX bibliography");
+fn bibtex(mut text: &str, accept: &mut impl FnMut(Reference) -> bool) -> Result<(), String> {
     while let Some((_, rest)) = skip(text).split_once('@') {
         let open = rest.find(['{', '(']).ok_or("Missing BibTeX entry body")?;
         let kind = rest[..open].trim().to_ascii_lowercase();
@@ -164,11 +216,11 @@ fn bibtex(mut text: &str) -> Result<Report, String> {
         entry.push("type", &kind)?;
         entry.push("key", key.trim())?;
         read_fields(fields, &mut entry)?;
-        if !entry.append(&mut report) {
+        if !accept(entry) {
             break;
         }
     }
-    Ok(report)
+    Ok(())
 }
 
 fn skip(mut text: &str) -> &str {
@@ -271,6 +323,11 @@ title={An {XML} field,
   with {two {levels}}},
 author = "Chao, A. and Evans, B.", year=2023, journal="Data" # " Science", doi={10.0000/example}}
 @book(b,title="An \"example\", with punctuation")"#;
+        let stats = citation_inventory(raw, "bib", &false.into()).unwrap();
+        assert_eq!(
+            (stats.references, stats.with_doi, stats.latest),
+            (2, 1, Some(2023))
+        );
         let report = read(raw, "bib").unwrap();
         assert_eq!(report.rows.len(), 2);
         let row = &report.rows[0];
@@ -285,6 +342,9 @@ author = "Chao, A. and Evans, B.", year=2023, journal="Data" # " Science", doi={
     #[test]
     fn ris_preserves_multiple_authors_and_continuations() {
         let raw=b"TY  - JOUR\r\nAU  - Ali\r\nAU  - Bevan\r\nPY  - 2020///\r\nTI  - A multiline\r\n   title\r\nER  - \r\nTY  - BOOK\nT1  - Next\nER  -";
+        let stats = citation_inventory(raw, "ris", &false.into()).unwrap();
+        assert_eq!((stats.references, stats.earliest), (2, Some(2020)));
+        assert!(citation_inventory(raw, "ris", &true.into()).is_err());
         let report = read(raw, "ris").unwrap();
         assert_eq!(report.rows.len(), 2);
         assert_eq!(report.rows[0].value, "Ali; Bevan · 2020");

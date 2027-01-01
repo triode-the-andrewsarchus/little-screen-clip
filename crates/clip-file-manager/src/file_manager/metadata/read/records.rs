@@ -59,6 +59,67 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn collection(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
+    use clip_file_formats::inspection;
+    match input.family {
+        Category::Web => web(input, out)?,
+        Category::Bibliography => {
+            let stats = inspection::citation_inventory(
+                &snapshot(input.file, 4 << 20)?,
+                input.ext,
+                input.cancel,
+            )?;
+            out.number(Field::References, stats.references);
+            out.number(Field::WithDoi, stats.with_doi);
+            if let Some(year) = stats.earliest {
+                out.number(Field::Earliest, year)
+            }
+            if let Some(year) = stats.latest {
+                out.number(Field::Latest, year)
+            }
+        }
+        Category::Genealogy => {
+            let stats =
+                inspection::family_inventory(&snapshot(input.file, 4 << 20)?, input.cancel)?;
+            out.number(Field::People, stats.people);
+            out.number(Field::Families, stats.families);
+            out.number(Field::Sources, stats.sources);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn web(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
+    use clip_file_formats::html_preview;
+    let bytes = prefix(input.file, 1 << 20)?;
+    let complete = input.entry.size_bytes == bytes.len() as u64;
+    let page = match input.ext {
+        "htm" | "html" | "xhtml" => html_preview::properties(&String::from_utf8_lossy(&bytes))?,
+        "mht" | "mhtml" => html_preview::archived_properties(&bytes, complete)?,
+        _ if complete => {
+            let link = reference::parse(&input.entry.path, &bytes)?;
+            let reference::Content::Link(address) = link.content else {
+                return Err("Expected a web shortcut".into());
+            };
+            let mut info = html_preview::PageInfo::default();
+            info.set_location(&address);
+            info
+        }
+        _ => return Err("Excessive shortcut size".into()),
+    };
+    out.text(Field::Title, page.title);
+    out.text(Field::Website, page.host);
+    out.text(Field::Scheme, page.scheme);
+    out.text(Field::Language, page.language);
+    if let Some(links) = page.links
+        && complete
+    {
+        out.number(Field::Links, links)
+    }
+    Ok(())
+}
+
 fn mail(
     entry: &Entry,
     file: &mut File,

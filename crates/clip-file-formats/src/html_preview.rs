@@ -10,6 +10,108 @@ pub enum Block {
     Image(String, String),
 }
 
+/// Page columns available without fetching links or decoding linked assets.
+#[derive(Default)]
+pub struct PageInfo {
+    pub title: String,
+    pub language: String,
+    pub host: String,
+    pub scheme: String,
+    pub links: Option<usize>,
+}
+
+impl PageInfo {
+    /// Only retain the destination's host and scheme. Never store credentials,
+    /// query parameters, fragments or paths in sort keys.
+    pub fn set_location(&mut self, raw: &str) {
+        if raw.len() <= 4096
+            && let Ok(url) = url::Url::parse(raw)
+            && matches!(url.scheme(), "http" | "https")
+            && url.username().is_empty()
+            && url.password().is_none()
+            && let Some(host) = url.host_str()
+        {
+            self.host = host.into();
+            self.scheme = url.scheme().into();
+        }
+    }
+}
+
+/// Inspect the first declared title and canonical URL, with the first heading
+/// as a fallback for small saved snippets.
+pub fn properties(html: &str) -> Result<PageInfo, String> {
+    let doc = document(html)?;
+    let root = doc.root_element();
+    let mut info = PageInfo {
+        language: root.attr("lang").unwrap_or_default().into(),
+        ..Default::default()
+    };
+    let mut heading = None;
+    let mut links = 0;
+    for el in root.descendent_elements() {
+        match el.value().name() {
+            "title"
+                if info.title.is_empty()
+                    && el
+                        .parent()
+                        .and_then(scraper::ElementRef::wrap)
+                        .is_some_and(|p| p.value().name() == "head") =>
+            {
+                info.title = el.text().collect::<String>().trim().into()
+            }
+            "h1" if heading.is_none() => heading = Some(el),
+            "a" if el.attr("href").is_some() => links += 1,
+            "link"
+                if el
+                    .attr("rel")
+                    .is_some_and(|s| s.eq_ignore_ascii_case("canonical")) =>
+            {
+                info.set_location(el.attr("href").unwrap_or_default())
+            }
+            _ => {}
+        }
+    }
+    if info.title.is_empty()
+        && let Some(h1) = heading
+    {
+        info.title = html_text(h1)
+    }
+    info.links = Some(links);
+    Ok(info)
+}
+
+/// Read the saved page's MIME headers and, for small complete archives, the
+/// HTML part. Attached media and styles are never resolved.
+pub fn archived_properties(input: &[u8], complete: bool) -> Result<PageInfo, String> {
+    let parser = mail_parser::MessageParser::new()
+        .max_depth(16)
+        .max_parts(256)
+        .max_encoded_nesting(1);
+    let message = if complete && input.len() <= 1 << 20 {
+        parser.parse(input)
+    } else {
+        parser.parse_headers(input)
+    }
+    .ok_or("Missing saved page headers")?;
+    let part = message.parts().find(|p| p.is_content_type("text", "html"));
+    let mut info = part
+        .as_ref()
+        .and_then(|p| p.text())
+        .and_then(|text| properties(&text).ok())
+        .unwrap_or_default();
+    if let Some(title) = message.subject().filter(|t| !t.trim().is_empty()) {
+        info.title = title.into()
+    }
+    let snapshot = message.headers().value("Snapshot-Content-Location");
+    if let Some(address) = snapshot
+        .and_then(|v| v.as_text())
+        .or_else(|| part.and_then(|p| p.content_location()))
+    {
+        info.set_location(address)
+    }
+    Ok(info)
+}
+
 /// Reads headings, paragraphs and caller-approved image references from HTML.
 ///
 /// The resolver identifies local resources; this function never opens them.
@@ -17,6 +119,20 @@ pub enum Block {
 /// # Errors
 /// Rejects bodies exceeding byte, markup, node, nesting or display-block budgets.
 pub fn parse(html: &str, resolve: impl Fn(&str) -> Option<String>) -> Result<Vec<Block>, String> {
+    let doc = document(html)?;
+    let root = doc.root_element();
+    let body = root
+        .descendent_elements()
+        .find(|n| n.value().name() == "body")
+        .ok_or("Missing HTML body")?;
+    let mut blocks = Vec::new();
+    content(body, &resolve, &mut blocks);
+    if blocks.len() > 4096 {
+        return Err("HTML has too many display blocks".into());
+    }
+    Ok(blocks)
+}
+fn document(html: &str) -> Result<scraper::Html, String> {
     if html.len() > 2 * 1024 * 1024 || html.bytes().filter(|b| *b == b'<').count() > 16_384 {
         return Err("HTML exceeds the reader budget".into());
     }
@@ -29,16 +145,7 @@ pub fn parse(html: &str, resolve: impl Fn(&str) -> Option<String>) -> Result<Vec
     {
         return Err("HTML is too large or deeply nested".into());
     }
-    let body = root
-        .descendent_elements()
-        .find(|n| n.value().name() == "body")
-        .ok_or("Missing HTML body")?;
-    let mut blocks = Vec::new();
-    content(body, &resolve, &mut blocks);
-    if blocks.len() > 4096 {
-        return Err("HTML has too many display blocks".into());
-    }
-    Ok(blocks)
+    Ok(doc)
 }
 fn html_text(node: scraper::ElementRef<'_>) -> String {
     node.descendants()

@@ -4,6 +4,7 @@ pub mod appliance;
 pub mod arrays;
 pub mod artwork;
 mod bibliography;
+pub use bibliography::{CitationInventory, citation_inventory};
 pub mod binary;
 pub mod blocks;
 pub mod boot;
@@ -43,6 +44,7 @@ pub use design::{
     pixelmator_previews, read_layered_design,
 };
 mod games;
+pub use games::{FamilyInventory, family_inventory};
 pub mod graph;
 pub mod models;
 mod packages;

@@ -13,25 +13,61 @@ pub(super) fn read(bytes: &[u8], ext: &str, cancel: &AtomicBool) -> Result<Repor
     }
 }
 
-fn genealogy(text: &str, token: &AtomicBool) -> Result<Report, String> {
+/// Top-level GEDCOM records. Nested source citations do not create records.
+#[derive(Default)]
+pub struct FamilyInventory {
+    pub people: usize,
+    pub families: usize,
+    pub sources: usize,
+}
+
+/// Count independent records without materializing links or personal data.
+pub fn family_inventory(bytes: &[u8], token: &AtomicBool) -> Result<FamilyInventory, String> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| "Expected UTF-8 GEDCOM")?
+        .trim_start_matches('\u{feff}');
+    let mut stats = FamilyInventory::default();
+    for (level, tag, value) in genealogy_lines(text)? {
+        if token.load(Ordering::Relaxed) {
+            return Err("Genealogy cancelled".into());
+        }
+        if level == "0" && tag.starts_with('@') {
+            match value {
+                "INDI" => stats.people += 1,
+                "FAM" => stats.families += 1,
+                "SOUR" => stats.sources += 1,
+                _ => {}
+            }
+        }
+    }
+    Ok(stats)
+}
+
+fn genealogy_lines(text: &str) -> Result<impl Iterator<Item = (&str, &str, &str)>, String> {
     if !text.starts_with("0 HEAD") {
         return Err("Missing GEDCOM header".into());
     }
+    Ok(text.lines().filter_map(|line| {
+        let mut fields = line.splitn(3, ' ');
+        Some((
+            fields.next()?,
+            fields.next()?,
+            fields.next().unwrap_or_default(),
+        ))
+    }))
+}
+
+fn genealogy(text: &str, token: &AtomicBool) -> Result<Report, String> {
     let mut report = Report::new("GEDCOM");
     let mut ids = HashMap::new();
     let mut relationships = Vec::new();
     let mut person = None;
     let mut people = 0;
     let mut context = "";
-    for line in text.lines() {
+    for (level, tag, value) in genealogy_lines(text)? {
         if token.load(Ordering::Relaxed) {
             return Err("Genealogy cancelled".into());
         }
-        let mut fields = line.splitn(3, ' ');
-        let (Some(level), Some(tag)) = (fields.next(), fields.next()) else {
-            continue;
-        };
-        let value = fields.next().unwrap_or_default();
         if level == "0" {
             person = None;
             context = "";
@@ -294,6 +330,14 @@ mod tests {
         assert_eq!(b[3][45], b'N');
         assert!(pgn("1. Qe8", &AtomicBool::new(false)).is_err());
     }
+    #[test]
+    fn inventory_skips_nested_references_and_header_sources() {
+        let records =
+            b"0 HEAD\n1 SOUR Example\n0 @I1@ INDI\n1 SOUR @S1@\n0 @F1@ FAM\n0 @S1@ SOUR\n0 TRLR";
+        let stats = family_inventory(records, &false.into()).unwrap();
+        assert_eq!((stats.people, stats.families, stats.sources), (1, 1, 1));
+    }
+
     #[test]
     fn family_links_are_bidirectional() {
         let doc = genealogy(

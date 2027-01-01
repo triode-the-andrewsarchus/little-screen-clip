@@ -141,6 +141,9 @@ fn read_tags(
         | Category::Optical
         | Category::Medical
         | Category::Sensor => science::read(input, out)?,
+        Category::Web | Category::Bibliography | Category::Genealogy => {
+            records::collection(input, out)?
+        }
         Category::Mail
         | Category::Contact
         | Category::Calendar
@@ -434,6 +437,55 @@ mod tests {
         let path = dir.path().join(name);
         std::fs::write(&path, content).unwrap();
         load(&entry(&path), &false.into()).unwrap()
+    }
+
+    #[test]
+    fn web_fields_use_local_titles_and_hosts_without_url_parameters() {
+        let page = record(
+            "test.xhtml",
+            r#"<html lang="fr"><head><title>A &amp; B</title><link rel="canonical" href="https://example.org/a?token=test"></head><body><h1>Other</h1><a href="file:///no">Example</a></body></html>"#,
+        );
+        assert_eq!(page.cell(Field::Website), "example.org");
+        assert_eq!(page.cell(Field::Title), "A & B");
+        assert_eq!(page.cell(Field::Language), "fr");
+        assert_eq!(page.value(Field::Links), Some(&Value::Number(1)));
+        let url = record(
+            "demo.url",
+            "[InternetShortcut]\nURL=https://example.org:8443/somewhere?token=test\n",
+        );
+        assert_eq!(url.cell(Field::Website), "example.org");
+        assert_eq!(url.cell(Field::Scheme), "https");
+        assert!(url.value(Field::Links).is_none());
+        let archive = record(
+            "demo.mht",
+            "Subject: Saved\r\nContent-Type: text/html\r\nContent-Location: https://local.example/link\r\n\r\n<body>Hello</body>",
+        );
+        assert_eq!(archive.cell(Field::Title), "Saved");
+        assert_eq!(archive.cell(Field::Website), "local.example");
+        let local = record(
+            "demo.htm",
+            r#"<link rel="canonical" href="https://user:pass@example.org"><h1>Local page</h1>"#,
+        );
+        assert_eq!(local.cell(Field::Title), "Local page");
+        assert!(local.value(Field::Website).is_none());
+    }
+
+    #[test]
+    fn collection_columns_count_records_not_directives_or_references() {
+        let bib = record(
+            "papers.bib",
+            "@comment{skip}\n@book{one,year={2020}}\n@book{two,date={1999-09-06},doi={10.0/b}}",
+        );
+        assert_eq!(bib.cell(Field::Earliest), "1999");
+        assert_eq!(bib.cell(Field::Latest), "2020");
+        assert_eq!(bib.cell(Field::References), "2");
+        assert_eq!(bib.cell(Field::WithDoi), "1");
+        let ged = record(
+            "tree.ged",
+            "0 HEAD\n0 @I1@ INDI\n1 FAMS @F1@\n0 @F1@ FAM\n1 HUSB @I1@\n0 TRLR",
+        );
+        assert_eq!(ged.cell(Field::People), "1");
+        assert_eq!(ged.cell(Field::Families), "1");
     }
 
     #[test]
