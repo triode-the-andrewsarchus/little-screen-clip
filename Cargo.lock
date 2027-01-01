@@ -2173,6 +2173,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "clip-lottie-worker"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "little-clip-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tlottie",
+ "zip 9.8.0",
+]
+
+[[package]]
 name = "clip-media-protocol"
 version = "0.1.0"
 dependencies = [
@@ -14374,6 +14387,11 @@ name = "tinyvec"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
+
+[[package]]
+name = "tlottie"
+version = "1.0.7"
+source = "git+https://github.com/dkaraush/tlottie?rev=b6488610e87b568b58786af51c06d6c81acc57e1#b6488610e87b568b58786af51c06d6c81acc57e1"
 
 [[package]]
 name = "tobj"

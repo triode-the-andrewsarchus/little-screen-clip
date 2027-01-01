@@ -116,8 +116,10 @@ The following external readers run in bubblewrap.
 - Python 3 and libarchive handle RAR, 7z, Cabinet, DEB and RPM.
 - Type 2 AppImage, DMG, raw disk images, SquashFS and ISO 9660 use
   7-Zip for filesystem inventories. On Arch install `7zip`.
-- Clip Studio Paint and Pixelmator need Python 3.11+ with SQLite.
-  Pixelmator also uses Pillow. dotLottie uses Python and `libtlottie.so`.
+- Clip Studio Paint and the full Pixelmator layer viewer need Python 3.11+
+  with SQLite. Pixelmator also uses Pillow for some saved images.
+  The launcher builds `clip-design-worker` for Pixelmator strips and
+  `clip-lottie-worker` for dotLottie playback.
 - Vector imports use Python 3, Inkscape with its extensions, librsvg tools,
   Ghostscript and Poppler tools.
 

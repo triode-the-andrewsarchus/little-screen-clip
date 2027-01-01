@@ -370,7 +370,8 @@ def main():
     subprocess.run(['cargo', 'build', '--locked', '-p', 'clip-file-manager',
                     '--features', 'docs'], cwd=ROOT, check=True)
     subprocess.run(['cargo', 'build', '--locked', '-p', 'clip-media-worker',
-                    '-p', 'clip-scad-worker', '-p', 'little-clip-scene'], cwd=ROOT, check=True)
+                    '-p', 'clip-scad-worker', '-p', 'little-clip-scene',
+                    '-p', 'clip-file-formats', '-p', 'clip-lottie-worker'], cwd=ROOT, check=True)
     subprocess.run(['cargo', 'build', '--locked', '--release', '--target', triple,
                     '-p', 'clip-docs'], cwd=ROOT, check=True)
     # Publish a complete tree so a guide renamed to -dev.md cannot linger.

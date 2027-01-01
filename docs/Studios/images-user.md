@@ -72,6 +72,10 @@ HEIC and HEIF sequences have a playback control and frame slider. Try pausing du
 
 ![Variable-rate HEIF sequence](screen:viewer-heifs)
 
+A dotLottie package can contain several animations. Switch between **beacon** and **signal** and drag the frame slider to compare them. The preview plays vector shapes. If it says **Raster layers omitted**, some images are missing from the preview.
+
+![Choose a dotLottie animation](screen:viewer-animation)
+
 The experimental Procreate Dreams inspector looks for embedded images. A picture may be source media or an older save. This example is a synthetic container for checking a split image. Movie playback, layers and the edit timeline are unavailable.
 
 ![Embedded PNG demonstration](screen:viewer-dreams)

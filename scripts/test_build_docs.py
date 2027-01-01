@@ -80,6 +80,8 @@ class UserGuideTests(unittest.TestCase):
             for helper in readers:
                 self.assertIn('/usr/bin/' + helper, command)
             self.assertEqual('/usr/bin/inkscape' in command, 'inkscape' in readers)
+            self.assertEqual('/clip-lottie-worker' in command, name == 'animation')
+            self.assertEqual('/clip-design-worker' in command, name in {'pixelmator', 'pixelmator-pro'})
 
         for name in ('appx', 'msix', 'affinity', 'dreams', 'installer'):
             key = 'screen-viewer-' + name

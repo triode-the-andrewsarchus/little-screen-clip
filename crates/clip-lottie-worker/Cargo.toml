@@ -1,0 +1,21 @@
+[package]
+name = "clip-lottie-worker"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+little-clip-core = { path = "../little-clip-core" }
+tlottie = { git = "https://github.com/dkaraush/tlottie", rev = "b6488610e87b568b58786af51c06d6c81acc57e1" }
+bytemuck = "1.25"
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+zip.workspace = true
+tempfile = "3.27"
+
+[lints]
+workspace = true

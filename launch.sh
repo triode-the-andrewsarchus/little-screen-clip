@@ -436,6 +436,7 @@ function run_file_manager() {
     ensure_preview_worker "$file_manager_bin" clip-table-worker clip-table-worker
     ensure_preview_worker "$file_manager_bin" clip-font-worker clip-font-worker
     ensure_preview_worker "$file_manager_bin" clip-design-worker clip-file-formats
+    ensure_preview_worker "$file_manager_bin" clip-lottie-worker clip-lottie-worker
     ensure_preview_worker "$file_manager_bin" clip-scad-worker clip-scad-worker
     ensure_preview_worker "$file_manager_bin" clip-scene-worker little-clip-scene
     ensure_preview_worker "$file_manager_bin" clip-sprite-worker clip-file-formats

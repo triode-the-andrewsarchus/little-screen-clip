@@ -87,6 +87,7 @@ pub(super) fn render(
         pages,
         sections: vec![],
         timestamps: vec![],
+        omitted_images: false,
         sequence: None,
     };
     Ok((header, image.premultiplied_rgba))

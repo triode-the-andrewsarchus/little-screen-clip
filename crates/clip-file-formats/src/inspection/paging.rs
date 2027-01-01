@@ -93,27 +93,38 @@ struct Header {
     first: usize,
     total: usize,
     sections: Vec<String>,
-    #[serde(default)]
+    omitted_images: bool,
+    #[serde(skip)]
     timestamps: Vec<f64>,
+    #[serde(skip)]
     sequence: Option<heif::Sequence>,
 }
 impl Header {
-    /// Check the response against both the requested decoder and its RGBA payload.
-    fn decode(out: &mut Vec<u8>) -> Result<Self, String> {
+    fn matches_animation(&self, at: Location) -> bool {
+        (1..=1_000_000).contains(&self.total)
+            && self.first == at.page
+            && self.first.saturating_add(self.count) <= self.total
+            && self.pages == self.total
+            && self.fps > 0.
+            && self.fps <= 1000.
+            && self.sections.len() <= 256
+            && at.section < self.sections.len()
+    }
+
+    /// Check the response against the requested window and its RGBA payload.
+    fn decode(out: &mut Vec<u8>, at: Location, large: bool) -> Result<Self, String> {
+        let (edge, window) = if large { (320, 64) } else { (144, 12) };
         let cut = out
             .iter()
             .take(256 << 10)
             .position(|b| *b == b'\n')
             .ok_or("Missing rendered page header")?;
         let header: Self = serde_json::from_slice(&out[..cut]).map_err(|e| e.to_string())?;
-        if !(1..=2048).contains(&header.width)
-            || !(1..=2048).contains(&header.height)
-            || !(1..=256).contains(&header.count)
+        if !(1..=edge).contains(&header.width)
+            || !(1..=edge).contains(&header.height)
+            || !(1..=window).contains(&header.count)
             || header.width * header.height * 4 * header.count != out.len() - cut - 1
-            || header.first.saturating_add(header.count) > header.total
-            || !header.fps.is_finite()
-            || header.sequence.is_some()
-            || !header.timestamps.is_empty()
+            || !header.matches_animation(at)
         {
             return Err("Invalid frame dimensions".into());
         }
@@ -147,19 +158,15 @@ fn render(
     } else if matches!(ext, "djv" | "djvu" | "xps" | "oxps") {
         documents::render(file, ext, at.page, large, token)?
     } else {
-        let mut out = sandbox::run(
-            file,
-            include_str!("pages.py"),
-            &[
-                ext.to_owned(),
-                at.page.to_string(),
-                at.section.to_string(),
-                if large { "large" } else { "small" }.to_owned(),
-            ],
-            true,
-            token,
-        )?;
-        let header = Header::decode(&mut out)?;
+        let args = [
+            at.page.to_string(),
+            at.section.to_string(),
+            if large { "large" } else { "small" }.to_owned(),
+        ];
+        let mut out = sandbox::Worker::Lottie
+            .read(file, &args, token)?
+            .ok_or("Missing clip-lottie-worker. Build it alongside Files to preview animations.")?;
+        let header = Header::decode(&mut out, at, large)?;
         (header, out)
     };
     let Header {
@@ -180,6 +187,10 @@ fn render(
             "{total} frames  ·  {fps:.2} fps  ·  {:.2} s",
             total as f32 / fps
         );
+        if header.omitted_images {
+            report.limited = true;
+            report.summary.push_str("  ·  Raster layers omitted");
+        }
         report
     } else {
         let mut report = Report::new(format!("{} document", ext.to_uppercase()));
@@ -248,7 +259,7 @@ mod tests {
         }
     }
     #[test]
-    #[ignore = "requires bubblewrap and libtlottie"]
+    #[ignore = "requires bubblewrap and cargo build -p clip-lottie-worker"]
     fn switch_animation_and_scrub_past_the_first_window() {
         let cancel = AtomicBool::new(false);
         let doc = read(&fixture("beacon.lottie"), "lottie", &cancel)

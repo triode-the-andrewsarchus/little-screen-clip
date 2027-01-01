@@ -69,6 +69,7 @@ pub(super) enum Worker {
     Table,
     Font,
     Design,
+    Lottie,
 }
 
 impl Worker {
@@ -85,6 +86,7 @@ impl Worker {
             Self::Table => ("clip-table-worker", false),
             Self::Font => ("clip-font-worker", true),
             Self::Design => ("clip-design-worker", true),
+            Self::Lottie => ("clip-lottie-worker", true),
         };
         let Some(worker) = std::env::current_exe().ok().and_then(|host| {
             let host = host.as_path();

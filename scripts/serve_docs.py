@@ -17,6 +17,10 @@ from time import monotonic
 
 
 # Mount only the programs each nested reader actually starts.
+ARTWORK_WORKERS = {
+    'animation': 'clip-lottie-worker',
+    **dict.fromkeys(('pixelmator-pro', 'pixelmator'), 'clip-design-worker'),
+}
 ARTWORK_READERS = {
     'bpg': ('ffmpeg',),
     **dict.fromkeys(('jxr', 'wdp'), ('JxrDecApp',)),
@@ -29,6 +33,7 @@ ARTWORK_READERS = {
     'cgm': ('inkscape', 'python3', 'rsvg-convert'),  # Inkscape's cgm_input extension.
     **dict.fromkeys(('pixelmator-pro', 'pixelmator'), ('python3',)),
     'film': ('ffmpeg',),
+    'animation': (),
     **dict.fromkeys(('heics', 'heifs'), ('ffmpeg', 'ffprobe')),
     'wordperfect': ('wpd2raw',),
     'pages': ('pages2raw',),
@@ -39,9 +44,12 @@ ARTWORK_READERS = {
 def isolated_readers(command, target, name):
     # Isolated package and artwork workers inherit only /usr from this sandbox. Keep executables
     # scoped to the active sample, even inside the nested sandbox.
-    readers = ARTWORK_READERS.get(name.removeprefix('viewer-'))
+    sample = name.removeprefix('viewer-')
+    readers = ARTWORK_READERS.get(sample)
     if readers is not None:
         command.extend(['--ro-bind', '/usr/bin/bwrap', '/bin/bwrap'])
+        if worker := ARTWORK_WORKERS.get(sample):
+            command.extend(['--ro-bind', target / 'debug' / worker, '/' + worker])
         for helper in readers:
             location = '/usr/bin/' + helper
             command.extend(['--ro-bind-try', location, location])

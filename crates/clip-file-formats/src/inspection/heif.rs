@@ -91,6 +91,7 @@ fn prepare(
         fps: (total as f64 / timestamps[total]) as f32,
         sections,
         timestamps,
+        omitted_images: false,
         sequence: Some(Sequence {
             width: w,
             height: h,
@@ -307,6 +308,7 @@ mod tests {
             total: 2,
             sections: vec!["Track 1".into()],
             timestamps: vec![0., 0.25, 1.],
+            omitted_images: false,
             sequence: None,
         };
         let mut rgba = [200, 100, 50, 128];

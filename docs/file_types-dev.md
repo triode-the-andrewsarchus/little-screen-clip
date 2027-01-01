@@ -117,12 +117,13 @@ Select two to eight ordinary files and choose **File → Compare selected files*
       - [ ] Native Dreams timeline, keyframes and playback
     - [x] `.heics`, `.heifs` — HEIC and HEIF timed image tracks, selectable frames, alpha and variable presentation times. Up to 8192 frames per track and 512 MiB per input.
     - [x] `.icc`, `.icm` — ICC metadata, white point, available RGB matrix primaries and sampled tone response curves. The viewer overlays sRGB, Display P3 or Adobe RGB in the profile connection space. LUT-only gamuts are unavailable.
-    - [x] `.cube` — compare a reference chart before and after a 3D LUT with domain bounds.
+    - [x] `.cube` — compare a reference photograph and color ramps before and after a 3D LUT with domain bounds.
     - [x] `.jfif` — JPEG File Interchange Format; photo/list previews, Image Studio editing and quality-controlled JPEG export
     - [x] `.jxr`, `.wdp` — JPEG XR / HD Photo. Rust directory, pixel format, orientation and ICC/alpha indicators. Sandboxed JxrDecApp supplies a bounded SDR preview. For these and BPG, pixel decoding is limited to 64 MiB inputs and 32 MP. Unsupported images keep valid header details.
     - [x] `.ktx`, `.ktx2` — 2D textures, mip levels, arrays, cubemap crosses and channel isolation. Supports little-endian KTX 1, KTX 2 with raw, Zstandard or zlib levels, common 8-bit layouts, BCn, ETC2 and ASTC. Previews sample up to 64 layers with 128 MiB input and expansion limits.
       - [ ] Basis Universal pixel decoding and volume textures. BasisLZ shows metadata only.
-    - [x] `.lottie` — v1/v2 packaged JSON animations, embedded images, animation selection, scrubbing, looping and speed via isolated libtlottie. No state machine execution.
+    - [x] `.lottie` — v1/v2 packaged vector animations, animation selection, scrubbing, looping and speed via the isolated Rust tlottie worker. The viewer flags omitted raster layers. State machines remain inactive.
+      - [ ] Composite embedded images with animated layers.
     - [ ] `.pct`, `.pic` — Apple QuickDraw PICT (May need disambiguation with PIC microcontroller files and Bio-Rad microscopy on `.pic`)
     - [x] `.pcx` — PC Paintbrush RLE images (monochrome, CGA/EGA bit planes, indexed 16/256-color, grayscale and 24-bit RGB); shared photo/color previews and Image Studio, with lossless 24-bit PCX saving and raster export (transparency composited on white for PCX output)
     - [x] `.sgi`, `.rgb` — SGI direct color, 1–4 planar channels, raw or RLE, 8- and 16-bit samples. Indexed color is unsupported.
