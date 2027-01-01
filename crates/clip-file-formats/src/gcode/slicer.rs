@@ -69,9 +69,96 @@ pub(super) fn read(source: &str) -> Vec<(&'static str, String)> {
     fields
 }
 
+#[derive(Default)]
+pub struct Job {
+    pub layers: Option<u32>,
+    pub height_mm: Option<f32>,
+    pub seconds: Option<u64>,
+    pub slicer: String,
+    pub printer: String,
+    pub material: String,
+}
+
+fn duration(text: &str) -> Option<u64> {
+    let mut total = 0u64;
+    for part in text.split_whitespace() {
+        let (number, unit) = part.split_at_checked(part.len().checked_sub(1)?)?;
+        let multiplier = match unit {
+            "d" => 86400,
+            "h" => 3600,
+            "m" => 60,
+            "s" => 1,
+            _ => return None,
+        };
+        total = total.checked_add(number.parse::<u64>().ok()?.checked_mul(multiplier)?)?;
+    }
+    (total > 0).then_some(total)
+}
+
+/// Read complete lines near both ends. Slicers often put their estimate after
+/// the last move. Never walk the toolpath or read the middle of a large job.
+pub fn inventory(file: &std::fs::File) -> Result<Job, String> {
+    use std::os::unix::fs::FileExt;
+    const WINDOW: usize = 128 << 10;
+    let size = file.metadata().map_err(|e| e.to_string())?.len();
+    let mut bytes = vec![0; size.min((WINDOW * 2) as u64) as usize];
+    if size > bytes.len() as u64 {
+        let (head, tail) = bytes.split_at_mut(WINDOW);
+        file.read_exact_at(head, 0).map_err(|e| e.to_string())?;
+        file.read_exact_at(tail, size - WINDOW as u64)
+            .map_err(|e| e.to_string())?;
+        let end = head.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+        let start = tail
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(WINDOW, |i| i + 1);
+        bytes.drain(end..WINDOW + start);
+    } else {
+        file.read_exact_at(&mut bytes, 0)
+            .map_err(|e| e.to_string())?;
+    }
+    let mut info = Job::default();
+    for (key, text) in read(&String::from_utf8_lossy(&bytes)) {
+        match key {
+            "Layers" => info.layers = text.parse().ok().filter(|n| *n > 0),
+            "Layer height (mm)" => {
+                info.height_mm = text
+                    .trim_end_matches("mm")
+                    .trim()
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|h| h.is_finite() && *h > 0.)
+            }
+            "Estimate" => info.seconds = duration(&text),
+            "Model time" if info.seconds.is_none() => info.seconds = duration(&text),
+            "Slicer" => info.slicer = text,
+            "Printer" => info.printer = text,
+            "Material" => info.material = text,
+            _ => {}
+        }
+    }
+    Ok(info)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::Document;
+
+    #[test]
+    fn read_both_ends_without_stitching_incomplete_lines() {
+        use std::os::unix::fs::FileExt;
+        let file = tempfile::tempfile().unwrap();
+        file.write_all_at(b";LAYER_COUNT:15\n;Layer height: 0.1mm\n", 0)
+            .unwrap();
+        file.write_all_at(b"\n;TIME:45", (128 << 10) - 9).unwrap();
+        file.write_all_at(b";TIME:2\n", 192 << 10).unwrap();
+        file.write_all_at(b"\n; estimated printing time = 1d 2h 3m 4s\n", 512 << 10)
+            .unwrap();
+        let job = super::inventory(&file).unwrap();
+        assert_eq!(job.seconds, Some(93784));
+        assert_eq!(job.layers, Some(15));
+        assert_eq!(job.height_mm, Some(0.1));
+    }
 
     #[test]
     fn estimates_include_footer_after_unsupported_macro_without_parsing_commands() {

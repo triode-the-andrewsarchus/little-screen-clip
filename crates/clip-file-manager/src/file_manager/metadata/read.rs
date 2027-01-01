@@ -1,6 +1,7 @@
 //! Reuses each format's bounded header/package reader, never rendered previews.
 mod data;
 mod games;
+mod geometry;
 mod graphics;
 mod records;
 mod science;
@@ -170,6 +171,9 @@ fn read_tags(
         | Category::Daw
         | Category::AudioPatch
         | Category::Wavetable => sound::read(input, out)?,
+        Category::Material | Category::Motion | Category::Fabrication | Category::Laser => {
+            geometry::read(input, out)?
+        }
         Category::Video => video(entry, cancel, out)?,
         Category::Book | Category::Handwriting => document(entry, input.file, cancel, out)?,
         Category::Gps | Category::VectorMap | Category::RasterMap => geography(input, out)?,
@@ -377,6 +381,42 @@ mod tests {
             Category::Multisample
         );
         assert_eq!(mpc.value(Field::Pads), Some(&Value::Number(1)));
+    }
+
+    #[test]
+    fn fabrication_inventory_shares_units_and_never_needs_toolpath_or_raster_data() {
+        let job = record(
+            "demo.gcode",
+            ";TIME:112\n;LAYER_COUNT:14\n;Layer height: 0.10\nM98 P3\n",
+        );
+        let resin = fixture_summary("reef.ctb");
+        for f in [Field::PrintTime, Field::Layers, Field::LayerHeight] {
+            assert!(job.value(f).is_some());
+            assert_eq!(job.value(f), resin.value(f));
+        }
+        assert_eq!(job.cell(Field::PrintTime), "0:01:52");
+        let cuts = fixture_summary("tile.lbrn2");
+        assert_eq!(cuts.value(Field::EnabledLayers), Some(&Value::Number(2)));
+        assert_eq!(cuts.value(Field::Engraving), Some(&Value::Number(1)));
+    }
+
+    #[test]
+    fn bvh_and_material_headers_need_no_motion_values_or_local_textures() {
+        let bvh = record(
+            "demo.bvh",
+            "HIERARCHY ROOT A { OFFSET 0 0 0 CHANNELS 1 Zrotation End Site { OFFSET 1 0 0 } } MOTION Frames: 20 Frame Time: 0.05\n",
+        );
+        assert_eq!(bvh.value(Field::Joints), Some(&Value::Number(1)));
+        assert_eq!(bvh.value(Field::Frames), Some(&Value::Number(20)));
+        assert_eq!(bvh.value(Field::Duration), Some(&Value::Number(1000)));
+        let mtl = record(
+            "demo.mtl",
+            "newmtl Gloss\nPr 0.35\nNs 20\nmap_Kd missing.png\nnewmtl Wood\nmap_Pr rough.png\n",
+        );
+        assert_eq!(mtl.value(Field::Materials), Some(&Value::Number(2)));
+        assert_eq!(mtl.value(Field::Textures), Some(&Value::Number(2)));
+        assert_eq!(mtl.cell(Field::Roughness), "0.35");
+        assert_eq!(mtl.cell(Field::FirstMaterial), "Gloss");
     }
 
     fn record(name: &str, content: &str) -> Summary {

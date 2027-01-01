@@ -142,18 +142,12 @@ fn describe(report: &mut Report, layer: &Layer, setting: Option<Node<'_, '_>>) {
     );
 }
 
-pub(super) fn read(
-    file: &mut File,
-    cancel: &AtomicBool,
-    strip: bool,
-) -> Result<Inspection, String> {
-    let data = super::bytes(file, 32 << 20)?;
-    let doc = crate::xml(&data)?;
-    let root = doc.root_element();
+fn layer_settings<'a, 'input>(
+    root: Node<'a, 'input>,
+) -> Result<[Option<Node<'a, 'input>>; 32], String> {
     if !root.has_tag_name("LightBurnProject") {
         return Err("Expected a LightBurn project".into());
     }
-    let mut reader = geometry::Reader::default();
     let mut settings = [None; 32];
     for n in root
         .children()
@@ -165,6 +159,55 @@ pub(super) fn read(
             .map_err(|_| "Invalid layer index")?;
         *settings.get_mut(index).ok_or("Unknown LightBurn layer")? = Some(n);
     }
+    Ok(settings)
+}
+
+#[derive(Default)]
+pub struct Inventory {
+    pub layers: usize,
+    pub enabled: usize,
+    pub engraving: usize,
+    pub paths: usize,
+    pub images: usize,
+}
+
+/// Count saved layer configurations and source objects without decoding images or tessellating paths.
+pub fn inventory(bytes: &[u8], cancel: &AtomicBool) -> Result<Inventory, String> {
+    let doc = crate::xml(bytes)?;
+    let root = doc.root_element();
+    let mut info = Inventory::default();
+    for (i, setting) in layer_settings(root)?.into_iter().enumerate() {
+        if let Some(node) = setting {
+            let item = layer(node, i as u8);
+            info.layers += 1;
+            info.enabled += usize::from(item.output);
+            info.engraving +=
+                usize::from(item.output && (item.engrave || node.has_tag_name("CutSetting_Img")));
+        }
+    }
+    for node in root.descendants().filter(|n| n.has_tag_name("Shape")) {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("LightBurn metadata cancelled".into());
+        }
+        match node.attribute("Type") {
+            Some("Bitmap") => info.images += 1,
+            Some("Path" | "Rect" | "Ellipse" | "Polygon" | "Text") => info.paths += 1,
+            _ => {}
+        }
+    }
+    Ok(info)
+}
+
+pub(super) fn read(
+    file: &mut File,
+    cancel: &AtomicBool,
+    strip: bool,
+) -> Result<Inspection, String> {
+    let data = super::bytes(file, 32 << 20)?;
+    let doc = crate::xml(&data)?;
+    let root = doc.root_element();
+    let settings = layer_settings(root)?;
+    let mut reader = geometry::Reader::default();
     for (i, s) in settings.iter().enumerate() {
         if let Some(s) = s {
             reader.layers.push(layer(*s, i as u8))

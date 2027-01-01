@@ -2,6 +2,7 @@
 mod arc;
 mod parser;
 mod slicer;
+pub use slicer::{Job as SlicerJob, inventory};
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_MOVES: usize = 200_000;
 /// A linear drawing interval, including bounded tessellation of circular moves.

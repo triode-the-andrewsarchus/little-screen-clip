@@ -8,6 +8,7 @@ use super::{
     import::{Geometry, Transform, number},
 };
 pub(super) use motion::motion;
+pub use motion::{MotionHeader, motion_header};
 pub(super) use robot::robot;
 use std::sync::atomic::{AtomicBool, Ordering};
 

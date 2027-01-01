@@ -25,7 +25,7 @@ mod lidar;
 pub mod materials;
 pub use lidar::{Cloud, CloudColor, Station, colmap_input, is_colmap, is_survey, recognize_colmap};
 mod rig;
-pub use rig::{DisplayPose, Joint, Rig};
+pub use rig::{DisplayPose, Joint, MotionHeader, Rig, motion_header};
 mod obj;
 mod ply;
 mod printing;

@@ -104,32 +104,87 @@ fn color(value: Option<[f32; 3]>, fallback: [f32; 3]) -> [f32; 3] {
         .unwrap_or(fallback)
         .map(|value| finite(Some(value), 0.5, 1.0))
 }
+
+/// Material counts and the first entry's declared parameters, without renderer defaults.
+pub struct Inventory {
+    pub materials: usize,
+    pub textures: usize,
+    pub roughness: Option<f32>,
+    pub shininess: Option<f32>,
+    pub name: String,
+}
+
+/// Count texture references without resolving names, loading pixels or pinning siblings.
+///
+/// # Errors
+/// Returns an error for unsupported, empty or excessive material libraries.
+pub fn inventory(file: &std::fs::File) -> Result<Inventory, String> {
+    let mut materials = parse(file)?;
+    let textures = materials
+        .iter_mut()
+        .map(|source| {
+            texture_slots(source)
+                .into_iter()
+                .filter(|(_, v)| v.as_deref().is_some_and(|s| !s.trim().is_empty()))
+                .count()
+                + source
+                    .unknown_param
+                    .iter()
+                    .filter(|(k, v)| {
+                        !v.trim().is_empty()
+                            && (k.starts_with("map_")
+                                || matches!(
+                                    k.as_str(),
+                                    "norm" | "refl" | "disp" | "decal" | "bump"
+                                ))
+                    })
+                    .count()
+        })
+        .sum();
+    let first = materials.first().ok_or("Empty Wavefront material list")?;
+    Ok(Inventory {
+        materials: materials.len(),
+        textures,
+        roughness: first
+            .unknown_param
+            .get("Pr")
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|v| (0.0..=1.).contains(v)),
+        shininess: first.shininess.filter(|v| v.is_finite() && *v >= 0.),
+        name: first.name.clone(),
+    })
+}
+
+fn texture_slots(source: &mut tobj::Material) -> [(&'static str, Option<String>); 6] {
+    [
+        ("Diffuse", source.diffuse_texture.take()),
+        ("Ambient", source.ambient_texture.take()),
+        ("Specular", source.specular_texture.take()),
+        ("Normal", source.normal_texture.take()),
+        ("Shininess", source.shininess_texture.take()),
+        ("Opacity", source.dissolve_texture.take()),
+    ]
+}
+
 pub(super) fn convert(
-    source: tobj::Material,
+    mut source: tobj::Material,
     directory: Option<&Arc<DocumentResources>>,
 ) -> Material {
-    let textures = [
-        ("Diffuse", source.diffuse_texture),
-        ("Ambient", source.ambient_texture),
-        ("Specular", source.specular_texture),
-        ("Normal", source.normal_texture),
-        ("Shininess", source.shininess_texture),
-        ("Opacity", source.dissolve_texture),
-    ]
-    .into_iter()
-    .filter_map(|(kind, value)| {
-        let directory = directory?;
-        let name = value.filter(|name| !name.is_empty())?;
-        let target = DocumentResources::relative(&name)
-            .ok()
-            .map(|relative| (Arc::clone(directory), relative.to_owned()));
-        let name = Path::new(&name)
-            .file_name()
-            .map(|filename| filename.to_string_lossy().into_owned())
-            .unwrap_or(name);
-        Some(TextureReference { kind, name, target })
-    })
-    .collect();
+    let textures = texture_slots(&mut source)
+        .into_iter()
+        .filter_map(|(kind, value)| {
+            let directory = directory?;
+            let name = value.filter(|name| !name.is_empty())?;
+            let target = DocumentResources::relative(&name)
+                .ok()
+                .map(|relative| (Arc::clone(directory), relative.to_owned()));
+            let name = Path::new(&name)
+                .file_name()
+                .map(|filename| filename.to_string_lossy().into_owned())
+                .unwrap_or(name);
+            Some(TextureReference { kind, name, target })
+        })
+        .collect();
     Material {
         name: source.name,
         diffuse: color(source.diffuse, [0.65; 3]),

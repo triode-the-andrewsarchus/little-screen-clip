@@ -48,6 +48,7 @@ mod packages;
 pub mod paging;
 pub mod projects;
 mod resin;
+pub use resin::{Job as ResinJob, inventory as resin_inventory};
 mod sandbox;
 pub(crate) use sandbox::outlook_text;
 pub mod tables;

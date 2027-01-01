@@ -1,17 +1,49 @@
 use super::*;
 
-pub(in super::super) fn motion(bytes: &[u8], token: &AtomicBool) -> Result<Geometry> {
+/// Saved motion dimensions before reading keyframes. End sites are excluded.
+pub struct MotionHeader {
+    pub joints: usize,
+    pub frames: usize,
+    pub channels: usize,
+    pub fps: f32,
+}
+
+/// Parse a BVH hierarchy and motion header from a bounded prefix.
+/// The declared frame count is independent of the sampled pose data.
+///
+/// # Errors
+/// Returns an error if the prefix ends inside the header or the rig is invalid.
+pub fn motion_header(bytes: &[u8]) -> Result<MotionHeader> {
+    let (rig, input) = hierarchy(bytes)?;
+    Ok(MotionHeader {
+        joints: input.joints,
+        frames: rig.frames,
+        channels: rig.width,
+        fps: rig.fps,
+    })
+}
+
+fn hierarchy(bytes: &[u8]) -> Result<(Rig, Tokens<'_>)> {
     if bytes.len() > MAX_BYTES {
         return Err("BVH source exceeds 32 MiB".into());
     }
     let text = std::str::from_utf8(bytes).map_err(|_| "BVH requires UTF-8 text")?;
-    let mut input = Tokens(text.trim_start_matches('\u{feff}').split_ascii_whitespace());
+    let mut input = Tokens {
+        parts: text.trim_start_matches('\u{feff}').split_ascii_whitespace(),
+        joints: 0,
+    };
     input.expect("HIERARCHY")?;
     let mut rig = Rig::default();
-    while input.0.clone().next() == Some("ROOT") {
+    while input.parts.clone().next() == Some("ROOT") {
         input.expect("ROOT")?;
         input.joint(&mut rig, None, 0, false)?;
     }
+    input.header(&mut rig)?;
+    Ok((rig, input))
+}
+
+pub(in super::super) fn motion(bytes: &[u8], token: &AtomicBool) -> Result<Geometry> {
+    let (mut rig, mut input) = hierarchy(bytes)?;
     input.frames(&mut rig, token)?;
     let mut geometry = Geometry::default();
     geometry.details.add(
@@ -34,10 +66,13 @@ pub(in super::super) fn motion(bytes: &[u8], token: &AtomicBool) -> Result<Geome
     rig.geometry(geometry)
 }
 
-struct Tokens<'a>(std::str::SplitAsciiWhitespace<'a>);
+struct Tokens<'a> {
+    parts: std::str::SplitAsciiWhitespace<'a>,
+    joints: usize,
+}
 impl<'a> Tokens<'a> {
     fn next(&mut self) -> Result<&'a str> {
-        self.0
+        self.parts
             .next()
             .ok_or_else(|| "Unexpected end of BVH".to_string())
     }
@@ -56,7 +91,7 @@ impl<'a> Tokens<'a> {
         number(self.next()?)
     }
 
-    fn frames(&mut self, rig: &mut Rig, token: &AtomicBool) -> Result<()> {
+    fn header(&mut self, rig: &mut Rig) -> Result<()> {
         self.expect("MOTION")?;
         self.expect("Frames:")?;
         rig.frames = self.count()?;
@@ -71,6 +106,11 @@ impl<'a> Tokens<'a> {
             return Err("Invalid or excessive BVH motion stream".into());
         }
         rig.fps = 1. / dt;
+        Ok(())
+    }
+
+    fn frames(&mut self, rig: &mut Rig, token: &AtomicBool) -> Result<()> {
+        let count = rig.frames * rig.width;
         rig.values.reserve(count);
         for i in 0..count {
             if i % 4096 == 0 && token.load(Ordering::Relaxed) {
@@ -78,7 +118,7 @@ impl<'a> Tokens<'a> {
             }
             rig.values.push(self.value()?);
         }
-        if self.0.next().is_some() {
+        if self.parts.next().is_some() {
             return Err("Unexpected extra BVH motion values".into());
         }
         Ok(())
@@ -89,7 +129,7 @@ impl<'a> Tokens<'a> {
             "End site".to_owned()
         } else {
             let mut name = self.next()?.to_owned();
-            while self.0.clone().next() != Some("{") && name.len() < 160 {
+            while self.parts.clone().next() != Some("{") && name.len() < 160 {
                 name.push(' ');
                 name.push_str(self.next()?);
             }
@@ -113,6 +153,7 @@ impl<'a> Tokens<'a> {
         let mut joint = self.offset(parent, depth, end)?;
         if !end {
             self.channels(rig, &mut joint)?;
+            self.joints += 1;
         }
         let index = rig.joints.len();
         rig.joints.push(joint);

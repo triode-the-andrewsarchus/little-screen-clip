@@ -9,6 +9,21 @@ fn project(source: &str) -> Result<Inspection, String> {
 
 #[test]
 fn paths_can_reuse_transformed_geometry_and_separate_the_engraving_from_the_cut() {
+    let info = inventory(
+        include_bytes!("../../../tests/fixtures/tile.lbrn2"),
+        &false.into(),
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            info.layers,
+            info.enabled,
+            info.engraving,
+            info.paths,
+            info.images
+        ),
+        (2, 2, 1, 6, 0)
+    );
     let doc = read(
         &mut super::super::fixture("tile.lbrn2"),
         &false.into(),

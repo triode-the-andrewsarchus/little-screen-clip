@@ -43,18 +43,35 @@ impl<const N: usize> Record<N> {
     }
 }
 
-struct Job {
-    width: u32,
-    height: u32,
-    layers: u32,
+/// Declared printer resolution and exposure settings. No raster data is read.
+pub struct Job {
+    pub width: u32,
+    pub height: u32,
+    pub layers: u32,
     table: u64,
     previews: [u64; 2],
     encoding: Encoding,
-    height_mm: f32,
-    exposure: f32,
+    pub height_mm: f32,
+    pub exposure: f32,
     bottom: f32,
     bottom_count: u32,
-    seconds: u32,
+    pub seconds: u32,
+}
+
+pub fn inventory(file: &File, ext: &str) -> Result<Job, String> {
+    header(file, ext, &mut Report::default())
+}
+
+fn header(file: &File, ext: &str, report: &mut Report) -> Result<Job, String> {
+    let job = match ext {
+        "pws" | "pwma" => workshop(file, ext, report)?,
+        "ctb" | "photon" => chitu(file, report)?,
+        _ => return Err("Unknown resin job".into()),
+    };
+    if !(1..=1_000_000).contains(&job.layers) || !job.height_mm.is_finite() || job.height_mm <= 0. {
+        return Err("Invalid resin layer count or height".into());
+    }
+    Ok(job)
 }
 
 fn settings(
@@ -256,16 +273,9 @@ pub(super) fn page(
     cancel: &AtomicBool,
 ) -> Result<Report, String> {
     let mut report = Report::new(format!("{} · Resin print", ext.to_ascii_uppercase()));
-    let job = match ext {
-        "pws" | "pwma" => workshop(file, ext, &mut report)?,
-        _ => chitu(file, &mut report)?,
-    };
-    if !(1..=1_000_000).contains(&job.layers)
-        || page > job.layers as usize
-        || !job.height_mm.is_finite()
-        || job.height_mm <= 0.
-    {
-        return Err("Invalid resin layer count or height".into());
+    let job = header(file, ext, &mut report)?;
+    if page > job.layers as usize {
+        return Err("Invalid resin layer".into());
     }
     job.describe(&mut report);
     let protected = matches!(job.encoding, Encoding::Protected);

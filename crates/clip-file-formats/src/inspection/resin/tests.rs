@@ -14,6 +14,11 @@ fn paged_jobs_decode_equivalent_layers_and_real_thumbnail_colors() {
     let mut samples = Vec::new();
     for ext in ["ctb", "photon", "pws", "pwma"] {
         let mut file = fixture(ext);
+        let h = inventory(&file, ext).unwrap();
+        assert_eq!(
+            (h.layers, h.seconds, h.width, h.height),
+            (14, 112, 160, 100)
+        );
         let inspection = super::super::read(&mut file, ext, &CANCEL).unwrap();
         let image = inspection.image.unwrap();
         assert_eq!((image.width, image.height), (120, 80));
