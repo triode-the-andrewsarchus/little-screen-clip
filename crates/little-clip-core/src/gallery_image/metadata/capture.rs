@@ -53,6 +53,24 @@ impl Capture {
     /// Read capture fields and embedded XMP only. External resources, including
     /// sidecars and links in an XML packet, are never dereferenced.
     pub fn embedded(&mut self, bytes: &[u8]) {
+        if bytes.starts_with(&[0x76, 0x2f, 0x31, 0x01]) {
+            self.exr(bytes);
+            return;
+        }
+        if bytes.starts_with(b"#?RADIANCE") || bytes.starts_with(b"#?RGBE") {
+            for line in bytes
+                .split(|&x| x == b'\n')
+                .take(128)
+                .take_while(|v| !v.is_empty())
+            {
+                if let Ok(s) = std::str::from_utf8(line)
+                    && let Some((key, v)) = s.split_once('=')
+                {
+                    self.lighting(key, v)
+                }
+            }
+            return;
+        }
         if let Ok(data) = exif::Reader::new().read_from_container(&mut Cursor::new(bytes)) {
             self.exif(&data);
         }
@@ -140,6 +158,80 @@ impl Capture {
             }
         }
     }
+    fn lighting(&mut self, key: &str, value: &str) {
+        match key.trim().to_ascii_lowercase().as_str() {
+            "colortemperature" | "temperature" => self.store("ColorTemperature", value),
+            "maxluminance" | "peakluminance" => self.store("Luminance", value),
+            "illuminance" | "averageilluminance" => self.store("Illuminance", value),
+            "lightazimuth" | "sunazimuth" => self.store("LightAzimuth", value),
+            "lightelevation" | "sunelevation" => self.store("LightElevation", value),
+            "dynamicrange" => self.store("DynamicRange", value),
+            "projection" | "projectiontype" => self.store("ProjectionType", value),
+            _ => {}
+        }
+    }
+
+    fn exr(&mut self, data: &[u8]) {
+        use exr::meta::{
+            MetaData,
+            attribute::{AttributeValue as A, EnvironmentMap, SampleType},
+        };
+        let Ok(meta) = MetaData::read_from_buffered(data, false) else {
+            return;
+        };
+        let Some(first) = meta.headers.first() else {
+            return;
+        };
+        self.store("Parts", &meta.headers.len().to_string());
+        self.store("Compression", &format!("{:?}", first.compression));
+        let mut depth = 0;
+        let mut count = 0;
+        let mut names = Vec::new();
+        let mut alpha = false;
+        for h in &meta.headers {
+            for c in &h.channels.list {
+                count += 1;
+                let name = c.name.to_string();
+                alpha |= matches!(name.rsplit('.').next(), Some("A" | "Alpha"));
+                if names.len() < 24 {
+                    names.push(name)
+                }
+                depth = depth.max(if c.sample_type == SampleType::F16 {
+                    16
+                } else {
+                    32
+                });
+            }
+        }
+        self.store("ChannelNames", &names.join(", "));
+        self.store("SamplesPerPixel", &count.to_string());
+        self.store("BitsPerSample", &depth.to_string());
+        self.store("Alpha", if alpha { "Yes" } else { "No" });
+        let attrs = &first.own_attributes;
+        if let Some(map) = attrs.environment_map {
+            self.store(
+                "ProjectionType",
+                match map {
+                    EnvironmentMap::Cube => "Cube map",
+                    EnvironmentMap::LatitudeLongitude => "Equirectangular",
+                },
+            )
+        }
+        if let Some(n) = attrs.white_luminance {
+            self.store("WhiteLuminance", &n.to_string())
+        }
+        for (k, v) in attrs.other.iter().chain(&first.shared_attributes.other) {
+            let value = match v {
+                A::F32(n) => n.to_string(),
+                A::F64(n) => n.to_string(),
+                A::I32(n) => n.to_string(),
+                A::Text(s) => s.to_string(),
+                _ => continue,
+            };
+            self.lighting(&k.to_string(), &value)
+        }
+    }
+
     fn property(&mut self, key: &str, value: &str) {
         match key {
             "Rating" | "Label" | "City" | "State" | "Country" | "Copyright" | "Artist"
@@ -189,5 +281,29 @@ mod tests {
         assert_eq!(t.number("ExposureTime"), Some(0.002));
         assert_eq!(t.number("ISO"), Some(160.));
         assert_eq!(t.number("FNumber"), None);
+    }
+
+    #[test]
+    fn exr_channel_information_is_available_without_a_pixel_payload() {
+        let rgba = image::DynamicImage::new_rgba32f(4, 4);
+        let mut buffer = Cursor::new(Vec::new());
+        rgba.write_to(&mut buffer, image::ImageFormat::OpenExr)
+            .unwrap();
+        let mut capture = Capture::default();
+        let bytes = buffer.into_inner();
+        capture.embedded(&bytes[..bytes.len() - 8]);
+        assert_eq!(capture.number("Parts"), Some(1.));
+        assert_eq!(capture.number("SamplesPerPixel"), Some(4.));
+        assert_eq!(capture.get("Alpha"), Some("Yes"));
+        assert!(capture.get("ChannelNames").unwrap().contains('R'));
+    }
+
+    #[test]
+    fn scene_units_are_never_assumed_from_an_exposure_multiplier() {
+        let mut t = Capture::default();
+        t.embedded(b"#?RADIANCE\nEXPOSURE=2\nSUNAZIMUTH=-45\nILLUMINANCE=300\n\n");
+        assert_eq!(t.number("LightAzimuth"), Some(-45.));
+        assert_eq!(t.number("Illuminance"), Some(300.));
+        assert_eq!(t.number("DynamicRange"), None);
     }
 }

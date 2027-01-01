@@ -74,6 +74,8 @@ pub struct Summary {
     pub dimensions: (u32, u32),
     /// Original bits per channel, when known.
     pub depth: Option<i32>,
+    /// Declared horizontal and vertical print density, in pixels per inch.
+    pub dpi: Option<(f64, f64)>,
     /// Original color profile name.
     pub profile: Option<String>,
     /// Original color mode.

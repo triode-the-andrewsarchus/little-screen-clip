@@ -34,6 +34,10 @@ pub(super) fn inspect(xml: &[u8]) -> Result<Summary, String> {
     Ok(Summary {
         dimensions: (dimension("w")?, dimension("h")?),
         color_mode: "OpenRaster".into(),
+        dpi: image
+            .attribute("xres")
+            .and_then(|x| x.parse().ok())
+            .zip(image.attribute("yres").and_then(|y| y.parse().ok())),
         profile: None,
         depth: None,
         layers,

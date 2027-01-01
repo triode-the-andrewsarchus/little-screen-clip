@@ -37,6 +37,9 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
             capture.number("YResolution").unwrap_or(x) * scale,
         );
     }
+    if let Some(alpha) = capture.get("Alpha") {
+        out.flag(Field::Alpha, alpha == "Yes")
+    }
     super::raster::read(&input, &data, out);
     Ok(())
 }
@@ -66,6 +69,7 @@ fn exposure(tags: &Capture, out: &mut Summary) {
         (Field::DynamicRange, "DynamicRange", " EV"),
         (Field::Lux, "Illuminance", " lx"),
         (Field::PeakLight, "Luminance", " cd/m²"),
+        (Field::WhiteLight, "WhiteLuminance", " cd/m²"),
     ] {
         if let Some(v) = tags.number(name).filter(|v| *v > 0.) {
             out.measurement(field, v, format!("{v}{unit}"))
@@ -74,6 +78,7 @@ fn exposure(tags: &Capture, out: &mut Summary) {
     for (field, key) in [
         (Field::ColorDepth, "BitsPerSample"),
         (Field::Channels, "SamplesPerPixel"),
+        (Field::Parts, "Parts"),
     ] {
         if let Some(n) = tags
             .get(key)
@@ -109,6 +114,8 @@ fn exposure(tags: &Capture, out: &mut Summary) {
 fn labels(tags: &Capture, out: &mut Summary) {
     for (field, key) in [
         (Field::Make, "Make"),
+        (Field::ChannelNames, "ChannelNames"),
+        (Field::Compression, "Compression"),
         (Field::ColorLabel, "Label"),
         (Field::Creator, "Artist"),
         (Field::Copyright, "Copyright"),

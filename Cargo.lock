@@ -8164,6 +8164,7 @@ dependencies = [
  "encoding_rs",
  "excalidraw-document",
  "explode",
+ "exr",
  "fitparser",
  "flashraw",
  "flate2",

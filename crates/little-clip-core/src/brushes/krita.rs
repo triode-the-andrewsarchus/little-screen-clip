@@ -33,6 +33,22 @@ pub(super) fn parse_kpp_preset(
     kpp_with_resources(bytes, fallback_name, &mut |_| None, cancelled)
 }
 
+pub(super) fn preset_engine(bytes: &[u8]) -> Result<String, String> {
+    let xml = extract_png_preset_xml(bytes)?;
+    let doc = preset_document(&xml)?;
+    Ok(bounded_label(
+        doc.root_element()
+            .attribute("paintopid")
+            .unwrap_or_default(),
+    )
+    .to_owned())
+}
+
+fn preset_document(xml: &str) -> Result<roxmltree::Document<'_>, String> {
+    roxmltree::Document::parse_with_options(xml, preset_xml_options())
+        .map_err(|e| format!("Invalid Krita preset XML: {e}"))
+}
+
 fn kpp_with_resources(
     bytes: &[u8],
     fallback_name: &str,
@@ -40,8 +56,7 @@ fn kpp_with_resources(
     cancelled: &AtomicBool,
 ) -> Result<BrushPreset, String> {
     let xml = extract_png_preset_xml(bytes)?;
-    let doc = roxmltree::Document::parse_with_options(&xml, preset_xml_options())
-        .map_err(|error| format!("Invalid Krita preset XML: {error}"))?;
+    let doc = preset_document(&xml)?;
     let root = doc.root_element();
     let name = root
         .attribute("name")

@@ -148,6 +148,7 @@ pub fn inspect(bytes: &[u8]) -> Result<Summary, String> {
     Ok(Summary {
         dimensions: (header.width, header.height),
         depth: info.depth,
+        dpi: None,
         profile: None,
         color_mode: info.color_mode,
         layers: layers.into_iter().map(|entry| entry.info).collect(),

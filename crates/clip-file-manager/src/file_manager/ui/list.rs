@@ -1873,9 +1873,16 @@ mod tests {
         );
         ui.get_by_label("Columns").click();
         ui.run();
-        ui.get_by_role_and_label(egui::Role::CheckBox, "Brush count")
-            .click();
-        ui.run();
+        let visible = ui
+            .state()
+            .metadata
+            .visible_fields(Category::Brushes)
+            .collect::<Vec<_>>();
+        for field in visible {
+            ui.get_by_role_and_label(egui::Role::CheckBox, field.label())
+                .click();
+            ui.run();
+        }
         assert_eq!(
             ui.state()
                 .metadata

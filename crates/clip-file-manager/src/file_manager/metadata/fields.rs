@@ -286,6 +286,13 @@ fields! {
     LutType => "LUT type",
     LutInput => "Input space" [134.0],
     LutOutput => "Output space" [134.0],
+    BrushEngine => "Brush engine" [145.0],
+    BlendModes => "Blend modes" [156.0],
+    ClippingPath => "Clipping path",
+    MaskLayers => "Vector masks",
+    ChannelNames => "Channel names" [170.0],
+    WhiteLight => "White luminance",
+    Parts => "Parts",
     Filename => "Filename",
 }
 

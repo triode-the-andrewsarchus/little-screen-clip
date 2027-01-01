@@ -58,6 +58,7 @@ pub fn inspect(bytes: &[u8]) -> Result<Summary, String> {
     Ok(Summary {
         dimensions: (header.width, header.height),
         depth: Some(doc.header.depth),
+        dpi: print_resources(bytes).and_then(|v| v.dpi),
         profile: None,
         color_mode: format!("{:?}", doc.header.color_mode),
         layers,
@@ -137,6 +138,36 @@ pub fn embedded_thumbnail(bytes: &[u8]) -> Option<&[u8]> {
         resources = rest;
     }
     None
+}
+
+/// Metadata from a complete image resources section within a bounded prefix.
+#[derive(Default)]
+pub struct PrintResources<'a> {
+    pub dpi: Option<(f64, f64)>,
+    pub profile: Option<&'a [u8]>,
+    pub clipping_path: bool,
+}
+
+/// Return saved print data, ignoring thumbnails and all layer contents.
+pub fn print_resources(bytes: &[u8]) -> Option<PrintResources<'_>> {
+    let mut data = image_resources(bytes)?;
+    let mut out = PrintResources::default();
+    while !data.is_empty() {
+        let (id, payload, rest) = resource_block(data)?;
+        match id {
+            1005 if payload.len() >= 16 => {
+                let dpi = |i: usize| {
+                    Some(f64::from(u32::from_be_bytes(*payload[i..].first_chunk()?)) / 65536.)
+                };
+                out.dpi = Some((dpi(0)?, dpi(8)?));
+            }
+            1039 => out.profile = Some(payload),
+            2999 => out.clipping_path = true,
+            _ => {}
+        }
+        data = rest;
+    }
+    Some(out)
 }
 
 fn image_resources(bytes: &[u8]) -> Option<&[u8]> {
@@ -295,4 +326,20 @@ pub(crate) fn register_decoding_hook() {
     ) {
         image::hooks::register_format_detection_hook("psd".into(), b"8BPS", None);
     }
+}
+
+#[test]
+fn saved_resource_lengths_and_dpi_are_independent_of_the_composite() {
+    let mut data = b"8BPS\0\x01\0\0\0\0\0\0\0\x03\0\0\0\x05\0\0\0\x04\0\x08\0\x03\0\0\0\0".to_vec();
+    data.extend(40u32.to_be_bytes());
+    data.extend(b"8BIM\x03\xed\0\0\0\0\0\x10");
+    for dpi in [300u32, 150] {
+        data.extend((dpi << 16).to_be_bytes());
+        data.extend([0; 4]);
+    }
+    data.extend(b"8BIM\x0b\xb7\0\0\0\0\0\0");
+    let resources = print_resources(&data).unwrap();
+    assert_eq!(resources.dpi, Some((300., 150.)));
+    assert!(resources.clipping_path);
+    assert!(print_resources(&data[..data.len() - 1]).is_none());
 }

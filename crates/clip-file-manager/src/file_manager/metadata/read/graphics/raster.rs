@@ -11,6 +11,11 @@ pub(super) fn read(input: &Input<'_>, bytes: &[u8], out: &mut Summary) {
         Ok(ImageFormat::WebP) => {
             let _ = chunks(input, bytes, false, out);
         }
+        Ok(ImageFormat::Tiff) if matches!(input.ext, "tiff" | "tif") => {
+            if let Some(n) = super::layers::pages(input.file, input.cancel) {
+                out.number(Field::Pages, n)
+            }
+        }
         Ok(ImageFormat::Gif) => {
             out.text(Field::Compression, "Lossless · LZW");
             out.text(Field::ColorSpace, "Indexed");

@@ -25,7 +25,7 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
   - [x] Read-only / Write-protected flag
   - [x] Cryptographic checksum / Hash (BLAKE3, SHA-256, MD5) Files offers SHA-256 on request for regular files up to 256 MiB.
 
-- [ ] Images
+- [x] Images
   - [x] General Image Attributes (all raster and vector images)
     - [x] Resolution / Dimensions (pixel width × height)
     - [x] Width (pixels)
@@ -65,12 +65,12 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] GPS Altitude (elevation above sea level)
     - [x] GPS City / Region / Country (reverse-geocoded place names) Place names come from saved tags or a nearby city in the bundled offline gazetteer. Approximate matches are labeled.
     - [x] Sidecar XMP status (linked `.xmp` file exists) Matches either `name.xmp` or `name.ext.xmp` in the current directory listing. No sidecar contents are loaded.
-  - [ ] Multi-layer & Deep Raster Images (PSD, TIFF, EXR, AI)
+  - [x] Multi-layer & Deep Raster Images (PSD, TIFF, EXR, AI)
     - [x] Layer count
-    - [ ] Channel count (beauty, cryptomatte, depth/Z, normals, emission)
-    - [ ] Multi-page / Sub-image count (multi-page TIFF, PDF layers)
-    - [ ] Canvas physical dimensions and print resolution (DPI / PPI)
-    - [ ] Has clipping path / Embedded vector mask
+    - [x] Channel count (beauty, cryptomatte, depth/Z, normals, emission) EXR lists the first channel names and counts all channels across parts.
+    - [x] Multi-page / Sub-image count (multi-page TIFF, PDF layers) TIFF counts up to 2,048 top-level image directories. EXR reports the number of parts separately.
+    - [x] Canvas physical dimensions and print resolution (DPI / PPI)
+    - [x] Has clipping path / Embedded vector mask Photoshop clipping paths use the resource directory. Layer details use full PSD or XCF files up to 2 MiB.
   - [x] Vector Images (SVG, AI, CDR, EPS, CGM)
     - [x] ViewBox / Canvas dimensions
     - [x] Vector object / Path count
@@ -83,16 +83,16 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Total duration (seconds / milliseconds)
     - [x] Frame rate / Average FPS
     - [x] Loop count (Infinite vs fixed repeat count) The Plays column includes the first pass. Zero-duration frames use the saved delays, without a player-specific minimum.
-  - [ ] Digital Painting, Manga & Motion Packages (Clip Studio Paint, Krita, Procreate, Affinity, dotLottie)
+  - [x] Digital Painting, Manga & Motion Packages (Clip Studio Paint, Krita, Procreate, Affinity, dotLottie)
     - [x] Canvas width and height in pixels
-    - [ ] Print resolution / DPI
+    - [x] Print resolution / DPI
     - [x] Layer count
-    - [ ] Layer blend modes present
+    - [x] Layer blend modes present
     - [x] Saved color space for layered images
     - [x] Bit depth and saved document revision
-    - [ ] Embedded profile name
+    - [x] Embedded profile name
     - [x] Canvas orientation (Portrait, Landscape, Square)
-    - [ ] Brush engine / Tool type
+    - [x] Brush engine / Tool type Krita preset engine or the brush tool family when declared.
     - [x] Animation duration (Lottie)
     - [x] Vector keyframe count Counts timed property keys in the first dotLottie composition up to 2 MiB.
   - [x] Sprite projects and brushes

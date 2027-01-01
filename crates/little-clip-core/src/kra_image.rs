@@ -196,6 +196,9 @@ fn canvas(fields: &Fields) -> Result<Summary, String> {
     Ok(Summary {
         dimensions: (width, height),
         depth: None,
+        dpi: number(fields, "x-res")
+            .ok()
+            .zip(number(fields, "y-res").ok()),
         profile: fields.get("profile").cloned(),
         color_mode: fields.get("colorspacename").cloned().unwrap_or_default(),
         layers: Vec::new(),

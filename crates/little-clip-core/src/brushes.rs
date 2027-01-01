@@ -231,19 +231,45 @@ fn brushkit_bytes(brush: &BrushPreset) -> usize {
 /// Returns an error for an unreadable or unsupported file, an unrecognized
 /// brush library, or a cancelled request.
 pub fn count_brushes(path: &Path, cancelled: &AtomicBool) -> Result<usize, String> {
+    inventory(path, cancelled).map(|(n, _)| n)
+}
+
+/// Number of presets and the first preset's tool when supplied by the format.
+/// Does not create any stroke samples.
+///
+/// # Errors
+/// Invalid or oversized libraries and cancelled reads return an error.
+pub fn inventory(path: &Path, cancelled: &AtomicBool) -> Result<(usize, String), String> {
     let format =
         BrushFormat::from_path(path).ok_or_else(|| "Unsupported brush format".to_owned())?;
     let bytes = read_brush_snapshot(path, cancelled)?;
+    let mut engine = String::new();
     let count = match format {
         BrushFormat::Abr | BrushFormat::ProcreateBrushset => brushkit_count(format, &bytes)?,
         BrushFormat::AffinityBrushes => affinity::count(&bytes, cancelled)?,
         BrushFormat::GimpGih => gimp::count_gih(&bytes)?,
-        _ => load_brush_bytes(format, &bytes, "Brush", 1, cancelled)?.total_count,
+        BrushFormat::KritaPreset => {
+            engine = krita::preset_engine(&bytes)?;
+            1
+        }
+        _ => {
+            engine = match format {
+                BrushFormat::GimpGbr => "GIMP bitmap",
+                BrushFormat::GimpVbr => "GIMP parametric",
+                BrushFormat::MyPaint => "MyPaint",
+                _ => "",
+            }
+            .to_owned();
+            load_brush_bytes(format, &bytes, "Brush", 1, cancelled)?.total_count
+        }
     };
     if cancelled.load(Ordering::Relaxed) {
         return Err("Cancelled".into());
     }
-    Ok(count)
+    if format == BrushFormat::GimpGih {
+        engine = "GIMP image hose".to_owned()
+    }
+    Ok((count, engine))
 }
 
 fn read_brush_snapshot(path: &Path, cancelled: &AtomicBool) -> Result<Vec<u8>, String> {
@@ -450,6 +476,12 @@ mod tests {
         writer.write_image_data(&[220; 64]).unwrap();
         writer.finish().unwrap();
         bytes
+    }
+
+    #[test]
+    fn engine_is_available_without_drawing_a_sample() {
+        let bytes = make_kpp(r#"<Preset paintopid="colorsmudge"/>"#);
+        assert_eq!(krita::preset_engine(&bytes).unwrap(), "colorsmudge");
     }
 
     #[test]

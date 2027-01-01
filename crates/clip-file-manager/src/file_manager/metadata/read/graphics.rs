@@ -1,6 +1,7 @@
 //! Source properties only. Sorting doesn't create specimens or grade a sample.
 use super::*;
 mod animation;
+mod layers;
 mod photo;
 mod raster;
 use clip_file_formats::{
@@ -23,10 +24,12 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
             }
         }
         Category::Image => image(input, out)?,
-        Category::Brushes => out.number(
-            Field::BrushCount,
-            little_clip_core::brushes::count_brushes(&input.entry.path, input.cancel)?,
-        ),
+        Category::Brushes => {
+            let (count, engine) =
+                little_clip_core::brushes::inventory(&input.entry.path, input.cancel)?;
+            out.number(Field::BrushCount, count);
+            out.text(Field::BrushEngine, engine);
+        }
         Category::Font => font(input, out)?,
         Category::ColorProfile => {
             let bytes = prefix(input.file, 2 << 20)?;
@@ -207,14 +210,8 @@ pub(super) fn layers(
     cancel: &AtomicBool,
     out: &mut Summary,
 ) -> Result<(), String> {
-    use little_clip_core::{kra_image, psd_image, xcf_image};
     let info = match ext {
-        "psd" => psd_image::inventory(file)?,
-        "kra" | "ora" => kra_image::inspect_file(file)?.into(),
-        "xcf" => xcf_image::inventory(
-            &prefix(file, 1 << 20)?,
-            file.metadata().map_err(|e| e.to_string())?.len(),
-        )?,
+        "psd" | "kra" | "ora" | "xcf" => layers::metadata(file, ext, out)?,
         _ => inspection::layer_inventory(file, ext, cancel)?,
     };
     if let Some((w, h)) = info.dimensions {
