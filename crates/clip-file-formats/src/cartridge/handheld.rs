@@ -22,6 +22,11 @@ pub(super) fn game_boy(rom: &Rom<'_>) -> Result<Document, String> {
         _ => "Monochrome",
     };
     d.field("Display", mode);
+    if h[0x4b] == 0x33 {
+        d.field("Maker code", text(&h[0x44..0x46]));
+    } else if h[0x4b] != 0 {
+        d.field("Maker code", format!("0x{:02X}", h[0x4b]));
+    }
     d.field(
         "Destination",
         match h[0x4a] {

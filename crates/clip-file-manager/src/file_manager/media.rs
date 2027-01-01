@@ -440,6 +440,7 @@ pub(super) struct VideoMetadata {
     pub(super) codec: String,
     pub(super) size_bytes: u64,
     pub(super) frame_interval_ms: u64,
+    pub(super) frame_rate: Option<f64>,
     pub(super) description: String,
     pub(super) audio_description: String,
     pub(super) audio_tracks: u32,
@@ -518,6 +519,7 @@ fn read_video(
     if camera {
         video_details::camera_description(&mut description, &value, trailer);
     }
+    let frame_rate = video_details::frame_rate(video);
     let header = VideoMetadata {
         source,
         dimensions: (width, height),
@@ -529,7 +531,8 @@ fn read_video(
         stream,
         size_bytes,
         codec: video["codec_name"].as_str().unwrap_or_default().into(),
-        frame_interval_ms: video_details::frame_rate(video)
+        frame_rate,
+        frame_interval_ms: frame_rate
             .map(|fps| (1000.0 / fps).ceil().clamp(1.0, 60_000.0) as u64)
             .unwrap_or(40),
         description,

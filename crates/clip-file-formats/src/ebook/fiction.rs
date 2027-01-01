@@ -64,6 +64,7 @@ fn metadata(node: Node<'_, '_>) -> Metadata {
             .next()
             .map(text)
             .unwrap_or_default(),
+        language: children(node, "lang").next().map(text),
         authors: children(node, "author")
             .map(author)
             .filter(|s| !s.is_empty())
@@ -162,7 +163,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Book, String> {
     let document = document(bytes)?;
     let root = document.root_element();
     let info = info(&document)?;
-    let Metadata { title, authors } = metadata(info);
+    let Metadata { title, authors, .. } = metadata(info);
     let images = images(root)?;
     let cover = children(info, "coverpage")
         .flat_map(|page| children(page, "image"))

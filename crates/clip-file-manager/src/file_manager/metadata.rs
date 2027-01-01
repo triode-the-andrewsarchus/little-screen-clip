@@ -54,6 +54,18 @@ pub(super) enum Field {
     Longitude,
     Positions,
     Shapes,
+    Rate,
+    Channels,
+    Fps,
+    Captured,
+    Camera,
+    Focal,
+    Market,
+    Maker,
+    Distance,
+    Body,
+    Layers,
+    Language,
     Filename,
 }
 impl Field {
@@ -61,7 +73,11 @@ impl Field {
         match self {
             Self::TrackStart | Self::TrackEnd => 186.0,
             Self::Title | Self::Author | Self::Album | Self::Artist => 140.0,
-            Self::Latitude | Self::Longitude => 100.0,
+            Self::Latitude | Self::Longitude | Self::Distance => 100.0,
+            Self::Body => 112.0,
+            Self::Camera => 138.0,
+            Self::Captured => 168.0,
+            Self::Language => 104.0,
             _ => (self.label().len() as f32 * 7.0 + 32.0).max(70.0),
         }
     }
@@ -96,135 +112,28 @@ impl Field {
             Self::Latitude => "Lat",
             Self::Longitude => "Lon",
             Self::Positions => "Positions",
-            Self::Shapes => "Shapes",
+            Self::Shapes => "Features",
+            Self::Rate => "Sample rate",
+            Self::Channels => "Channels",
+            Self::Fps => "Frame rate",
+            Self::Captured => "Captured",
+            Self::Camera => "Camera",
+            Self::Focal => "Focal length",
+            Self::Market => "Region",
+            Self::Maker => "Publisher code",
+            Self::Distance => "Distance",
+            Self::Body => "Body",
+            Self::Layers => "Layers",
+            Self::Language => "Language",
             Self::Filename => "Filename",
         }
     }
 }
-#[derive(Clone, Default)]
-struct Summary {
-    family: Option<Category>,
-    artist: String,
-    album: String,
-    genre: String,
-    duration: Option<u64>,
-    modules: Option<u64>,
-    cables: Option<u64>,
-    rows: Option<u64>,
-    width: Option<u32>,
-    height: Option<u32>,
-    codec: String,
-    title: String,
-    author: String,
-    pages: Option<u64>,
-    brush_count: Option<u64>,
-    console: Option<&'static str>,
-    greetings: Option<u64>,
-    lore: Option<u64>,
-    nodes: Option<u64>,
-    links: Option<u64>,
-    instruments: Option<u64>,
-    regions: Option<u64>,
-    track_times: Option<[chrono::DateTime<chrono::Utc>; 2]>,
-    coordinates: Option<[i64; 2]>,
-    positions: Option<u64>,
-    shapes: Option<u64>,
-}
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Value {
-    Text(String),
-    Number(u64),
-    Signed(i64),
-}
-impl Summary {
-    fn text(&self, field: Field) -> Option<&str> {
-        match field {
-            Field::Artist => Some(&self.artist),
-            Field::Album => Some(&self.album),
-            Field::Genre => Some(&self.genre),
-            Field::Codec => Some(&self.codec),
-            Field::Title => Some(&self.title),
-            Field::Author | Field::Creator => Some(&self.author),
-            Field::Console => self.console,
-            _ => None,
-        }
-    }
-    fn number(&self, field: Field) -> Option<u64> {
-        match field {
-            Field::Duration => self.duration,
-            Field::Modules => self.modules,
-            Field::Cables => self.cables,
-            Field::Rows => self.rows,
-            Field::Width => self.width.map(u64::from),
-            Field::Height => self.height.map(u64::from),
-            Field::Pixels => self
-                .width
-                .zip(self.height)
-                .map(|(width, height)| u64::from(width) * u64::from(height)),
-            Field::Pages => self.pages,
-            Field::BrushCount => self.brush_count,
-            Field::Greetings => self.greetings,
-            Field::Lore => self.lore,
-            Field::Nodes => self.nodes,
-            Field::Links => self.links,
-            Field::Instruments => self.instruments,
-            Field::Regions => self.regions,
-            Field::Positions => self.positions,
-            Field::Shapes => self.shapes,
-            _ => None,
-        }
-    }
-    fn value(&self, field: Field) -> Option<Value> {
-        match field {
-            Field::TrackStart | Field::TrackEnd => {
-                return self
-                    .track_time(field)
-                    .map(|time| Value::Signed(time.timestamp_micros()));
-            }
-            Field::Latitude | Field::Longitude => {
-                return self.coordinate(field).map(Value::Signed);
-            }
-            _ => {}
-        }
-        self.text(field)
-            .filter(|text| !text.is_empty())
-            .map(|text| Value::Text(text.to_lowercase()))
-            .or_else(|| self.number(field).map(Value::Number))
-    }
-    fn cell(&self, field: Field) -> String {
-        match field {
-            Field::TrackStart | Field::TrackEnd => {
-                return self.track_time(field).map_or_else(String::new, |time| {
-                    time.format("%Y-%m-%d %H:%M:%S UTC").to_string()
-                });
-            }
-            Field::Latitude | Field::Longitude => {
-                return self
-                    .coordinate(field)
-                    .map_or_else(String::new, |value| format!("{:.5}°", value as f64 / 1e6));
-            }
-            _ => {}
-        }
-        if let Some(text) = self.text(field) {
-            return text.into();
-        }
-        self.number(field)
-            .map_or_else(String::new, |number| match field {
-                Field::Duration if number < 1000 => format!("{number} ms"),
-                Field::Duration => format!("{}:{:02}", number / 60_000, number / 1000 % 60),
-                Field::Pixels => format!("{:.2} MP", number as f64 / 1_000_000.0),
-                _ => number.to_string(),
-            })
-    }
+mod values;
+use values::Summary;
+#[cfg(test)]
+use values::Value;
 
-    fn track_time(&self, field: Field) -> Option<chrono::DateTime<chrono::Utc>> {
-        Some(self.track_times?[usize::from(field == Field::TrackEnd)])
-    }
-
-    fn coordinate(&self, field: Field) -> Option<i64> {
-        Some(self.coordinates?[usize::from(field == Field::Longitude)])
-    }
-}
 #[derive(Default)]
 pub(super) struct Metadata {
     /// Frozen for one layout, including its sorting, headers and hit targets.
@@ -247,11 +156,10 @@ pub(super) struct Metadata {
     last_order: Option<std::time::Instant>,
 }
 fn eligible(entry: &Entry) -> bool {
-    entry.regular_file
-        && entry.system.is_none()
-        && !entry.symlink
-        && entry.identity.is_some()
-        && read::supported(entry)
+    can_read(entry) && read::supported(entry)
+}
+fn can_read(entry: &Entry) -> bool {
+    entry.regular_file && entry.system.is_none() && !entry.symlink && entry.identity.is_some()
 }
 fn key(entry: &Entry) -> Key {
     (entry.path.clone(), entry.revision)
@@ -335,11 +243,8 @@ impl Metadata {
         };
         self.progress.entry(family).or_default().0 += 1;
         if let Ok(summary) = result {
-            for &field in family.fields() {
-                if summary.value(field).is_some() {
-                    self.present.insert((family, field));
-                }
-            }
+            self.present
+                .extend(summary.fields().map(|field| (family, field)));
         }
     }
     pub fn step(&mut self, ctx: &egui::Context, directory: &Directory) -> bool {
@@ -415,30 +320,26 @@ impl Metadata {
             }
         )
     }
-    pub fn cell(&self, entry: &Entry, field: Field) -> String {
-        if !eligible(entry) {
-            return "—".into();
-        }
-        match self.values.get(&key(entry)) {
-            Some(Ok(summary)) => {
-                let text = summary.cell(field);
-                if text.is_empty() { "—".into() } else { text }
-            }
-            Some(Err(_)) => "Unavailable".into(),
-            None => if self.values.len() >= CAPACITY {
-                "Not analyzed"
-            } else {
-                "Pending"
-            }
-            .into(),
-        }
+    #[cfg(test)]
+    pub fn cell(&self, entry: &Entry, field: Field) -> &str {
+        self.cell_text(entry, self.values.get(&key(entry)), field)
     }
-    pub fn error(&self, entry: &Entry) -> Option<&str> {
-        self.values
-            .get(&key(entry))?
-            .as_ref()
-            .err()
-            .map(String::as_str)
+    fn cell_text<'a>(
+        &self,
+        entry: &Entry,
+        result: Option<&'a ResultSummary>,
+        field: Field,
+    ) -> &'a str {
+        match result {
+            Some(Ok(summary)) => match summary.cell(field) {
+                "" => "—",
+                value => value,
+            },
+            Some(Err(_)) => "Unavailable",
+            None if !can_read(entry) => "—",
+            None if self.values.len() >= CAPACITY => "Not analyzed",
+            None => "Pending",
+        }
     }
     pub fn sort(&self, family: Category) -> Option<(Field, bool)> {
         self.sorts.get(&family).copied()
@@ -471,7 +372,7 @@ impl Metadata {
                     (index, value)
                 })
                 .collect::<Vec<_>>();
-            keys.sort_by(|a, b| sorting::available(a.1.as_ref(), b.1.as_ref(), descending));
+            keys.sort_by(|a, b| sorting::available(a.1, b.1, descending));
             for (slot, (index, _)) in group.iter_mut().zip(keys) {
                 *slot = index;
             }
@@ -538,17 +439,22 @@ impl Metadata {
         entry: &Entry,
         colors: crate::ui_appearance::WorkbenchColors,
     ) {
+        if columns.metadata_fields().is_empty() {
+            return;
+        }
+        let result = self.values.get(&key(entry));
+        let error = result.and_then(|r| r.as_ref().err()).map(String::as_str);
         for (index, field) in columns.metadata_fields().iter().copied().enumerate() {
             let Some(cell) = columns.metadata_cell(row, index) else {
                 break;
             };
-            let text = self.cell(entry, field);
+            let text = self.cell_text(entry, result, field);
             super::ui::paint_text(
                 ui,
                 cell,
                 5.0,
                 cell.width() - 10.0,
-                &text,
+                text,
                 colors.text_secondary,
             );
             ui.interact(
@@ -556,7 +462,7 @@ impl Metadata {
                 ui.make_persistent_id(("metadata_cell", &entry.path, field)),
                 egui::Sense::hover(),
             )
-            .on_hover_text(self.error(entry).unwrap_or(&text));
+            .on_hover_text(error.unwrap_or(text));
         }
     }
 }
@@ -595,13 +501,9 @@ mod tests {
                 }
                 _ => "",
             };
-            state.values.insert(
-                key(entry),
-                Ok(Summary {
-                    artist: artist.into(),
-                    ..Default::default()
-                }),
-            );
+            let mut summary = Summary::default();
+            summary.text(Field::Artist, artist);
+            state.values.insert(key(entry), Ok(summary));
         }
         state
     }
@@ -641,13 +543,11 @@ mod tests {
     }
     #[test]
     fn numeric_duration_and_casefolded_tags_are_typed_and_missing_is_not_zero() {
-        let summary = Summary {
-            artist: "Artist".into(),
-            duration: Some(123_456),
-            ..Default::default()
-        };
-        assert!(summary.value(Field::Artist) == Some(Value::Text("artist".into())));
-        assert!(summary.value(Field::Duration) == Some(Value::Number(123_456)));
+        let mut summary = Summary::default();
+        summary.text(Field::Artist, "Artist");
+        summary.number(Field::Duration, 123_456);
+        assert!(summary.value(Field::Artist) == Some(&Value::Text("artist".into())));
+        assert!(summary.value(Field::Duration) == Some(&Value::Number(123_456)));
         assert!(summary.value(Field::Genre).is_none());
         assert_eq!(summary.cell(Field::Duration), "2:03");
     }
@@ -749,14 +649,9 @@ mod tests {
         for (index, entry) in directory.entries.iter_mut().enumerate() {
             entry.path.set_extension("png");
             entry.name = format!("picture-{index}.png");
-            state.values.insert(
-                key(entry),
-                Ok(Summary {
-                    width: Some([10, 2, 3][index]),
-                    height: Some(10),
-                    ..Default::default()
-                }),
-            );
+            let mut summary = Summary::default();
+            summary.dimensions([10, 2, 3][index], 10);
+            state.values.insert(key(entry), Ok(summary));
         }
         let mut visible = vec![0, 1, 2];
         state.classify(&directory);
@@ -779,15 +674,12 @@ mod tests {
         state.toggle_sort(Category::Image, Field::Filename);
         assert!(state.sort(Category::Image).is_none());
         assert_eq!(state.sort(Category::Document), Some((Field::Pages, false)));
-        let summary = Summary {
-            width: Some(u32::MAX),
-            height: Some(u32::MAX),
-            pages: Some(10),
-            duration: Some(305),
-            ..Default::default()
-        };
-        assert!(summary.value(Field::Pixels) == Some(Value::Number(u64::from(u32::MAX).pow(2))));
-        assert!(summary.value(Field::Pages) == Some(Value::Number(10)));
+        let mut summary = Summary::default();
+        summary.dimensions(u32::MAX, u32::MAX);
+        summary.number(Field::Pages, 10);
+        summary.number(Field::Duration, 305);
+        assert!(summary.value(Field::Pixels) == Some(&Value::Number(u64::from(u32::MAX).pow(2))));
+        assert!(summary.value(Field::Pages) == Some(&Value::Number(10)));
         assert_eq!(summary.cell(Field::Duration), "305 ms");
         assert_eq!(
             Category::Document.fields(),
@@ -972,10 +864,21 @@ mod tests {
             super::super::filesystem::read_directory(folder.path(), &AtomicBool::new(false))
                 .unwrap();
         let summary = read::load(&directory.entries[0], &AtomicBool::new(false)).unwrap();
-        assert_eq!(summary.artist, "Artist");
-        assert_eq!(summary.album, "Album");
-        assert_eq!(summary.genre, "Jazz");
-        assert!(summary.duration.is_some_and(|ms| (250..=350).contains(&ms)));
+        assert_eq!(summary.cell(Field::Artist), "Artist");
+        assert_eq!(summary.cell(Field::Album), "Album");
+        assert_eq!(summary.cell(Field::Genre), "Jazz");
+        assert!(matches!(
+            summary.value(Field::Duration),
+            Some(&Value::Number(250..=350))
+        ));
+        assert!(matches!(
+            summary.value(Field::Rate),
+            Some(&Value::Number(1..))
+        ));
+        assert!(matches!(
+            summary.value(Field::Channels),
+            Some(&Value::Number(1..))
+        ));
         assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
     }
 }

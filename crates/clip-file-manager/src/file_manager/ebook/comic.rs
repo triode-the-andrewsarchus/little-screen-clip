@@ -37,6 +37,15 @@ impl Archive {
     }
 }
 
+pub(in crate::file_manager) fn page_count(
+    file: &File,
+    path: &Path,
+    cancel: &AtomicBool,
+) -> Result<usize, String> {
+    let (_, pages) = Archive::open(file.try_clone().map_err(|e| e.to_string())?, path, cancel)?;
+    Ok(pages.iter().filter(|name| comic_page_name(name)).count())
+}
+
 pub(super) struct Document {
     archive: Mutex<Archive>,
     source_file: File,

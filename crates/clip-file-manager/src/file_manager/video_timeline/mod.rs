@@ -467,6 +467,7 @@ mod tests {
             codec: "h264".into(),
             size_bytes: 0,
             frame_interval_ms: 33,
+            frame_rate: None,
             description: String::new(),
             audio_description: String::new(),
             audio_tracks: 0,

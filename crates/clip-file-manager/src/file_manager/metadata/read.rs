@@ -1,178 +1,228 @@
 //! Reuses each format's bounded header/package reader, never rendered previews.
 use super::{
-    Entry, ResultSummary, Summary,
+    Entry, Field, ResultSummary, Summary,
     sorting::{self, Category},
 };
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    fs::File,
+    os::unix::fs::FileExt,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
-fn reflowable_book(entry: &Entry) -> bool {
-    entry.path.extension().is_some_and(|extension| {
-        extension.eq_ignore_ascii_case("epub") || extension.eq_ignore_ascii_case("fb2")
-    })
-}
 pub(super) fn supported(entry: &Entry) -> bool {
-    super::identify::candidate(entry)
-        || entry.is_audio()
-        || entry.is_vcv_patch()
-        || entry.is_photo()
-        || entry.is_video()
-        || entry.is_brush()
-        || entry.is_geography()
-        || little_clip_core::pdf::is_pdf_path(&entry.path)
-        || reflowable_book(entry)
-        || little_clip_core::notebook::is_candidate_path(&entry.path)
-}
-pub(super) fn load(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
-    if cancel.load(Ordering::Relaxed) {
-        return Err("Metadata read cancelled".into());
-    }
-    super::super::filesystem::check_revision(&entry.path, entry.revision)?;
-    let source = crate::file_source::FileSource::capture(&entry.path)?;
-    let mut summary = match super::identify::probe(entry, cancel)? {
-        Some(result) => result,
-        None => read_tags(entry, cancel)?,
-    };
-    if summary.family == Some(sorting::family(entry)) {
-        summary.family = None;
-    }
-    source.check()?;
-    super::super::filesystem::check_revision(&entry.path, entry.revision)?;
-    if cancel.load(Ordering::Relaxed) {
-        return Err("Metadata read cancelled".into());
-    }
-    for text in [
-        &mut summary.artist,
-        &mut summary.album,
-        &mut summary.genre,
-        &mut summary.codec,
-        &mut summary.title,
-        &mut summary.author,
-    ] {
-        *text = text.trim().chars().take(512).collect();
-    }
-    Ok(summary)
+    super::identify::candidate(entry) || !sorting::family(entry).fields().is_empty()
 }
 
-fn read_tags(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
-    Ok(match sorting::family(entry) {
-        Category::Audio => audio(entry, cancel),
-        Category::VcvRack => vcv_patch(entry, cancel)?,
-        Category::Image | Category::Layered if entry.is_photo() => photo(entry, cancel)?,
-        Category::Video => video(entry, cancel)?,
-        Category::Book | Category::Handwriting
-            if little_clip_core::pdf::is_pdf_path(&entry.path)
-                || reflowable_book(entry)
-                || little_clip_core::notebook::is_candidate_path(&entry.path) =>
+pub(super) fn load(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
+    use super::super::filesystem::check_revision;
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Metadata read cancelled".into());
+    }
+    check_revision(&entry.path, entry.revision)?;
+    let (mut file, source) =
+        crate::file_source::ReadCheck::default().open(&entry.path, None, cancel)?;
+    let initial = sorting::family(entry);
+    let mut out = super::identify::probe(entry, &mut file, cancel)?.unwrap_or_default();
+    let family = out.family.unwrap_or(initial);
+    if out.fields().next().is_none() && !family.fields().is_empty() {
+        use std::io::Seek;
+        file.rewind().map_err(|e| e.to_string())?;
+        // Losing an optional tag must not undo positive format identification.
+        if let Err(error) = read_tags(family, entry, &mut file, cancel, &mut out)
+            && initial == family
         {
-            document(entry, cancel)?
+            return Err(error);
         }
-        Category::Gps | Category::VectorMap => geography(entry)?,
-        Category::Brushes => Summary {
-            brush_count: Some(
-                little_clip_core::brushes::count_brushes(&entry.path, cancel)? as u64,
-            ),
-            ..Default::default()
-        },
-        // An inconclusive hint leaves the ordinary type intact.
-        _ => Summary::default(),
-    })
+    }
+    out.family = (initial != family).then_some(family);
+    source.check_file(&file)?;
+    check_revision(&entry.path, entry.revision)?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Metadata read cancelled".into());
+    }
+    Ok(out)
 }
-fn audio(entry: &Entry, cancel: &AtomicBool) -> Summary {
+
+fn prefix(file: &File, limit: usize) -> Result<Vec<u8>, String> {
+    let size = file
+        .metadata()
+        .map_err(|e| e.to_string())?
+        .len()
+        .min(limit as u64) as usize;
+    let mut bytes = vec![0; size];
+    file.read_exact_at(&mut bytes, 0)
+        .map_err(|e| e.to_string())?;
+    Ok(bytes)
+}
+
+fn read_tags(
+    family: Category,
+    entry: &Entry,
+    file: &mut File,
+    cancel: &AtomicBool,
+    out: &mut Summary,
+) -> Result<(), String> {
+    match family {
+        Category::Audio => audio(entry, cancel, out),
+        Category::VcvRack => vcv_patch(entry, file, cancel, out)?,
+        Category::Image | Category::Layered if entry.is_photo() => photo(entry, file, cancel, out)?,
+        Category::Video => video(entry, cancel, out)?,
+        Category::Book | Category::Handwriting => document(entry, file, cancel, out)?,
+        Category::Gps | Category::VectorMap => geography(entry, file, cancel, out)?,
+        Category::Brushes => out.number(
+            Field::BrushCount,
+            little_clip_core::brushes::count_brushes(&entry.path, cancel)?,
+        ),
+        _ => {}
+    }
+    Ok(())
+}
+
+fn audio(entry: &Entry, cancel: &AtomicBool, out: &mut Summary) {
     let metadata = super::super::music::preview::metadata(&entry.path, cancel);
-    Summary {
-        artist: metadata.artist,
-        album: metadata.album,
-        genre: metadata.genre,
-        duration: (metadata.duration.is_finite() && metadata.duration > 0.0)
-            .then(|| (f64::from(metadata.duration) * 1000.0) as u64),
-        ..Default::default()
+    out.text(Field::Artist, metadata.artist);
+    out.text(Field::Album, metadata.album);
+    out.text(Field::Genre, metadata.genre);
+    if metadata.duration.is_finite() && metadata.duration > 0.0 {
+        out.number(
+            Field::Duration,
+            (f64::from(metadata.duration) * 1000.0).round() as u64,
+        );
+    }
+    if let Some(rate) = metadata.sample_rate {
+        out.number(Field::Rate, rate)
+    }
+    if let Some(channels) = metadata.channels {
+        out.number(Field::Channels, channels)
     }
 }
-fn vcv_patch(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
-    let bytes = crate::file_source::read_file_snapshot(
-        &entry.path,
+
+fn vcv_patch(
+    entry: &Entry,
+    file: &mut File,
+    cancel: &AtomicBool,
+    out: &mut Summary,
+) -> Result<(), String> {
+    let (bytes, _) = crate::file_source::read_held_snapshot(
+        file,
         clip_file_formats::vcv::MAX_PATCH_BYTES as usize,
-    )?;
+    )
+    .map_err(|e| e.to_string())?;
     if cancel.load(Ordering::Relaxed) {
         return Err("Metadata read cancelled".into());
     }
     let document = clip_file_formats::vcv::read_patch_bytes_for_path(&entry.path, &bytes)?;
-    Ok(Summary {
-        modules: document.modules.len().try_into().ok(),
-        cables: document.cables.len().try_into().ok(),
-        rows: document.row_count().try_into().ok(),
-        ..Default::default()
-    })
+    out.number(Field::Modules, document.modules.len());
+    out.number(Field::Cables, document.cables.len());
+    out.number(Field::Rows, document.row_count());
+    Ok(())
 }
-fn photo(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
+
+fn photo(entry: &Entry, file: &File, cancel: &AtomicBool, out: &mut Summary) -> Result<(), String> {
     let metadata = little_clip_core::gallery_image::metadata::probe_cancellable(
         &entry.path,
         entry.revision,
         cancel,
     )?;
-    let (width, height) = if (5..=8).contains(&metadata.orientation) {
+    let (w, h) = if (5..=8).contains(&metadata.orientation) {
         (metadata.height, metadata.width)
     } else {
         (metadata.width, metadata.height)
     };
-    Ok(Summary {
-        width: Some(width),
-        height: Some(height),
-        ..Default::default()
-    })
-}
-fn video(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
-    let metadata = super::super::media::inspect_video_header(&entry.path, cancel)?;
-    Ok(Summary {
-        width: Some(metadata.dimensions.0),
-        height: Some(metadata.dimensions.1),
-        codec: metadata.codec,
-        duration: (metadata.duration_ms > 0).then_some(metadata.duration_ms),
-        ..Default::default()
-    })
-}
-fn document(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
-    if little_clip_core::pdf::is_pdf_path(&entry.path) {
-        let metadata = little_clip_core::pdf::get_pdf_info_cancellable(&entry.path, cancel)?;
-        Ok(Summary {
-            title: metadata.title.unwrap_or_default(),
-            author: metadata.author.unwrap_or_default(),
-            pages: metadata.page_count.try_into().ok(),
-            ..Default::default()
-        })
-    } else if reflowable_book(entry) {
-        let metadata = clip_file_formats::ebook::read_metadata(&entry.path, cancel)?;
-        Ok(Summary {
-            title: metadata.title,
-            author: metadata.authors.join("; "),
-            ..Default::default()
-        })
-    } else if little_clip_core::notebook::is_candidate_path(&entry.path) {
-        let metadata = little_clip_core::notebook::inspect(&entry.path, cancel)?;
-        Ok(Summary {
-            pages: metadata.pages.len().try_into().ok(),
-            ..Default::default()
-        })
-    } else {
-        Err("Document tags are not available for this format".into())
+    out.dimensions(w, h);
+    // Only the embedded header, never a sidecar, RAW development or an external export.
+    let tags = little_clip_ops::metadata::extract_image_metadata(&prefix(file, 256 << 10)?);
+    if let Some(date) = tags.date_time {
+        out.text(Field::Captured, date);
     }
+    if let Some(model) = tags.model.or(tags.make) {
+        out.text(Field::Camera, model);
+    }
+    if let Some(mm) = tags.focal_length {
+        out.measurement(Field::Focal, mm.into(), format!("{mm} mm"));
+    }
+    Ok(())
 }
 
-fn geography(entry: &Entry) -> ResultSummary {
+fn video(entry: &Entry, cancel: &AtomicBool, out: &mut Summary) -> Result<(), String> {
+    let metadata = super::super::media::inspect_video_header(&entry.path, cancel)?;
+    out.dimensions(metadata.dimensions.0, metadata.dimensions.1);
+    out.text(Field::Codec, metadata.codec);
+    if metadata.duration_ms > 0 {
+        out.number(Field::Duration, metadata.duration_ms);
+    }
+    if let Some(fps) = metadata.frame_rate {
+        out.measurement(Field::Fps, fps, format!("{fps:.2} fps"));
+    }
+    Ok(())
+}
+
+fn document(
+    entry: &Entry,
+    file: &File,
+    cancel: &AtomicBool,
+    out: &mut Summary,
+) -> Result<(), String> {
+    let path = &entry.path;
+    if little_clip_core::pdf::is_pdf_path(path) {
+        let metadata = little_clip_core::pdf::get_pdf_info_cancellable(path, cancel)?;
+        out.text(Field::Title, metadata.title.unwrap_or_default());
+        out.text(Field::Author, metadata.author.unwrap_or_default());
+        out.number(Field::Pages, metadata.page_count);
+    } else if matches!(
+        little_clip_core::file_format::lowercase_extension(path).as_deref(),
+        Some("epub" | "fb2")
+    ) {
+        let metadata = clip_file_formats::ebook::read_metadata(path, cancel)?;
+        out.text(Field::Title, metadata.title);
+        out.text(Field::Author, metadata.authors.join("; "));
+        if let Some(lang) = metadata.language {
+            out.text(Field::Language, lang);
+        }
+    } else if matches!(
+        little_clip_core::file_format::lowercase_extension(path).as_deref(),
+        Some("cbz" | "cbt" | "cbr" | "cb7")
+    ) {
+        out.number(
+            Field::Pages,
+            super::super::ebook::comic_page_count(file, path, cancel)?,
+        );
+    } else if little_clip_core::notebook::is_candidate_path(path) {
+        let metadata = little_clip_core::notebook::inspect(path, cancel)?;
+        out.number(Field::Pages, metadata.pages.len());
+    }
+    Ok(())
+}
+
+fn geography(
+    entry: &Entry,
+    file: &mut File,
+    cancel: &AtomicBool,
+    out: &mut Summary,
+) -> Result<(), String> {
     use little_clip_core::geography::{Document, basemap::wrap_lon};
-    let document = Document::from_path(&entry.path)?;
-    Ok(Summary {
-        track_times: document.recorded_range(),
-        coordinates: document
-            .geographic_bounds
-            .map(|[west, south, east, north]| {
-                [south.midpoint(north), wrap_lon(west.midpoint(east))]
-                    .map(|value| (value * 1e6).round() as i64)
-            }),
-        positions: Some(document.points as u64),
-        shapes: Some(document.shape_count() as u64),
-        ..Default::default()
-    })
+    let document = Document::from_desktop_handoff(&entry.path, file, cancel)?;
+    if let Some(range) = document.recorded_range() {
+        out.range(range);
+    }
+    if let Some([west, south, east, north]) = document.geographic_bounds {
+        let lat = south.midpoint(north);
+        let lon = wrap_lon(west.midpoint(east));
+        out.measurement(Field::Latitude, lat, format!("{lat:.5}°"));
+        out.measurement(Field::Longitude, lon, format!("{lon:.5}°"));
+    }
+    let distance = document.features.iter().map(|f| f.distance_m).sum::<f64>();
+    out.measurement(
+        Field::Distance,
+        distance,
+        format!("{:.2} km", distance / 1000.0),
+    );
+    out.number(Field::Positions, document.points);
+    out.number(Field::Shapes, document.shape_count());
+    if !document.layers.is_empty() {
+        out.number(Field::Layers, document.layers.len());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -203,6 +253,14 @@ mod tests {
         let dated_entry = entry(&gpx);
         assert_eq!(sorting::family(&dated_entry), Category::Gps);
         let track = load(&dated_entry, &cancel).unwrap();
+        assert_eq!(
+            track.value(Field::Duration),
+            Some(&Value::Number(1_500_000))
+        );
+        assert!(matches!(
+            track.value(Field::Distance),
+            Some(Value::Signed(1..))
+        ));
         assert_eq!(track.cell(Field::TrackStart), "2026-11-09 15:00:00 UTC");
         assert_eq!(track.cell(Field::TrackEnd), "2026-11-09 15:25:00 UTC");
         let shapes = load(&entry(&geojson), &cancel).unwrap();
@@ -210,14 +268,14 @@ mod tests {
         assert_eq!(shapes.value(Field::TrackEnd), None);
         assert_eq!(
             shapes.value(Field::Latitude),
-            Some(Value::Signed(47_620_000))
+            Some(&Value::Signed(47_620_000))
         );
         assert_eq!(
             shapes.value(Field::Longitude),
-            Some(Value::Signed(-122_350_000))
+            Some(&Value::Signed(-122_350_000))
         );
-        assert_eq!(shapes.value(Field::Shapes), Some(Value::Number(3)));
-        assert_eq!(shapes.value(Field::Positions), Some(Value::Number(15)));
+        assert_eq!(shapes.value(Field::Shapes), Some(&Value::Number(3)));
+        assert_eq!(shapes.value(Field::Positions), Some(&Value::Number(15)));
     }
 
     #[test]
@@ -229,8 +287,11 @@ mod tests {
         std::fs::write(&path, &bytes[..33]).unwrap();
         assert!(image::open(&path).is_err());
         let summary = load(&entry(&path), &AtomicBool::new(false)).unwrap();
-        assert_eq!((summary.width, summary.height), (Some(48), Some(32)));
-        assert!(summary.value(Field::Pixels) == Some(Value::Number(1536)));
+        assert_eq!(
+            (summary.cell(Field::Width), summary.cell(Field::Height)),
+            ("48", "32")
+        );
+        assert!(summary.value(Field::Pixels) == Some(&Value::Number(1536)));
     }
     #[test]
     fn ordinary_books_and_video_headers_share_their_existing_source_readers() {
@@ -245,16 +306,44 @@ mod tests {
             std::fs::copy(fixtures.join(source), &path).unwrap();
             let summary = load(&entry(&path), &AtomicBool::new(false)).unwrap();
             if name.ends_with("epub") {
-                assert_eq!(summary.title, "A Small Journey");
-                assert_eq!(summary.author, "Example Author");
-                assert!(summary.pages.is_none());
+                assert_eq!(summary.cell(Field::Title), "A Small Journey");
+                assert_eq!(summary.cell(Field::Author), "Example Author");
+                assert_eq!(summary.cell(Field::Language), "en");
+                assert!(summary.value(Field::Pages).is_none());
             } else {
-                assert_eq!((summary.width, summary.height), (Some(160), Some(90)));
-                assert!(!summary.codec.is_empty());
+                assert_eq!(
+                    (summary.cell(Field::Width), summary.cell(Field::Height)),
+                    ("160", "90")
+                );
+                assert!(!summary.cell(Field::Codec).is_empty());
+                assert!(matches!(
+                    summary.value(Field::Fps),
+                    Some(Value::Signed(1..))
+                ));
             }
             assert!(load(&entry(&path), &AtomicBool::new(true)).is_err());
         }
     }
+    #[test]
+    fn counts_comic_pages_from_the_inventory() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["comic.cbz", "comic.cbt", "comic.cbr", "comic.cb7"] {
+            let path = dir.path().join(name);
+            std::fs::copy(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures")
+                    .join(name),
+                &path,
+            )
+            .unwrap();
+            let summary = load(&entry(&path), &AtomicBool::new(false)).unwrap();
+            assert!(
+                matches!(summary.value(Field::Pages), Some(Value::Number(1..))),
+                "{name}"
+            );
+        }
+    }
+
     #[test]
     fn notebook_hints_do_not_confuse_cells_with_handwritten_pages() {
         let directory = tempfile::tempdir().unwrap();
@@ -314,9 +403,9 @@ mod tests {
             assert!(supported(&file));
             assert_eq!(sorting::family(&file), Category::VcvRack);
             let summary = load(&file, &AtomicBool::new(false)).unwrap();
-            assert_eq!(summary.value(Field::Modules), Some(Value::Number(4)));
-            assert_eq!(summary.value(Field::Cables), Some(Value::Number(3)));
-            assert_eq!(summary.value(Field::Rows), Some(Value::Number(3)));
+            assert_eq!(summary.value(Field::Modules), Some(&Value::Number(4)));
+            assert_eq!(summary.value(Field::Cables), Some(&Value::Number(3)));
+            assert_eq!(summary.value(Field::Rows), Some(&Value::Number(3)));
             assert!(load(&file, &AtomicBool::new(true)).is_err());
         }
 
@@ -346,9 +435,9 @@ mod tests {
         assert!(supported(&strip_file));
         assert_eq!(sorting::family(&strip_file), Category::VcvRack);
         let strip_summary = load(&strip_file, &AtomicBool::new(false)).unwrap();
-        assert_eq!(strip_summary.value(Field::Modules), Some(Value::Number(3)));
-        assert_eq!(strip_summary.value(Field::Cables), Some(Value::Number(1)));
-        assert_eq!(strip_summary.value(Field::Rows), Some(Value::Number(0)));
+        assert_eq!(strip_summary.value(Field::Modules), Some(&Value::Number(3)));
+        assert_eq!(strip_summary.value(Field::Cables), Some(&Value::Number(1)));
+        assert_eq!(strip_summary.value(Field::Rows), Some(&Value::Number(0)));
         assert!(load(&strip_file, &AtomicBool::new(true)).is_err());
     }
 }

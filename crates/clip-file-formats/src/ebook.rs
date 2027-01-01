@@ -38,6 +38,8 @@ pub struct Metadata {
     pub title: String,
     /// Dublin Core creators, in authored order.
     pub authors: Vec<String>,
+    /// First declared language tag, without inferring it from the title.
+    pub language: Option<String>,
 }
 
 /// Reads EPUB package or FictionBook tags through a guarded file handle.
@@ -89,6 +91,7 @@ fn publication_metadata(document: &Xml<'_>) -> Result<Metadata, String> {
             .map(text)
             .unwrap_or_default(),
         authors: named(metadata, "creator").map(text).collect(),
+        language: named(metadata, "language").next().map(text),
     })
 }
 
@@ -150,7 +153,7 @@ impl Book {
         let metadata = named(doc.root(), "metadata")
             .next()
             .ok_or("Missing EPUB metadata")?;
-        let Metadata { title, authors } = publication_metadata(&doc)?;
+        let Metadata { title, authors, .. } = publication_metadata(&doc)?;
         let items = manifest(&doc, &package)?;
         check_encryption(&mut zip, &items)?;
         let cover = cover(metadata, &items);

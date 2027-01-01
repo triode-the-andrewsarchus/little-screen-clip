@@ -1,6 +1,6 @@
 //! Refine ambiguous type groups in the same bounded jobs as sortable tags.
 //! A negative probe must leave the ordinary image, code or spreadsheet intact.
-use super::{Category, Entry, Summary};
+use super::{Category, Entry, Field, Summary};
 use crate::file_manager::{multisample, reference};
 use clip_file_formats::{cartridge, character_card::ImageMetadata, inspection, workflow::Graph};
 use little_clip_core::{diagram, file_format, geography::trajectory::Trajectory};
@@ -58,18 +58,32 @@ pub(in crate::file_manager) fn candidate(entry: &Entry) -> bool {
     kind(entry).is_some()
 }
 
-pub(super) fn probe(entry: &Entry, cancel: &AtomicBool) -> Result<Option<Summary>, String> {
+pub(super) fn probe(
+    entry: &Entry,
+    file: &mut File,
+    cancel: &AtomicBool,
+) -> Result<Option<Summary>, String> {
     let Some(kind) = kind(entry) else {
         return Ok(None);
     };
     match kind {
         Probe::Cartridge => {
             let rom = cartridge::Document::read(&entry.path, cancel)?;
-            return Ok(Some(Summary {
-                title: rom.title,
-                console: Some(cartridge::platform_name(rom.platform)),
-                ..Default::default()
-            }));
+            let mut out = Summary::default();
+            out.text(Field::Title, rom.title);
+            out.text(Field::Console, cartridge::platform_name(rom.platform));
+            for (name, value) in &rom.facts {
+                match *name {
+                    "Destination" | "Region" | "Region flags" | "Market hint"
+                        if value != "Unknown" =>
+                    {
+                        out.text(Field::Market, value)
+                    }
+                    "Maker code" => out.text(Field::Maker, value),
+                    _ => {}
+                }
+            }
+            return Ok(Some(out));
         }
         Probe::Sampler => {
             return multisample::inventory(&entry.path, cancel)
@@ -77,75 +91,62 @@ pub(super) fn probe(entry: &Entry, cancel: &AtomicBool) -> Result<Option<Summary
         }
         _ => {}
     }
-    let (mut file, source) =
-        crate::file_source::ReadCheck::default().open(&entry.path, None, cancel)?;
     let summary = match kind {
-        Probe::Image => image(&file, cancel),
+        Probe::Image => image(file, cancel),
         Probe::Electronics => {
             let mut head = [0; 8192];
             let n = file.read_at(&mut head, 0).map_err(|e| e.to_string())?;
             let prefix = &head[..n];
             if little_clip_core::eda::is_sheet_header(&entry.path, prefix) {
-                Some(group(Category::Schematic))
+                Some(Summary::group(Category::Schematic))
             } else if little_clip_core::eda::spice::looks_like_ltspice_plt(prefix) {
-                Some(group(Category::Circuit))
+                Some(Summary::group(Category::Circuit))
             } else {
                 None
             }
         }
-        Probe::Header => header(entry, &file, cancel).map(group),
+        Probe::Header => header(entry, file, cancel).map(Summary::group),
         Probe::Drawing | Probe::Trajectory => {
-            if let Some(track) = Trajectory::read_open_file(&entry.path, &mut file, cancel)? {
-                Some(Summary {
-                    track_times: Some(track.range()),
-                    positions: Some(track.positions().count() as u64),
-                    ..group(Category::Orbit)
-                })
+            if let Some(track) = Trajectory::read_open_file(&entry.path, file, cancel)? {
+                let mut out = Summary::group(Category::Orbit);
+                out.range(track.range());
+                out.number(Field::Positions, track.positions().count());
+                out.text(Field::Body, track.name);
+                Some(out)
             } else if matches!(kind, Probe::Drawing) {
-                drawing(entry, &mut file, cancel)
+                drawing(entry, file, cancel)
             } else {
                 None
             }
         }
         _ => None,
     };
-    source.check_file(&file)?;
     Ok(summary)
 }
 
-fn group(family: Category) -> Summary {
-    Summary {
-        family: Some(family),
-        ..Default::default()
-    }
-}
-
 fn mapping(instruments: usize, regions: usize) -> Summary {
-    Summary {
-        instruments: Some(instruments as u64),
-        regions: Some(regions as u64),
-        ..group(Category::Multisample)
-    }
+    let mut out = Summary::group(Category::Multisample);
+    out.number(Field::Instruments, instruments);
+    out.number(Field::Regions, regions);
+    out
 }
 
 fn workflow(graph: &Graph) -> Summary {
-    Summary {
-        nodes: Some(graph.nodes.len() as u64),
-        links: Some(graph.edges.len() as u64),
-        ..group(Category::Workflow)
-    }
+    let mut out = Summary::group(Category::Workflow);
+    out.number(Field::Nodes, graph.nodes.len());
+    out.number(Field::Links, graph.edges.len());
+    out
 }
 
 fn image(file: &File, cancel: &AtomicBool) -> Option<Summary> {
     let data = ImageMetadata::read(&mut BufReader::new(file), cancel);
     if let Some(card) = data.card {
-        return Some(Summary {
-            title: card.name,
-            author: card.creator,
-            greetings: Some(card.greetings as u64),
-            lore: Some(card.lore as u64),
-            ..group(Category::CharacterCard)
-        });
+        let mut out = Summary::group(Category::CharacterCard);
+        out.text(Field::Title, card.name);
+        out.text(Field::Creator, card.creator);
+        out.number(Field::Greetings, card.greetings);
+        out.number(Field::Lore, card.lore);
+        return Some(out);
     }
     data.workflow.as_deref().map(workflow)
 }
@@ -193,7 +194,7 @@ fn drawing(entry: &Entry, file: &mut File, cancel: &AtomicBool) -> Option<Summar
     let path = &entry.path;
     let text = String::from_utf8_lossy(&head);
     if diagram::Format::from_source_path(path, &text).is_some() {
-        return Some(group(Category::Diagram));
+        return Some(Summary::group(Category::Diagram));
     }
     if path.extension()?.eq_ignore_ascii_case("xml")
         && (text.contains("<DecentSampler") || text.contains("<multisample"))
@@ -222,10 +223,10 @@ fn visual_program(file: &mut File, text: &str, cancel: &AtomicBool) -> Option<Su
     }
     file.rewind().ok()?;
     let report = inspection::read_strip(file, "blocks", cancel).ok()?.report;
-    let mut result = group(Category::Workflow);
+    let mut result = Summary::group(Category::Workflow);
     if let inspection::Visual::Graph(graph) = report.visual {
-        result.nodes = Some(graph.nodes.len() as u64);
-        result.links = Some(graph.edges.len() as u64);
+        result.number(Field::Nodes, graph.nodes.len());
+        result.number(Field::Links, graph.edges.len());
     }
     Some(result)
 }

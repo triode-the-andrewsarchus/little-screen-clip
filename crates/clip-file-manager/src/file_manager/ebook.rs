@@ -14,6 +14,7 @@ use std::{
 };
 
 mod comic;
+pub(super) use comic::page_count as comic_page_count;
 mod pages;
 enum Publication {
     Text(Book),

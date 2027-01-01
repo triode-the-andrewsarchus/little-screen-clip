@@ -1555,9 +1555,9 @@ mod tests {
         assert_eq!(
             brush_cells,
             [
-                ("zulu.vbr", "1".into()),
-                ("alpha.bundle", "2".into()),
-                ("broken.afbrushes", "Unavailable".into()),
+                ("zulu.vbr", "1"),
+                ("alpha.bundle", "2"),
+                ("broken.afbrushes", "Unavailable"),
             ]
         );
     }

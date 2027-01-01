@@ -1,0 +1,116 @@
+//! Sparse, typed cells. Only populated fields are retained, independent of
+//! the number of formats. Format once off-thread, compare borrowed keys on sort.
+use super::{Category, Field};
+use chrono::{DateTime, Utc};
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct Summary {
+    pub family: Option<Category>,
+    cells: Vec<Cell>,
+}
+
+#[derive(Clone, Debug)]
+struct Cell {
+    field: Field,
+    key: Value,
+    display: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Value {
+    Text(String),
+    Number(u64),
+    Signed(i64),
+}
+
+impl Summary {
+    pub fn group(family: Category) -> Self {
+        Self {
+            family: Some(family),
+            ..Self::default()
+        }
+    }
+
+    pub fn value(&self, field: Field) -> Option<&Value> {
+        self.cells.iter().find(|c| c.field == field).map(|c| &c.key)
+    }
+
+    pub fn cell(&self, field: Field) -> &str {
+        self.cells
+            .iter()
+            .find(|c| c.field == field)
+            .map_or("", |c| c.display.as_str())
+    }
+
+    pub fn fields(&self) -> impl Iterator<Item = Field> + '_ {
+        self.cells.iter().map(|c| c.field)
+    }
+
+    fn put(&mut self, field: Field, key: Value, display: String) {
+        let cell = Cell {
+            field,
+            key,
+            display,
+        };
+        if let Some(old) = self.cells.iter_mut().find(|c| c.field == field) {
+            *old = cell;
+        } else {
+            self.cells.push(cell);
+        }
+    }
+
+    pub fn text(&mut self, field: Field, text: impl AsRef<str>) {
+        let text: String = text
+            .as_ref()
+            .trim()
+            .chars()
+            .take(512)
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        if !text.is_empty() {
+            self.put(field, Value::Text(text.to_lowercase()), text);
+        }
+    }
+
+    pub fn number(&mut self, field: Field, value: impl TryInto<u64>) {
+        let Ok(value) = value.try_into() else { return };
+        let display = match field {
+            Field::Duration if value < 1000 => format!("{value} ms"),
+            Field::Duration => format!("{}:{:02}", value / 60_000, value / 1000 % 60),
+            Field::Pixels => format!("{:.2} MP", value as f64 / 1_000_000.0),
+            Field::Rate => format!("{value} Hz"),
+            _ => value.to_string(),
+        };
+        self.put(field, Value::Number(value), display);
+    }
+
+    pub fn dimensions(&mut self, width: u32, height: u32) {
+        if width > 0 && height > 0 {
+            self.number(Field::Width, width);
+            self.number(Field::Height, height);
+            self.number(Field::Pixels, u64::from(width) * u64::from(height));
+        }
+    }
+
+    pub fn measurement(&mut self, field: Field, value: f64, display: String) {
+        // Signed millionths cover sub-second exposures and geographic coordinates.
+        let scaled = value * 1e6;
+        if scaled.is_finite() && scaled.abs() < i64::MAX as f64 {
+            self.put(field, Value::Signed(scaled.round() as i64), display);
+        }
+    }
+
+    pub fn timestamp(&mut self, field: Field, time: DateTime<Utc>) {
+        self.put(
+            field,
+            Value::Signed(time.timestamp_micros()),
+            time.format("%Y-%m-%d %H:%M:%S UTC").to_string(),
+        );
+    }
+
+    pub fn range(&mut self, [start, end]: [DateTime<Utc>; 2]) {
+        self.timestamp(Field::TrackStart, start);
+        self.timestamp(Field::TrackEnd, end);
+        self.number(Field::Duration, (end - start).num_milliseconds());
+    }
+}
