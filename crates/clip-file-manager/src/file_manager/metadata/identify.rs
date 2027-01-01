@@ -274,7 +274,7 @@ mod tests {
             ("code.scala", Category::Text),
             ("graph.json", Category::Workflow),
             ("track.csv", Category::Geography),
-            ("data.csv", Category::Table),
+            ("data.csv", Category::Spreadsheet),
             ("vector.xml", Category::Diagram),
         ] {
             assert_eq!(meta.families[id(name)], group, "{name}");
