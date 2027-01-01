@@ -160,6 +160,8 @@ fn read_tags(
         | Category::Oscilloscope
         | Category::PowerRecording
         | Category::RfSweep
+        | Category::IqCapture
+        | Category::CanCapture
         | Category::LogicCapture
         | Category::Flowgraph
         | Category::PulseSignals
@@ -700,6 +702,73 @@ def Shader "Paint" {
         let path = dir.path().join(name);
         std::fs::write(&path, content).unwrap();
         load(&entry(&path), &false.into()).unwrap()
+    }
+
+    #[test]
+    fn bus_inventory_deduplicates_ids_across_channels_and_requires_explicit_timing() {
+        let bus = record(
+            "frames.candump",
+            "(1.000000) can0 078#FF000012\n(1.100000) can1 078#FF000012\n(1.200000) can1 079#AA\n",
+        );
+        assert_eq!(bus.count(Field::CanIds), Some(2));
+        assert_eq!(bus.count(Field::Messages), Some(3));
+        assert_eq!(bus.count(Field::Channels), Some(2));
+        assert_eq!(bus.count(Field::Baud), None);
+        let dbc = record(
+            "console.dbc",
+            "VERSION \"\"\n\nNS_ :\n\nBS_: 500\n\nBU_: Node\n\nBO_ 291 Console: 8 Node\n SG_ Code : 0|4@1+ (1,0) [0|15] \"\" Node\n\n",
+        );
+        assert_eq!(dbc.count(Field::CanIds), Some(1));
+        assert_eq!(dbc.count(Field::Signals), Some(1));
+        assert_eq!(dbc.count(Field::Baud), Some(500));
+    }
+
+    #[test]
+    fn sigmf_columns_follow_both_pair_members() {
+        use super::super::key;
+        let dir = tempfile::tempdir().unwrap();
+        let meta = dir.path().join("sample.sigmf-meta");
+        let path = dir.path().join("sample.sigmf-data");
+        std::fs::write(&path, [0; 512]).unwrap();
+        let text = r#"{"global":{"core:version":"1.0.0","core:datatype":"ci8","core:sample_rate":8000},"captures":[{"core:sample_start":0,"core:frequency":900000}],"annotations":[]}"#;
+        std::fs::write(&meta, text).unwrap();
+        let first = entry(&path);
+        let token = false.into();
+        let out = load(&first, &token).unwrap();
+        assert_eq!(out.count(Field::Samples), Some(256));
+        assert!(!out.cell(Field::Frequency).is_empty());
+        assert!(!out.cell(Field::Duration).is_empty());
+        std::fs::write(&meta, text.replace("8000", "16000")).unwrap();
+        let second = entry(&path);
+        assert_ne!(key(&first), key(&second));
+        assert!(load(&first, &token).is_err());
+        let current = load(&second, &token).unwrap();
+        assert_ne!(out.cell(Field::Duration), current.cell(Field::Duration));
+        assert_eq!(
+            current.cell(Field::Duration),
+            load(&entry(&meta), &token).unwrap().cell(Field::Duration)
+        );
+    }
+
+    #[test]
+    fn tone_power_uses_complex_samples_and_does_not_guess_a_clock() {
+        let mut bytes = Vec::new();
+        for i in 0..1024 {
+            let t = std::f32::consts::TAU * i as f32 / 1024.;
+            for v in [
+                (100. * t).cos() + 0.1 * (60. * t).cos(),
+                (100. * t).sin() + 0.1 * (60. * t).sin(),
+            ] {
+                bytes.extend(v.to_le_bytes());
+            }
+        }
+        let r = requested("tone.cf32", &bytes, Category::IqCapture, Field::Snr);
+        assert_eq!(r.count(Field::Samples), Some(1024));
+        assert_eq!(r.cell(Field::Snr), "≈20.0 dB");
+        assert_eq!(r.value(Field::Rate), None);
+        assert_eq!(r.value(Field::Frequency), None);
+        let empty = requested("blank.cs8", &[0; 2048], Category::IqCapture, Field::Snr);
+        assert_eq!(empty.value(Field::Snr), None);
     }
 
     #[test]

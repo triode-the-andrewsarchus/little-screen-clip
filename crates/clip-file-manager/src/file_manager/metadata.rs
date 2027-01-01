@@ -73,7 +73,10 @@ fn key(entry: &Entry) -> Key {
     (
         entry.path.clone(),
         entry.revision,
-        entry.package_revision().or(entry.minecraft_world),
+        entry
+            .package_revision()
+            .or(entry.minecraft_world)
+            .or_else(|| entry.sigmf_pair_revision()),
     )
 }
 fn jobs() -> &'static little_clip_core::BackgroundJobs {

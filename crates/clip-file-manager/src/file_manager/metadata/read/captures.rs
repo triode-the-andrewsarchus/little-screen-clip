@@ -1,4 +1,6 @@
 //! Extract measurements from the same bounded, passive inputs as the signal viewers.
+mod bus;
+mod sdr;
 use super::*;
 use little_clip_core::engineering::{
     analysis::session_timeline, flowgraph, jls, logic, logic_preview, pulses, radio, scope, tags,
@@ -10,6 +12,8 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     let path = &input.entry.path;
 
     match input.family {
+        Category::CanCapture => return bus::read(input, out),
+        Category::IqCapture => return sdr::read(input, out),
         Category::Flowgraph => graph(
             out,
             flowgraph::read(

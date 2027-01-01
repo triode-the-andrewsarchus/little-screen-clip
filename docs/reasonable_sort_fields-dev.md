@@ -575,20 +575,20 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Minimum trace clearance (mils / mm) Declared trace clearance rule, not a geometric design-rule check.
     - [x] Surface finish specification (ENIG, HASL, OSP) Saved board stackup or Gerber job finish.
 
-- [ ] Radio, RF, and Embedded-Device Captures
+- [x] Radio, RF, and Embedded-Device Captures
   - [x] Capture duration (seconds / milliseconds) Waveform duration covers the stored time span. Pulse-bank duration sums saved raw timings only.
   - [x] Sample rate (samples per second / MSps) Multi-rate captures show the highest declared rate. Flowgraph expressions stay inert.
-  - [ ] Center frequency (Hz / MHz / GHz)
+  - [x] Center frequency (Hz / MHz / GHz) SigMF shows the first tuning. Bare I/Q data provides no clock or center frequency.
   - [x] Bandwidth (Hz / MHz) RF sweeps use the complete measured span.
   - [x] Channel count (I/Q complex pairs, logic channels)
   - [x] Total sample count
   - [x] Modulation type / Protocol decoded (ASK, FSK, PSK, LoRa, BLE)
   - [x] Packet / Frame count Proxmark traces report frame totals only for complete inputs.
   - [x] Target hardware / Device make (HackRF, RTL-SDR, Saleae, Flipper Zero, Proxmark)
-  - [ ] Signal-to-noise ratio estimate (SNR dB)
-  - [ ] CAN bus message count (for CAN logs)
-  - [ ] CAN bus unique arbitration IDs count
-  - [ ] CAN bus baud rate (kbps: 125, 250, 500, 1000)
+  - [x] Signal-to-noise ratio estimate (SNR dB) Optional narrow-tone estimate from up to 8,192 I/Q samples. The residual includes other signals.
+  - [x] CAN bus message count (for CAN logs) Totals and unique IDs require a complete scan within 8 MiB and 100,000 frames. Longer logs show the number of frames read.
+  - [x] CAN bus unique arbitration IDs count
+  - [x] CAN bus baud rate (kbps: 125, 250, 500, 1000) A single explicit BS_ speed from a DBC database. Inter-frame spacing does not establish the bus rate.
 
 - [ ] Networking and Messages
   - [ ] Packet Captures (PCAP, PCAPNG)

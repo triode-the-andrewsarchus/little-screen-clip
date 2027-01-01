@@ -19,6 +19,8 @@ const MAX_MUX_CHECKS: u16 = 256;
 /// CAN message definitions for interpreting a recorded capture.
 pub struct Database {
     messages: BTreeMap<Identifier, Message>,
+    /// Single, explicit network timing in kbit/s, if present in BS_.
+    pub bitrate_kbps: Option<u64>,
 }
 
 impl Database {
@@ -72,7 +74,18 @@ impl Database {
             return Err("DBC contains no supported CAN identifiers".into());
         }
         cancelled(cancel)?;
-        Ok(Self { messages })
+        // can-dbc exposes a serializable newtype with a private representation.
+        let bitrate_kbps = match parsed.bit_timing().as_deref() {
+            Some([rate]) => serde_json::to_value(rate)
+                .ok()
+                .and_then(|v| v.as_u64())
+                .filter(|n| *n > 0),
+            _ => None,
+        };
+        Ok(Self {
+            messages,
+            bitrate_kbps,
+        })
     }
 
     /// Lists messages in arbitration ID order for standalone inspection.

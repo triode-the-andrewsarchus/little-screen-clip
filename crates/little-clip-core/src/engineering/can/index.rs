@@ -6,9 +6,6 @@ use super::{
     MAX_DETAIL_ROWS, Scanner,
 };
 
-const PREVIEW_BYTES: u64 = 2 * 1024 * 1024;
-const PREVIEW_ROWS: u64 = 4096;
-const PREVIEW_DETAILS: u64 = 48;
 const MAX_IDS: usize = 4096;
 const MAX_CHANNELS: usize = 256;
 const MAX_CHECKPOINTS: usize = 32768;
@@ -95,12 +92,18 @@ struct Checkpoint {
     bounds: [i128; 2],
 }
 
-pub(super) fn preview(capture: &Capture, cancel: &AtomicBool) -> Result<Summary, String> {
-    let mut reader = Scanner::new(capture, None, PREVIEW_BYTES)?;
+pub(super) fn sample(
+    capture: &Capture,
+    cancel: &AtomicBool,
+    byte_limit: u64,
+    row_limit: u64,
+    details: u64,
+) -> Result<Summary, String> {
+    let mut reader = Scanner::new(capture, None, byte_limit)?;
     let mut summary = Aggregate::default();
     let mut sample = Vec::new();
-    while summary.frames < PREVIEW_ROWS {
-        let retain = summary.frames < PREVIEW_DETAILS;
+    while summary.frames < row_limit {
+        let retain = summary.frames < details;
         let Some((_, mut frame)) = reader.next(retain, cancel)? else {
             break;
         };
@@ -111,7 +114,7 @@ pub(super) fn preview(capture: &Capture, cancel: &AtomicBool) -> Result<Summary,
         }
     }
     let covered = reader.covered_bytes();
-    let complete = covered >= capture.byte_len && summary.frames < PREVIEW_ROWS;
+    let complete = covered >= capture.byte_len && summary.frames < row_limit;
     capture.validate_identity()?;
     let mut summary = summary.finish(capture.format(), covered, capture.byte_len, complete);
     summary.sample = sample;

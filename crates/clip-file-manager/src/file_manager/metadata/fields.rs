@@ -631,6 +631,11 @@ fields! {
     Pulses => "Pulses",
     KnownBytes => "Known bytes",
     CloneRecords => "Clone records" [130.0],
+    CanIds => "Arbitration IDs" [133.0],
+    Baud => "Bus rate",
+    Snr => "Tone SNR" [118.0],
+    PrefixFrames => "Frames read" [120.0],
+    Annotations => "Annotations",
     Filename => "Filename",
 }
 
@@ -691,6 +696,7 @@ impl Field {
         Self::CentroidZ,
     ];
     pub const OPTIONAL: &[Self] = &[
+        Self::Snr,
         Self::ViewportLevels,
         Self::RenderLevels,
         Self::ClosedEdges,

@@ -251,7 +251,16 @@ impl Capture {
     ///
     /// Returns an error for damaged data, I/O failure, or cancellation.
     pub fn preview(&self, cancel: &AtomicBool) -> Result<Summary, String> {
-        index::preview(self, cancel)
+        index::sample(self, cancel, 2 << 20, 4096, 48)
+    }
+
+    /// Summarizes up to 8 MiB and 100,000 frames without retaining frame details.
+    /// Inspect [Summary::complete] before treating any count as file-wide.
+    ///
+    /// # Errors
+    /// Returns an error for damaged data, I/O failure, or cancellation.
+    pub fn inventory(&self, cancel: &AtomicBool) -> Result<Summary, String> {
+        index::sample(self, cancel, 8 << 20, 100_000, 0)
     }
 
     /// Streams the capture to build a bounded index on a background worker.

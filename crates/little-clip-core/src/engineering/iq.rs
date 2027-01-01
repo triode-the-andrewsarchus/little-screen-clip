@@ -352,6 +352,13 @@ impl Recording {
         &self.capture
     }
 
+    /// Hash of both retained sources, comparable with the directory's SigMF revision.
+    pub fn pair_revision(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        self.revision_key().hash(&mut hasher);
+        hasher.finish()
+    }
+
     /// Cache revision covering the retained dataset and metadata observations.
     pub fn revision_key(&self) -> Vec<u8> {
         let mut revision = self.data.revision_key();
@@ -432,9 +439,7 @@ pub fn is_sigmf_path(path: &Path) -> bool {
 pub fn pair_revision(path: &Path, cancel: &AtomicBool) -> Result<u64, String> {
     check_cancel(cancel)?;
     let recording = Recording::open_sigmf(path, None, ReadCheck::default(), cancel)?;
-    let mut hasher = DefaultHasher::new();
-    recording.revision_key().hash(&mut hasher);
-    Ok(hasher.finish())
+    Ok(recording.pair_revision())
 }
 
 fn validate_rate(rate: Option<f64>) -> Result<(), String> {
