@@ -107,6 +107,13 @@ fn load_prepared(
     cancelled: &AtomicBool,
     prepared: Option<RawStrip>,
 ) -> PreviewData {
+    if matches!(
+        little_clip_core::file_format::lowercase_extension(path).as_deref(),
+        Some("tiff" | "tif" | "geotif" | "geotiff" | "cog")
+    ) && let Some(Ok(data)) = super::reference::identified(path, cancelled, false)
+    {
+        return data;
+    }
     if super::eda::is_spice_raw_file(path) {
         return super::eda::load_listing(path, revision, cancelled);
     }
@@ -695,4 +702,13 @@ mod tests {
             prev_c
         );
     }
+}
+
+#[test]
+fn geotiff_image_strip_retains_map_controls() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../clip-file-formats/tests/fixtures/ridge.tif");
+    let data = load(&path, 0, &false.into());
+    assert!(data.image.is_some());
+    assert!(data.reference().is_some());
 }

@@ -30,6 +30,12 @@ pub(in crate::file_manager) fn show(
     if !body.is_positive() {
         return;
     }
+    if let Some(ready) = ready
+        && ready.data.reference().is_some()
+    {
+        super::super::reference::paint(ui, body, ready, colors);
+        return;
+    }
     if let Some(analysis) = analysis
         && let Some(card) = &analysis.card
     {
@@ -41,24 +47,7 @@ pub(in crate::file_manager) fn show(
         return;
     }
     let (thumb, detail) = super::super::ui::split_image_strip(body);
-    let fitted = ready
-        .and_then(|ready| ready.texture.as_ref())
-        .and_then(|texture| {
-            super::super::ui::fitted_preview_size(thumb.size(), texture.resolution_vec2(), false)
-                .map(|size| (texture, size))
-        });
-    let symbol = thumb.shrink(16.0);
-    if let Some((texture, size)) = fitted {
-        ui.painter().image(
-            texture.id(),
-            Rect::from_center_size(thumb.center(), size),
-            Rect::from_min_max(egui::Pos2::ZERO, pos2(1.0, 1.0)),
-            Color32::WHITE,
-        );
-    } else if symbol.is_positive() {
-        Icon::Image.paint(ui.painter(), symbol, colors.text_secondary);
-    }
-    let texture = fitted.map(|(texture, _)| texture);
+    let texture = thumbnail(ui, thumb, ready, colors);
     let Some(analysis) = analysis else {
         preview_status(ui, detail, entry, ready, colors);
         return;
@@ -117,6 +106,32 @@ pub(in crate::file_manager) fn show(
             .on_hover_text("Image tags");
         }
     }
+}
+
+fn thumbnail<'a>(
+    ui: &Ui,
+    thumb: Rect,
+    ready: Option<&'a Ready>,
+    colors: WorkbenchColors,
+) -> Option<&'a egui::TextureHandle> {
+    let fitted = ready
+        .and_then(|ready| ready.texture.as_ref())
+        .and_then(|texture| {
+            super::super::ui::fitted_preview_size(thumb.size(), texture.resolution_vec2(), false)
+                .map(|size| (texture, size))
+        });
+    let symbol = thumb.shrink(16.0);
+    if let Some((texture, size)) = fitted {
+        ui.painter().image(
+            texture.id(),
+            Rect::from_center_size(thumb.center(), size),
+            Rect::from_min_max(egui::Pos2::ZERO, pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    } else if symbol.is_positive() {
+        Icon::Image.paint(ui.painter(), symbol, colors.text_secondary);
+    }
+    fitted.map(|(texture, _)| texture)
 }
 
 fn preview_status(

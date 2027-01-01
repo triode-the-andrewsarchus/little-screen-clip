@@ -147,6 +147,7 @@ The header tells you what the row counts. A document can have more pages, cells 
 | [SQLite](strip:database) | .sqlite .sqlite3 .db .db3 | Database tables and schema information. |
 | [Arrow and Parquet tables](strip:columnar) | .arrow .feather .parquet .duckdb .ddb | Open to page through rows and columns. Select a base table for DuckDB. |
 | [HDF datasets](strip:hdf) | .hdf .h4 .hdf4 .h5 .hdf5 | Browse dataset paths and select a numeric array. Move a dimension slider to sample another plane. |
+| [Raster maps](strip:geo-raster) | .tif .tiff .geotif .geotiff .cog .hgt .asc .grd .img .bt | Click a point to pin its coordinates and sample values. Change the RGB bands for false color, or use Terrain and Relief on elevations. Surfer, ERDAS and Binary Terrain need the optional GDAL tools. |
 | [NumPy arrays](strip:numpy) | .npy .npz | Pick an array, move through its leading axes and inspect values, profiles or a histogram. Complex numbers show magnitude. Object arrays show metadata only. |
 | [NetCDF variables](strip:netcdf) | .nc .nc4 | Check the units and dimensions, then compare a row profile with the heatmap. |
 | [MATLAB workspaces](strip:matlab) | .mat | Choose a saved variable and inspect a plane, profile or histogram. Large Level 5 arrays can show metadata only. |

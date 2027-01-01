@@ -81,24 +81,7 @@ pub(super) fn open_named(
         Some(Format::Toolpath) => Ok(View::Toolpath(Box::new(files::gcode::Viewer::load(
             path, token,
         )?))),
-        Some(Format::Subtitle) => {
-            use clip_studios::text_preview::{TextPreviewData, TextPreviewState};
-            let bytes = crate::file_source::read_file_snapshot(
-                path,
-                little_clip_core::subtitles::MAX_BYTES,
-            )?;
-            let source =
-                String::from_utf8(bytes).map_err(|_| "Subtitle preview requires UTF-8 text")?;
-            let data = TextPreviewData::from_source(
-                Arc::new(source),
-                path.extension().and_then(|ext| ext.to_str()),
-            );
-            Ok(View::Subtitles(Box::new(TextPreviewState::from_data(
-                data,
-                Some("Subtitles".into()),
-                &Default::default(),
-            ))))
-        }
+        Some(Format::Subtitle) => subtitle(path),
         Some(Format::Book) => Ok(View::Book(
             Box::new(files::ebook::Viewer::load(path, token)?),
             dir,
@@ -118,6 +101,23 @@ pub(super) fn open_named(
         _ => other_document(path, dir, sub, token),
     }
 }
+
+fn subtitle(path: &Path) -> Result<View, String> {
+    use clip_studios::text_preview::{TextPreviewData, TextPreviewState};
+    let bytes =
+        crate::file_source::read_file_snapshot(path, little_clip_core::subtitles::MAX_BYTES)?;
+    let source = String::from_utf8(bytes).map_err(|_| "Subtitle preview requires UTF-8 text")?;
+    let data = TextPreviewData::from_source(
+        Arc::new(source),
+        path.extension().and_then(|ext| ext.to_str()),
+    );
+    Ok(View::Subtitles(Box::new(TextPreviewState::from_data(
+        data,
+        Some("Subtitles".into()),
+        &Default::default(),
+    ))))
+}
+
 fn other_document(
     path: &Path,
     dir: TempDir,

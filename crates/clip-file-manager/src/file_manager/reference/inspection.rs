@@ -9,6 +9,8 @@ mod lightburn;
 pub(super) mod materials;
 mod outline;
 mod paging;
+mod raster_gis;
+mod refinement;
 mod register;
 mod sidecar;
 mod storage;
@@ -29,6 +31,7 @@ pub(in crate::file_manager) struct Inspector {
     artwork: artwork::State,
     arrays: arrays::State,
     sidecar: sidecar::State,
+    raster: raster_gis::State,
     layers: layers::State,
     voxel: voxel::State,
     blocks: blocks::State,
@@ -45,6 +48,21 @@ pub(in crate::file_manager) struct Inspector {
     zoom: f32,
     stretch: f32,
     sky: Option<egui::TextureHandle>,
+}
+
+fn panes(ui: &Ui) -> (Rect, Rect) {
+    let size = ui.available_size();
+    let compact = size.x < 450.;
+    let mut area = Rect::from_min_size(ui.next_widget_position(), size);
+    let mut sidebar = area;
+    if compact {
+        sidebar.max.y = area.top() + size.y * 0.34;
+        area.min.y = sidebar.bottom() + 6.;
+    } else {
+        sidebar.max.x = area.left() + (size.x * 0.26).clamp(185., 275.);
+        area.min.x = sidebar.right() + 8.;
+    }
+    (sidebar, area)
 }
 
 fn matching_rows(doc: &Report, needle: &str) -> Vec<usize> {
@@ -104,6 +122,7 @@ impl Inspector {
             return;
         }
         match &doc.visual {
+            Visual::Raster(raster) => self.raster.show(ui, ready.texture.as_ref(), doc, raster),
             Visual::Photo(photo) => self.sidecar.show(ui, ready.texture.as_ref(), doc, photo, c),
             Visual::LightBurn(project) => {
                 self.lightburn
@@ -674,7 +693,7 @@ pub(in crate::file_manager) fn canvas_image(ui: &Ui, rect: Rect, ready: &Ready) 
         return false;
     };
     match (&report.visual, &ready.texture) {
-        (Visual::Artwork(_) | Visual::LightBurn(_), Some(texture)) => {
+        (Visual::Artwork(_) | Visual::LightBurn(_) | Visual::Raster(_), Some(texture)) => {
             paint_picture(ui, rect, texture)
         }
         (Visual::Frames(frames), _) if frames.fps > 0. => paging::strip(ui, rect, frames),
@@ -717,7 +736,7 @@ pub(super) fn strip(ui: &Ui, rect: Rect, doc: &Report, c: WorkbenchColors) {
         Visual::Binary(profile) => {
             return binary::ribbon(ui, with_summary(ui, rect, doc, c), profile, c);
         }
-        Visual::LightBurn(_) | Visual::Photo(_) => {
+        Visual::LightBurn(_) | Visual::Photo(_) | Visual::Raster(_) => {
             return facts(ui, rect, &doc.summary, doc.rows.iter(), c);
         }
         Visual::Artwork(data) => return artwork::strip(ui, rect, doc, data, c),
@@ -1101,7 +1120,9 @@ fn fixture(name: &str) -> Report {
         .join(name);
     let ext = path.extension().unwrap().to_str().unwrap();
     let mut file = std::fs::File::open(&path).unwrap();
-    clip_file_formats::inspection::read(&mut file, ext, &std::sync::atomic::AtomicBool::new(false))
+    let token = &false.into();
+    let tag = clip_file_formats::inspection::probe::recognize(&file, &path, token).unwrap_or(ext);
+    clip_file_formats::inspection::read(&mut file, tag, token)
         .unwrap_or_else(|e| panic!("{name}: {e}"))
         .report
 }

@@ -33,7 +33,16 @@ pub fn candidate(path: &Path) -> bool {
         || matches!(
             little_clip_core::file_format::lowercase_extension(path).as_deref(),
             Some(
-                "dts"
+                "tif"
+                    | "tiff"
+                    | "geotiff"
+                    | "geotif"
+                    | "cog"
+                    | "hgt"
+                    | "grd"
+                    | "asc"
+                    | "bt"
+                    | "dts"
                     | "map"
                     | "bit"
                     | "sof"
@@ -98,6 +107,9 @@ pub fn recognize(file: &File, path: &Path, token: &AtomicBool) -> Option<&'stati
     }
     use little_clip_core::file_format::{artwork_probe_extension, lowercase_extension};
     let len = usize::try_from(file.metadata().ok()?.len()).ok()?;
+    if let Some(tag) = super::raster_gis::identify(file, path, len) {
+        return Some(tag);
+    }
     if let Some(tag) = special_format(file, path, len) {
         return Some(tag);
     }

@@ -1,6 +1,6 @@
 //! Scientific datasets and forecast fields. A request reads a single strided
 //! plane of the last two axes, retaining the original handle across selections.
-mod atlas;
+pub(super) mod atlas;
 mod directory;
 mod native;
 #[cfg(test)]

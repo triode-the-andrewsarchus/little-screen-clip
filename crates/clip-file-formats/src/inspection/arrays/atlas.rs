@@ -15,7 +15,7 @@ struct Transform {
     translate: [f64; 2],
 }
 
-static BORDERS: LazyLock<Vec<Vec<DVec2>>> = LazyLock::new(|| {
+pub(in crate::inspection) static BORDERS: LazyLock<Vec<Vec<DVec2>>> = LazyLock::new(|| {
     let source = include_bytes!("../../../../../vendor/vega-datasets/data/world-110m.json.zst");
     let Ok(data) = zstd::bulk::decompress(source, 2 << 20) else {
         return vec![];

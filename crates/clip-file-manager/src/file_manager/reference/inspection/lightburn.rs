@@ -1,19 +1,7 @@
 use super::{Color32, Rect, Report, Ui, graph::Camera, pos2, vec2};
 use clip_file_formats::inspection::lightburn::Project;
-use egui::{ColorImage, Pos2, TextureHandle, Vec2};
-use little_clip_core::{
-    BackgroundJobs,
-    jobs::{
-        JobError,
-        task::{AsyncSlot, Task},
-    },
-};
-use std::{
-    sync::{Arc, LazyLock, Weak},
-    time::Duration,
-};
-
-static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(2, 6));
+use egui::{Pos2, TextureHandle, Vec2};
+use std::sync::{Arc, Weak};
 
 #[derive(Clone, Copy, PartialEq)]
 struct Viewport {
@@ -39,11 +27,7 @@ pub(super) struct State {
     mask: u32,
     fill: bool,
     camera: Camera,
-    current: Option<Viewport>,
-    started: f64,
-    pending: Option<AsyncSlot<Viewport, Result<ColorImage, String>>>,
-    shown: Option<(Viewport, TextureHandle)>,
-    error: Option<String>,
+    frame: super::refinement::Frame<Viewport>,
 }
 
 impl State {
@@ -76,20 +60,10 @@ impl State {
                 ));
             }
         });
-        if let Some(err) = &self.error {
+        if let Some(err) = &self.frame.error {
             ui.label(err);
         }
-        let size = ui.available_size();
-        let compact = size.x < 450.;
-        let mut area = Rect::from_min_size(ui.next_widget_position(), size);
-        let mut sidebar = area;
-        if compact {
-            sidebar.max.y = area.top() + size.y * 0.34;
-            area.min.y = sidebar.bottom() + 6.;
-        } else {
-            sidebar.max.x = area.left() + (size.x * 0.26).clamp(185., 275.);
-            area.min.x = sidebar.right() + 8.;
-        }
+        let (sidebar, area) = super::panes(ui);
         ui.scope_builder(egui::UiBuilder::new().max_rect(sidebar), |ui| {
             self.layers(ui, doc, project)
         });
@@ -194,7 +168,18 @@ impl State {
         };
         let p = ui.painter_at(area);
         p.rect_filled(area, 0., Color32::from_rgb(251, 250, 247));
-        self.update(ui, project, view);
+        let source = project.clone();
+        self.frame
+            .update(ui, view, egui::TextureOptions::LINEAR, move |cancel| {
+                source.render(
+                    view.size,
+                    view.scale,
+                    [view.origin.x, view.origin.y],
+                    view.mask,
+                    view.fill,
+                    cancel,
+                )
+            });
         let uv = Rect::from_min_max(Pos2::ZERO, pos2(1., 1.));
         // Keep the previous pixels attached to their world coordinates while
         // a new viewport is being rasterized. Never show a disabled layer.
@@ -205,68 +190,17 @@ impl State {
             let padding = 4. * w.max(h).max(0.1) / 1016.;
             p.image(tex.id(), t * bounds.expand(padding), uv, Color32::WHITE);
         }
-        if let Some((shown, tex)) = &self.shown
+        if let Some((shown, tex)) = &self.frame.shown
             && shown.mask == view.mask
             && shown.fill == view.fill
         {
             p.image(tex.id(), t * shown.world(), uv, Color32::WHITE);
         }
-        if self.current != self.shown.as_ref().map(|x| x.0) && self.error.is_none() {
+        if self.frame.updating() {
             egui::Spinner::new().paint_at(
                 ui,
                 Rect::from_min_size(area.min + Vec2::splat(8.), Vec2::splat(16.)),
             );
-        }
-    }
-
-    fn update(&mut self, ui: &Ui, project: &Arc<Project>, view: Viewport) {
-        let now = ui.input(|i| i.time);
-        if self.current != Some(view) {
-            self.started = now;
-            self.current = Some(view);
-            self.pending = None;
-            self.error = None;
-        }
-        if self.shown.as_ref().is_some_and(|s| s.0 == view) || self.error.is_some() {
-            return;
-        }
-        ui.ctx().request_repaint_after(Duration::from_millis(24));
-        if now - self.started < 0.045 {
-            return;
-        }
-        self.pending.get_or_insert_with(|| {
-            let source = project.clone();
-            AsyncSlot::new(
-                view,
-                Task::start(&JOBS, Duration::from_secs(10), move |cancel| {
-                    let image = source.render(
-                        view.size,
-                        view.scale,
-                        [view.origin.x, view.origin.y],
-                        view.mask,
-                        view.fill,
-                        cancel,
-                    )?;
-                    Ok(ColorImage::from_rgba_premultiplied(
-                        view.size.map(|x| x as usize),
-                        &image.premultiplied_rgba,
-                    ))
-                }),
-            )
-        });
-        if let Some((key, result)) = AsyncSlot::take_ready(&mut self.pending) {
-            match result {
-                Ok(Ok(image)) => {
-                    self.shown = Some((
-                        key,
-                        ui.ctx()
-                            .load_texture("LightBurn", image, egui::TextureOptions::LINEAR),
-                    ))
-                }
-                Err(JobError::QueueFull) => self.started = now,
-                Ok(Err(e)) => self.error = Some(e),
-                Err(e) => self.error = Some(e.to_string()),
-            }
         }
     }
 }
@@ -290,17 +224,21 @@ fn resizing_and_switching_layers_never_publishes_an_obsolete_view() {
         .drop_without_applying_deltas();
     };
     frame(&mut state, 940.);
-    state.started -= 1.;
+    state.frame.started -= 1.;
     frame(&mut state, 940.);
     state.mask = 1 << 2;
     frame(&mut state, 360.);
-    state.started -= 1.;
+    state.frame.started -= 1.;
     crate::file_manager::tests::wait_for_preview(|| {
         frame(&mut state, 360.);
-        state.shown.as_ref().is_some_and(|s| s.0.mask == 1 << 2)
+        state
+            .frame
+            .shown
+            .as_ref()
+            .is_some_and(|s| s.0.mask == 1 << 2)
     });
-    let (shown, texture) = state.shown.unwrap();
-    assert!(Some(shown) == state.current);
+    let (shown, texture) = state.frame.shown.unwrap();
+    assert!(Some(shown) == state.frame.current);
     assert!(texture.resolution_vec2().x <= 360.);
-    assert!(state.error.is_none());
+    assert!(state.frame.error.is_none());
 }

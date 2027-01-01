@@ -26,8 +26,9 @@ fn kind(entry: &Entry) -> Option<Probe> {
         "png" | "webp" => Probe::Image,
         "xml" | "json" | "json5" | "yaml" | "yml" | "dsl" | "tex" | "diag" | "edn" | "bf"
         | "bob" | "mmd" | "dot" => Probe::Drawing,
-        "scala" | "ase" | "img" | "nc" | "mat" | "key" | "mpd" | "pfm" | "exs" | "hex" | "dts"
-        | "bit" | "sof" | "svf" | "map" => Probe::Header,
+        "tif" | "tiff" | "geotiff" | "geotif" | "cog" | "hgt" | "asc" | "grd" | "bt" | "scala"
+        | "ase" | "img" | "nc" | "mat" | "key" | "mpd" | "pfm" | "exs" | "hex" | "dts" | "bit"
+        | "sof" | "svf" | "map" => Probe::Header,
         "sfz" | "dspreset" | "sf2" | "multisample" | "dslibrary" | "xrni"
             if entry.size_bytes <= 4 << 20 =>
         {
@@ -143,6 +144,8 @@ fn header(entry: &Entry, file: &File, cancel: &AtomicBool) -> Option<Category> {
             }
         }
         _ => match reference::probe::recognize(file, path, cancel)? {
+            "geotiff" | "srtm" | "arcgrid" => Some(Category::Geography),
+            tag if tag.starts_with("gdal-") => Some(Category::Geography),
             "pfm" => Some(Category::Font),
             "key" => Some(Category::Presentation),
             "img" => Some(Category::Disk),

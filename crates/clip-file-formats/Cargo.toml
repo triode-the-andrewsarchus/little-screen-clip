@@ -34,6 +34,7 @@ crc32fast = "1"
 url.workspace = true
 image.workspace = true
 tiff = "0.11"
+proj4rs = { version = "0.3", default-features = false, features = ["crs-definitions"] }
 ktx2 = "0.4"
 moxcms = "0.9"
 texture2ddecoder = "0.1.2"

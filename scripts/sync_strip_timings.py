@@ -21,10 +21,11 @@ NAMES = {
 # here so adding a second use of a suffix never copies timings across formats.
 CATEGORIES = {
     'extra-raw': 'Circuit simulation', 'extra-cap': 'Packet capture',
-    'dts': 'Hardware description',
+    'dts': 'Hardware description', 'disk-image': 'Disk image',
     'character-card': 'Character card', 'extra-webp': 'Character card',
     'workflow-png': 'ComfyUI workflow', 'workflow': 'ComfyUI workflow',
     'node-red': 'Node-RED workflow', 'n8n': 'n8n workflow',
+    'extra-tif': 'Image', 'raster': 'Image',
     'graymap': 'Image', 'mpc-program': 'Sampler program', 'midi-program': 'MIDI program',
     'extra-wfm': 'Oscilloscope', 'extra-trc': 'Oscilloscope', 'scope': 'Oscilloscope',
     'brushes': 'Brush', 'extra-ase': 'Color', 'hls': 'Streaming media',

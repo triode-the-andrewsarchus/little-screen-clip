@@ -44,11 +44,28 @@ fn display_uses_positive_signatures_and_preserves_plain_text_fallbacks() {
 }
 
 #[test]
+fn georeferenced_images_and_grids_render_as_maps_on_the_display() {
+    let renderer = crate::ScreenRenderer::fallback(Default::default());
+    for name in ["ridge.tif", "ridge.asc"] {
+        let item = ClipItem::from_files(vec![fixture(name)]);
+        assert!(
+            matches!(
+                renderer.file_preview(&item).as_deref(),
+                Some(Preview::Page(_))
+            ),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn scientific_maps_and_textures_retain_only_pixels_that_fit() {
     for name in [
         "tide.nc",
         "pennant.lbrn",
         "tile.lbrn2",
+        "ridge.tif",
+        "ridge.asc",
         "surface.npy",
         "surface.npz",
         "tide.mat",

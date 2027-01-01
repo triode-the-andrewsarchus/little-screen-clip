@@ -20,6 +20,7 @@ pub mod outline;
 pub mod probe;
 pub mod profile;
 mod property_list;
+pub mod raster_gis;
 pub mod sidecar;
 mod software;
 mod special_raster;
@@ -98,6 +99,7 @@ pub enum Visual {
     Levels(Box<levels::Levels>),
     LightBurn(std::sync::Arc<lightburn::Project>),
     Photo(Box<sidecar::Photo>),
+    Raster(std::sync::Arc<raster_gis::Raster>),
     Graph(Box<graph::Graph>),
     Asset(Box<visual::Asset>),
     Frames(paging::Frames),
@@ -236,6 +238,7 @@ impl Report {
     }
     pub fn heap_bytes(&self) -> usize {
         let visual = match &self.visual {
+            Visual::Raster(v) => v.heap_bytes(),
             Visual::Photo(v) => v.heap_bytes(),
             Visual::LightBurn(v) => v.heap_bytes(),
             Visual::Artwork(v) => v.heap_bytes(),
@@ -332,6 +335,27 @@ fn le16_at(bytes: &[u8], offset: usize) -> Result<usize, String> {
 
 fn le32_at(bytes: &[u8], offset: usize) -> Result<u32, String> {
     Ok(u32::from_le_bytes(field_at(bytes, offset)?))
+}
+
+// Cap aggregate bytes read across seeks, including repeated offsets in
+// binary property lists and tiled raster directories.
+struct VisitBudget<R> {
+    bytes: R,
+    remaining: usize,
+}
+
+impl<R: Read> Read for VisitBudget<R> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        let len = out.len().min(self.remaining);
+        let read = self.bytes.read(&mut out[..len])?;
+        self.remaining -= read;
+        Ok(read)
+    }
+}
+impl<R: Seek> Seek for VisitBudget<R> {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.bytes.seek(to)
+    }
 }
 
 fn bytes(file: &mut File, limit: u64) -> Result<Vec<u8>, String> {
@@ -453,6 +477,8 @@ fn decode(
         "vpk" => levels::read_vpk(file, cancel),
         "vmf" | "bsp" => levels::read(file, ext, cancel),
         "maxpat" | "sb3" | "blocks" => blocks::read(file, ext, cancel),
+        "geotiff" | "srtm" | "arcgrid" | "gdal-hfa" | "gdal-gsag" | "gdal-gsbg" | "gdal-gs7bg"
+        | "gdal-bt" => raster_gis::read(file, ext, strip, cancel),
         "lbrn" | "lbrn2" => lightburn::read(file, cancel, strip),
         "hdf" | "h4" | "hdf4" | "h5" | "hdf5" | "nc4" | "npy" | "npz" | "zarr" | "grib"
         | "grib2" | "grb" | "grb2" | "nc" | "mat" => arrays::read(file, ext, cancel),

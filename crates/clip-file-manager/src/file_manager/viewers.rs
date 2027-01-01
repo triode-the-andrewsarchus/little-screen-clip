@@ -2754,6 +2754,22 @@ internal events logged
     }
 
     #[test]
+    fn georeferenced_images_and_grids_open_the_raster_inspector() {
+        let root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../clip-file-formats/tests/fixtures");
+        for name in ["ridge.tif", "ridge.asc"] {
+            let file = root.join(name);
+            assert!(
+                matches!(
+                    load(&file, &AppConfig::default(), &false.into()),
+                    Ok(Loaded::Reference(_))
+                ),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn spice_raw_opens_in_eda_viewer_while_camera_raw_does_not() {
         let dir = tempfile::tempdir().unwrap();
         let spice_raw = dir.path().join("wave.raw");

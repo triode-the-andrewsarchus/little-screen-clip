@@ -487,6 +487,8 @@ fn visual_records_reach_the_file_and_canvas_readers() {
         "harbor.cos",
         "pennant.lbrn",
         "tile.lbrn2",
+        "ridge.tif",
+        "ridge.asc",
         "surface.npy",
         "surface.npz",
         "survey.ktx",

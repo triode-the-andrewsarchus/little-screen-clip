@@ -75,6 +75,7 @@ SAMPLES = {
     'sidecar': FORMATS / 'harbor.xmp',
     'lightburn': FORMATS / 'tile.lbrn2',
     'numpy': FORMATS / 'surface.npz',
+    'geo-raster': FORMATS / 'ridge.tif',
     'netcdf': FORMATS / 'tide.nc',
     'matlab': FORMATS / 'tide.mat',
     'zarr': FORMATS / 'tide.zarr',
