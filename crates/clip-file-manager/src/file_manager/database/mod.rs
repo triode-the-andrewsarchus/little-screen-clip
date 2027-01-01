@@ -10,6 +10,7 @@ use crate::{
 use clip_ui::buttons::ButtonRole;
 use little_clip_core::{BackgroundJobs, palette::AppPalette};
 use little_clip_ops::spreadsheet::{SpreadsheetData, SpreadsheetSheet};
+pub(super) use model::inventory;
 use model::{Document, PAGE_ROWS, Page, Table, clipped};
 use std::{
     path::Path,

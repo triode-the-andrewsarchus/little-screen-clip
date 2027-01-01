@@ -78,7 +78,16 @@ pub(super) fn read(r: &mut Reader<'_>) -> R<Report> {
     let (arch, context, alignment) = metadata(r, fields, &mut report)?;
     let (total, entries) = tensors(r, count, alignment, &mut report)?;
     let size = r.end.saturating_sub(r.position.next_multiple_of(alignment));
-    ranges(&mut report, entries, size)?;
+    if r.stats.is_some() {
+        if entries.iter().any(|(start, _)| *start >= size) {
+            return Err("GGUF tensor outside payload".into());
+        }
+    } else {
+        ranges(&mut report, entries, size)?;
+    }
+    if let Some(stats) = r.stats.as_deref_mut() {
+        stats.architecture = arch.clone()
+    }
     report.summary = format!("{arch} · {total} parameters{context}");
     Ok(report)
 }
@@ -102,7 +111,9 @@ fn metadata(r: &mut Reader<'_>, fields: u64, report: &mut Report) -> R<(String, 
             key if key.ends_with(".context_length") => context = format!(" · context {s}"),
             _ => (),
         }
-        report.row(key, &s, "Model metadata");
+        if r.stats.is_none() {
+            report.row(key, &s, "Model metadata");
+        }
     }
     Ok((arch, context, alignment))
 }
@@ -123,13 +134,17 @@ fn tensors(
             return Err("Unsupported GGUF tensor rank".into());
         }
         let shape = (0..rank).map(|_| r.u64()).collect::<R<Vec<_>>>()?;
-        total += u128::from(parameters(&shape)?);
+        let n = parameters(&shape)?;
+        total += u128::from(n);
         let ty = dtype(r.u32()?);
         let offset = r.u64()?;
         if !offset.is_multiple_of(alignment) {
             return Err("Invalid tensor alignment".into());
         }
-        if report.row(
+        if let Some(stats) = r.stats.as_deref_mut() {
+            stats.tensor(&ty, n);
+            entries.push((offset, 0));
+        } else if report.row(
             name,
             format!("{ty}  {shape:?}"),
             format!("Offset {offset} bytes from tensor area"),

@@ -7,7 +7,9 @@ sys.path.insert(0, "/packages")
 kind = sys.argv[1]
 path = "/input"
 size, width = 128, 32
-offset, section, left = int(sys.argv[2]) * size, int(sys.argv[3]), int(sys.argv[4]) * width
+catalog = sys.argv[2] == "catalog"
+if not catalog:
+    offset, section, left = int(sys.argv[2]) * size, int(sys.argv[3]), int(sys.argv[4]) * width
 
 
 def clean(v):
@@ -52,6 +54,8 @@ def arrow():
             thrift_container_size_limit=262144,
         )
         schema = source.schema_arrow
+        if catalog:
+            return dict(columns=len(schema), rows=source.metadata.num_rows, groups=source.metadata.num_row_groups)
         names = schema.names[left : left + width]
         first, start = 0, 0
         for group in range(source.num_row_groups):
@@ -81,6 +85,8 @@ def arrow():
             schema = source.schema
             batches = iter(source)
             info = "Arrow IPC stream"
+    if catalog:
+        return dict(columns=len(schema), groups=getattr(source, "num_record_batches", None))
     fields = list(schema)[left : left + width]
     parts = list(window(batches, offset - start))
     columns, data = [], []
@@ -121,16 +127,23 @@ def database():
             "max_temp_directory_size": "0B",
         },
     )
+    if catalog:
+        tables, records = db.execute(
+            "select count(*),coalesce(sum(estimated_size),0) from duckdb_tables() where not internal"
+        ).fetchone()
+        indexes = db.execute("select count(*) from duckdb_indexes()").fetchone()[0]
+        views = db.execute("select count(*) from duckdb_views() where not internal").fetchone()[0]
+        return dict(tables=tables, rows=records, indexes=indexes, views=views, estimated=True)
     tables = db.execute("""select schema_name, table_name, estimated_size from duckdb_tables()
         where not internal order by 1,2 limit 1024""").fetchall()
     views = db.execute(
         "select schema_name,view_name from duckdb_views() where not internal order by 1,2 limit 1024"
     ).fetchall()
     sections = [f"{clean(s)}.{clean(t)}" for s, t, _ in tables]
-    catalog = [[clean(t), "View", clean(s)] for s, t in views]
+    objects = [[clean(t), "View", clean(s)] for s, t in views]
     if not tables:
         return dict(
-            info="No user tables", columns=catalog, values=[], count=0, more=False, sections=[]
+            info="No user tables", columns=objects, values=[], count=0, more=False, sections=[]
         )
     schema, table, count = tables[section]
 
@@ -155,10 +168,10 @@ def database():
             stat += f" · min {min(values)} · max {max(values)}"
         columns[i][2] = stat
     summary = f"{len(tables)} tables · {sections[section]} · ~{count} rows · {len(views)} views"
-    catalog.extend([[clean(t), "Table", f"{clean(s)} · ~{n} rows"] for s, t, n in tables])
+    objects.extend([[clean(t), "Table", f"{clean(s)} · ~{n} rows"] for s, t, n in tables])
     return dict(
         info=summary,
-        columns=columns + catalog,
+        columns=columns + objects,
         values=[[clean(v) for v in r] for r in rows[:size]],
         count=names[0][2],
         more=len(rows) > size,

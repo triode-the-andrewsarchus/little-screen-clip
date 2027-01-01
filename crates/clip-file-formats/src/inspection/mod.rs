@@ -39,14 +39,14 @@ mod design;
 pub use design::{layers as design_layers, pixelmator_previews, read_layered_design};
 mod games;
 pub mod graph;
-mod models;
+pub mod models;
 mod packages;
 pub mod paging;
 mod projects;
 mod resin;
 mod sandbox;
 pub(crate) use sandbox::outlook_text;
-mod tables;
+pub mod tables;
 
 use little_clip_core::{ImageThumbnail, file_source::FileSource};
 use std::{

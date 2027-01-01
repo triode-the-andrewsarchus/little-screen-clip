@@ -5,22 +5,59 @@ mod onnx;
 use super::*;
 use std::io::BufReader;
 
-pub(super) fn read(file: &mut File, ext: &str, token: &AtomicBool) -> Result<Report, String> {
+/// Header-only counts. A mixed model reports its set of weight types.
+#[derive(Default, Debug)]
+pub struct Inventory {
+    pub architecture: String,
+    pub tensors: usize,
+    pub parameters: u128,
+    pub types: std::collections::BTreeSet<String>,
+    pub nodes: usize,
+}
+impl Inventory {
+    fn tensor(&mut self, dtype: &str, count: u64) {
+        self.tensors += 1;
+        self.parameters += u128::from(count);
+        if !dtype.is_empty() && self.types.len() < 16 {
+            self.types.insert(dtype.chars().take(32).collect());
+        }
+    }
+}
+
+pub fn inventory(file: &mut File, ext: &str, token: &AtomicBool) -> R<Inventory> {
+    let mut stats = Inventory::default();
+    inspect(file, ext, token, Some(&mut stats))?;
+    Ok(stats)
+}
+
+pub(super) fn read(file: &mut File, ext: &str, token: &AtomicBool) -> R<Report> {
+    inspect(file, ext, token, None)
+}
+
+fn inspect(
+    file: &mut File,
+    ext: &str,
+    token: &AtomicBool,
+    stats: Option<&mut Inventory>,
+) -> R<Report> {
     let mut r = Reader {
         end: file.metadata().map_err(|e| e.to_string())?.len(),
         stream: BufReader::new(file),
         token,
         steps: 0,
         position: 0,
+        stats,
     };
     match ext {
         "safetensors" => safe(&mut r),
         "onnx" => onnx::read(&mut r),
-        _ => gguf::read(&mut r),
+        "gguf" => gguf::read(&mut r),
+        _ => Err("Unknown model".into()),
     }
 }
 
 struct Reader<'a> {
+    stats: Option<&'a mut Inventory>,
     stream: BufReader<&'a mut File>,
     end: u64,
     token: &'a AtomicBool,
@@ -103,15 +140,29 @@ fn safe(r: &mut Reader<'_>) -> R<Report> {
         if !meta.is_object() {
             return Err("Invalid tensor metadata".into());
         }
-        report.row("Metadata", "Embedded fields", meta.to_string());
+        if let Some(stats) = r.stats.as_deref_mut() {
+            if let Some(arch) = [
+                "modelspec.architecture",
+                "architecture",
+                "ss_base_model_version",
+            ]
+            .iter()
+            .find_map(|k| meta.get(k)?.as_str())
+            {
+                stats.architecture = arch.chars().take(128).collect();
+            }
+        } else {
+            report.row("Metadata", "Embedded fields", meta.to_string());
+        }
     }
-    safe_ranges(&mut report, obj, data_size)?;
+    safe_ranges(&mut report, obj, data_size, r.stats.as_deref_mut())?;
     Ok(report)
 }
 fn safe_ranges(
     report: &mut Report,
     obj: serde_json::Map<String, serde_json::Value>,
     data_size: u64,
+    mut stats: Option<&mut Inventory>,
 ) -> R<()> {
     let (scale, unit) = payload_axis(data_size, false);
     report.visual = Visual::Timeline { unit };
@@ -129,7 +180,11 @@ fn safe_ranges(
         if start > end || end > data_size {
             return Err("Invalid tensor offsets".into());
         }
-        total += u128::from(parameters(&t.shape)?);
+        let n = parameters(&t.shape)?;
+        total += u128::from(n);
+        if let Some(props) = stats.as_deref_mut() {
+            props.tensor(&t.dtype, n)
+        }
         tensors.push((start, end, k, t));
     }
     tensors.sort_by_key(|t| (t.0, t.1));
@@ -139,14 +194,16 @@ fn safe_ranges(
             return Err("Tensor ranges overlap or have gaps".into());
         }
         pos = end;
-        if report.row(
-            k,
-            format!("{}  {:?}  ·  {} B", t.dtype, t.shape, end - start),
-            format!(
-                "{} parameters · payload bytes {start}..{end}",
-                parameters(&t.shape)?
-            ),
-        ) {
+        if stats.is_none()
+            && report.row(
+                k,
+                format!("{}  {:?}  ·  {} B", t.dtype, t.shape, end - start),
+                format!(
+                    "{} parameters · payload bytes {start}..{end}",
+                    parameters(&t.shape)?
+                ),
+            )
+        {
             report.span(i % 8, start as f64 / scale, end as f64 / scale);
         }
     }
@@ -209,6 +266,21 @@ mod tests {
         buf.extend([0; 12]);
         let doc = run("gguf", &buf, 44).unwrap();
         assert_eq!(doc.rows.last().unwrap().name, "w");
+    }
+    #[test]
+    fn inventory_reads_shape_and_type_without_following_external_references() {
+        // Graph with two initializers, packed and unpacked dimensions.
+        let bytes =
+            b"\x3a\x13\x2a\x06\x08\x03\x08\x02\x10\x01\x2a\x09\x0a\x02\x04\x02\x10\x03\x4a\x01x";
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(bytes).unwrap();
+        file.rewind().unwrap();
+        let meta = inventory(&mut file, "onnx", &false.into()).unwrap();
+        assert_eq!((meta.tensors, meta.parameters), (2, 14));
+        assert_eq!(meta.types.into_iter().collect::<Vec<_>>(), ["F32", "I8"]);
+        file.rewind().unwrap();
+        file.set_len(7).unwrap();
+        assert!(inventory(&mut file, "onnx", &false.into()).is_err());
     }
     #[test]
     fn onnx_graph_names_and_ops() {

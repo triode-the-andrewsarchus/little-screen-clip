@@ -1,6 +1,31 @@
 use super::*;
 use paging::{Location, Navigation};
 
+/// Saved table sizes. DuckDB reports estimates from its catalog.
+#[derive(Default, Debug, serde::Deserialize)]
+#[serde(default)]
+pub struct Inventory {
+    pub columns: Option<usize>,
+    pub rows: Option<u64>,
+    pub groups: Option<usize>,
+    pub tables: Option<usize>,
+    pub indexes: Option<usize>,
+    pub views: Option<usize>,
+    pub estimated: bool,
+}
+
+pub fn inventory(file: &File, ext: &str, token: &AtomicBool) -> Result<Inventory, String> {
+    let args = [ext.to_owned(), "catalog".into()];
+    let bytes = if !matches!(ext, "duckdb" | "ddb")
+        && let Some(output) = sandbox::Worker::Table.read(file, &args, token)?
+    {
+        output
+    } else {
+        sandbox::run(file, include_str!("tables.py"), &args, false, token)?
+    };
+    serde_json::from_slice(&bytes).map_err(|e| e.to_string())
+}
+
 pub(super) fn read(file: &File, ext: &str, token: &AtomicBool) -> Result<Report, String> {
     page(file, ext, Location::default(), token)
 }

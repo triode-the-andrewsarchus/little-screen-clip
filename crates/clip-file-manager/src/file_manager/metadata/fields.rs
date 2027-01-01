@@ -104,5 +104,12 @@ fields! {
     Slides => "Slides",
     Sheets => "Sheets",
     Columns => "Columns",
+    Tables => "Tables",
+    Indexes => "Indexes",
+    Batches => "Batches / groups" [142.0],
+    Parameters => "Parameters" [126.0],
+    Tensors => "Tensors",
+    Architecture => "Architecture" [127.0],
+    Quantization => "Weight types" [142.0],
     Filename => "Filename",
 }

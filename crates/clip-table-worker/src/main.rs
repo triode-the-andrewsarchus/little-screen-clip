@@ -32,7 +32,11 @@ fn run() -> Result<ExitCode> {
     ) {
         return write(arrays::read(file, &format, &args.collect::<Vec<_>>())?);
     }
-    let page = args.next().ok_or("Missing page")?.parse::<usize>()?;
+    let first = args.next().ok_or("Missing page")?;
+    if first == "catalog" && args.len() == 0 {
+        return write(source::inventory(file, &format)?);
+    }
+    let page = first.parse::<usize>()?;
     let column = args
         .next()
         .ok_or("Missing column window")?

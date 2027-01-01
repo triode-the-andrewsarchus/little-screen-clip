@@ -1,4 +1,5 @@
 //! Reuses each format's bounded header/package reader, never rendered previews.
+mod data;
 mod records;
 mod science;
 use super::{
@@ -116,6 +117,9 @@ fn read_tags(
         | Category::Presentation
         | Category::Spreadsheet
         | Category::Notebook => records::read(family, entry, file, cancel, out)?,
+        Category::Model | Category::Database | Category::Table => {
+            data::read(family, entry, file, cancel, out)?
+        }
         Category::Audio => audio(entry, cancel, out),
         Category::VcvRack => vcv_patch(entry, file, cancel, out)?,
         Category::Image | Category::Layered if entry.is_photo() => photo(entry, file, cancel, out)?,

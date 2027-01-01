@@ -66,6 +66,16 @@ fn message<M: Message + Default>(r: &mut Reader<'_>, len: u64) -> R<M> {
     M::decode(&r.bytes(len, 1 << 20)?[..]).map_err(|e| e.to_string())
 }
 fn graph_item(r: &mut Reader<'_>, id: u64, n: u64, report: &mut Report) -> R<()> {
+    if let Some(stats) = r.stats.as_deref_mut() {
+        return match id {
+            1 => {
+                stats.nodes += 1;
+                r.skip(n)
+            }
+            5 | 15 => initializer(r, n, id == 15),
+            _ => r.skip(n),
+        };
+    }
     if !matches!(id, 1 | 11 | 12) {
         return r.skip(n);
     }
@@ -110,37 +120,130 @@ fn graph_item(r: &mut Reader<'_>, id: u64, n: u64, report: &mut Report) -> R<()>
     }
     Ok(())
 }
+enum Wire {
+    Unsigned(u64),
+    Bytes(u64),
+    Fixed,
+}
+fn field(r: &mut Reader<'_>) -> R<(u64, Wire)> {
+    let tag = varint(r)?;
+    let id = tag >> 3;
+    if id == 0 {
+        return Err("Invalid ONNX field".into());
+    }
+    let value = match tag & 7 {
+        0 => Wire::Unsigned(varint(r)?),
+        1 => {
+            r.skip(8)?;
+            Wire::Fixed
+        }
+        2 => Wire::Bytes(varint(r)?),
+        5 => {
+            r.skip(4)?;
+            Wire::Fixed
+        }
+        _ => return Err("Unsupported ONNX wire type".into()),
+    };
+    Ok((id, value))
+}
+
 // Bound each protobuf message separately and seek directly over weight fields.
 fn fields(r: &mut Reader<'_>, graph: bool, report: &mut Report) -> R<()> {
     while r.position < r.end {
-        let tag = varint(r)?;
-        let id = tag >> 3;
-        if id == 0 {
-            return Err("Invalid ONNX field".into());
-        }
-        match tag & 7 {
-            0 => {
-                let _ = varint(r)?;
+        let (id, wire) = field(r)?;
+        if let Wire::Bytes(size) = wire {
+            if graph {
+                graph_item(r, id, size, report)?
+            } else {
+                model_field(r, id, size, report)?
             }
-            1 => r.skip(8)?,
-            5 => r.skip(4)?,
-            2 => {
-                let size = varint(r)?;
-                if graph {
-                    graph_item(r, id, size, report)?
-                } else {
-                    model_field(r, id, size, report)?
-                }
-            }
-            _ => return Err("Unsupported ONNX wire type".into()),
         }
     }
     Ok(())
 }
+
+// TensorProto and SparseTensorProto have different dimension tags. Use
+// the declared logical shape even for sparse or externally stored weights.
+// https://github.com/onnx/onnx/blob/main/onnx/onnx.proto
+fn initializer(r: &mut Reader<'_>, length: u64, sparse: bool) -> R<()> {
+    let end = r.room(length)?;
+    let outer = std::mem::replace(&mut r.end, end);
+    let dims = if sparse { 3 } else { 1 };
+    let mut shape = Vec::new();
+    let mut dtype = String::new();
+    while r.position < r.end {
+        match field(r)? {
+            (id, Wire::Unsigned(n)) if id == dims => shape.push(n),
+            (id, Wire::Bytes(len)) if id == dims => packed_dimensions(r, len, &mut shape)?,
+            (2, Wire::Unsigned(code)) if !sparse => dtype = element_type(code),
+            (_, Wire::Bytes(n)) => r.skip(n)?,
+            _ => {}
+        }
+        if shape.len() > 64 {
+            return Err("Excessive tensor rank".into());
+        }
+    }
+    r.end = outer;
+    if let Some(stats) = r.stats.as_deref_mut() {
+        stats.tensor(&dtype, parameters(&shape)?)
+    }
+    Ok(())
+}
+
+fn packed_dimensions(r: &mut Reader<'_>, len: u64, shape: &mut Vec<u64>) -> R<()> {
+    let bytes = r.bytes(len, 64 * 10)?;
+    let mut bytes = &bytes[..];
+    while !bytes.is_empty() {
+        if shape.len() >= 64 {
+            return Err("Excessive tensor rank".into());
+        }
+        shape.push(prost::encoding::decode_varint(&mut bytes).map_err(|e| e.to_string())?);
+    }
+    Ok(())
+}
+
+fn element_type(code: u64) -> String {
+    const NAMES: &[&str] = &[
+        "",
+        "F32",
+        "U8",
+        "I8",
+        "U16",
+        "I16",
+        "I32",
+        "I64",
+        "String",
+        "Bool",
+        "F16",
+        "F64",
+        "U32",
+        "U64",
+        "C64",
+        "C128",
+        "BF16",
+        "F8E4M3FN",
+        "F8E4M3FNUZ",
+        "F8E5M2",
+        "F8E5M2FNUZ",
+        "U4",
+        "I4",
+        "F4E2M1",
+        "U2",
+        "I2",
+        "F8E8M0",
+    ];
+    NAMES
+        .get(code as usize)
+        .map_or_else(|| format!("ONNX #{code}"), |s| s.to_string())
+}
 pub(super) fn read(r: &mut Reader<'_>) -> R<Report> {
     let mut report = Report::new("ONNX · computation graph");
     fields(r, false, &mut report)?;
-    if report.rows.is_empty() {
+    if report.rows.is_empty()
+        && r.stats
+            .as_deref()
+            .is_none_or(|v| v.nodes == 0 && v.tensors == 0)
+    {
         return Err("No readable ONNX graph".into());
     }
     Ok(report)

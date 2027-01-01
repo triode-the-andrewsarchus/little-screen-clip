@@ -137,6 +137,49 @@ impl Document {
         })
     }
 }
+/// Count only ordinary tables on a defensive, read-only checkpoint snapshot.
+/// Views, virtual tables, shadow tables and generated expressions stay inert.
+pub(in crate::file_manager) fn inventory(
+    bytes: &[u8],
+    token: &AtomicBool,
+) -> Result<clip_file_formats::inspection::tables::Inventory, String> {
+    use clip_file_formats::inspection::tables::Inventory;
+    if !bytes.starts_with(b"SQLite format 3\0") {
+        return Err("No SQLite header".into());
+    }
+    let db = sqlite_snapshot::open(bytes, MAX_VALUE_BYTES).map_err(|e| e.to_string())?;
+    let mut names=db.prepare("SELECT name FROM pragma_table_list WHERE schema='main' AND type='table' AND name NOT GLOB 'sqlite_*' LIMIT 513").map_err(|e|e.to_string())?;
+    let names = names
+        .query_map([], |r| r.get::<_, String>(0))
+        .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
+        .map_err(|e| e.to_string())?;
+    let count = |kind: &str| {
+        db.query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE type=?1 AND name NOT GLOB 'sqlite_*'",
+            [kind],
+            |row| row.get::<_, usize>(0),
+        )
+        .ok()
+    };
+    let mut info = Inventory {
+        tables: (names.len() <= 512).then_some(names.len()),
+        views: count("view"),
+        indexes: count("index"),
+        ..Default::default()
+    };
+    if names.len() <= 128 {
+        info.rows = names.iter().try_fold(0u64, |total, name| {
+            if token.load(Ordering::Relaxed) {
+                return None;
+            }
+            let sql = format!("SELECT count(*) FROM main.{}", quote(name));
+            let count = db.query_row(&sql, [], |r| r.get::<_, u64>(0)).ok()?;
+            total.checked_add(count)
+        });
+    }
+    Ok(info)
+}
+
 fn schema_tables(connection: &Connection) -> rusqlite::Result<Vec<Table>> {
     let mut tables = Vec::new();
     let mut statement = connection.prepare("SELECT s.name,l.type,s.sql FROM sqlite_schema s JOIN pragma_table_list l ON l.name=s.name AND l.schema='main' WHERE s.type IN ('table','view') AND s.name NOT LIKE 'sqlite_%' ORDER BY s.name LIMIT 513")?;
@@ -228,6 +271,18 @@ mod tests {
         assert!(document.page(99, 0).is_err());
         assert!(document.page(0, 1_000_001).is_err());
     }
+    #[test]
+    fn catalog_ignores_views_and_virtual_tables() {
+        let doc = document(
+            "CREATE TABLE \"a b\"(n INTEGER);INSERT INTO \"a b\" VALUES(1),(2);CREATE INDEX by_n ON \"a b\"(n);CREATE VIEW v AS SELECT * FROM nonexistent;CREATE VIRTUAL TABLE docs USING fts5(body);",
+        );
+        let stats = inventory(&doc.bytes, &false.into()).unwrap();
+        assert_eq!(
+            (stats.tables, stats.indexes, stats.views, stats.rows),
+            (Some(1), Some(1), Some(1), Some(2))
+        );
+    }
+
     #[test]
     fn views_virtual_tables_and_generated_expressions_are_not_evaluated() {
         let document = document(

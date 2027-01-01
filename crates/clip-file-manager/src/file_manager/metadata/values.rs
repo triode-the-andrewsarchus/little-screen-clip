@@ -82,6 +82,10 @@ impl Summary {
             Field::Rate => format!("{value} Hz"),
             _ => value.to_string(),
         };
+        self.amount(field, value, display);
+    }
+
+    pub fn amount(&mut self, field: Field, value: u64, display: String) {
         self.put(field, Value::Number(value), display);
     }
 

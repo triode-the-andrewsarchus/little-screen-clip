@@ -33,6 +33,29 @@ fn parquet_ipc_file_and_stream_share_the_grid_protocol() {
 }
 
 #[test]
+fn inventory_counts_headers_across_batches_and_groups() {
+    for (name, rows, columns) in [
+        ("channels.parquet", 3, 2),
+        ("channels.feather", 3, 2),
+        ("channels.arrow", 3, 2),
+        ("wide.parquet", 270, 35),
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../clip-file-formats/tests/fixtures")
+            .join(name);
+        let value = source::inventory(
+            File::open(&path).unwrap(),
+            path.extension().unwrap().to_str().unwrap(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(value["columns"], columns, "{name}");
+        assert_eq!(value["rows"], rows, "{name}");
+        assert!(value["groups"].as_u64().unwrap() > 0);
+    }
+}
+
+#[test]
 fn projection_and_lookahead_respect_the_whole_table_shape() {
     let report = fixture("wide.parquet", HEIGHT, WIDTH);
     assert_eq!(report["count"], 35);
