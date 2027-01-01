@@ -75,6 +75,7 @@ rusqlite.workspace = true
 realfft = "3.5.1"
 midir = "0.11"
 earshot = "2.1.0"
+ebur128 = "0.1.11"
 
 [dev-dependencies]
 clip-system = { path = "../clip-system", features = ["test-support"] }

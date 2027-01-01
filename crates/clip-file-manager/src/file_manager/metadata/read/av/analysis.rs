@@ -22,7 +22,7 @@ pub(super) fn video(input: &Input<'_>, out: &mut Summary) {
     }
     if input.wants(&[Field::Speech])
         && out.count(Field::AudioTracks).is_some_and(|n| n != 0)
-        && let Some(samples) = mono(input, media_backend::VIDEO_FORMATS, 16000)
+        && let Some(samples) = samples(input, media_backend::VIDEO_FORMATS, 16000, 1)
         && let Some(ratio) = speech(&samples, input.cancel)
     {
         out.measurement(Field::Speech, ratio, format!("≈{:.1}%", 100. * ratio));
@@ -66,7 +66,12 @@ fn pictures(input: &Input<'_>) -> Option<Sample> {
     Some(sample)
 }
 
-pub(super) fn mono(input: &Input<'_>, formats: &str, rate: u32) -> Option<Vec<f32>> {
+pub(in crate::file_manager::metadata::read) fn samples(
+    input: &Input<'_>,
+    formats: &str,
+    rate: u32,
+    channels: u16,
+) -> Option<Vec<f32>> {
     let mut output = tempfile::tempfile().ok()?;
     let mut settings = media_backend::AudioRender::new(
         vec![media_backend::AudioInput {
@@ -76,14 +81,14 @@ pub(super) fn mono(input: &Input<'_>, formats: &str, rate: u32) -> Option<Vec<f3
         "wav",
     );
     settings.sample_rate = Some(rate);
-    settings.channels = Some(1);
+    settings.channels = Some(channels);
     settings.codec = Some("pcm_f32le".into());
     settings.range = Some((0., SECONDS));
     let result = media_backend::render_audio_to_request(&settings, &output)
         .ok()?
         .arg_owned_content_file(input.file.try_clone().ok()?)
         .ok()?
-        .resource_limit(rustix::process::Resource::Fsize, 8 << 20)
+        .resource_limit(rustix::process::Resource::Fsize, 12 << 20)
         .timeout(Duration::from_secs(5))
         .run_cancellable(input.cancel)
         .ok()?;
@@ -92,12 +97,12 @@ pub(super) fn mono(input: &Input<'_>, formats: &str, rate: u32) -> Option<Vec<f3
     }
     output.rewind().ok()?;
     let mut reader = hound::WavReader::new(std::io::BufReader::new(output)).ok()?;
-    if reader.spec().channels != 1 || reader.spec().sample_rate != rate {
+    if reader.spec().channels != channels || reader.spec().sample_rate != rate {
         return None;
     }
     let samples = reader
         .samples::<f32>()
-        .take(rate as usize * SECONDS as usize)
+        .take(rate as usize * SECONDS as usize * usize::from(channels))
         .collect::<Result<Vec<_>, _>>()
         .ok()?;
     (!samples.is_empty() && samples.iter().all(|x| x.is_finite())).then_some(samples)

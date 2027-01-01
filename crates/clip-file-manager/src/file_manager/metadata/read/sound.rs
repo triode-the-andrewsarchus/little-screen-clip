@@ -1,5 +1,6 @@
 //! Passive transport, patch and preset metadata, independent of playback.
 use super::*;
+mod analysis;
 mod tags;
 mod wave;
 use clip_file_formats::inspection::{graph, projects, visual};
@@ -7,6 +8,7 @@ use clip_file_formats::inspection::{graph, projects, visual};
 pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     if input.family == Category::Audio {
         tags::read(&input, out);
+        analysis::estimates(&input, out);
         return Ok(());
     }
     let Input {

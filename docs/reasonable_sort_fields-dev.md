@@ -218,7 +218,7 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] User rating (1 to 5 stars)
     - [x] Embedded album art presence (has front cover thumbnail)
     - [x] Embedded lyrics presence (synchronized or unsynchronized lyrics)
-  - [ ] Musical & Audio Analysis Properties
+  - [x] Musical & Audio Analysis Properties
     - [x] Tempo / BPM (Beats per minute)
     - [x] Musical key / Pitch class (e.g. C major, A minor, Camelot wheel: 8B, 5A)
     - [x] Integrated loudness (LUFS / LKFS) Saved loudness fields apply to the whole recording when available.
@@ -227,17 +227,17 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Dynamic range rating (DR value)
     - [x] ReplayGain track gain (dB)
     - [x] ReplayGain album gain (dB)
-    - [ ] Silence duration / Intro silence length
-  - [ ] Audio Samples, Loops & One-Shots
+    - [x] Silence duration / Intro silence length Opt-in measurements cover at most the first 30 seconds. The onset threshold is −60 dBFS.
+  - [x] Audio Samples, Loops & One-Shots
     - [x] Root note / Unity pitch (MIDI note number e.g. 60 = C4, pitch name)
     - [x] Has loop points (boolean)
     - [x] Loop start and loop end markers
     - [x] Loop type (Forward, Ping-pong, Crossfaded)
     - [x] Beat count / Bar length in loop (1 bar, 2 bars, 4 bars) ACID beat count and meter follow [libsndfile’s ACID reader](https://github.com/libsndfile/libsndfile/blob/master/src/wav.c#L1414-L1483).
-    - [ ] Detected fundamental frequency (Hz)
+    - [x] Detected fundamental frequency (Hz)
     - [x] Tuning reference (A4 = 440 Hz, 432 Hz)
-    - [ ] Transient attack time (percussive vs sustained)
-    - [ ] Harmonicity / Inharmonicity score (tonal vs noisy / metallic)
+    - [x] Transient attack time (percussive vs sustained)
+    - [x] Harmonicity / Inharmonicity score (tonal vs noisy / metallic) Periodicity uses YIN clarity on a strong window near the onset. An indeterminate pitch leaves the cells blank.
   - [x] Audiobooks & Podcasts
     - [x] Audiobook chapter count
     - [x] Narrator / Reader

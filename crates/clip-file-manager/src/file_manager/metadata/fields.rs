@@ -203,7 +203,7 @@ fields! {
     Apertures => "Apertures",
     ToolCount => "Tools / pens" [110.0],
     Holes => "Drill hits",
-    Commands => "Commands",
+    Commands => "Commands" [102.0],
     Variables => "Variables",
     Traces => "Traces",
     Subcircuits => "Subcircuits" [112.0],
@@ -373,6 +373,13 @@ fields! {
     Tracker => "Tracker" [151.0],
     TrackerVoices => "Tracker channels",
     Meter => "Time signature",
+    IntroSilence => "Intro silence",
+    Attack => "Attack time",
+    PitchHz => "Fundamental",
+    Harmonicity => "Periodicity",
+    SampleLufs => "Sample LUFS" [129.0],
+    SamplePeak => "Sample dBTP" [134.0],
+    SampleRange => "Sample LRA" [125.0],
     Filename => "Filename",
 }
 
@@ -396,6 +403,13 @@ impl Field {
         Self::Sha256,
     ];
     pub const OPTIONAL: &[Self] = &[
+        Self::IntroSilence,
+        Self::Attack,
+        Self::PitchHz,
+        Self::Harmonicity,
+        Self::SampleLufs,
+        Self::SamplePeak,
+        Self::SampleRange,
         Self::Cuts,
         Self::ShotLength,
         Self::MotionScore,

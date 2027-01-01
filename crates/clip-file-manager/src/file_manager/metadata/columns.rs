@@ -149,7 +149,7 @@ impl Metadata {
                 }
                 if Field::OPTIONAL.contains(&field) {
                     response.on_hover_text(match family{
-                        Category::Video=>"Optional estimate from up to the first 30 seconds. Decodes a small sample on a background worker.",
+                        Category::Audio|Category::Video=>"Optional estimate from up to the first 30 seconds. Decodes a small sample on a background worker.",
                         _=>"This column is read only when selected.",
                     });
                 } else if field == Field::Sha256 {

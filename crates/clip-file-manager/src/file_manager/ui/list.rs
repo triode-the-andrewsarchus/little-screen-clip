@@ -1751,7 +1751,20 @@ mod tests {
         let ctx = egui::Context::default();
         let _ = clip_ui::test_support::run_frame(&ctx, egui::RawInput::default(), |ctx| {
             ctx.root_ui(|ui| {
-                let mut metadata = super::super::super::metadata::Metadata::default();
+                use crate::file_manager::metadata::{Choices, ColumnEdit, Field, Metadata};
+                let mut metadata = Metadata::default();
+                let mut choices = Choices::default();
+                for &family in Category::ALL {
+                    for &field in family
+                        .fields()
+                        .iter()
+                        .chain(Field::UNIVERSAL)
+                        .filter(|f| f.opt_in())
+                    {
+                        choices.edit(family, ColumnEdit::Show(field, true));
+                    }
+                }
+                metadata.set_choices(&choices);
                 for family in Category::ALL
                     .iter()
                     .copied()

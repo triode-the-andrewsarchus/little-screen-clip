@@ -781,6 +781,29 @@ mod tests {
     }
 
     #[test]
+    fn sampled_audio_is_opt_in_and_separate_from_saved_loudness() {
+        let (_dir, path) =
+            little_clip_core::audio::test_support::generate_fixture_wav("onset", 0.75);
+        let row = entry(&path);
+        let token = AtomicBool::new(false);
+        let mut choices = Choices::default();
+        let normal = with_choices(&row, &choices, &token).unwrap();
+        for field in [Field::PitchHz, Field::SampleLufs, Field::SamplePeak] {
+            assert!(normal.value(field).is_none());
+            choices.edit(Category::Audio, super::super::ColumnEdit::Show(field, true));
+        }
+        let result = with_choices(&row, &choices, &token).unwrap();
+        assert!(result.value(Field::SampleLufs).is_some(), "{result:?}");
+        assert!(result.value(Field::SamplePeak).is_some());
+        assert!(result.value(Field::Integrated).is_none());
+        let pitch = result.cell(Field::PitchHz);
+        assert!(
+            pitch.starts_with("≈440.") || pitch.starts_with("≈880."),
+            "{pitch}"
+        );
+    }
+
+    #[test]
     fn sampled_video_fields_require_a_column_request_and_use_the_held_movie() {
         let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../little-clip-core/tests/fixtures/video/playback-tracks.mkv");

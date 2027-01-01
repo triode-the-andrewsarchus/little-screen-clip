@@ -1,7 +1,7 @@
 //! Collect container, primary stream and track metadata from the same guarded
 //! probe used by posters. Optional properties may be absent on older workers.
 use super::*;
-mod analysis;
+pub(super) mod analysis;
 use crate::file_manager::media::{self, video_details};
 use little_clip_core::{media_backend, subtitles};
 use serde_json::Value;
