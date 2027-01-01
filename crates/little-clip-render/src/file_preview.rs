@@ -7,6 +7,7 @@ mod fonts;
 mod music;
 mod packages;
 mod records;
+mod spatial;
 pub(crate) use details::Summary;
 use little_clip_core::{
     ClipItem, ClipPayload, ImageThumbnail,
@@ -370,6 +371,7 @@ fn readers(path: &Path) -> impl Iterator<Item = ReadPreview> + '_ {
         (music::candidate, music::load),
         (packages::candidate, packages::load),
         (records::candidate, records::load),
+        (spatial::candidate, spatial::load),
         (details::candidate, details::load),
         (containers::candidate, containers::load),
     ];
