@@ -1,7 +1,9 @@
 //! File previews prepared by the frame worker before card rasterization.
+mod containers;
 mod details;
 mod electronics;
 mod engineering;
+mod packages;
 pub(crate) use details::Summary;
 use little_clip_core::{
     ClipItem, ClipPayload, ImageThumbnail,
@@ -170,7 +172,10 @@ impl crate::ScreenRenderer {
             ClipPayload::Text(text) => (Path::new(text.trim()), false),
             _ => return None,
         };
-        if minecraft::is_map_file(path) || (documents && path.is_dir()) {
+        if documents && path.is_dir() {
+            return self.directory_preview(path);
+        }
+        if minecraft::is_map_file(path) {
             return self.minecraft_preview(path);
         }
         let extension = little_clip_core::diagram::Format::source_extension_hint(path);
@@ -264,6 +269,14 @@ impl crate::ScreenRenderer {
         super::map_preview::Map::earth(self, document, texture.as_ref()).map(Preview::Map)
     }
 
+    fn directory_preview(&self, path: &Path) -> CachedPreview {
+        if packages::candidate(path) {
+            // A child's contents can change without touching the parent directory.
+            return packages::load(path, &false.into()).map(Arc::new);
+        }
+        self.minecraft_preview(path)
+    }
+
     fn minecraft_preview(&self, path: &Path) -> CachedPreview {
         let revision = minecraft::preview_revision(path)?;
         let mut cache = self
@@ -347,7 +360,9 @@ type Candidate = fn(&Path) -> bool;
 fn readers(path: &Path) -> impl Iterator<Item = ReadPreview> + '_ {
     const READERS: &[(Candidate, ReadPreview)] = &[
         (electronics::candidate, electronics::load),
+        (packages::candidate, packages::load),
         (details::candidate, details::load),
+        (containers::candidate, containers::load),
     ];
     READERS
         .iter()

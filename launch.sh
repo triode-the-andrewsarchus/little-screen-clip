@@ -244,9 +244,8 @@ function build_if_needed() {
     ensure_preview_worker "$DAEMON_BIN" clip-diagram-worker clip-diagrams
     ensure_preview_worker "$WORKBENCH_BIN" clip-preview-exec clip-preview-exec
     ensure_preview_worker "$WORKBENCH_BIN" clip-scad-worker clip-scad-worker
-    ensure_preview_worker "$DAEMON_BIN" clip-notebook-worker little-clip-core
+    ensure_file_preview_workers "$DAEMON_BIN"
     ensure_preview_worker "$WORKBENCH_BIN" clip-notebook-worker little-clip-core
-    ensure_preview_worker "$DAEMON_BIN" clip-scene-worker little-clip-scene
     ensure_preview_worker "$WORKBENCH_BIN" clip-scene-worker little-clip-scene
     ensure_drive_helper "$DAEMON_BIN"
     ensure_media_worker "$DAEMON_BIN"
@@ -264,6 +263,20 @@ function ensure_preview_worker() {
         flags+=(--release)
     fi
     python3 "$SCRIPT_DIR/scripts/cargo_cache.py" build "${flags[@]}" -p "$3" --bin "$2"
+}
+
+# Files and the clipboard display use the same isolated document readers.
+function ensure_file_preview_workers() {
+    ensure_preview_worker "$1" clip-preview-exec clip-preview-exec
+    ensure_preview_worker "$1" clip-archive-worker clip-archive-worker
+    ensure_preview_worker "$1" clip-table-worker clip-table-worker
+    ensure_preview_worker "$1" clip-font-worker clip-font-worker
+    ensure_preview_worker "$1" clip-design-worker clip-file-formats
+    ensure_preview_worker "$1" clip-lottie-worker clip-lottie-worker
+    ensure_preview_worker "$1" clip-scad-worker clip-scad-worker
+    ensure_preview_worker "$1" clip-scene-worker little-clip-scene
+    ensure_preview_worker "$1" clip-sprite-worker clip-file-formats
+    ensure_preview_worker "$1" clip-notebook-worker little-clip-core
 }
 
 function ensure_drive_helper() {
@@ -431,16 +444,7 @@ function run_file_manager() {
         file_manager_bin="$WORKSPACE_TARGET_DIR/release/clip-file-manager"
     fi
     ensure_drive_helper "$file_manager_bin"
-    ensure_preview_worker "$file_manager_bin" clip-preview-exec clip-preview-exec
-    ensure_preview_worker "$file_manager_bin" clip-archive-worker clip-archive-worker
-    ensure_preview_worker "$file_manager_bin" clip-table-worker clip-table-worker
-    ensure_preview_worker "$file_manager_bin" clip-font-worker clip-font-worker
-    ensure_preview_worker "$file_manager_bin" clip-design-worker clip-file-formats
-    ensure_preview_worker "$file_manager_bin" clip-lottie-worker clip-lottie-worker
-    ensure_preview_worker "$file_manager_bin" clip-scad-worker clip-scad-worker
-    ensure_preview_worker "$file_manager_bin" clip-scene-worker little-clip-scene
-    ensure_preview_worker "$file_manager_bin" clip-sprite-worker clip-file-formats
-    ensure_preview_worker "$file_manager_bin" clip-notebook-worker little-clip-core
+    ensure_file_preview_workers "$file_manager_bin"
     ensure_media_worker "$file_manager_bin"
     ensure_sigrok_decoder "$(dirname "$file_manager_bin")"
     "$file_manager_bin" "$@"

@@ -8,7 +8,7 @@ fn comic(extension: &str) -> File {
 
 #[test]
 fn list_one_and_all_keep_the_original_member_order_and_payload_bounds() {
-    for (extension, kind) in [("cb7", "7z"), ("cbr", "rar")] {
+    for (extension, kind) in [("cb7", "7z"), ("cbr", "rar"), ("cbt", "tar")] {
         let read = |request, budget| {
             let mut out = Vec::new();
             scan(
@@ -44,6 +44,18 @@ fn list_one_and_all_keep_the_original_member_order_and_payload_bounds() {
         assert_eq!(&all[offset..offset + image.len()], image);
         assert!(read(Selection::All, total - 1).is_err());
         assert!(open(comic(extension), "cab").is_err());
+    }
+}
+
+#[test]
+fn a_plain_tar_or_other_archive_is_not_an_identified_compressed_stream() {
+    for extension in ["cb7", "cbr", "cbt"] {
+        for kind in ["gz", "bz2", "xz", "zst", "tgz", "tbz2", "txz", "tzst"] {
+            assert!(
+                open(comic(extension), kind).is_err(),
+                "{extension} as {kind}"
+            );
+        }
     }
 }
 

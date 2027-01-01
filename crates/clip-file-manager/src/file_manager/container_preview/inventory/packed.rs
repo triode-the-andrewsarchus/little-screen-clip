@@ -2,15 +2,12 @@
 //! The child emits one JSON header per entry followed immediately by
 //! that entry's requested bytes. Only the host can install a browsing snapshot.
 use super::{ARCHIVE_ENTRIES, Inventory, Members, checkpoint};
-use little_clip_core::{
-    CommandRequest, file_source::FileSource, preview_cache::Cache, process::bundled_worker,
-};
-use rustix::process::Resource;
+use clip_file_formats::archive_preview::{header, run_reader};
+use little_clip_core::{file_source::FileSource, preview_cache::Cache};
 use std::{
     fs::File,
     io::Read,
     sync::{Arc, atomic::AtomicBool},
-    time::Duration,
 };
 
 // Only group short, completely enumerated archives. No expansion or page
@@ -136,66 +133,6 @@ fn decode(
         }
     }
     Ok(members.finish(true))
-}
-
-fn run_reader(
-    file: &File,
-    kind: &str,
-    selection: &str,
-    budget: usize,
-    cancel: &AtomicBool,
-) -> Result<Vec<u8>, String> {
-    // Standalone cargo runs and older installations may lack the helper.
-    // Select one reader before parsing. Never retry a rejected archive.
-    let request = match std::env::current_exe()
-        .ok()
-        .and_then(|host| bundled_worker(&host, "clip-archive-worker"))
-    {
-        Some(worker) => CommandRequest::new(worker),
-        None if matches!(kind, "cpio" | "lha" | "lzh") => {
-            return Err("The bundled archive reader is required for CPIO and LHA archives".into());
-        }
-        None => CommandRequest::new("python3")
-            .args(["-I", "-S", "-c"])
-            .arg(format!(
-                "{}\n{}",
-                clip_file_formats::inspection::LIBARCHIVE_READER,
-                include_str!("packed.py")
-            )),
-    };
-    let result = request
-        .preview_worker()
-        .clear_environment()
-        .env("LC_ALL", "C.UTF-8")
-        .args([kind, selection, &budget.to_string()])
-        .arg_owned_content_file(file.try_clone().map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?
-        .resource_limit(Resource::As, 384 * 1024 * 1024)
-        .resource_limit(Resource::Cpu, 5)
-        .resource_limit(Resource::Fsize, 0)
-        .timeout(Duration::from_secs(6))
-        .max_output_bytes(budget + 4 * 1024 * 1024)
-        .max_stderr_bytes(1024)
-        .run_cancellable(cancel)
-        .map_err(|e| format!("Could not start the archive reader: {e}"))?;
-    if !result.status.success() || result.stdout_truncated {
-        return Err(format!(
-            "Archive reader failed: {}",
-            result.stderr_lossy().trim()
-        ));
-    }
-    Ok(result.stdout)
-}
-
-fn header(input: &mut &[u8]) -> Result<(String, bool, u64), String> {
-    let end = input
-        .iter()
-        .take(32 * 1024)
-        .position(|b| *b == b'\n')
-        .ok_or("Missing archive entry header")?;
-    let row = serde_json::from_slice(&input[..end]).map_err(|e| e.to_string())?;
-    *input = &input[end + 1..];
-    Ok(row)
 }
 
 #[cfg(test)]

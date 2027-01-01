@@ -10,8 +10,10 @@ use archive::{
     ArchiveRead, Status,
     entry::{AE_IFDIR, AE_IFREG, Entry},
     util::{
-        ARCHIVE_FORMAT_7ZIP, ARCHIVE_FORMAT_CAB, ARCHIVE_FORMAT_CPIO, ARCHIVE_FORMAT_LHA,
-        ARCHIVE_FORMAT_RAR, ARCHIVE_FORMAT_RAR_V5,
+        ARCHIVE_FILTER_BZIP2, ARCHIVE_FILTER_GZIP, ARCHIVE_FILTER_XZ, ARCHIVE_FILTER_ZSTD,
+        ARCHIVE_FORMAT_7ZIP, ARCHIVE_FORMAT_CAB, ARCHIVE_FORMAT_CPIO, ARCHIVE_FORMAT_EMPTY,
+        ARCHIVE_FORMAT_LHA, ARCHIVE_FORMAT_RAR, ARCHIVE_FORMAT_RAR_V5, ARCHIVE_FORMAT_RAW,
+        ARCHIVE_FORMAT_TAR,
     },
 };
 use std::{
@@ -31,12 +33,15 @@ enum Selection {
 
 fn open(file: File, kind: &str) -> Result<ArchiveRead> {
     let mut reader = ArchiveRead::new();
-    let formats: &[i32] = match kind {
-        "rar" => &[ARCHIVE_FORMAT_RAR, ARCHIVE_FORMAT_RAR_V5],
-        "cab" => &[ARCHIVE_FORMAT_CAB],
-        "7z" => &[ARCHIVE_FORMAT_7ZIP],
-        "cpio" => &[ARCHIVE_FORMAT_CPIO],
-        "lha" | "lzh" => &[ARCHIVE_FORMAT_LHA],
+    let (filter, tar) = compression(kind);
+    let formats: &[i32] = match (kind, filter, tar) {
+        (_, Some(_), false) => &[ARCHIVE_FORMAT_RAW, ARCHIVE_FORMAT_EMPTY],
+        ("tar", _, _) | (_, Some(_), true) => &[ARCHIVE_FORMAT_TAR],
+        ("rar", _, _) => &[ARCHIVE_FORMAT_RAR, ARCHIVE_FORMAT_RAR_V5],
+        ("cab", _, _) => &[ARCHIVE_FORMAT_CAB],
+        ("7z", _, _) => &[ARCHIVE_FORMAT_7ZIP],
+        ("cpio", _, _) => &[ARCHIVE_FORMAT_CPIO],
+        ("lha" | "lzh", _, _) => &[ARCHIVE_FORMAT_LHA],
         _ => return Err("Unsupported archive format".into()),
     };
     for &format in formats {
@@ -44,28 +49,51 @@ fn open(file: File, kind: &str) -> Result<ArchiveRead> {
             return Err("Archive reader unavailable".into());
         }
     }
+    if let Some(filter) = filter
+        && reader.support_filter_by_code(filter) != Status::Ok
+    {
+        return Err("Compression reader unavailable".into());
+    }
     if reader.open_file_handle(file) != Status::Ok {
         return Err(reader
             .error_string()
             .unwrap_or("Cannot open archive")
             .into());
     }
+    if filter.is_some_and(|filter| reader.filter_code(0) != filter) {
+        return Err("Input does not match the requested compression format".into());
+    }
     Ok(reader)
 }
 
-fn header<'a>(entry: &'a Entry, left: &mut usize) -> Result<(&'a str, bool, u64)> {
-    if entry.is_encrypted() != 0
-        || entry.hardlink_is_set()
-        || entry.symlink().is_some()
-        || (entry.filetype() == AE_IFREG && entry.nlink() > 1)
-    {
+fn compression(kind: &str) -> (Option<i32>, bool) {
+    match kind {
+        "gz" => (Some(ARCHIVE_FILTER_GZIP), false),
+        "bz2" => (Some(ARCHIVE_FILTER_BZIP2), false),
+        "xz" => (Some(ARCHIVE_FILTER_XZ), false),
+        "zst" => (Some(ARCHIVE_FILTER_ZSTD), false),
+        "tgz" => (Some(ARCHIVE_FILTER_GZIP), true),
+        "tbz2" => (Some(ARCHIVE_FILTER_BZIP2), true),
+        "txz" => (Some(ARCHIVE_FILTER_XZ), true),
+        "tzst" => (Some(ARCHIVE_FILTER_ZSTD), true),
+        _ => (None, false),
+    }
+}
+
+fn member_type(entry: &Entry) -> Result<bool> {
+    if entry.is_encrypted() != 0 || entry.hardlink_is_set() || entry.symlink().is_some() {
         return Err("Encrypted or linked members are unsupported".into());
     }
-    let directory = match entry.filetype() {
-        AE_IFREG => false,
-        AE_IFDIR => true,
-        _ => return Err("Unsupported member type".into()),
-    };
+    match entry.filetype() {
+        AE_IFREG if entry.nlink() > 1 => Err("Linked members are unsupported".into()),
+        AE_IFREG => Ok(false),
+        AE_IFDIR => Ok(true),
+        _ => Err("Unsupported member type".into()),
+    }
+}
+
+fn header<'a>(entry: &'a Entry, left: &mut usize) -> Result<(&'a str, bool, u64)> {
+    let directory = member_type(entry)?;
     let name = std::str::from_utf8(entry.pathname().ok_or("Missing member name")?)?;
     if name.is_empty() || name.len() > 4096 || name.contains('\0') {
         return Err("Invalid or oversized member name".into());
@@ -81,6 +109,26 @@ fn header<'a>(entry: &'a Entry, left: &mut usize) -> Result<(&'a str, bool, u64)
         return Err("Unknown member size".into());
     };
     Ok((name, directory, size))
+}
+
+fn stream_size(reader: &mut ArchiveRead, budget: u64) -> Result<u64> {
+    let mut entry = Entry::new();
+    match reader.next_header2(&mut entry) {
+        Status::Eof => return Ok(0),
+        Status::Ok => (),
+        _ => return Err("Cannot read compressed stream".into()),
+    }
+    let mut buffer = [0_u8; 64 * 1024];
+    let mut remaining = budget;
+    loop {
+        let count = u64::try_from(reader.read_data(&mut buffer))?;
+        if count == 0 {
+            return Ok(budget - remaining);
+        }
+        remaining = remaining
+            .checked_sub(count)
+            .ok_or("Compressed stream exceeds the reading limit")?;
+    }
 }
 
 fn payload(reader: &mut ArchiveRead, mut size: u64, output: &mut impl Write) -> Result<()> {
@@ -148,6 +196,23 @@ fn scan(
     Err("Missing archive end marker".into())
 }
 
+fn inherited_input(path: &str) -> Result<File> {
+    let descriptor: i32 = path
+        .strip_prefix("/proc/self/fd/")
+        .ok_or("Expected inherited input")?
+        .parse()?;
+    if descriptor < 3 {
+        return Err("Invalid inherited input descriptor".into());
+    }
+    // Reopen only the parent's pinned descriptor to keep its cursor independent.
+    let file = File::open(format!("/proc/self/fd/{descriptor}"))?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() > 512 * 1024 * 1024 {
+        return Err("Expected a regular archive of at most 512 MiB".into());
+    }
+    Ok(file)
+}
+
 fn run() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let kind = args.next().ok_or("Missing archive format")?;
@@ -158,21 +223,22 @@ fn run() -> Result<()> {
     };
     let budget: u64 = args.next().ok_or("Missing budget")?.parse()?;
     let path = args.next().ok_or("Missing inherited input")?;
-    let descriptor: i32 = path
-        .strip_prefix("/proc/self/fd/")
-        .ok_or("Expected inherited input")?
-        .parse()?;
-    if args.next().is_some() || descriptor < 3 || budget > 64 * 1024 * 1024 {
+    if args.next().is_some() || budget > 64 * 1024 * 1024 {
         return Err("Invalid archive reader arguments".into());
     }
-    // Reopen only the parent's pinned descriptor to keep its cursor independent.
-    let file = File::open(format!("/proc/self/fd/{descriptor}"))?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata.len() > 512 * 1024 * 1024 {
-        return Err("Expected a regular archive of at most 512 MiB".into());
-    }
+    let file = inherited_input(&path)?;
     let mut output = BufWriter::new(io::stdout().lock());
-    scan(&mut open(file, &kind)?, request, budget, &mut output)?;
+    let mut reader = open(file, &kind)?;
+    if matches!(compression(&kind), (Some(_), false)) {
+        if !matches!(request, Selection::List) {
+            return Err("Compressed streams support listing only".into());
+        }
+        let size = stream_size(&mut reader, 64 * 1024 * 1024)?;
+        serde_json::to_writer(&mut output, &("contents", false, size))?;
+        output.write_all(b"\n")?;
+    } else {
+        scan(&mut reader, request, budget, &mut output)?;
+    }
     output.flush()?;
     Ok(())
 }

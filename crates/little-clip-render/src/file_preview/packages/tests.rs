@@ -1,0 +1,97 @@
+use super::*;
+
+const ARRAY: &[u8] = br#"{"zarr_format":2,"shape":[2,2],"chunks":[2,2],"dtype":"<i2","compressor":null,"fill_value":0,"order":"C","filters":null}"#;
+
+fn card(path: &Path) -> Summary {
+    let Some(Preview::Summary(summary)) = load(path, &AtomicBool::new(false)) else {
+        panic!("expected a package summary from {}", path.display());
+    };
+    summary
+}
+
+#[test]
+fn explicitly_selected_metadata_does_not_cross_into_the_parent_package() {
+    let root = tempfile::tempdir().unwrap();
+    let dataset = root.path().join(".zarray");
+    std::fs::write(&dataset, ARRAY).unwrap();
+    std::fs::write(root.path().join(".zattrs"), br#"{"units":"nearby-only"}"#).unwrap();
+    let summary = card(&dataset);
+    assert_eq!(summary.title, "Zarr v2 array");
+    assert_eq!(summary.subtitle, "Metadata only");
+    assert!(
+        summary
+            .rows
+            .iter()
+            .all(|(_, value)| !value.contains("nearby-only"))
+    );
+    assert!(
+        summary
+            .rows
+            .iter()
+            .any(|(label, value)| label == "Shape" && value == "2 × 2")
+    );
+
+    let group = root.path().join(".zgroup");
+    std::fs::write(&group, br#"{"zarr_format":2}"#).unwrap();
+    assert_eq!(card(&group).title, "Zarr v2 group");
+    std::fs::write(&dataset, br#"{"zarr_format":2}"#).unwrap();
+    assert!(load(&dataset, &AtomicBool::new(false)).is_none());
+    assert!(load(&group, &AtomicBool::new(true)).is_none());
+}
+
+#[test]
+fn copied_zarr_roots_only_use_their_own_markers() {
+    let root = tempfile::tempdir().unwrap();
+    let nearby = root.path().join("nearby.zarr");
+    let unrelated = root.path().join("unrelated");
+    std::fs::create_dir(&nearby).unwrap();
+    std::fs::create_dir(&unrelated).unwrap();
+    std::fs::write(unrelated.join(".zarray"), ARRAY).unwrap();
+    assert!(!candidate(&unrelated));
+    assert!(load(&unrelated, &AtomicBool::new(false)).is_none());
+
+    std::os::unix::fs::symlink(unrelated.join(".zarray"), nearby.join(".zarray")).unwrap();
+    assert!(load(&nearby, &AtomicBool::new(false)).is_none());
+    std::fs::remove_file(nearby.join(".zarray")).unwrap();
+    std::fs::write(nearby.join(".zarray"), ARRAY).unwrap();
+    std::fs::write(nearby.join("0.0"), [1, 0, 2, 0, 3, 0, 4, 0]).unwrap();
+    let summary = card(&nearby);
+    assert!(summary.title.contains("Zarr"));
+    assert!(
+        summary
+            .rows
+            .iter()
+            .any(|(_, value)| value.contains("2 × 2"))
+    );
+}
+
+#[test]
+#[ignore = "requires the bundled design worker or isolated Pixelmator reader"]
+fn pixelmator_directory_packages_show_the_saved_thumbnail() {
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../clip-file-formats/tests/fixtures");
+    let root = tempfile::tempdir().unwrap();
+    for (ext, marker, prefix) in [("pxd", "metadata.info", 0), ("pxm", "document/info", 12)] {
+        let fixture = File::open(fixtures.join(format!("harbor.{ext}"))).unwrap();
+        let mut archive =
+            little_clip_core::zip_content::absolute_package_archive(fixture, prefix).unwrap();
+        let path = root.path().join(format!("harbor.{ext}"));
+        for name in [
+            marker,
+            "QuickLook/Preview.tiff",
+            "QuickLook/Thumbnail.webp",
+            "QuickLook/Thumbnail.png",
+        ] {
+            if let Ok(bytes) = little_clip_core::zip_content::entry(&mut archive, name, 16 << 20) {
+                let target = path.join(name);
+                std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+                std::fs::write(target, bytes).unwrap();
+            }
+        }
+        assert!(candidate(&path));
+        assert!(
+            matches!(load(&path, &AtomicBool::new(false)), Some(Preview::Page(_))),
+            "{ext}"
+        );
+    }
+}

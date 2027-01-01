@@ -7,7 +7,7 @@ use std::{
     collections::BTreeSet,
     fs::File,
     io::{Read, Write},
-    path::{Component, Path},
+    path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -455,32 +455,9 @@ impl Members {
     }
 
     fn add(&mut self, name: &str, directory: bool, size: u64) -> Result<(), String> {
-        // Retain full member provenance; do not join it onto the archive's parent.
-        if name.len() > 4096 || name.contains(['\\', '\0']) || name.chars().any(char::is_control) {
-            return Err("Unsafe archive member name".into());
-        }
-        let path = Path::new(name);
-        if path.is_absolute()
-            || path
-                .components()
-                .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
-        {
-            return Err("Unsafe archive member path".into());
-        }
-        if path.components().count() == 0 {
+        let Some(canonical) = clip_file_formats::archive_preview::member_path(name)? else {
             return Ok(());
-        }
-        let canonical = path
-            .components()
-            .filter_map(|c| match c {
-                Component::Normal(name) => name.to_str(),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("/");
-        if canonical.is_empty() {
-            return Ok(());
-        }
+        };
         if !self.names.insert(canonical.clone()) {
             return Err("Duplicate archive member path".into());
         }

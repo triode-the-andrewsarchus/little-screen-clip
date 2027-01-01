@@ -1,5 +1,6 @@
 //! Bounded document and patch parsers used by Files. Source admission,
 //! shared media primitives and cheap file classification stay in core.
+pub mod archive_preview;
 pub mod bases;
 pub mod calendar;
 pub mod canvas;

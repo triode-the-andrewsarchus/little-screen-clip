@@ -1,7 +1,7 @@
 //! Lazy comic pages retain the ordinary source and decode selected members on demand.
 use crate::file_manager::container_preview::inventory::comic::Sequential;
 use crate::file_source::FileSource;
-use clip_file_formats::ebook::Chapter;
+use clip_file_formats::{archive_preview::comic_page_name, ebook::Chapter};
 use little_clip_core::{natural_sort::natural_cmp, zip_content};
 use std::{
     fs::File,
@@ -51,7 +51,7 @@ impl Document {
         // This duplicate is used only for identity/metadata, never for seeking or reading.
         let source_file = file.try_clone().map_err(|e| e.to_string())?;
         let (archive, mut pages) = Archive::open(file, path, token)?;
-        pages.retain(|name| page_name(name));
+        pages.retain(|name| comic_page_name(name));
         pages.sort_by(|a, b| natural_cmp(a, b));
         if token.load(Ordering::Relaxed) {
             return Err("Comic loading cancelled".into());
@@ -126,21 +126,6 @@ impl Document {
         }
     }
 }
-fn page_name(name: &str) -> bool {
-    !name
-        .split('/')
-        .any(|part| part.starts_with('.') || part == "__MACOSX")
-        && Path::new(name)
-            .extension()
-            .and_then(|s| s.to_str())
-            .is_some_and(|ext| {
-                matches!(
-                    ext.to_ascii_lowercase().as_str(),
-                    "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp" | "tif" | "tiff" | "avif"
-                )
-            })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

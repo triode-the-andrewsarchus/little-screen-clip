@@ -70,32 +70,32 @@ Application package,.pkg.tar.zst,TRUE,TRUE,TRUE,FALSE,FALSE,0.555,0.555,"Native 
 Application package,.rpm,TRUE,TRUE,TRUE,FALSE,FALSE,29.013,29.013,"RPM headers, required package names and a CPIO payload tree. Signatures are not verified. RPM header tags (Name, Version, Release, Architecture, Summary, License, Vendor).",
 Application package,.war,TRUE,TRUE,TRUE,FALSE,FALSE,1.145,1.145,"Java application/archive / Web Archive / Enterprise Archive. JAR manifest metadata (META-INF/MANIFEST.MF — Main-Class, Implementation-Version, Bundle-SymbolicName).",
 Application package,.xpi,TRUE,TRUE,TRUE,FALSE,FALSE,1.114,1.114,"Firefox WebExtension manifest fields, requested permissions, host scopes, icon and inventory.",
-Archive,.7z,TRUE,TRUE,TRUE,FALSE,FALSE,2.006,7.436,"Inventory, member previews and bounded private browsing through the isolated Rust libarchive worker.",Encrypted or linked members.
+Archive,.7z,TRUE,TRUE,TRUE,TRUE,FALSE,2.006,7.436,"Inventory, member previews and bounded private browsing through the isolated Rust libarchive worker.",Encrypted or linked members.
 Archive,.arj,FALSE,FALSE,FALSE,FALSE,FALSE,,,Legacy archive or standalone stream.,Track actual directory and member decoding for each family independently of suffix recognition or boot image support.
-Archive,.bz2,TRUE,TRUE,TRUE,FALSE,FALSE,0.789,1.081,Standalone compressed-stream previews.,
-Archive,.cab,TRUE,TRUE,TRUE,FALSE,FALSE,29.409,29.409,"Windows Cabinet folder compression, file inventory and supported member previews via isolated libarchive. Split sets show header metadata only.",
-Archive,.cpio,TRUE,TRUE,TRUE,FALSE,FALSE,,,"Standalone CPIO inventory, member previews and bounded private browsing through the bundled archive worker. Tested with newc. Links and device entries are rejected.",Verify CRC variant payload checksums.
-Archive,.gz,TRUE,TRUE,TRUE,FALSE,FALSE,0.792,1.169,Standalone compressed-stream previews.,
-Archive,.lha,TRUE,TRUE,TRUE,FALSE,FALSE,,,"LHA inventory, member previews and bounded private browsing through the bundled archive worker. Legacy compression methods can be list-only.",Test more compressed LHA variants.
-Archive,.lzh,TRUE,TRUE,TRUE,FALSE,FALSE,,,"LHA inventory, member previews and bounded private browsing through the bundled archive worker. Legacy compression methods can be list-only.",Test more compressed LHA variants.
-Archive,.rar,TRUE,TRUE,TRUE,FALSE,FALSE,1.79,5.893,"Inventory, member previews and bounded private browsing through the isolated Rust libarchive worker.",Encrypted or linked members.
+Archive,.bz2,TRUE,TRUE,TRUE,TRUE,FALSE,0.789,1.081,Standalone compressed-stream previews.,
+Archive,.cab,TRUE,TRUE,TRUE,TRUE,FALSE,29.409,29.409,"Windows Cabinet folder compression, file inventory and supported member previews via isolated libarchive. Split sets show header metadata only.",
+Archive,.cpio,TRUE,TRUE,TRUE,TRUE,FALSE,,,"Standalone CPIO inventory, member previews and bounded private browsing through the bundled archive worker. Tested with newc. Links and device entries are rejected.",Verify CRC variant payload checksums.
+Archive,.gz,TRUE,TRUE,TRUE,TRUE,FALSE,0.792,1.169,Standalone compressed-stream previews.,
+Archive,.lha,TRUE,TRUE,TRUE,TRUE,FALSE,,,"LHA inventory, member previews and bounded private browsing through the bundled archive worker. Legacy compression methods can be list-only.",Test more compressed LHA variants.
+Archive,.lzh,TRUE,TRUE,TRUE,TRUE,FALSE,,,"LHA inventory, member previews and bounded private browsing through the bundled archive worker. Legacy compression methods can be list-only.",Test more compressed LHA variants.
+Archive,.rar,TRUE,TRUE,TRUE,TRUE,FALSE,1.79,5.893,"Inventory, member previews and bounded private browsing through the isolated Rust libarchive worker.",Encrypted or linked members.
 Archive,.sit,FALSE,FALSE,FALSE,FALSE,FALSE,,,Legacy archive or standalone stream.,Track actual directory and member decoding for each family independently of suffix recognition or boot image support.
 Archive,.sitx,FALSE,FALSE,FALSE,FALSE,FALSE,,,Legacy archive or standalone stream.,Track actual directory and member decoding for each family independently of suffix recognition or boot image support.
-Archive,.tar,TRUE,TRUE,TRUE,FALSE,FALSE,0.898,3.754,TAR member inventories and previews.,
-Archive,.tar.bz2,TRUE,TRUE,TRUE,FALSE,FALSE,0.883,2.468,TAR member inventories and previews.,
-Archive,.tar.gz,TRUE,TRUE,TRUE,FALSE,FALSE,0.455,1.09,TAR member inventories and previews.,
-Archive,.tar.xz,TRUE,TRUE,TRUE,FALSE,FALSE,0.467,1.107,TAR member inventories and previews.,
-Archive,.tar.zst,TRUE,TRUE,TRUE,FALSE,FALSE,0.538,1.215,TAR member inventories and previews.,
-Archive,.tbz,TRUE,TRUE,TRUE,FALSE,FALSE,0.87,1.837,TAR member inventories and previews.,
-Archive,.tbz2,TRUE,TRUE,TRUE,FALSE,FALSE,0.915,2.192,TAR member inventories and previews.,
-Archive,.tgz,TRUE,TRUE,TRUE,FALSE,FALSE,,,TAR member inventories and previews.,
+Archive,.tar,TRUE,TRUE,TRUE,TRUE,FALSE,0.898,3.754,TAR member inventories and previews.,
+Archive,.tar.bz2,TRUE,TRUE,TRUE,TRUE,FALSE,0.883,2.468,TAR member inventories and previews.,
+Archive,.tar.gz,TRUE,TRUE,TRUE,TRUE,FALSE,0.455,1.09,TAR member inventories and previews.,
+Archive,.tar.xz,TRUE,TRUE,TRUE,TRUE,FALSE,0.467,1.107,TAR member inventories and previews.,
+Archive,.tar.zst,TRUE,TRUE,TRUE,TRUE,FALSE,0.538,1.215,TAR member inventories and previews.,
+Archive,.tbz,TRUE,TRUE,TRUE,TRUE,FALSE,0.87,1.837,TAR member inventories and previews.,
+Archive,.tbz2,TRUE,TRUE,TRUE,TRUE,FALSE,0.915,2.192,TAR member inventories and previews.,
+Archive,.tgz,TRUE,TRUE,TRUE,TRUE,FALSE,,,TAR member inventories and previews.,
 Archive,.torrent,TRUE,TRUE,TRUE,FALSE,FALSE,0.823,0.823,"Offline BitTorrent v1, v2 and hybrid inventories. File sizes, piece ranges and alignment padding are kept separate. Name, piece length and count, tracker origins, creation time, creator and comment. Omit tracker credentials, paths and queries.",
-Archive,.txz,TRUE,TRUE,TRUE,FALSE,FALSE,0.565,1.2,TAR member inventories and previews.,
-Archive,.tzst,TRUE,TRUE,TRUE,FALSE,FALSE,0.618,1.258,TAR member inventories and previews.,
-Archive,.xz,TRUE,TRUE,TRUE,FALSE,FALSE,0.592,0.913,Standalone compressed-stream previews.,
-Archive,.zip,TRUE,TRUE,TRUE,FALSE,FALSE,0.865,1.537,"Archive members and previews. ZIP package hints from member names for EPUB, KRA, ORA, 3MF, Office, OpenDocument, APK, JAR, XMind and ComicInfo. Open recognized ZIPs with the corresponding book, office, spreadsheet, 3MF, XMind, FreeCAD, MuseScore, DAWproject or dotLottie reader, or the saved KRA/ORA composite. Keep the archive accessible. APK and JAR remain inventories.",Central directory file comments and archive comment metadata.
+Archive,.txz,TRUE,TRUE,TRUE,TRUE,FALSE,0.565,1.2,TAR member inventories and previews.,
+Archive,.tzst,TRUE,TRUE,TRUE,TRUE,FALSE,0.618,1.258,TAR member inventories and previews.,
+Archive,.xz,TRUE,TRUE,TRUE,TRUE,FALSE,0.592,0.913,Standalone compressed-stream previews.,
+Archive,.zip,TRUE,TRUE,TRUE,TRUE,FALSE,0.865,1.537,"Archive members and previews. ZIP package hints from member names for EPUB, KRA, ORA, 3MF, Office, OpenDocument, APK, JAR, XMind and ComicInfo. Open recognized ZIPs with the corresponding book, office, spreadsheet, 3MF, XMind, FreeCAD, MuseScore, DAWproject or dotLottie reader, or the saved KRA/ORA composite. Keep the archive accessible. APK and JAR remain inventories.",Central directory file comments and archive comment metadata.
 Archive,.zpaq,FALSE,FALSE,FALSE,FALSE,FALSE,,,Legacy archive or standalone stream.,Track actual directory and member decoding for each family independently of suffix recognition or boot image support.
-Archive,.zst,TRUE,TRUE,TRUE,FALSE,FALSE,1.009,1.363,Standalone compressed-stream previews.,
+Archive,.zst,TRUE,TRUE,TRUE,TRUE,FALSE,1.009,1.363,Standalone compressed-stream previews.,
 Astronomy,.bsp,FALSE,FALSE,FALSE,FALSE,FALSE,,,SPICE ephemeris kernel.,"Show sky positions, supplied orbital elements, kernel inventories and date coverage."
 Astronomy,.fits,TRUE,TRUE,TRUE,FALSE,FALSE,1.662,1.662,"Sampled first image plane and header cards with an adjustable shadow stretch. Header Data Unit (HDU) 80-column FITS header cards (WCS coordinates, telescope, instrument, exposure metadata).",
 Astronomy,.omm,FALSE,FALSE,FALSE,FALSE,FALSE,,,Orbit Mean-Elements Message.,"Show sky positions, supplied orbital elements, kernel inventories and date coverage."
@@ -195,8 +195,8 @@ Binary,[unknown binary],TRUE,FALSE,FALSE,FALSE,FALSE,,,"Unrecognized binary stri
 Book,.azw3,FALSE,FALSE,FALSE,FALSE,FALSE,,,Kindle Format 8,Display book navigation and readable chapters.
 Book,.djv,TRUE,TRUE,TRUE,FALSE,FALSE,19.101,19.101,Scanned pages with zoom and navigation through DjVuLibre.,
 Book,.djvu,TRUE,TRUE,TRUE,FALSE,FALSE,19.175,19.175,Scanned pages with zoom and navigation through DjVuLibre.,
-Book,.epub,TRUE,TRUE,TRUE,FALSE,FALSE,1.051,1.051,"Bounded EPUB 2/3 reflowed reader with chapter selection, local raster illustrations, adjustable text size, clickable list chapter strips and guarded container renaming. Original publication stays unchanged. OPF package title, creators, cover resource and explicit spine order. Local cover preview. EPUB 2 NCX / EPUB 3 navigation labels linked to reading-order documents.","Full CSS typography, fixed-layout/SVG chapters, inline link/fragment navigation, embedded media, DRM content, and publication editing/export. Remaining OPF metadata (identifiers, languages, dates, subjects and custom refinements)."
-Book,.fb2,TRUE,TRUE,TRUE,FALSE,FALSE,0.56,0.56,"FictionBook chapters, metadata and embedded artwork in the offline book reader.",
+Book,.epub,TRUE,TRUE,TRUE,TRUE,FALSE,1.051,1.051,"Bounded EPUB 2/3 reflowed reader with chapter selection, local raster illustrations, adjustable text size, clickable list chapter strips and guarded container renaming. Original publication stays unchanged. OPF package title, creators, cover resource and explicit spine order. Local cover preview. EPUB 2 NCX / EPUB 3 navigation labels linked to reading-order documents.","Full CSS typography, fixed-layout/SVG chapters, inline link/fragment navigation, embedded media, DRM content, and publication editing/export. Remaining OPF metadata (identifiers, languages, dates, subjects and custom refinements)."
+Book,.fb2,TRUE,TRUE,TRUE,TRUE,FALSE,0.56,0.56,"FictionBook chapters, metadata and embedded artwork in the offline book reader.",
 Book,.mobi,FALSE,FALSE,FALSE,FALSE,FALSE,,,Mobipocket,Display book navigation and readable chapters.
 Boot,bzImage,TRUE,TRUE,TRUE,FALSE,FALSE,0.669,0.669,"x86 setup header (https://raw.githubusercontent.com/torvalds/linux/master/Documentation/arch/x86/boot.rst), version, payload offsets and compression. The reader can inspect inner ELF and native kernels in gzip, XZ or Zstandard streams, including EFI zboot. Other x86 payloads retain their header view.",Additional compression formats.
 Boot,Image,TRUE,TRUE,TRUE,FALSE,FALSE,1.016,1.016,Arm64 or RISC-V Linux kernel header. Header and storage layout comparison.,Additional SoC headers and raw boot partition offsets.
@@ -604,11 +604,11 @@ Color,.ocio,FALSE,FALSE,FALSE,FALSE,FALSE,,,OpenColorIO,Compare transforms on a 
 Color,.pal,TRUE,TRUE,TRUE,FALSE,FALSE,0.508,0.508,"Adobe color tables, RIFF and text palettes.",
 ComfyUI workflow,.json,TRUE,TRUE,TRUE,TRUE,TRUE,1.676,2.337,ComfyUI graph. Inspect connections without running nodes. Switch to the original JSON to edit the source. Clipboard shows JSON.,
 ComfyUI workflow,.png,TRUE,TRUE,TRUE,TRUE,TRUE,2.175,2.175,"Embedded workflow or prompt. Inspect the graph, then switch back to the original picture for raster edits. The little screen shows the picture.",
-Comic,.cb7,TRUE,TRUE,TRUE,FALSE,FALSE,8.358,8.358,7-Zip comics through the isolated libarchive reader.,
-Comic,.cbr,TRUE,TRUE,TRUE,FALSE,FALSE,6.714,6.714,RAR comics through the isolated libarchive reader.,
-Comic,.cbt,TRUE,TRUE,TRUE,FALSE,FALSE,4.011,4.011,TAR comics with natural-order page navigation.,
+Comic,.cb7,TRUE,TRUE,TRUE,TRUE,FALSE,8.358,8.358,7-Zip comics through the isolated libarchive reader.,
+Comic,.cbr,TRUE,TRUE,TRUE,TRUE,FALSE,6.714,6.714,RAR comics through the isolated libarchive reader.,
+Comic,.cbt,TRUE,TRUE,TRUE,TRUE,FALSE,4.011,4.011,TAR comics with natural-order page navigation.,
 Comic,.cbx,FALSE,FALSE,FALSE,FALSE,FALSE,,,Comic-book archive (format varies by application).,Identify the container and show ordered pages.
-Comic,.cbz,TRUE,TRUE,TRUE,FALSE,FALSE,4.087,4.087,"Comic Book ZIP archive. Natural-order page reader with zoom/fit-width, clickable first/last-page thumbnail strips, guarded rename and original archive preservation. Lazy reads from retained ordinary-file handles (up to 2 GiB archives, 8,192 entries and 32 MiB expanded image members). Shared bounded raster decoders and source-change checks.","ComicInfo metadata, reading-direction conventions, ZIP64/encrypted archives, animated-page playback, and archive editing/export."
+Comic,.cbz,TRUE,TRUE,TRUE,TRUE,FALSE,4.087,4.087,"Comic Book ZIP archive. Natural-order page reader with zoom/fit-width, clickable first/last-page thumbnail strips, guarded rename and original archive preservation. Lazy reads from retained ordinary-file handles (up to 2 GiB archives, 8,192 entries and 32 MiB expanded image members). Shared bounded raster decoders and source-change checks.","ComicInfo metadata, reading-direction conventions, ZIP64/encrypted archives, animated-page playback, and archive editing/export."
 Configuration,.cfg,TRUE,TRUE,TRUE,TRUE,TRUE,0.871,0.871,"Configuration source highlighting, minimap and text editing.",
 Configuration,.conf,TRUE,TRUE,TRUE,TRUE,TRUE,,,General configuration source. WireGuard and Limine have separate rows.,
 Configuration,.editorconfig,TRUE,TRUE,FALSE,FALSE,TRUE,,,EditorConfig. Files recognizes the hidden basename as text and Canvas excludes hidden paths.,Inspect per-pattern editor settings.
@@ -647,8 +647,8 @@ Creative project,.ora,TRUE,TRUE,TRUE,TRUE,TRUE,1.062,1.062,"OpenRaster saved com
 Creative project,.psb,FALSE,FALSE,FALSE,FALSE,FALSE,,,Photoshop Large Document,"Read saved composites, dimensions and layer inventories."
 Creative project,.psd,TRUE,TRUE,TRUE,TRUE,TRUE,1.115,1.115,"Photoshop saved-composite previews and raster edits. 8/16/32-bit sources displayed as RGBA8, with original PSD bytes preserved and PNG/raster export (no PSD writer or PSB support). Source layer/group outline, names, opacity, visibility, blend modes, mask presence and interactive bounds overview. Embedded RGB JPEG thumbnails.","Layer compositing/editing, mask pixels, and image resource blocks (slices, guides, IPTC/XMP/ICC)."
 Creative project,.pspimage,FALSE,FALSE,FALSE,FALSE,FALSE,,,PaintShop Pro,"Read saved composites, dimensions and layer inventories."
-Creative project,.pxd,TRUE,TRUE,TRUE,FALSE,FALSE,40.172,40.172,"Pixelmator Pro files or packages and recognized Pixlr composites. Quick Look picture and layer list. Toggle available Pro fills, approximate text and groups for inspection. Unsupported raster tiles retain the saved preview.",
-Creative project,.pxm,TRUE,TRUE,TRUE,FALSE,FALSE,88.69,88.69,Pixelmator Classic files or packages. Quick Look pictures and layer records. Toggle 8-bit BGRA bitmaps and matching masks for inspection only.,
+Creative project,.pxd,TRUE,TRUE,TRUE,TRUE,FALSE,40.172,40.172,"Pixelmator Pro files or packages and recognized Pixlr composites. Quick Look picture and layer list. Toggle available Pro fills, approximate text and groups for inspection. Unsupported raster tiles retain the saved preview.",
+Creative project,.pxm,TRUE,TRUE,TRUE,TRUE,FALSE,88.69,88.69,Pixelmator Classic files or packages. Quick Look pictures and layer records. Toggle 8-bit BGRA bitmaps and matching masks for inspection only.,
 Creative project,.rif,FALSE,FALSE,FALSE,FALSE,FALSE,,,Corel Painter,"Read saved composites, dimensions and layer inventories."
 Creative project,.sketch,TRUE,TRUE,TRUE,FALSE,FALSE,1.378,1.378,"Sketch ZIP documents with layer geometry, saved artboards, fonts and swatches. Document metadata (meta.json, document.json — artboard count, page names, fonts). Embedded document and artboard PNGs when present, nested layer bounds and solid fills, text, styles and selectable color swatches.",
 Creative project,.xcf,TRUE,TRUE,TRUE,TRUE,TRUE,1.377,1.377,"GIMP composite and raster edits. The source layer tree includes names, visibility, opacity, blend IDs, masks and bounds. Simple 8-bit sRGB canvases up to 8 MP use Rust. Complex files use isolated GIMP 3 and Python with a 64 MiB input limit and 30 s timeout.","Native XCF/layer editing, source ICC/path metadata and external filter resources."
@@ -1565,9 +1565,9 @@ Scientific data,.RData,FALSE,FALSE,FALSE,FALSE,FALSE,,,R workspace.,"Preserve va
 Scientific data,.rds,FALSE,FALSE,FALSE,FALSE,FALSE,,,R object.,"Preserve value labels, missing-value conventions, types and distributions in paged tables."
 Scientific data,.sas7bdat,FALSE,FALSE,FALSE,FALSE,FALSE,,,SAS.,"Preserve value labels, missing-value conventions, types and distributions in paged tables."
 Scientific data,.sav,FALSE,FALSE,FALSE,FALSE,FALSE,,,SPSS data.,"Preserve value labels, missing-value conventions, types and distributions in paged tables."
-Scientific data,.zarr,TRUE,TRUE,TRUE,FALSE,FALSE,0.459,0.459,"Zarr v2 and v3 directory stores and ZIP stores, including shapes, types, chunk sizes and codecs. Directory slices request at most 256 chunks and 64 MiB of stored data including metadata.",
-Scientific data,.zarray,TRUE,TRUE,FALSE,FALSE,FALSE,0.713,0.713,Zarr v2 store marker. Canvas reads the parent .zarr package and excludes direct hidden paths.,
-Scientific data,.zgroup,TRUE,TRUE,FALSE,FALSE,FALSE,0.8,0.8,Zarr v2 store marker. Canvas reads the parent .zarr package and excludes direct hidden paths.,
+Scientific data,.zarr,TRUE,TRUE,TRUE,TRUE,FALSE,0.459,0.459,"Zarr v2 and v3 directory stores and ZIP stores, including shapes, types, chunk sizes and codecs. Directory slices request at most 256 chunks and 64 MiB of stored data including metadata.",
+Scientific data,.zarray,TRUE,TRUE,FALSE,TRUE,FALSE,0.713,0.713,Zarr v2 store marker. Canvas reads the parent .zarr package and excludes direct hidden paths.,
+Scientific data,.zgroup,TRUE,TRUE,FALSE,TRUE,FALSE,0.8,0.8,Zarr v2 store marker. Canvas reads the parent .zarr package and excludes direct hidden paths.,
 Scientific data,zarr.json,TRUE,TRUE,TRUE,TRUE,FALSE,,,Zarr v3 store marker. Clipboard displays JSON.,
 Scientific workbook,.ggb,FALSE,FALSE,FALSE,FALSE,FALSE,,,GeoGebra.,"Keep equations, named datasets, plots and workbook structure linked."
 Scientific workbook,.mcd,FALSE,FALSE,FALSE,FALSE,FALSE,,,Mathcad.,"Keep equations, named datasets, plots and workbook structure linked."
