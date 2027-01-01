@@ -111,3 +111,28 @@ fn sqlite_lists_declared_schema_from_main_file_only() {
     fs::write(&invalid, "This is a text file").unwrap();
     assert!(load(&invalid, &false.into()).is_none());
 }
+
+#[test]
+fn notebook_lists_saved_cells_without_displaying_output_payloads() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("survey.ipynb");
+    let document = serde_json::json!({
+        "nbformat": 4, "metadata": {"kernelspec": {"display_name": "Python 3"}},
+        "cells": [
+            {"cell_type": "markdown", "source": ["\n", "# Tide readings"]},
+            {"cell_type": "code", "source": "readings()", "execution_count": 4,
+             "outputs": [{"output_type":"error","ename":"ValueError","evalue":"private traceback"}]}
+        ]
+    });
+    fs::write(&path, document.to_string()).unwrap();
+    let card = summary(&path);
+    assert_eq!(card.subtitle, "2 cells · Python 3");
+    assert_eq!(card.rows[0], ("Markdown".into(), "# Tide readings".into()));
+    assert_eq!(
+        card.rows[1],
+        ("Code [4] · Error".into(), "readings()".into())
+    );
+    assert!(load(&path, &true.into()).is_none());
+    fs::write(&path, "{}").unwrap();
+    assert!(load(&path, &false.into()).is_none());
+}

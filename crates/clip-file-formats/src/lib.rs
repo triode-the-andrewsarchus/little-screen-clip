@@ -11,6 +11,7 @@ pub mod email;
 pub mod gcode;
 pub mod html_preview;
 pub mod inspection;
+pub mod jupyter;
 pub mod license;
 pub mod reference;
 pub mod vcv;

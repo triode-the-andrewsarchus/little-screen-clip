@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::atomic::Ordering;
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../little-clip-core/tests/fixtures/multisample")

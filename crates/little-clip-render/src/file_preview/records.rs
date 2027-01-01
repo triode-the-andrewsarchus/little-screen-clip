@@ -19,6 +19,7 @@ fn reader(path: &Path) -> Option<Reader> {
     Some(match lowercase_extension(path)?.as_ref() {
         "ics" => calendar,
         "eml" => email,
+        "ipynb" => notebook,
         "canvas" => canvas,
         "base" => base,
         "gco" | "gcode" => toolpath,
@@ -44,6 +45,30 @@ pub(super) fn load(path: &Path, cancel: &AtomicBool) -> Option<Preview> {
 fn snapshot(path: &Path, limit: usize, cancel: &AtomicBool) -> Option<Vec<u8>> {
     let bytes = read_file_snapshot(path, limit).ok()?;
     (!cancel.load(Ordering::Relaxed)).then_some(bytes)
+}
+
+fn notebook(path: &Path, _: &str, cancel: &AtomicBool) -> Option<Summary> {
+    let doc = clip_file_formats::jupyter::load(path, cancel).ok()?;
+    let language = if doc.kernel.is_empty() {
+        &doc.language
+    } else {
+        &doc.kernel
+    };
+    let mut card = Summary::new(
+        "Jupyter Notebook",
+        format!("{} cells · {language}", doc.cells.len()),
+    );
+    for cell in doc.cells.iter().take(6) {
+        let mut label = cell.kind.label().to_owned();
+        if let Some(n) = cell.execution {
+            label.push_str(&format!(" [{n}]"));
+        }
+        if cell.has_error() {
+            label.push_str(" · Error");
+        }
+        card.row(label, &cell.title);
+    }
+    Some(card)
 }
 
 fn calendar(path: &Path, title: &str, cancel: &AtomicBool) -> Option<Summary> {

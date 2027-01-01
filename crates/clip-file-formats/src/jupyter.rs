@@ -8,9 +8,11 @@ use std::{
     },
 };
 
-pub(super) const MAX_BYTES: usize = 32 * 1024 * 1024;
+/// Maximum size of a notebook snapshot, including any embedded output.
+pub const MAX_BYTES: usize = 32 * 1024 * 1024;
+/// The saved cell type, retaining unknown kinds as `Other`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Kind {
+pub enum Kind {
     Code,
     Markdown,
     Raw,
@@ -27,7 +29,8 @@ impl Kind {
         }
     }
 }
-pub(super) enum Output {
+/// A saved result with no executable HTML or decoded media.
+pub enum Output {
     Text {
         label: String,
         text: Arc<String>,
@@ -39,7 +42,8 @@ pub(super) enum Output {
     },
     Unsupported(String),
 }
-pub(super) struct Cell {
+/// Source and saved execution state for one cell.
+pub struct Cell {
     pub kind: Kind,
     pub source: Arc<String>,
     pub title: String,
@@ -55,15 +59,17 @@ impl Cell {
             .any(|output| matches!(output, Output::Text { error: true, .. }))
     }
 }
-pub(super) struct Document {
+/// An inert notebook snapshot in the original cell order.
+pub struct Document {
     pub language: String,
     pub kernel: String,
     pub metadata: String,
     pub cells: Vec<Cell>,
 }
 
-pub(super) fn load(path: &Path, token: &AtomicBool) -> Result<Document, String> {
-    let bytes = crate::file_source::read_file_snapshot(path, MAX_BYTES)?;
+/// Read a bounded notebook without starting a kernel or resolving links.
+pub fn load(path: &Path, token: &AtomicBool) -> Result<Document, String> {
+    let bytes = little_clip_core::file_source::read_file_snapshot(path, MAX_BYTES)?;
     parse(&bytes, token)
 }
 fn parse(bytes: &[u8], token: &AtomicBool) -> Result<Document, String> {

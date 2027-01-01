@@ -1,5 +1,5 @@
 //! A compact cell map shared by notebook rows and the interactive viewer.
-mod model;
+use clip_file_formats::jupyter as model;
 mod prepare;
 pub(super) mod viewer;
 use super::{filesystem::Entry, media::PreviewData, shelf::preview::Ready};
