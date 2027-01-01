@@ -380,6 +380,12 @@ fields! {
     SampleLufs => "Sample LUFS" [129.0],
     SamplePeak => "Sample dBTP" [134.0],
     SampleRange => "Sample LRA" [125.0],
+    Measures => "Measures",
+    NoteCount => "Notes",
+    KeySignature => "Key signature",
+    PitchRange => "Pitch range",
+    Degrees => "Scale degrees",
+    ScaleSpan => "Scale span",
     Filename => "Filename",
 }
 

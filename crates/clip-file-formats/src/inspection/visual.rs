@@ -5,7 +5,7 @@ mod preset;
 pub use preset::{PresetInfo, WaveHeader, preset_info};
 mod profile;
 mod program;
-mod tuning;
+pub(super) mod tuning;
 pub use program::{Pad, ProgramInfo, program_info};
 pub use tuning::{Scale, recognizes_scale};
 mod texture;

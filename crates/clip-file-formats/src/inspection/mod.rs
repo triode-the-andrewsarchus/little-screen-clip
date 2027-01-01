@@ -47,6 +47,7 @@ mod games;
 pub use games::{FamilyInventory, family_inventory};
 pub mod graph;
 pub mod models;
+pub mod notation;
 mod packages;
 pub mod paging;
 pub mod projects;

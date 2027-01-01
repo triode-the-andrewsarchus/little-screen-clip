@@ -186,6 +186,7 @@ fn read_tags(
         | Category::Lut => graphics::read(input, out)?,
         Category::Audio
         | Category::Multisample
+        | Category::Notation
         | Category::VcvRack
         | Category::Preset
         | Category::Daw
@@ -421,6 +422,22 @@ mod tests {
         let path = dir.path().join(name);
         std::fs::write(&path, content).unwrap();
         load(&entry(&path), &false.into()).unwrap()
+    }
+
+    #[test]
+    fn notation_uses_score_totals_and_tuning_intervals() {
+        let score = record(
+            "t.musicxml",
+            r#"<score-partwise><part><measure><note><pitch><step>C</step><octave>4</octave></pitch></note></measure></part></score-partwise>"#,
+        );
+        assert_eq!(score.count(Field::NoteCount), Some(1));
+        assert_eq!(score.cell(Field::PitchRange), "C4–C4");
+        let scale = record("t.scl", "Scale\n2\n4/3\n2/1\n");
+        assert_eq!(scale.count(Field::Degrees), Some(2));
+        assert_eq!(scale.cell(Field::ScaleSpan), "1200.00 cents");
+        let abc = record("test.abc", "X:1\nT:Study\nM:4/4\nK:C\nCz|\n");
+        assert_eq!(abc.cell(Field::Title), "Study");
+        assert_eq!(abc.count(Field::NoteCount), Some(1));
     }
 
     #[test]

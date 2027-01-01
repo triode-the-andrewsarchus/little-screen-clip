@@ -5,14 +5,40 @@ pub(super) fn read(
     ext: &str,
     image: &mut Option<ImageThumbnail>,
 ) -> Result<Report, String> {
-    let mut zip = archive_file(file.try_clone().map_err(|e| e.to_string())?, 1 << 30)?;
-    *image = entry(&mut zip, "thumbnails/Thumbnail.png", 4 << 20)
-        .ok()
-        .and_then(|data| ImageThumbnail::generate(&data, 768, 768));
-    let (name, root) = if ext == "fcstd" {
-        ("Document.xml".to_owned(), "Document")
+    let xml = document(file, ext, Some(image))?;
+    let doc = crate::xml(&xml)?;
+    let node = doc.root_element();
+    if ext == "fcstd" {
+        if !node.has_tag_name("Document") {
+            return Err("Invalid document root".into());
+        }
+        let mut report = freecad(node)?;
+        if image.is_some() {
+            report.summary += " · saved preview";
+        }
+        Ok(report)
+    } else if node.has_tag_name("museScore") {
+        score(node)
     } else {
-        let score_path = if zip
+        Err("Invalid document root".into())
+    }
+}
+
+pub(super) fn document(
+    file: &File,
+    ext: &str,
+    image: Option<&mut Option<ImageThumbnail>>,
+) -> Result<Vec<u8>, String> {
+    let mut zip = archive_file(file.try_clone().map_err(|e| e.to_string())?, 1 << 30)?;
+    if let Some(image) = image {
+        *image = entry(&mut zip, "thumbnails/Thumbnail.png", 4 << 20)
+            .ok()
+            .and_then(|data| ImageThumbnail::generate(&data, 768, 768));
+    }
+    let name = if ext == "fcstd" {
+        "Document.xml".to_owned()
+    } else {
+        if zip
             .file_names()
             .flatten()
             .any(|name| name == "META-INF/container.xml")
@@ -27,24 +53,9 @@ pub(super) fn read(
                 .min_by_key(|name| name.matches('/').count())
                 .ok_or("No MuseScore score in package")?
                 .into_owned()
-        };
-        (score_path, "museScore")
-    };
-    let xml = entry(&mut zip, &name, 16 << 20)?;
-    let doc = crate::xml(&xml)?;
-    let node = doc.root_element();
-    if !node.has_tag_name(root) {
-        return Err("Invalid document root".into());
-    }
-    if ext == "fcstd" {
-        let mut report = freecad(node)?;
-        if image.is_some() {
-            report.summary += " · saved preview";
         }
-        Ok(report)
-    } else {
-        score(node)
-    }
+    };
+    entry(&mut zip, &name, 16 << 20)
 }
 fn score_root(manifest: &[u8]) -> Result<String, String> {
     crate::xml(manifest)?

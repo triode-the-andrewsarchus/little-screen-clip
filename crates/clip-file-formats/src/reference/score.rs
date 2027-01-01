@@ -14,12 +14,22 @@ pub enum Mark {
         chord: bool,
     },
 }
+pub(crate) const EXCERPT_LIMIT: usize = 512;
+pub(crate) fn marks(ext: &str, text: &str) -> Result<Vec<Mark>, String> {
+    match ext {
+        "abc" => Ok(abc(text)),
+        "ly" | "ily" => Ok(lily(text)),
+        _ => xml(text),
+    }
+}
+
 pub(super) fn read(ext: &str, text: &str) -> Result<Preview, String> {
-    let (name, marks) = match ext {
-        "abc" => ("ABC", abc(text)),
-        "ly" | "ily" => ("LilyPond", lily(text)),
-        _ => ("MusicXML", xml(text)?),
+    let name = match ext {
+        "abc" => "ABC",
+        "ly" | "ily" => "LilyPond",
+        _ => "MusicXML",
     };
+    let marks = marks(ext, text)?;
     if !marks.iter().any(|m| matches!(m, Mark::Note { .. })) {
         return Err("No supported notes found".into());
     }
@@ -61,7 +71,7 @@ fn excerpt<'a>(
                 note(c)
             }
         })
-        .take(512)
+        .take(EXCERPT_LIMIT)
         .collect()
 }
 

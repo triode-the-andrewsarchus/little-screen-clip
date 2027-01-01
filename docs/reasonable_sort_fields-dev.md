@@ -271,15 +271,15 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Instrument count
     - [x] Sample count
     - [x] Tracker software used (ProTracker, FastTracker 2, Scream Tracker 3, OpenMPT)
-  - [ ] Musical Notation & Sheet Music (MusicXML, MIDI, MuseScore)
-    - [ ] Composition / Piece title
-    - [ ] Composer
-    - [ ] Total measure / Bar count
-    - [ ] Total note count
-    - [ ] Part / Stave count
-    - [ ] Time signature (e.g. 4/4, 3/4, 6/8)
-    - [ ] Initial key signature (e.g. 2 sharps, 3 flats)
-    - [ ] Pitch range (Lowest pitch to highest pitch e.g. C2 to G5)
+  - [x] Musical Notation & Sheet Music (MusicXML, MIDI, MuseScore)
+    - [x] Composition / Piece title
+    - [x] Composer
+    - [x] Total measure / Bar count For multi-part scores, use the longest part and count shared bars once.
+    - [x] Total note count The count excludes rests and MIDI note-offs. ABC and LilyPond use literal notes in short scores only.
+    - [x] Part / Stave count
+    - [x] Time signature (e.g. 4/4, 3/4, 6/8)
+    - [x] Initial key signature (e.g. 2 sharps, 3 flats)
+    - [x] Pitch range (Lowest pitch to highest pitch e.g. C2 to G5) Sort by span in semitones.
   - [ ] Digital Audio Workstation (DAW) Projects (Ableton Live, FL Studio, REAPER, Logic Pro, Bitwig)
     - [x] Project title
     - [x] Application that saved the project, including its version when available

@@ -20,6 +20,7 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
         ..
     } = input;
     match family {
+        Category::Notation => notation(file, ext, cancel, out)?,
         Category::VcvRack => vcv_patch(entry, file, cancel, out)?,
         Category::Preset | Category::Multisample if ext == "pgm" => program(file, cancel, out)?,
         Category::Multisample if entry.size_bytes <= 4 << 20 => {
@@ -123,5 +124,44 @@ fn sampler(
     };
     out.number(Field::Instruments, instruments);
     out.number(Field::Regions, regions);
+    Ok(())
+}
+
+fn notation(
+    file: &mut File,
+    ext: &str,
+    cancel: &AtomicBool,
+    out: &mut Summary,
+) -> Result<(), String> {
+    let score = clip_file_formats::inspection::notation::inventory(file, ext, cancel)?;
+    out.text(Field::Title, score.title);
+    out.text(Field::Composer, score.composer);
+    out.text(Field::KeySignature, score.key);
+    out.text(Field::Meter, score.meter);
+    for (field, n) in [
+        (Field::Parts, score.parts),
+        (Field::NoteCount, score.notes),
+        (Field::Measures, score.measures),
+        (Field::Tracks, score.tracks),
+    ] {
+        if let Some(n) = n {
+            out.number(field, n)
+        }
+    }
+    if let Some((min, max)) = score.range {
+        use little_clip_core::midi::midi_note_name;
+        out.amount(
+            Field::PitchRange,
+            (max - min).into(),
+            format!("{}–{}", midi_note_name(min), midi_note_name(max)),
+        );
+    }
+    if let Some(bpm) = score.tempo {
+        out.measurement(Field::Tempo, bpm, format!("{bpm:.1}"));
+    }
+    if let Some((degrees, cents)) = score.scale {
+        out.number(Field::Degrees, degrees);
+        out.measurement(Field::ScaleSpan, cents, format!("{cents:.2} cents"));
+    }
     Ok(())
 }

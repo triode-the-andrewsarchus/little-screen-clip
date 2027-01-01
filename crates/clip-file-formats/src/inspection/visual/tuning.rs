@@ -62,6 +62,21 @@ pub fn recognizes_scale(prefix: &[u8]) -> bool {
 }
 
 pub(super) fn read(data: &[u8], doc: &mut Report, token: &AtomicBool) -> Result<Scale> {
+    let (title, scale) = parse_scale(data, Some(doc), token)?;
+    let count = scale.cents.len() - 1;
+    doc.title = "Scala tuning".into();
+    doc.summary = format!(
+        "{title} · {count} degrees · {:.4} cents",
+        scale.cents[count]
+    );
+    Ok(scale)
+}
+
+pub(crate) fn parse_scale(
+    data: &[u8],
+    mut report: Option<&mut Report>,
+    token: &AtomicBool,
+) -> Result<(String, Scale)> {
     let source = text(data);
     let mut lines = records(&source);
     let description = lines.next().ok_or("Missing scale description")?;
@@ -72,28 +87,30 @@ pub(super) fn read(data: &[u8], doc: &mut Report, token: &AtomicBool) -> Result<
     if count > 4096 {
         return Err("Scala preview supports up to 4096 degrees".into());
     }
-    doc.title = "Scala tuning".into();
     let mut cents = Vec::with_capacity(count + 1);
     cents.push(0.);
-    doc.row("Degree 0", "1/1 · 0 cents", "Implicit unison");
+    if let Some(doc) = report.as_deref_mut() {
+        doc.row("Degree 0", "1/1 · 0 cents", "Implicit unison");
+    }
     for degree in 1..=count {
         check(token)?;
         let raw = lines.next().ok_or("Incomplete scale")?;
         let value = interval(raw).ok_or_else(|| format!("Invalid pitch at degree {degree}"))?;
-        let step = value - cents[degree - 1];
         cents.push(value);
-        doc.row(
-            format!("Degree {degree}"),
-            format!("{value:.4} cents"),
-            format!("{raw}\nStep from previous degree {step:+.4} cents"),
-        );
+        if let Some(doc) = report.as_deref_mut() {
+            let step = value - cents[degree - 1];
+            doc.row(
+                format!("Degree {degree}"),
+                format!("{value:.4} cents"),
+                format!("{raw}\nStep from previous degree {step:+.4} cents"),
+            );
+        }
     }
     if lines.any(|l| !l.is_empty()) {
         return Err("More pitch entries than declared".into());
     }
     let title = &description[..description.floor_char_boundary(200)];
-    doc.summary = format!("{title} · {count} degrees · {:.4} cents", cents[count]);
-    Ok(Scale { cents })
+    Ok((title.to_owned(), Scale { cents }))
 }
 
 #[cfg(test)]
