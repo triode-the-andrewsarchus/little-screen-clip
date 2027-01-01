@@ -2,6 +2,34 @@ use super::*;
 use little_clip_core::config::AppConfig;
 
 #[test]
+fn tiny_rasters_use_whole_pixels_in_both_slot_sizes() {
+    let renderer = ScreenRenderer::fallback(AppConfig::default());
+    let image = little_clip_core::ImageThumbnail {
+        width: 2,
+        height: 1,
+        premultiplied_rgba: vec![250, 0, 0, 255, 0, 0, 250, 255],
+    };
+    for (width, hero) in [(360, true), (240, false)] {
+        let mut slot = Pixmap::new(width, 462).unwrap();
+        renderer.draw_image_thumbnail(
+            &mut slot,
+            0,
+            0,
+            Some(&image),
+            0.,
+            0.,
+            width as f32,
+            462.,
+            hero,
+        );
+        let square = ((width - 32) / 2).pow(2) as usize;
+        let red = slot.pixels().iter().filter(|p| p.red() == 250).count();
+        let blue = slot.pixels().iter().filter(|p| p.blue() == 250).count();
+        assert_eq!((red, blue), (square, square));
+    }
+}
+
+#[test]
 fn spreadsheet_card_paints_one_surface_across_a_merge() {
     let renderer = ScreenRenderer::new(AppConfig::default()).unwrap();
     let mut sheet = spreadsheet::SpreadsheetSheet::new(

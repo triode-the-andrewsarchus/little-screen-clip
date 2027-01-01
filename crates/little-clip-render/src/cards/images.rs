@@ -41,9 +41,10 @@ impl ScreenRenderer {
             if let Some(pixmap_ref) =
                 PixmapRef::from_bytes(&thumb.premultiplied_rgba, thumb.width, thumb.height)
             {
-                let scale = (box_w / thumb.width as f32)
-                    .min(box_h / thumb.height as f32)
-                    .min(1.0);
+                let scale = (box_w / thumb.width as f32).min(box_h / thumb.height as f32);
+                // Magnify small rasters by whole pixels, after measuring the
+                // actual slot. No enlarged copy needs to live in the cache.
+                let scale = if scale > 1.0 { scale.floor() } else { scale };
                 let draw_w = thumb.width as f32 * scale;
                 let draw_h = thumb.height as f32 * scale;
 

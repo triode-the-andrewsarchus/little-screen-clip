@@ -357,7 +357,7 @@ fn inspect(
         }
     }
     packet.items.truncate(report.rows.len());
-    if packet.items.is_empty() {
+    if packet.items.is_empty() && !packet.info.is_empty() {
         report.summary += &format!("  ·  {}", packet.info);
     }
     static NEXT: AtomicU64 = AtomicU64::new(1);

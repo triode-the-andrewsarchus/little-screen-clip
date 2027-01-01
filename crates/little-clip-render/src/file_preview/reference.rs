@@ -79,7 +79,7 @@ pub(super) fn load(path: &Path, cancel: &AtomicBool) -> Option<Preview> {
 fn card(doc: reference::Preview, ext: &str) -> Option<Preview> {
     let summary = match doc.content {
         Content::Swatches(swatches) => return visual::swatches(&swatches).map(Preview::thumbnail),
-        Content::Chart => return raster::fitted(doc.image?, false).map(Preview::thumbnail),
+        Content::Chart => return raster::fitted(doc.image?).map(Preview::thumbnail),
         Content::Sprite(animation) => {
             return visual::frame(&animation, doc.image?).map(Preview::thumbnail);
         }

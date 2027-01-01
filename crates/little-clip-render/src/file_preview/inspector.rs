@@ -54,7 +54,7 @@ pub(super) fn summarize(Inspection { mut report, image }: Inspection) -> Preview
         }),
         _ => image,
     };
-    if let Some(thumb) = image.and_then(|img| raster::fitted(img, true)) {
+    if let Some(thumb) = image.and_then(raster::fitted) {
         return Preview::thumbnail(thumb);
     }
     let mut card = Summary::new(&report.title, &report.summary);
@@ -97,14 +97,11 @@ fn illustration(visual: &mut Visual, card: &mut Summary) -> Option<ImageThumbnai
         Visual::Arrays(arrays) => {
             let plane = arrays.first.as_mut()?;
             if plane.width.min(plane.height) > 1 && plane.limits.is_some() {
-                return raster::fitted(
-                    ImageThumbnail {
-                        width: plane.width as u32,
-                        height: plane.height as u32,
-                        premultiplied_rgba: std::mem::take(&mut plane.rgba),
-                    },
-                    true,
-                );
+                return raster::fitted(ImageThumbnail {
+                    width: plane.width as u32,
+                    height: plane.height as u32,
+                    premultiplied_rgba: std::mem::take(&mut plane.rgba),
+                });
             }
             card.bars = plane
                 .values
@@ -132,10 +129,10 @@ fn illustration(visual: &mut Visual, card: &mut Summary) -> Option<ImageThumbnai
                 .stage
                 .take()
                 .or_else(|| blocks.costumes.iter_mut().find_map(|c| c.image.take()))?;
-            return raster::fitted(stage, true);
+            return raster::fitted(stage);
         }
         Visual::Levels(levels) => {
-            return raster::fitted(levels.textures.pop()?.image, true);
+            return raster::fitted(levels.textures.pop()?.image);
         }
         _ => {}
     }

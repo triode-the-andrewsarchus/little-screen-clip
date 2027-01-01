@@ -58,9 +58,28 @@ fn copied_zarr_roots_only_use_their_own_markers() {
     let Some(Preview::Page(page)) = load(&nearby, &false.into()) else {
         panic!("the copied array should use its heatmap")
     };
-    assert!(page.thumbnail.width > 2);
+    // The cache retains only the four source pixels. The display scales
+    // them to the current slot, preserving the array's sharp cell edges.
+    assert_eq!((page.thumbnail.width, page.thumbnail.height), (2, 2));
     let pixels = &page.thumbnail.premultiplied_rgba;
     assert_ne!(pixels.first_chunk::<4>(), pixels.last_chunk::<4>());
+    let mut slots = little_clip_core::SlotManager::default();
+    slots.push_left(little_clip_core::ClipItem::from_directory(nearby));
+    let display = crate::ScreenRenderer::fallback(Default::default());
+    let screen = display.render_pixmap(&slots).unwrap();
+    for cell in [pixels.first_chunk::<4>(), pixels.last_chunk::<4>()] {
+        let color = cell.unwrap();
+        assert!(
+            screen
+                .data()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|px| *px == color)
+                .count()
+                >= 10000
+        );
+    }
 }
 
 #[test]

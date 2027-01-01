@@ -38,28 +38,23 @@ pub(super) fn load(path: &Path, cancel: &AtomicBool) -> Option<Preview> {
         let strip = RawStrip::prepare(path, revision, cancel).ok()?;
         strip.finish(cancel).ok()?.1
     };
-    fitted(image, false).map(Preview::thumbnail)
+    fitted(image).map(Preview::thumbnail)
 }
 
 pub(super) fn fit(width: u32, height: u32) -> f32 {
     (320. / width as f32).min(192. / height as f32)
 }
 
-pub(super) fn fitted(image: ImageThumbnail, magnify: bool) -> Option<ImageThumbnail> {
+pub(super) fn fitted(image: ImageThumbnail) -> Option<ImageThumbnail> {
     if image.width == 0 || image.height == 0 {
         return None;
     }
     let scale = fit(image.width, image.height);
-    let (scale, filter) = if magnify && scale > 1. {
-        (scale.floor(), FilterType::Nearest)
-    } else {
-        (scale.min(1.), FilterType::Triangle)
-    };
-    if scale == 1. {
+    if scale >= 1. {
         return Some(image);
     }
     let image = RgbaImage::from_raw(image.width, image.height, image.premultiplied_rgba)?;
-    Some(resize(&image, scale, filter))
+    Some(resize(&image, scale, FilterType::Triangle))
 }
 
 pub(super) fn resize(
