@@ -1,6 +1,9 @@
 //! Read stored metadata independently of Office rendering and thumbnail jobs.
 use super::{Cursor, File, compound, read_held_snapshot, xml, zip_content};
 
+mod saved;
+mod slides;
+
 #[derive(Default, Debug)]
 pub struct OfficeProperties {
     pub title: Option<String>,
@@ -10,54 +13,35 @@ pub struct OfficeProperties {
     pub pages: Option<usize>,
     pub slides: Option<usize>,
     pub words: Option<usize>,
+    pub chars: Option<usize>,
+    pub nonspace: Option<usize>,
+    pub subject: Option<String>,
+    pub keywords: Option<String>,
+    pub created: Option<String>,
+    pub modified: Option<String>,
+    pub revision: Option<u32>,
+    pub edit_seconds: Option<u64>,
+    pub encrypted: Option<bool>,
+    pub signature_part: Option<bool>,
+    pub hidden_slides: Option<usize>,
+    pub slide_size: Option<(u32, u32)>,
+    pub theme: Option<String>,
+    pub notes: Option<usize>,
+    pub media: Option<usize>,
 }
 
 impl OfficeProperties {
-    fn properties(&mut self, doc: &roxmltree::Document<'_>) {
-        for node in doc.descendants().filter(|n| n.is_element()) {
-            let name = node.tag_name().name();
-            let text = node.text().unwrap_or_default().trim();
-            match name {
-                "title" if !text.is_empty() => self.title = Some(super::compact(text)),
-                "creator" | "initial-creator" if self.author.is_none() && !text.is_empty() => {
-                    self.author = Some(super::compact(text))
-                }
-                "language" if !text.is_empty() => self.language = Some(super::compact(text)),
-                "Application" | "generator" if !text.is_empty() => {
-                    self.application = Some(super::compact(text))
-                }
-                "Pages" => self.pages = text.parse().ok(),
-                "Words" => self.words = text.parse().ok(),
-                "Slides" => self.slides = text.parse().ok(),
-                "document-statistic" => {
-                    for a in node.attributes() {
-                        match a.name() {
-                            "page-count" => self.pages = a.value().parse().ok(),
-                            "word-count" => self.words = a.value().parse().ok(),
-                            _ => {}
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
     fn legacy(file: &mut File, ext: &str) -> Option<Self> {
         let (bytes, _) = read_held_snapshot(file, 16 << 20).ok()?;
         let mut doc = compound::Ole::open(Cursor::new(&bytes)).ok()?;
         let mut out = Self::default();
         let summary = compound::stream(&mut doc, compound::SUMMARY, 2 << 20).unwrap_or_default();
         for (id, field) in compound::properties(&summary) {
-            match id {
-                2 => out.title = compound::text(field),
-                4 => out.author = compound::text(field),
-                14 => out.pages = positive(field),
-                15 => out.words = positive(field),
-                // PIDSI_APPNAME in the SummaryInformation property set.
-                18 => out.application = compound::text(field),
-                _ => {}
-            }
+            out.legacy_field(id, field)
+        }
+        if doc.is_stream("EncryptedPackage") && doc.is_stream("EncryptionInfo") {
+            out.encrypted = Some(true);
+            return Some(out);
         }
         if ext == "doc" {
             if (out.pages.is_none() || out.words.is_none())
@@ -147,13 +131,34 @@ pub fn office_properties(file: &mut File, ext: &str) -> Option<OfficeProperties>
             let doc = super::super::isolated::abiword_xml(&bytes).ok()?;
             super::run_text(doc.root_element(), &["c", "p"], usize::MAX)
         };
-        return Some(OfficeProperties {
-            words: Some(body.split_whitespace().count()),
-            ..Default::default()
-        });
+        let mut out = OfficeProperties::default();
+        out.body(&body);
+        return Some(out);
     }
-    if matches!(ext, "doc" | "ppt" | "pps") {
+    if matches!(ext, "doc" | "ppt" | "pps" | "xls") {
         return OfficeProperties::legacy(file, ext);
+    }
+    if matches!(
+        ext,
+        "docx"
+            | "docm"
+            | "dotm"
+            | "dotx"
+            | "xlsx"
+            | "xlsm"
+            | "xlsb"
+            | "pptx"
+            | "pptm"
+            | "ppsx"
+            | "ppsm"
+    ) {
+        use std::os::unix::fs::FileExt;
+        let mut prefix = [0; 8];
+        if file.read_exact_at(&mut prefix, 0).is_ok()
+            && prefix == [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]
+        {
+            return OfficeProperties::legacy(file, ext);
+        }
     }
     package(file, ext)
 }
@@ -168,41 +173,13 @@ fn package(file: &File, ext: &str) -> Option<OfficeProperties> {
             out.properties(&doc);
         }
     }
-    let listing = match ext {
-        "key" => Some(("index.apxl", "slide")),
-        "odp" | "otp" => Some(("content.xml", "page")),
-        "pptx" | "ppsx" | "pptm" | "ppsm" | "potx" | "potm" => {
-            Some(("ppt/presentation.xml", "sldId"))
-        }
-        _ => None,
-    };
-    if out.slides.is_none()
-        && let Some((path, tag)) = listing
-        && let Ok(bytes) = zip_content::entry(&mut archive, path, 1 << 20)
-        && let Some(doc) = xml(&bytes)
+    out.package_flags(&mut archive);
+    if !out.presentation(&mut archive, ext)
+        && (out.words.is_none() || out.chars.is_none() || out.nonspace.is_none())
     {
-        out.slides =
-            Some(doc.descendants().filter(|n| n.has_tag_name(tag)).count()).filter(|n| *n > 0)
-    }
-    if out.words.is_none() && listing.is_none() {
-        out.words = word_count(&mut archive, ext);
+        out.text_stats(&mut archive, ext);
     }
     Some(out)
-}
-
-// Some templates omit the saved word count. Count complete text runs only
-// for small XML bodies, joining adjacent runs across style changes.
-fn word_count(archive: &mut zip::ZipArchive<File>, ext: &str) -> Option<usize> {
-    let path = match ext {
-        "pages" => "index.xml",
-        "odt" | "ott" | "odm" => "content.xml",
-        "docx" | "dotx" | "docm" | "dotm" => "word/document.xml",
-        _ => return None,
-    };
-    let bytes = zip_content::entry(archive, path, 1 << 20).ok()?;
-    let doc = xml(&bytes)?;
-    let body = super::run_text(doc.root_element(), &["t", "p", "h", "span"], usize::MAX);
-    Some(body.split_whitespace().count()).filter(|n| *n != 0)
 }
 
 #[cfg(test)]

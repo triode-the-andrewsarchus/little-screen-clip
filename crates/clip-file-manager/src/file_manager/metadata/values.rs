@@ -198,6 +198,36 @@ impl Summary {
         self.put(field, Value::Signed(moment.tick), moment.label.clone());
     }
 
+    pub fn words(&mut self, count: usize) {
+        self.number(Field::Words, count);
+        let mins = count.div_ceil(220);
+        self.amount(Field::Reading, count as u64, format!("≈{mins} min"));
+    }
+
+    pub fn recorded(&mut self, field: Field, time: &str) {
+        if let Ok(value) = DateTime::parse_from_rfc3339(time) {
+            self.timestamp(field, value.to_utc());
+        } else if let Ok(local) =
+            chrono::NaiveDateTime::parse_from_str(time, "%Y-%m-%dT%H:%M:%S%.f")
+        {
+            self.put(
+                field,
+                Value::Signed(local.and_utc().timestamp_micros()),
+                local.to_string(),
+            );
+        } else if let Ok(date) = chrono::NaiveDate::parse_from_str(time, "%Y-%m-%d") {
+            self.put(
+                field,
+                Value::Signed(
+                    date.and_time(chrono::NaiveTime::MIN)
+                        .and_utc()
+                        .timestamp_micros(),
+                ),
+                time.to_owned(),
+            );
+        }
+    }
+
     pub fn timestamp(&mut self, field: Field, time: DateTime<Utc>) {
         self.put(
             field,

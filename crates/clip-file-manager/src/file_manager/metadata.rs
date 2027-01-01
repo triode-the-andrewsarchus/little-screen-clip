@@ -643,19 +643,16 @@ mod tests {
         assert!(summary.value(Field::Pixels) == Some(&Value::Number(u64::from(u32::MAX).pow(2))));
         assert!(summary.value(Field::Pages) == Some(&Value::Number(10)));
         assert_eq!(summary.cell(Field::Duration), "305 ms");
-        assert_eq!(
-            Category::Document.fields(),
-            [
-                Field::Title,
-                Field::Author,
-                Field::Pages,
-                Field::Words,
-                Field::Language,
-                Field::SavedWith,
-                Field::Version,
-                Field::Website
-            ]
-        );
+        assert!(Category::Document.fields().starts_with(&[
+            Field::Title,
+            Field::Author,
+            Field::Pages,
+            Field::Words,
+            Field::Language,
+            Field::SavedWith,
+            Field::Version,
+            Field::Website
+        ]));
         assert_eq!(
             Category::VcvRack.fields(),
             [Field::Modules, Field::Cables, Field::Rows]

@@ -303,25 +303,25 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [ ] Key signature
 
 - [ ] Documents and Text
-  - [ ] General Document Attributes
+  - [x] General Document Attributes
     - [x] Page count
     - [x] Word count
-    - [ ] Character count (with spaces and without spaces)
-    - [ ] Reading time estimate (minutes)
+    - [x] Character count (with spaces and without spaces)
+    - [x] Reading time estimate (minutes) Estimate at 220 words per minute, sorted by the unrounded word count.
     - [x] Document title
     - [x] Author / Creator
-    - [ ] Subject / Description
-    - [ ] Keywords / Tags
+    - [x] Subject / Description
+    - [x] Keywords / Tags
     - [x] Saved document language
     - [x] Application that saved the document
     - [x] WordPerfect format version
     - [x] Google document shortcut host, from the local link
-    - [ ] Document creation date
-    - [ ] Document modification / Last saved date
-    - [ ] Revision / Version number
-    - [ ] Editing time / Total editing duration
-    - [ ] Security / Encryption status (password protected, permissions flags)
-    - [ ] Digital signature status (signed vs unsigned, certificate validity)
+    - [x] Document creation date
+    - [x] Document modification / Last saved date
+    - [x] Revision / Version number
+    - [x] Editing time / Total editing duration Includes saved [SummaryInformation properties](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-oleps/3f9119dc-faa2-4bb9-af95-5cf128fa5fbd), Office package properties and OpenDocument durations.
+    - [x] Security / Encryption status (password protected, permissions flags) Detects encryption markers in supported packages. No passwords are tried.
+    - [x] Digital signature status (signed vs unsigned, certificate validity) The column records signature part presence only. It does not validate a signature or certificate.
   - [x] Web page title, language, links, host and scheme
   - [x] Bibliography references, DOI count and first and last publication years
   - [x] Genealogy records for people, families and sources
@@ -380,13 +380,13 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [ ] Component / Symbol definition count
     - [ ] Referenced font family count
     - [ ] Color swatch / Style count
-  - [ ] Presentations & Slides (PPTX, Keynote, ODP)
+  - [x] Presentations & Slides (PPTX, Keynote, ODP)
     - [x] Slide count
-    - [ ] Hidden slide count
-    - [ ] Slide aspect ratio (16:9 widescreen vs 4:3 standard)
-    - [ ] Master slide / Theme name
-    - [ ] Presentation notes presence (slide speaker notes count)
-    - [ ] Embedded video / audio count
+    - [x] Hidden slide count
+    - [x] Slide aspect ratio (16:9 widescreen vs 4:3 standard)
+    - [x] Master slide / Theme name
+    - [x] Presentation notes presence (slide speaker notes count) Counts saved notes pages. A page can contain placeholders.
+    - [x] Embedded video / audio count
   - [ ] Spreadsheets (XLSX, ODS, Numbers, CSV, TSV)
     - [x] Sheet / Tab count
     - [ ] Sheet names

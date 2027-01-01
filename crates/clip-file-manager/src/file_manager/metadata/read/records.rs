@@ -197,6 +197,14 @@ fn office(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
             properties(input.file, input.ext, input.family, out)
         }
         Category::Spreadsheet => {
+            if matches!(
+                input.ext,
+                "xls" | "xlsb" | "xlsx" | "xlsm" | "xltx" | "xltm" | "ods" | "ots"
+            ) {
+                use std::io::Seek;
+                properties(input.file, input.ext, input.family, out);
+                input.file.rewind().map_err(|e| e.to_string())?;
+            }
             if let Some(s) =
                 little_clip_core::spreadsheet::inventory(input.file, input.ext, input.cancel)
             {
@@ -219,27 +227,71 @@ fn office(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
 
 fn properties(file: &mut File, ext: &str, family: Category, out: &mut Summary) {
     if let Some(s) = little_clip_core::document::office_properties(file, ext) {
-        if let Some(title) = s.title {
-            out.text(Field::Title, title)
+        if family != Category::Spreadsheet {
+            office_stats(&s, family, out)
         }
-        if let Some(author) = s.author {
-            out.text(Field::Author, author)
-        }
-        if let Some(application) = s.application {
-            out.text(Field::SavedWith, application)
-        }
-        if let Some(lang) = s.language {
-            out.text(Field::Language, lang)
-        }
-        if let Some(n) = s.words {
-            out.number(Field::Words, n)
-        }
-        if family == Category::Presentation {
-            if let Some(n) = s.slides.or(s.pages) {
-                out.number(Field::Slides, n)
+        for (field, value) in [
+            (Field::Title, s.title),
+            (Field::Author, s.author),
+            (Field::SavedWith, s.application),
+            (Field::Language, s.language),
+            (Field::Subject, s.subject),
+            (Field::Keywords, s.keywords),
+            (Field::SlideTheme, s.theme),
+        ] {
+            if let Some(text) = value {
+                out.text(field, text)
             }
-        } else if let Some(n) = s.pages {
-            out.number(Field::Pages, n)
         }
+        for (field, value) in [(Field::Authored, s.created), (Field::Saved, s.modified)] {
+            if let Some(value) = value {
+                out.recorded(field, &value)
+            }
+        }
+        for (field, value) in [
+            (Field::Encrypted, s.encrypted),
+            (Field::SignaturePart, s.signature_part),
+        ] {
+            if let Some(value) = value {
+                out.flag(field, value)
+            }
+        }
+        if let Some(rev) = s.revision {
+            out.number(Field::Revision, rev)
+        }
+        if let Some(secs) = s.edit_seconds {
+            out.amount(Field::EditTime, secs, format!("{} min", secs.div_ceil(60)))
+        }
+    }
+}
+
+fn office_stats(
+    s: &little_clip_core::document::OfficeProperties,
+    family: Category,
+    out: &mut Summary,
+) {
+    if let Some(n) = s.words {
+        out.words(n)
+    }
+    for (field, value) in [
+        (Field::TextChars, s.chars),
+        (Field::NonSpaces, s.nonspace),
+        (Field::HiddenSlides, s.hidden_slides),
+        (Field::SpeakerNotes, s.notes),
+        (Field::MediaClips, s.media),
+    ] {
+        if let Some(n) = value {
+            out.number(field, n)
+        }
+    }
+    if let Some((w, h)) = s.slide_size {
+        out.aspect(Field::Aspect, w, h)
+    }
+    if family == Category::Presentation {
+        if let Some(n) = s.slides.or(s.pages) {
+            out.number(Field::Slides, n)
+        }
+    } else if let Some(n) = s.pages {
+        out.number(Field::Pages, n)
     }
 }

@@ -407,6 +407,18 @@ fields! {
     Markers => "Markers",
     Automation => "Automation",
     RecordingBits => "Record bits",
+    TextChars => "Characters",
+    NonSpaces => "Non-space",
+    Reading => "Reading time",
+    Keywords => "Keywords" [169.0],
+    Authored => "Authored" [180.0],
+    EditTime => "Editing time",
+    Encrypted => "Encrypted",
+    SignaturePart => "Signature part",
+    HiddenSlides => "Hidden slides",
+    SlideTheme => "Theme" [148.0],
+    SpeakerNotes => "Notes pages",
+    MediaClips => "Media clips",
     Filename => "Filename",
 }
 
