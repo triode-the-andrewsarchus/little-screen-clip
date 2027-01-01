@@ -110,14 +110,14 @@ pub(in crate::file_manager::metadata::read) fn samples(
 
 fn speech(data: &[f32], cancel: &AtomicBool) -> Option<f64> {
     let mut vad = earshot::Detector::default();
-    let frames = data.chunks_exact(earshot::FRAME_SIZE);
+    let frames = data.as_chunks::<{ earshot::FRAME_SIZE }>().0;
     let count = frames.len();
     let mut voiced = 0;
     for frame in frames {
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
-        voiced += usize::from(vad.predict(frame).is_voice());
+        voiced += usize::from(vad.predict(frame.as_slice()).is_voice());
     }
     (count > 0).then(|| voiced as f64 / count as f64)
 }

@@ -149,7 +149,7 @@ fn sample_times(runs: &[u8], scale: u32) -> Result<(u64, f64)> {
         return Err("Invalid time table".into());
     }
     let (mut frames, mut ticks) = (0u64, 0u64);
-    for run in runs[8..].chunks_exact(8) {
+    for run in runs[8..].as_chunks::<8>().0 {
         let count = u64::from(u32::from_be_bytes(field(run, 0)?));
         let duration = u64::from(u32::from_be_bytes(field(run, 4)?));
         frames += count;
