@@ -1,6 +1,7 @@
 //! Coverage comparison in common physical artwork coordinates.
 
 mod geometry;
+pub(super) use geometry::Outline;
 mod intersections;
 
 use super::{

@@ -938,6 +938,62 @@ def Shader "Paint" {
     }
 
     #[test]
+    fn pcb_measurements_respect_cutouts_placement_exclusions_and_arc_traces() {
+        let text = r#"(kicad_pcb (version 20240108)
+            (setup (stackup (copper_finish "ENIG")))
+            (gr_line (start 0 0) (end 20 0) (layer "Edge.Cuts"))
+            (gr_line (start 0 10) (end 20 10) (layer "Edge.Cuts"))
+            (gr_line (start 0 0) (end 0 10) (layer "Edge.Cuts"))
+            (gr_line (start 20 0) (end 20 10) (layer "Edge.Cuts"))
+            (gr_rect (start 5 5) (end 9 7) (layer "Edge.Cuts"))
+            (footprint "R" (property "Reference" "R1") (property "Value" "1k") (attr smd))
+            (footprint "R" (property "Reference" "R2") (property "Value" "1k") (attr smd))
+            (footprint "F" (attr through_hole exclude_from_bom))
+            (via blind (layers "F.Cu" "In2.Cu"))
+            (via (layers "In1.Cu" "In2.Cu"))
+            (via (layers "F.Cu" "B.Cu"))
+            (segment (start 0 0) (end 3 4) (width 0.2) (layer "F.Cu"))
+            (arc (start 2 1)(mid 3 2)(end 4 1)(width 0.075)(layer "B.Cu")))"#;
+        let pcb = record("card.kicad_pcb", text);
+        for (key, n) in [
+            (Field::BlindVias, 1),
+            (Field::BuriedVias, 1),
+            (Field::BomLines, 1),
+            (Field::Smd, 2),
+            (Field::ThroughHole, 1),
+        ] {
+            assert_eq!(pcb.count(key), Some(n), "{key:?} {pcb:?}");
+        }
+        assert_eq!(pcb.cell(Field::TraceLength), "8.14 mm");
+        assert_eq!(pcb.cell(Field::Narrowest), "0.0750 mm");
+        assert_eq!(pcb.cell(Field::BoardArea), "1.9200 cm²");
+        assert_eq!(pcb.cell(Field::Finish), "ENIG");
+        let via = record(
+            "open.kicad_pcb",
+            &text.replacen("(end 20 0)", "(end 21 0)", 1),
+        );
+        assert!(via.value(Field::BoardArea).is_none());
+        let project = record(
+            "card.kicad_pro",
+            r#"{"meta":{"version":1},"board":{"design_settings":{"rules":{"min_track_width":0.05,"min_clearance":0.15}}}}"#,
+        );
+        assert_eq!(project.cell(Field::TraceRule), "0.0500 mm");
+        assert_eq!(project.cell(Field::Clearance), "0.1500 mm");
+        let job = record(
+            "card.gbrjob",
+            r#"{"GeneralSpecs":{"Finish":"HASL","LayerNumber":4},"DesignRules":[{"MinLineWidth":0.12,"LineToLine":0.2}]}"#,
+        );
+        assert_eq!(job.cell(Field::Finish), "HASL");
+        assert_eq!(job.cell(Field::TraceRule), "0.1200 mm");
+        let schema = record(
+            "power.kicad_sch",
+            r#"(kicad_sch (version 20230121)(symbol (lib_id "power:GND"))(symbol (lib_id "Device:R")))"#,
+        );
+        assert_eq!(schema.count(Field::Symbols), Some(2));
+        assert_eq!(schema.count(Field::Components), Some(1));
+    }
+
+    #[test]
     fn electronics_columns_sort_saved_counts_and_real_board_units() {
         let pcb = record(
             "demo.kicad_pcb",

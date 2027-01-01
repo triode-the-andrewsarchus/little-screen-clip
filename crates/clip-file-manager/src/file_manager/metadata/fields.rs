@@ -608,6 +608,17 @@ fields! {
     BottomExposure => "Bottom exposure" [146.0],
     BottomLayers => "Bottom layers" [131.0],
     BuildItems => "Build items" [121.0],
+    BoardArea => "Board area" [124.0],
+    Smd => "SMD",
+    ThroughHole => "Through-hole" [124.0],
+    BomLines => "BOM lines" [107.0],
+    BlindVias => "Blind vias" [111.0],
+    BuriedVias => "Buried vias" [117.0],
+    TraceLength => "Trace length" [145.0],
+    Narrowest => "Min routed width" [148.0],
+    TraceRule => "Width rule" [124.0],
+    Clearance => "Clearance rule" [134.0],
+    Finish => "Finish" [138.0],
     Filename => "Filename",
 }
 

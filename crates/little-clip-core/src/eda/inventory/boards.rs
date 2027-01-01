@@ -16,6 +16,7 @@ pub(super) fn kicad(bytes: &[u8], out: &mut Inventory, cancel: &AtomicBool) -> R
     match root.tag() {
         Some("kicad_pcb") => kicad::pcb::metrics(&root, out, cancel)?,
         Some("kicad_sch") => {
+            out.symbols = Some(root.children_named("symbol").count());
             out.components = Some(
                 root.children_named("symbol")
                     .filter(|n| {

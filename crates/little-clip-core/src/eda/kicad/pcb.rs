@@ -1,6 +1,7 @@
 //! KiCad `.kicad_pcb` board layout and `.kicad_mod` footprint S-expression parsers and rasterizers.
 
 mod compact;
+mod inventory;
 use super::super::{
     StripSummary, allocate_canvas_with_y_flip, bounded_source_text, check_cancelled,
     extend_arc_bounds, pixmap_to_thumbnail, update_bounds,
@@ -620,25 +621,8 @@ pub(in crate::eda) fn metrics(
             .count(),
     );
     out.nets = Some(net_names(root).len());
-    out.vias = Some(root.children_named("via").count());
-    out.components =
-        Some(root.children_named("footprint").count() + root.children_named("module").count());
     out.thickness = root.get("general").and_then(|g| g.child_f64("thickness"));
-    let mut bounds = None;
-    let mut graphics = Vec::new();
-    for item in &root.children {
-        let tag = item.tag().unwrap_or_default();
-        if !tag.starts_with("gr_") || item.child_str("layer") != Some("Edge.Cuts") {
-            continue;
-        }
-        check_cancelled(cancel, "KiCad inventory cancelled")?;
-        collect_graphic_node(item, tag, [0.; 3], &mut graphics);
-        for prim in graphics.drain(..) {
-            prim.extend_bounds(&mut bounds)
-        }
-    }
-    out.size = bounds.map(|[l, t, r, b]| [r - l, b - t]);
-    Ok(())
+    inventory::measure(root, out, cancel)
 }
 
 fn collect_pcb_layers(root: &SExp) -> Vec<PcbLayerInfo> {
@@ -712,8 +696,7 @@ fn walk_pcb_children(
             check_cancelled(cancelled, "KiCad PCB parse cancelled")?;
         }
         match child.tag() {
-            Some("segment") => record_track_segment(child, acc),
-            Some("arc") => record_track_arc(child, acc),
+            Some("segment" | "arc") => record_track(child, acc),
             Some("via") => record_via(child, acc),
             Some("zone") => record_zone(child, acc, cancelled)?,
             Some("footprint" | "module") => record_footprint(child, acc),
@@ -735,48 +718,55 @@ fn xy_child(node: &SExp, tag: &str) -> Option<[f64; 2]> {
     Some([sub.float_at(0)?, sub.float_at(1)?])
 }
 
-fn record_track_segment(node: &SExp, acc: &mut PcbAccum) {
-    let (Some(a), Some(b)) = (xy_child(node, "start"), xy_child(node, "end")) else {
-        return;
-    };
-    let width = node.child_f64("width").unwrap_or(0.25).max(0.05);
-    let layer = PcbLayerBucket::from_layer_name(node.child_str("layer").unwrap_or("F.Cu"));
-    acc.track_segment_count += 1;
-    acc.track_length_mm += (b[0] - a[0]).hypot(b[1] - a[1]);
-    acc.push_prim(PcbPrim::Segment { layer, a, b, width });
+fn record_track(node: &SExp, acc: &mut PcbAccum) {
+    if let Some((prim, length)) = track(node) {
+        if node.tag() == Some("arc") {
+            acc.track_arc_count += 1
+        } else {
+            acc.track_segment_count += 1
+        }
+        acc.track_length_mm += length;
+        acc.push_prim(prim)
+    }
 }
 
-fn record_track_arc(node: &SExp, acc: &mut PcbAccum) {
-    let (Some(start), Some(mid), Some(end)) = (
-        xy_child(node, "start"),
-        xy_child(node, "mid"),
-        xy_child(node, "end"),
-    ) else {
-        return;
-    };
+fn track(node: &SExp) -> Option<(PcbPrim, f64)> {
+    let a = xy_child(node, "start")?;
+    let b = xy_child(node, "end")?;
     let width = node.child_f64("width").unwrap_or(0.25).max(0.05);
     let layer = PcbLayerBucket::from_layer_name(node.child_str("layer").unwrap_or("F.Cu"));
-    acc.track_arc_count += 1;
-
-    if let Some((center, radius, start_rad, end_rad)) = arc_from_three_points(start, mid, end) {
-        acc.track_length_mm += radius * (end_rad - start_rad).abs();
-        acc.push_prim(PcbPrim::Arc {
-            layer,
-            center,
-            radius,
-            start_rad,
-            end_rad,
-            width,
-        });
-    } else {
-        acc.track_length_mm += (end[0] - start[0]).hypot(end[1] - start[1]);
-        acc.push_prim(PcbPrim::Segment {
-            layer,
-            a: start,
-            b: end,
-            width,
-        });
+    if node.tag() == Some("arc")
+        && let Some((center, radius, start_rad, end_rad)) =
+            arc_from_three_points(a, xy_child(node, "mid")?, b)
+    {
+        return Some((
+            PcbPrim::Arc {
+                layer,
+                center,
+                radius,
+                start_rad,
+                end_rad,
+                width,
+            },
+            radius * (end_rad - start_rad).abs(),
+        ));
     }
+    Some((
+        PcbPrim::Segment { layer, a, b, width },
+        (b[0] - a[0]).hypot(b[1] - a[1]),
+    ))
+}
+
+fn via_layers(node: &SExp) -> [&str; 2] {
+    let endpoints = node.get("layers");
+    [
+        endpoints
+            .and_then(|layers| layers.string_at(0))
+            .unwrap_or("F.Cu"),
+        endpoints
+            .and_then(|layers| layers.string_at(1))
+            .unwrap_or("B.Cu"),
+    ]
 }
 
 fn record_via(node: &SExp, acc: &mut PcbAccum) {
@@ -786,15 +776,7 @@ fn record_via(node: &SExp, acc: &mut PcbAccum) {
     acc.via_count += 1;
     let size = node.child_f64("size").unwrap_or(0.6).max(0.2);
     let drill = node.child_f64("drill").unwrap_or(0.3).max(0.1);
-    let endpoints = node.get("layers");
-    let ends = [
-        endpoints
-            .and_then(|layers| layers.string_at(0))
-            .unwrap_or("F.Cu"),
-        endpoints
-            .and_then(|layers| layers.string_at(1))
-            .unwrap_or("B.Cu"),
-    ];
+    let ends = via_layers(node);
     let layers = if ends.contains(&"F.Cu") && ends.contains(&"B.Cu") {
         &["*.Cu"][..]
     } else {
@@ -1515,8 +1497,7 @@ fn compare_copper(
         ..Default::default()
     };
     match tag {
-        "segment" => record_track_segment(node, &mut acc),
-        "arc" => record_track_arc(node, &mut acc),
+        "segment" | "arc" => record_track(node, &mut acc),
         _ => record_via(node, &mut acc),
     }
     if acc.primitives.is_empty() {

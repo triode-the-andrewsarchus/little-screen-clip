@@ -1,5 +1,6 @@
 //! Resolve the ordered, flattened artwork stream into filled regions.
 
+mod outline;
 use super::{CHORD_MM, GRID_MM, intersections};
 use crate::eda::{check_cancelled, gerber::GerberDocument};
 use i_overlay::{
@@ -20,6 +21,7 @@ use lib_gerber_edit::flatten::{
     SpecFeature,
 };
 use lib_gerber_edit::gerber_types::Aperture;
+pub(in crate::eda) use outline::Outline;
 use std::{f64::consts::TAU, sync::atomic::AtomicBool};
 
 pub(super) type Coverage = IntShapes;
@@ -410,6 +412,16 @@ impl<'a> Budget<'a> {
         b: &Coverage,
         rule: OverlayRule,
     ) -> Result<Coverage, String> {
+        self.with_fill(a, b, rule, FillRule::NonZero)
+    }
+
+    fn with_fill(
+        &mut self,
+        a: &Coverage,
+        b: &Coverage,
+        rule: OverlayRule,
+        fill: FillRule,
+    ) -> Result<Coverage, String> {
         self.check()?;
         let count = point_count(a) + point_count(b);
         self.spend(count)?;
@@ -417,7 +429,7 @@ impl<'a> Budget<'a> {
         let mut overlay = Overlay::new(count);
         overlay.add_shapes(a, ShapeType::Subject);
         overlay.add_shapes(b, ShapeType::Clip);
-        let result = overlay.overlay(rule, FillRule::NonZero);
+        let result = overlay.overlay(rule, fill);
         self.check()?;
         if point_count(&result) > MAX_POINTS {
             return Err(limit());

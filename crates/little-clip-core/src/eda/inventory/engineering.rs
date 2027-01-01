@@ -14,6 +14,20 @@ pub(super) fn artwork(
             out.copper = job.layer_count.and_then(|n| n.try_into().ok());
             out.size = job.board_size_mm;
             out.thickness = job.board_thickness_mm;
+            if job.finish != "Unspecified" {
+                out.finish = job.finish
+            }
+            let minimum = |name: &str| {
+                job.design_rules
+                    .iter()
+                    .flat_map(|r| r.rules.iter())
+                    .filter(|(key, _)| key == name)
+                    .filter_map(|(_, value)| value.parse::<f64>().ok())
+                    .filter(|n| n.is_finite() && *n >= 0.)
+                    .min_by(f64::total_cmp)
+            };
+            out.width_rule_mm = minimum("MinLineWidth");
+            out.clearance_mm = minimum("LineToLine");
             out.files = Some(job.files.len());
         }
         "Pick & Place" => {

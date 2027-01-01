@@ -21,6 +21,17 @@ pub struct Inventory {
     pub title: String,
     pub size: Option<[f64; 2]>,
     pub thickness: Option<f64>,
+    pub area_mm2: Option<f64>,
+    pub smd: Option<usize>,
+    pub through: Option<usize>,
+    pub bom_lines: Option<usize>,
+    pub blind: Option<usize>,
+    pub buried: Option<usize>,
+    pub trace_mm: Option<f64>,
+    pub narrowest_mm: Option<f64>,
+    pub width_rule_mm: Option<f64>,
+    pub clearance_mm: Option<f64>,
+    pub finish: String,
     pub components: Option<usize>,
     pub vias: Option<usize>,
     pub copper: Option<usize>,
@@ -158,6 +169,8 @@ fn project(path: &Path, bytes: &[u8], out: &mut Inventory, cancel: &AtomicBool) 
     out.version = p.meta_version.map(|v| v.to_string()).unwrap_or_default();
     out.sheets = Some(p.sheets.len());
     out.classes = Some(p.net_classes.len());
+    out.width_rule_mm = p.min_track_width_mm;
+    out.clearance_mm = p.min_clearance_mm;
     Ok(())
 }
 

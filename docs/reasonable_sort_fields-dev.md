@@ -430,7 +430,7 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Contact name, organization, email and phone
     - [x] Contact count (vCard card count)
 
-- [ ] 3D and CAD
+- [x] 3D and CAD
   - [x] General 3D Models & Meshes (glTF, OBJ, STL, FBX, USD, Blend)
     - [x] Vertex count
     - [x] Polygon / Face count
@@ -552,28 +552,28 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Resin lift speed and retract speed (mm/min) Photon Workshop mm/s and Chitu mm/min normalized to mm/min.
     - [x] Slicer name and version when saved
     - [x] Printer model and resin print exposure time
-  - [ ] Electronic Design Automation (EDA), PCB Design & Circuit Simulation (KiCad, EAGLE, Altium, SPICE, Gerber, Drill)
+  - [x] Electronic Design Automation (EDA), PCB Design & Circuit Simulation (KiCad, EAGLE, Altium, SPICE, Gerber, Drill)
     - [x] Board width and height in mm
-    - [ ] Board surface area (cm²)
+    - [x] Board surface area (cm²) KiCad closes Edge.Cuts contours on the artwork grid, subtracting nested cutouts. Arcs are approximated with short chords. Ambiguous, incomplete and oversized outlines stay blank.
     - [x] Copper layer count (1, 2, 4, 6, 8+ layers)
     - [x] Footprint or component count
-    - [ ] Count by mounting type (surface mount or through-hole)
-    - [ ] Unique component count (BOM line items)
+    - [x] Count by mounting type (surface mount or through-hole) KiCad footprint attributes, falling back to pad types for unclassified parts.
+    - [x] Unique component count (BOM line items) KiCad groups footprint, value and manufacturer part number, excluding DNP and BOM-excluded items.
     - [x] Electrical net count
-    - [ ] Total copper trace length (mm / meters)
+    - [x] Total copper trace length (mm / meters) KiCad segment and arc centerlines, excluding vias and copper pours.
     - [x] Drill hole / Via count
-    - [ ] Blind / Buried via count
+    - [x] Blind / Buried via count
     - [x] Schematic sheet count
-    - [ ] Schematic symbol count
+    - [x] Schematic symbol count KiCad includes power symbols here. Components excludes power symbols.
     - [x] SPICE subcircuit / component / node count
     - [x] Component library footprints, symbols, pins and pads
     - [x] Circuit analysis type, parameter use, models, variables and traces
     - [x] Manufacturing layer, apertures, tools, drill hits and units
     - [x] IC layout cells, layers, pins, components and nets
     - [x] Project boards, sheets, files and net classes
-    - [ ] Minimum trace width (mils / mm)
-    - [ ] Minimum trace clearance (mils / mm)
-    - [ ] Surface finish specification (ENIG, HASL, OSP)
+    - [x] Minimum trace width (mils / mm) Min routed width is observed on the board. Width rule is a declared constraint in a project, legacy board setup or Gerber job.
+    - [x] Minimum trace clearance (mils / mm) Declared trace clearance rule, not a geometric design-rule check.
+    - [x] Surface finish specification (ENIG, HASL, OSP) Saved board stackup or Gerber job finish.
 
 - [ ] Radio, RF, and Embedded-Device Captures
   - [ ] Capture duration (seconds / milliseconds)
