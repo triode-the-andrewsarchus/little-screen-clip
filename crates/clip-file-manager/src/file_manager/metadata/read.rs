@@ -706,6 +706,41 @@ def Shader "Paint" {
     }
 
     #[test]
+    fn message_fields_use_parsed_mailboxes_and_decoded_attachment_sizes() {
+        let data = concat!(
+            "Received: from relay.example.org by example.net; Wed, 1 Jan 2025 13:00:00 +0000\r\n",
+            "Date: Wed, 1 Jan 2025 12:00:00 +0000\r\n",
+            "To: \"Last, First\" <one@example.org>, two@example.org\r\n",
+            "Cc: three@example.org\r\nBcc: four@example.org\r\n",
+            "In-Reply-To: <parent@example.org>\r\n",
+            "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=files\r\n\r\n",
+            "--files\r\nContent-Type: text/plain\r\n\r\nhello\r\n",
+            "--files\r\nContent-Type: application/octet-stream\r\n",
+            "Content-Disposition: attachment; filename=\"note.TXT\"\r\n",
+            "Content-Transfer-Encoding: base64\r\n\r\naGVsbG8=\r\n--files--\r\n"
+        );
+        let m = record("sample.eml", data);
+        assert_eq!(m.count(Field::Recipients), Some(4));
+        assert_eq!(m.count(Field::Cc), Some(1));
+        assert_eq!(m.count(Field::Attachments), Some(1));
+        assert_eq!(m.count(Field::AttachmentSize), Some(5));
+        assert_eq!(m.cell(Field::AttachmentTypes), "txt");
+        assert_eq!(m.cell(Field::HasAttachments), "Yes");
+        assert!(m.cell(Field::ReplyTo).contains("parent@example.org"));
+        assert!(m.value(Field::Sent).is_some() && m.value(Field::Received) > m.value(Field::Sent));
+        let boxfile = record(
+            "messages.mbox",
+            "From owner Sat Jan 1\nSubject: One\n\n>From the harbor\nFrom owner Sun Jan 2\nSubject: Two\n\nNext\n",
+        );
+        assert_eq!(boxfile.count(Field::Messages), Some(2));
+        assert_eq!(boxfile.cell(Field::Subject), "One");
+        let msg = fixture_summary("harbor.msg");
+        assert_eq!(msg.count(Field::Attachments), Some(1));
+        assert_eq!(msg.count(Field::AttachmentSize), Some(15));
+        assert_eq!(msg.cell(Field::AttachmentTypes), "txt");
+    }
+
+    #[test]
     fn network_columns_distinguish_http_transactions_and_recorded_packets() {
         let har = record(
             "request.har",

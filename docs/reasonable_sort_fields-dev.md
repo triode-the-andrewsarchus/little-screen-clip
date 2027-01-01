@@ -590,7 +590,7 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
   - [x] CAN bus unique arbitration IDs count
   - [x] CAN bus baud rate (kbps: 125, 250, 500, 1000) A single explicit BS_ speed from a DBC database. Inter-frame spacing does not establish the bus rate.
 
-- [ ] Networking and Messages
+- [x] Networking and Messages
   - [x] Packet Captures (PCAP, PCAPNG)
     - [x] Total packet count PCAP totals require a complete scan within 16 MiB decoded and 100,000 packets. HTTP archives count requests separately.
     - [x] Capture duration
@@ -603,20 +603,20 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Unique conversation / Flow count Bidirectional TCP and UDP pairs, including port numbers and the outer VLAN.
     - [x] Dropped packet count / Capture error count Latest cumulative interface and OS counters per interface from [PCAPNG statistics blocks](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06). A missing counter leaves its total blank.
     - [x] Capture interface name and link-layer type (Ethernet, 802.11 Wi-Fi, Loopback)
-  - [ ] Email & Mailbox Archives (EML, MSG, MBOX)
+  - [x] Email & Mailbox Archives (EML, MSG, MBOX)
     - [x] Sender
     - [x] Recipient from the To header
-    - [ ] Recipient count
-    - [ ] Carbon copy recipients (Cc addresses count)
+    - [x] Recipient count To, Cc and Bcc, counted before display truncation.
+    - [x] Carbon copy recipients (Cc addresses count)
     - [x] Message subject
     - [x] Date sent
-    - [ ] Date received
-    - [ ] Has attachments flag
-    - [ ] Attachment count
-    - [ ] Total attachment size
-    - [ ] Attachment file extensions
-    - [ ] In-Reply-To / Thread ID
-    - [ ] Total email message count (for `.mbox` archives)
+    - [x] Date received
+    - [x] Has attachments flag
+    - [x] Attachment count
+    - [x] Total attachment size Complete messages only. Sizes use decoded MIME lengths or saved Outlook sizes, including inline attachments reported by the reader.
+    - [x] Attachment file extensions
+    - [x] In-Reply-To / Thread ID
+    - [x] Total email message count (for `.mbox` archives) For mbox files up to 16 MiB. The other columns describe the first message.
 
 - [ ] Security, Cryptography, and Certificates
   - [ ] X.509 Certificates & Keystores (PEM, DER, CRT, CER, P12, PFX)

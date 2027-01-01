@@ -25,26 +25,126 @@ pub struct Headers {
     pub fields: Vec<(String, String)>,
 }
 
-/// The text form accepts a prefix ending after the MIME headers. Binary
-/// formats require the bounded container, just like the full reader.
-pub fn headers(
+/// Counts are taken before addresses are shortened for display. Only
+/// complete messages have attachment totals.
+pub struct Inventory {
+    pub headers: Headers,
+    pub recipients: Option<usize>,
+    pub cc: Option<usize>,
+    pub received: Option<chrono::DateTime<chrono::Utc>>,
+    pub attachments: Option<Vec<Attachment>>,
+    pub attachment_bytes: Option<u64>,
+}
+
+fn delivery(message: &mail_parser::Message<'_>) -> Option<chrono::DateTime<chrono::Utc>> {
+    chrono::DateTime::from_timestamp(message.received()?.date()?.to_timestamp(), 0)
+}
+
+/// Reads envelope and attachment metadata without rendering the body. A
+/// prefix ending after the headers is sufficient for MIME envelope fields.
+pub fn inventory(
     kind: little_clip_core::file_format::MailKind,
     bytes: &[u8],
+    complete: bool,
     cancel: &std::sync::atomic::AtomicBool,
-) -> Result<Headers, String> {
+) -> Result<Inventory, String> {
     if bytes.len() > MAX_BYTES || cancel.load(std::sync::atomic::Ordering::Relaxed) {
         return Err("Email metadata cancelled or too large".into());
     }
     if !matches!(kind, little_clip_core::file_format::MailKind::Mime) {
-        return outlook::headers(kind, bytes, cancel);
+        if !complete {
+            return Err("Incomplete Outlook message".into());
+        }
+        return outlook::inventory(kind, bytes, cancel);
     }
-    let message = MessageParser::new()
-        .parse_headers(bytes)
-        .ok_or("Missing mail headers")?;
-    Ok(Headers {
-        subject: field(message.subject().unwrap_or_default()),
-        fields: message_headers(&message),
+    let message = if complete {
+        mime_message(bytes)?
+    } else {
+        MessageParser::new()
+            .parse_headers(bytes)
+            .ok_or("Missing mail headers")?
+    };
+    let (recipients, cc) = recipient_counts(&message);
+    let attachments = (complete && message.parts().all(|p| p.flags().is_empty()))
+        .then(|| mime_attachments(&message));
+    let attachment_bytes = attachments.as_ref().and_then(|items| {
+        items
+            .iter()
+            .try_fold(0u64, |n, a| n.checked_add(a.bytes as u64))
+    });
+    Ok(Inventory {
+        headers: Headers {
+            subject: field(message.subject().unwrap_or_default()),
+            fields: message_headers(&message),
+        },
+        recipients,
+        cc,
+        received: delivery(&message),
+        attachments,
+        attachment_bytes,
     })
+}
+
+fn recipient_counts(message: &mail_parser::Message<'_>) -> (Option<usize>, Option<usize>) {
+    let count = |a: Option<AddressList<'_>>| a.map_or(0, |a| a.mailboxes().count());
+    let cc = count(message.cc());
+    (
+        Some(count(message.to()) + cc + count(message.bcc())),
+        Some(cc),
+    )
+}
+
+/// Separates a single saved mbox message using the viewer's envelope rule.
+/// The caller retains the bytes, including any escaped body lines.
+pub fn next_mbox_message<'a>(rest: &mut &'a [u8]) -> Result<&'a [u8], String> {
+    if !rest.starts_with(b"From ") {
+        return Err("Missing mbox envelope".into());
+    }
+    let start = rest
+        .iter()
+        .position(|b| *b == b'\n')
+        .ok_or("Invalid mbox envelope")?
+        + 1;
+    let end = rest[start..]
+        .windows(6)
+        .position(|w| w == b"\nFrom ")
+        .map_or(rest.len(), |n| start + n + 1);
+    let message = &rest[start..end];
+    *rest = &rest[end..];
+    Ok(message)
+}
+
+fn mime_message(bytes: &[u8]) -> Result<mail_parser::Message<'_>, String> {
+    MessageParser::new()
+        .max_depth(32)
+        .max_parts(1024)
+        .max_encoded_nesting(2)
+        .parse(bytes)
+        .ok_or_else(|| "Could not parse an email message".to_owned())
+}
+
+fn mime_attachments(message: &mail_parser::Message<'_>) -> Vec<Attachment> {
+    message
+        .attachments()
+        .map(|part| {
+            let content_type = part
+                .content_type()
+                .map(|mime| {
+                    format!(
+                        "{}/{}",
+                        mime.ctype(),
+                        mime.subtype().unwrap_or("octet-stream")
+                    )
+                })
+                .unwrap_or_else(|| "application/octet-stream".into());
+            Attachment {
+                name: field(part.attachment_name().unwrap_or("Unnamed attachment")),
+                content_type,
+                bytes: part.decoded_len(),
+                inline: part.is_inline(),
+            }
+        })
+        .collect()
 }
 
 /// Display data for one saved message.
@@ -102,12 +202,7 @@ impl Document {
         if bytes.len() > MAX_BYTES {
             return Err("Email exceeds the 16 MiB opening limit".into());
         }
-        let message = MessageParser::new()
-            .max_depth(32)
-            .max_parts(1024)
-            .max_encoded_nesting(2)
-            .parse(bytes)
-            .ok_or("Could not parse an email message")?;
+        let message = mime_message(bytes)?;
         let mut problems = Vec::new();
         if message.parts().any(|part| {
             part.flags()
@@ -120,27 +215,7 @@ impl Document {
         let subject = field(message.subject().unwrap_or("(No subject)"));
         let headers = message_headers(&message);
         let body = message_body(&message, &mut problems)?;
-        let attachments = message
-            .attachments()
-            .map(|part| {
-                let content_type = part
-                    .content_type()
-                    .map(|mime| {
-                        format!(
-                            "{}/{}",
-                            mime.ctype(),
-                            mime.subtype().unwrap_or("octet-stream")
-                        )
-                    })
-                    .unwrap_or_else(|| "application/octet-stream".into());
-                Attachment {
-                    name: field(part.attachment_name().unwrap_or("Unnamed attachment")),
-                    content_type,
-                    bytes: part.decoded_len(),
-                    inline: part.is_inline(),
-                }
-            })
-            .collect();
+        let attachments = mime_attachments(&message);
         let raw = String::from_utf8_lossy(bytes);
         let source_lossy = matches!(raw, std::borrow::Cow::Owned(_));
         let source = clip(&raw, 512 * 1024);

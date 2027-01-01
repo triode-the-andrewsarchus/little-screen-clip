@@ -124,22 +124,57 @@ fn mail(
     out: &mut Summary,
 ) -> Result<(), String> {
     let kind = MailKind::for_path(&entry.path).unwrap_or(MailKind::Mime);
-    let header = if matches!(kind, MailKind::Mime) {
-        let bytes = prefix(file, 256 << 10)?;
-        let mut msg = bytes.as_slice();
-        if msg.starts_with(b"From ")
-            && let Some(start) = msg.iter().position(|b| *b == b'\n')
-        {
-            msg = &msg[start + 1..];
-        }
-        email::headers(kind, msg, cancel)?
+    let length = file.metadata().map_err(|e| e.to_string())?.len();
+    let whole = length <= email::MAX_BYTES as u64;
+    let bytes = if whole {
+        snapshot(file, email::MAX_BYTES)?
     } else {
-        email::headers(kind, &snapshot(file, email::MAX_BYTES)?, cancel)?
+        prefix(file, 256 << 10)?
     };
+    let mailbox = entry
+        .path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("mbox"));
+    let stats = if mailbox || (matches!(kind, MailKind::Mime) && bytes.starts_with(b"From ")) {
+        mailbox_summary(out, &bytes, whole, mailbox, cancel)?
+    } else {
+        email::inventory(kind, &bytes, whole, cancel)?
+    };
+    mail_details(out, &stats);
+    mail_headers(out, stats.headers);
+    Ok(())
+}
+
+fn mailbox_summary(
+    out: &mut Summary,
+    bytes: &[u8],
+    whole: bool,
+    mailbox: bool,
+    cancel: &AtomicBool,
+) -> Result<email::Inventory, String> {
+    let mut rest = bytes;
+    let first = email::next_mbox_message(&mut rest)?;
+    let complete = whole || !rest.is_empty();
+    if mailbox && whole {
+        let mut n = 1u64;
+        while !rest.is_empty() {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Mail cancelled".into());
+            }
+            email::next_mbox_message(&mut rest)?;
+            n += 1;
+        }
+        out.number(Field::Messages, n);
+    }
+    email::inventory(MailKind::Mime, first, complete, cancel)
+}
+
+fn mail_headers(out: &mut Summary, header: email::Headers) {
     out.text(Field::Subject, header.subject);
     for (k, v) in header.fields {
         match k.as_str() {
             "From" => out.text(Field::Sender, v),
+            "In-Reply-To" => out.text(Field::ReplyTo, v),
             "To" => out.text(Field::Recipient, v),
             "Date" => {
                 if let Ok(t) = chrono::DateTime::parse_from_rfc3339(&v)
@@ -151,7 +186,34 @@ fn mail(
             _ => {}
         }
     }
-    Ok(())
+}
+
+fn mail_details(out: &mut Summary, stats: &email::Inventory) {
+    if let Some(t) = stats.received {
+        out.timestamp(Field::Received, t);
+    }
+    if let Some(n) = stats.recipients {
+        out.number(Field::Recipients, n);
+    }
+    if let Some(n) = stats.cc {
+        out.number(Field::Cc, n);
+    }
+    if let Some(parts) = &stats.attachments {
+        out.flag(Field::HasAttachments, !parts.is_empty());
+        out.number(Field::Attachments, parts.len());
+        let extensions = parts
+            .iter()
+            .filter_map(|a| std::path::Path::new(&a.name).extension()?.to_str())
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>();
+        out.text(
+            Field::AttachmentTypes,
+            list(extensions.iter().map(String::as_str)),
+        );
+    }
+    if let Some(bytes) = stats.attachment_bytes {
+        out.bytes(Field::AttachmentSize, bytes);
+    }
 }
 
 fn contact(file: &File, out: &mut Summary) -> Result<(), String> {

@@ -102,7 +102,7 @@ categories! {
     Diagram => "Diagrams" [DiagramFamily, Renderer, Pages, Nodes, Links, LayoutDirection, Subgraphs, Participants, Entities, Tables, Signals, Connectors, Cables, Elements, Strokes, Masters],
     Book => "Books, comics & PDFs" [Title, Author, Pages, Language, Chapters, Publisher, BookId, TocDepth, Illustrations, TextLayer, Series, Issue, ComicVolume, Writer, Penciller, Colorist, Letterer, CoverArtist, Imprint, AgeRating],
     Presentation => "Presentations" [Title, Author, Slides, Words, Language, SavedWith, Website, TextChars, NonSpaces, Reading, Subject, Keywords, Authored, Saved, Revision, EditTime, Encrypted, SignaturePart, HiddenSlides, Aspect, SlideTheme, SpeakerNotes, MediaClips],
-    Mail => "Email" [Sender, Subject, Sent, Recipient],
+    Mail => "Email" [Sender, Subject, Sent, Recipient, Recipients, Cc, Received, HasAttachments, Attachments, AttachmentSize, AttachmentTypes, ReplyTo, Messages],
     Contact => "Contacts" [ContactName, Organization, Email, Phone, Contacts],
     Calendar => "Calendars" [FirstEvent, LastEvent, Events, CalendarName, Tasks],
     Sidecar => "Metadata sidecars" [],

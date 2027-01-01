@@ -654,6 +654,14 @@ fields! {
     Requests => "Requests",
     HttpErrors => "HTTP errors" [120.0],
     BodyBytes => "Response bytes" [139.0],
+    Recipients => "Recipients",
+    Cc => "Cc count",
+    Received => "Received" [186.0],
+    HasAttachments => "Has attachments" [142.0],
+    Attachments => "Attachments",
+    AttachmentSize => "Attachment size" [145.0],
+    AttachmentTypes => "File extensions" [151.0],
+    ReplyTo => "In reply to" [158.0],
     Filename => "Filename",
 }
 

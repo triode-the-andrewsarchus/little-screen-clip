@@ -21,18 +21,7 @@ pub(super) fn read(input: &[u8], ext: &str, cancel: &AtomicBool) -> Result<Repor
             return Err("Mail cancelled".into());
         }
         let message = if ext == "mbox" {
-            let start = rest
-                .iter()
-                .position(|b| *b == b'\n')
-                .ok_or("Invalid mbox envelope")?
-                + 1;
-            let end = rest[start..]
-                .windows(6)
-                .position(|w| w == b"\nFrom ")
-                .map_or(rest.len(), |n| start + n + 1);
-            let part = &rest[start..end];
-            rest = &rest[end..];
-            part
+            crate::email::next_mbox_message(&mut rest)?
         } else {
             std::mem::take(&mut rest)
         };

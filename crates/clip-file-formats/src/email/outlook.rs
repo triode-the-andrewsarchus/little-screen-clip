@@ -82,6 +82,10 @@ impl Fields {
             .map(|s| field(&s))
     }
 
+    fn attachment_size(&self) -> Option<usize> {
+        self.size.or_else(|| self.number(0xe20).map(|n| n as usize))
+    }
+
     fn attachment(&self, idx: usize, ansi: &'static encoding_rs::Encoding) -> Attachment {
         let embedded = self.embedded || self.number(0x3705) == Some(5);
         let fallback = if embedded {
@@ -93,10 +97,7 @@ impl Fields {
             name: self
                 .label(&[0x3707, 0x3704, 0x3001], ansi)
                 .unwrap_or_else(|| format!("{fallback} {}", idx + 1)),
-            bytes: self
-                .size
-                .or_else(|| self.number(0xe20).map(|n| n as usize))
-                .unwrap_or(0),
+            bytes: self.attachment_size().unwrap_or(0),
             inline: self.number(0x3714).is_some_and(|flags| flags & 4 != 0)
                 || self.data.contains_key(&0x3712),
             content_type: self.label(&[0x370e], ansi).unwrap_or_else(|| {
@@ -109,12 +110,12 @@ impl Fields {
         }
     }
 
-    fn date(&self) -> Option<String> {
-        let (_, bytes) = self.data.get(&0x39).or_else(|| self.data.get(&0xe06))?;
+    fn time(&self, id: u16) -> Option<chrono::DateTime<chrono::Utc>> {
+        let (_, bytes) = self.data.get(&id)?;
         let ticks = u64::from_le_bytes(*bytes.first_chunk()?);
         let seconds = (ticks / 10_000_000) as i64 - 11_644_473_600;
         let time = chrono::DateTime::from_timestamp(seconds, 0)?;
-        (seconds < 253_402_300_800).then(|| time.to_rfc2822())
+        (seconds < 253_402_300_800).then_some(time)
     }
 }
 
@@ -135,6 +136,15 @@ struct Envelope {
 }
 
 impl Envelope {
+    fn attachment_metadata(&self) -> Vec<Attachment> {
+        let ansi = self.message.code_page();
+        self.attachments
+            .iter()
+            .enumerate()
+            .map(|(i, a)| a.attachment(i, ansi))
+            .collect()
+    }
+
     fn addresses(&self, kind: u32) -> String {
         let ansi = self.message.code_page();
         self.recipients
@@ -176,7 +186,7 @@ impl Envelope {
                 },
             );
         }
-        add("Date", m.date());
+        add("Date", m.time(0x39).map(|t| t.to_rfc2822()));
         add("Message-ID", m.label(&[0x1035], ansi));
         add("In-Reply-To", m.label(&[0x1042], ansi));
         headers
@@ -245,12 +255,47 @@ struct Opened {
     transport: String,
 }
 
-pub(super) fn headers(
+pub(super) fn inventory(
     kind: MailKind,
     bytes: &[u8],
     cancel: &AtomicBool,
-) -> Result<super::Headers, String> {
-    Ok(open(kind, bytes, cancel)?.headers)
+) -> Result<super::Inventory, String> {
+    let Opened {
+        headers,
+        envelope,
+        transport,
+        ..
+    } = open(kind, bytes, cancel)?;
+    let parsed = MessageParser::new().parse_headers(&transport);
+    let (recipients, cc) = if envelope.recipients.is_empty() {
+        parsed
+            .as_ref()
+            .map(super::recipient_counts)
+            .unwrap_or_default()
+    } else {
+        let cc = envelope
+            .recipients
+            .iter()
+            .filter(|r| r.number(0x0c15) == Some(2))
+            .count();
+        (Some(envelope.recipients.len()), Some(cc))
+    };
+    let complete = envelope.problems.is_empty();
+    let bytes = envelope
+        .attachments
+        .iter()
+        .try_fold(0u64, |n, a| n.checked_add(a.attachment_size()? as u64));
+    Ok(super::Inventory {
+        headers,
+        recipients,
+        cc,
+        received: envelope
+            .message
+            .time(0xe06)
+            .or_else(|| parsed.as_ref().and_then(super::delivery)),
+        attachments: complete.then(|| envelope.attachment_metadata()),
+        attachment_bytes: bytes.filter(|_| complete),
+    })
 }
 
 fn open(kind: MailKind, bytes: &[u8], cancel: &AtomicBool) -> Result<Opened, String> {
@@ -297,14 +342,8 @@ pub(super) fn read(kind: MailKind, bytes: &[u8], cancel: &AtomicBool) -> Result<
         },
         transport,
     } = open(kind, bytes, cancel)?;
-    let ansi = envelope.message.code_page();
     let source = envelope.inventory(label, &transport);
-    let attachments = envelope
-        .attachments
-        .iter()
-        .enumerate()
-        .map(|(i, a)| a.attachment(i, ansi))
-        .collect();
+    let attachments = envelope.attachment_metadata();
     let body = envelope.body(cancel);
     if cancel.load(Ordering::Relaxed) {
         return Err("Cancelled mail preview".into());
