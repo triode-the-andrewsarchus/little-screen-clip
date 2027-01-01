@@ -22,6 +22,7 @@ impl ScreenRenderer {
         if model3d::is_3d_model_file(path)
             && let Ok(model) = model3d::Model3d::load_cached(path)
         {
+            self.request_animation_frame();
             self.draw_model3d_card(pixmap, &model, rx, ry, rw, rh, is_hero);
             return true;
         }
@@ -80,6 +81,9 @@ impl ScreenRenderer {
             Preview::Loading => Ok(None),
             Preview::Error(error) => Err(error),
         };
+        if preview.is_ok() {
+            self.request_animation_frame();
+        }
         match preview {
             Ok(Some(frame)) => {
                 if let Some(mut raster) = Pixmap::new(frame.width(), frame.height()) {

@@ -517,7 +517,7 @@ async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 continue;
             }
-            let has_anim = anim_ctx.manager.read().await.has_active_animation();
+            let has_anim = anim_ctx.renderer.read().await.needs_animation_frame();
             if has_anim {
                 let interval_ms = anim_ctx
                     .renderer

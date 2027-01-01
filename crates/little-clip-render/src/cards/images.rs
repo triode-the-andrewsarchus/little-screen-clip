@@ -332,6 +332,9 @@ impl ScreenRenderer {
         let clip_right = rx + rw - 10.0;
 
         if let Some(thumb) = thumbnail {
+            if thumb.frame_count > 1 {
+                self.request_animation_frame();
+            }
             // Get current millisecond timestamp to dynamically pick current frame
             let now_ms = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

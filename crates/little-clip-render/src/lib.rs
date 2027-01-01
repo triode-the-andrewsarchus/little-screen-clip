@@ -9,6 +9,7 @@ use little_clip_core::color::parse_hex_color_rgba_or_white as parse_hex_color;
 use little_clip_core::config::AppConfig;
 use little_clip_core::palette::AppPalette;
 use little_clip_core::{SlotId, SlotManager};
+use std::sync::atomic::{AtomicBool, Ordering};
 use thiserror::Error;
 use tiny_skia::*;
 use tracing::debug;
@@ -195,6 +196,7 @@ pub enum FontStyle {
 /// Canvas rasterizer for rendering slot cards, thumbnails, waveforms, and code blocks onto a tiny-skia Pixmap.
 #[derive(Clone)]
 pub struct ScreenRenderer {
+    next_frame: std::sync::Arc<AtomicBool>,
     pub(crate) diagram_previews: std::sync::Arc<std::sync::Mutex<diagram::Cache>>,
     pub(crate) file_previews: std::sync::Arc<std::sync::Mutex<file_preview::Cache>>,
     pub(crate) map_previews: std::sync::Arc<std::sync::Mutex<map_preview::Cache>>,
@@ -216,6 +218,7 @@ impl ScreenRenderer {
         let (font_regular, font_bold, font_italic, font_mono) = Self::load_fonts();
         let palette = config.resolve_palette();
         Ok(Self {
+            next_frame: Default::default(),
             font_regular: font_regular.map(std::sync::Arc::new),
             font_bold: font_bold.map(std::sync::Arc::new),
             font_italic: font_italic.map(std::sync::Arc::new),
@@ -234,6 +237,7 @@ impl ScreenRenderer {
     pub fn fallback(config: AppConfig) -> Self {
         let palette = config.resolve_palette();
         Self {
+            next_frame: Default::default(),
             font_regular: None,
             font_bold: None,
             font_italic: None,
@@ -428,6 +432,17 @@ pub use primitives::ElidedText;
 pub use tiny_skia;
 
 impl ScreenRenderer {
+    /// Whether the last rendered display had a moving card or a pending orbit.
+    /// The display owner serializes renders and runs them on worker clones.
+    /// Its ticker can read this flag without probing clipboard paths.
+    pub fn needs_animation_frame(&self) -> bool {
+        self.next_frame.load(Ordering::Relaxed)
+    }
+
+    fn request_animation_frame(&self) {
+        self.next_frame.store(true, Ordering::Relaxed);
+    }
+
     /// Renders the complete 1920x462 hotbar layout into a tiny-skia Pixmap.
     /// Order: \[Undo] \[Left hand] \[L prior(1)] \[L prior(2)] \[R prior(2)] \[R prior(1)] \[Right hand]
     ///
@@ -478,6 +493,7 @@ impl ScreenRenderer {
         let (bg_r, bg_g, bg_b, bg_a) = parse_hex_color(&self.palette.colors.canvas);
         pixmap.fill(Color::from_rgba8(bg_r, bg_g, bg_b, bg_a));
 
+        self.next_frame.store(false, Ordering::Relaxed);
         for (slot, file) in layout.into_iter().zip(file_previews) {
             let preview = self.draw_slot_card(
                 &mut pixmap,

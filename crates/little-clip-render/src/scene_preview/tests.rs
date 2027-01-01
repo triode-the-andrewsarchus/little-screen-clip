@@ -436,10 +436,74 @@ fn ordinary_glb_uses_a_finite_cached_mesh_orbit() {
     assert!(
         bake_mesh(
             &renderer,
-            &little_clip_core::model3d::Model3d::load_file(&path).unwrap(),
+            little_clip_core::model3d::Model3d::load_file(&path).unwrap(),
             [97, 64],
-            || true
+            &true.into(),
+            Instant::now()
         )
         .is_err()
     );
+}
+
+#[test]
+fn display_reduction_keeps_a_dense_plane_filled_and_within_budget() {
+    use little_clip_core::model3d::{Model3d, Triangle, Vec3};
+    let mut mesh = Model3d::load_bytes(
+        b"v 0 0 0\nv 1 0 0\nv 1 1 0\nf 1 2 3\n",
+        "obj",
+        "grid".into(),
+    )
+    .unwrap();
+    mesh.triangles.clear();
+    let pt = |x: usize, y: usize| Vec3::new(x as f32 / 40., y as f32 / 40., 0.);
+    for x in 0..40 {
+        for y in 0..40 {
+            let (a, b, c, d) = (pt(x, y), pt(x + 1, y), pt(x + 1, y + 1), pt(x, y + 1));
+            mesh.triangles
+                .push(Triangle::new(Vec3::new(0., 0., 1.), a, b, c));
+            mesh.triangles
+                .push(Triangle::new(Vec3::new(0., 0., 1.), a, c, d));
+        }
+    }
+    assert!(!reduction::prepare(&mut mesh, 200, &true.into()));
+    assert_eq!(mesh.triangles.len(), 3200);
+    assert!(reduction::prepare(&mut mesh, 200, &false.into()));
+    assert!((2..=200).contains(&mesh.triangles.len()));
+    let mut surface = tiny_skia::Pixmap::new(100, 100).unwrap();
+    let renderer = crate::ScreenRenderer::fallback(Default::default());
+    assert!(renderer.draw_model_surface(&mut surface, &mesh, 0., &false.into()));
+    for y in 25..75 {
+        for x in 25..75 {
+            assert_ne!(surface.pixel(x, y).unwrap().alpha(), 0, "hole at {x},{y}");
+        }
+    }
+}
+
+#[test]
+fn pending_ambiguous_part_requests_frames_until_the_worker_finishes() {
+    use little_clip_core::{ClipItem, SlotManager};
+
+    let temp = tempfile::tempdir().unwrap();
+    let part = temp.path().join("drawing.prt");
+    std::fs::write(&part, b"not a part").unwrap();
+    let mut slots = SlotManager::new();
+    slots.push_left(ClipItem::from_files(vec![part]));
+    let mut renderer = crate::ScreenRenderer::fallback(Default::default());
+    // Delay the source check until the first display frame has been sent.
+    let (resume, wait) = mpsc::channel();
+    let wait = std::sync::Mutex::new(wait);
+    renderer.set_scene_preview_source(move || {
+        let _ = wait.lock().unwrap().recv_timeout(Duration::from_secs(5));
+        vec![]
+    });
+    renderer.clone().render_pixmap(&slots).unwrap();
+    assert!(renderer.needs_animation_frame());
+    resume.send(()).unwrap();
+    let started = Instant::now();
+    while renderer.needs_animation_frame() {
+        assert!(started.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(5));
+        renderer.clone().render_pixmap(&slots).unwrap();
+    }
+    assert!(renderer.scene_previews().is_empty());
 }

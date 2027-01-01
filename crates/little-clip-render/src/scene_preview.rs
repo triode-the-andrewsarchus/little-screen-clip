@@ -1,5 +1,7 @@
 //! Bounded finite orbit cache shared by the display and workbench mirror.
 
+mod reduction;
+
 use clip_orbit::OrbitLoop;
 use little_clip_core::ipc::{ScenePreview, ScenePreviewKey as Key};
 use little_clip_core::{BackgroundJobs, JobError, JobTicket};
@@ -191,10 +193,7 @@ pub(crate) fn request(path: &Path, size: [u32; 2], renderer: &crate::ScreenRende
                             )?;
                             let mut renderer = crate::ScreenRenderer::fallback(config);
                             renderer.palette = palette;
-                            bake_mesh(&renderer, &model, source.size, || {
-                                cancelled.load(Ordering::Acquire)
-                                    || started.elapsed() > Duration::from_secs(120)
-                            })
+                            bake_mesh(&renderer, model, source.size, &cancelled, started)
                         }
                         Err(error) => Err(error.to_string()),
                     })?;
@@ -258,24 +257,40 @@ fn bake_scene(source: &Key, cancelled: &AtomicBool) -> Result<OrbitLoop, clip_or
 
 fn bake_mesh(
     renderer: &crate::ScreenRenderer,
-    model: &little_clip_core::model3d::Model3d,
+    mut model: little_clip_core::model3d::Model3d,
     size: [u32; 2],
-    cancelled: impl Fn() -> bool,
+    token: &AtomicBool,
+    started: Instant,
 ) -> Result<OrbitLoop, String> {
     let [width, height] = size;
+    let budget = renderer
+        .config
+        .model3d
+        .preview_triangle_limit
+        .clamp(100, crate::ScreenRenderer::SURFACE_TRIANGLE_LIMIT);
+    let background = renderer.color_from_hex(&renderer.palette.colors.surface_recessed);
+    let shaded = background.is_opaque() && reduction::prepare(&mut model, budget, token);
+    let cancelled =
+        || token.load(Ordering::Acquire) || started.elapsed() > Duration::from_secs(120);
     OrbitLoop::bake_frames(width, height, |index| {
         if cancelled() {
             return Err(clip_orbit::SceneError::Cancelled);
         }
         let mut pixmap = tiny_skia::Pixmap::new(width, height)
             .ok_or_else(|| clip_orbit::SceneError::Invalid("Invalid mesh viewport".into()))?;
-        pixmap.fill(renderer.color_from_hex(&renderer.palette.colors.surface_recessed));
-        renderer.draw_model3d_viewport(
-            &mut pixmap,
-            model,
-            [0.0, 0.0, width as f32, height as f32],
-            index as f32 * std::f32::consts::TAU / clip_orbit::ORBIT_FRAME_COUNT as f32,
-        );
+        pixmap.fill(background);
+        let yaw = index as f32 * std::f32::consts::TAU / clip_orbit::ORBIT_FRAME_COUNT as f32;
+        if !shaded || !renderer.draw_model_surface(&mut pixmap, &model, yaw, token) {
+            if cancelled() {
+                return Err(clip_orbit::SceneError::Cancelled);
+            }
+            renderer.draw_model3d_viewport(
+                &mut pixmap,
+                &model,
+                [0., 0., width as f32, height as f32],
+                yaw,
+            );
+        }
         image::RgbaImage::from_raw(width, height, pixmap.take())
             .ok_or_else(|| clip_orbit::SceneError::Invalid("Invalid mesh raster".into()))
     })

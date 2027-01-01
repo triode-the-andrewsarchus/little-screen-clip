@@ -313,7 +313,6 @@ impl WorkbenchApp {
                     });
                     renderer.set_config(config);
                     renderer.set_scene_preview_source(daemon_scene_previews);
-                    let animated = state.has_active_animation();
                     let mut render_state = (*state).clone();
                     render_state.selected = selected;
                     let rendered = if collect_previews {
@@ -342,6 +341,7 @@ impl WorkbenchApp {
                         })
                         .map_err(|error| error.to_string());
                     repaint.request_repaint();
+                    let animated = renderer.needs_animation_frame();
                     (renderer, image, animated)
                 });
             self.mirror_job = Some(MirrorJob {

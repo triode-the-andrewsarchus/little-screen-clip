@@ -20,6 +20,10 @@ fn passive_blender_preview_uses_the_embedded_picture() {
         matches!(card.as_ref(), Preview::Page(p) if !p.thumbnail.premultiplied_rgba.is_empty()
         && p.thumbnail.premultiplied_rgba.chunks_exact(4).all(|px|px == [124,60,16,255]))
     );
+    let mut slots = little_clip_core::SlotManager::default();
+    slots.push_left(item.clone());
+    renderer.render_pixmap(&slots).unwrap();
+    assert!(!renderer.needs_animation_frame());
     assert!(load(&path, &true.into()).is_none());
     fs::write(&path, "BLENDER_v276").unwrap();
     assert!(renderer.file_preview(&item).is_none());
