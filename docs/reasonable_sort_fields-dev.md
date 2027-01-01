@@ -476,7 +476,7 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Ambient Occlusion (AO) strength
     - [x] Two-sided / Double-sided lighting flag
     - [x] Referenced texture map count
-  - [ ] 3D Geometry & Mesh Diagnostics
+  - [x] 3D Geometry & Mesh Diagnostics
     - [x] Watertight / Manifold status (boolean: 3D printable without holes) On request, OBJ and STL up to 8 MiB and 120,000 triangles. Closed edges requires two triangles per edge and no degenerate triangles. This alone does not guarantee printability.
     - [x] Non-manifold edge count Edges used by more than two triangles. STL uses exact shared positions.
     - [x] Boundary / Open naked edge count
@@ -488,7 +488,7 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Center of mass / Centroid coordinates (X, Y, Z) Area-weighted surface centroid.
     - [x] Principal bounding dimension / Longest axis length
     - [x] Topology type (Triangles-only, Quads-only, N-gons, Mixed topology)
-    - [ ] Subdivision surface modifier level
+    - [x] Subdivision surface modifier level Optional maximum viewport and render levels for saved Blender Subsurf modifiers. Both compressed and expanded files must fit in 8 MiB.
   - [ ] Gaussian Splats (PLY, Splat, SPZ, SOG)
     - [x] Splat count / Gaussian point count
     - [ ] Spherical Harmonics (SH) degree (0, 1, 2, or 3)

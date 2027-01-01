@@ -545,6 +545,8 @@ fields! {
     CentroidX => "Centroid X",
     CentroidY => "Centroid Y",
     CentroidZ => "Centroid Z",
+    ViewportLevels => "Viewport level",
+    RenderLevels => "Render level",
     Filename => "Filename",
 }
 
@@ -568,6 +570,8 @@ impl Field {
         Self::Sha256,
     ];
     pub const OPTIONAL: &[Self] = &[
+        Self::ViewportLevels,
+        Self::RenderLevels,
         Self::ClosedEdges,
         Self::NonManifold,
         Self::OpenEdges,

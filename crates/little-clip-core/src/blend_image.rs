@@ -1,4 +1,5 @@
 //! Bounded Blender thumbnails and input validation for the isolated scene importer.
+mod subdivision;
 use crate::{ImageThumbnail, file_source::FileSource};
 use std::{
     fs::File,
@@ -7,6 +8,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
+pub use subdivision::subdivision_levels;
 
 const SCAN_LIMIT: usize = 8 * 1024 * 1024;
 const EDGE_LIMIT: u32 = 1024;
@@ -208,7 +210,7 @@ fn version_digits(digits: &[u8]) -> u32 {
 }
 
 impl Header {
-    fn block(&self, reader: &mut impl Read) -> io::Result<([u8; 4], u64)> {
+    fn block(&self, reader: &mut impl Read) -> io::Result<([u8; 4], u64, u32)> {
         let mut block = [0_u8; 32];
         reader.read_exact(&mut block[..self.block_size])?;
         let length = if self.modern {
@@ -222,7 +224,9 @@ impl Header {
             ))
         };
 
-        Ok((block[..4].try_into().unwrap(), length))
+        let i = if self.modern { 4 } else { self.block_size - 8 };
+        let schema = number(block[i..i + 4].try_into().unwrap(), self.little);
+        Ok((block[..4].try_into().unwrap(), length, schema))
     }
 }
 
@@ -243,7 +247,7 @@ pub(crate) fn inventory(
         if stream.remaining < h.block_size {
             return Ok(());
         }
-        let (id, length) = match h.block(&mut stream) {
+        let (id, length, _) = match h.block(&mut stream) {
             Ok(block) => block,
             // A detached thumbnail may end here. The version is reliable,
             // but object totals require a full directory terminated by ENDB.
@@ -275,7 +279,7 @@ fn preview(reader: &mut impl Read) -> io::Result<image::RgbaImage> {
     let little = header.little;
     // Scene previews precede GLOB/DNA/scene data. Do not scan those structures.
     for _ in 0..1024 {
-        let (block, length) = header.block(reader)?;
+        let (block, length, _) = header.block(reader)?;
         if length > SCAN_LIMIT as u64 {
             return Err(invalid("Blend preview block exceeds its size limit"));
         }
@@ -347,6 +351,53 @@ mod tests {
         bytes.extend(header);
         bytes.extend_from_slice(payload);
     }
+
+    #[test]
+    fn subdivision_uses_saved_offsets_and_separate_maxima() {
+        let mut bytes = b"BLENDER17-01v0503".to_vec();
+        let names = [b"modifier".as_slice(), b"renderLevels", b"levels"];
+        let types = [b"SubsurfModifierData".as_slice(), b"ModifierData", b"short"];
+        let mut dna = b"SDNA".to_vec();
+        for (tag, items) in [(b"NAME", names), (b"TYPE", types)] {
+            dna.extend(tag);
+            dna.extend((items.len() as u32).to_le_bytes());
+            for text in items {
+                dna.extend(text);
+                dna.push(0)
+            }
+            dna.resize(dna.len().next_multiple_of(4), 0);
+        }
+        dna.extend(b"TLEN");
+        dna.extend([8, 0, 4, 0, 2, 0, 0, 0]);
+        dna.extend(b"STRC");
+        dna.extend(1u32.to_le_bytes());
+        for word in [0u16, 3, 1, 0, 2, 1, 2, 2] {
+            dna.extend(word.to_le_bytes())
+        }
+        for (levels, render) in [(3u16, 2u16), (1, 5)] {
+            let mut data = vec![0; 4];
+            data.extend(render.to_le_bytes());
+            data.extend(levels.to_le_bytes());
+            block(&mut bytes, b"DATA", &data, 8, true, true);
+        }
+        block(&mut bytes, b"DNA1", &dna, 8, true, true);
+        block(&mut bytes, b"ENDB", &[], 8, true, true);
+        let read = |b: &[u8]| subdivision::read(b, &false.into());
+        assert_eq!(read(&bytes), Some([3, 5]));
+        assert_eq!(read(&bytes[..bytes.len() - 1]), None);
+        let n = bytes.windows(4).position(|w| w == b"NAME").unwrap();
+        bytes[n + 4..n + 8].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(read(&bytes), None);
+    }
+
+    #[test]
+    #[ignore = "Requires BLEND_SUBDIVISION_FILE with one viewport 3, render 4 modifier"]
+    fn saved_subdivision_file() {
+        let path = std::env::var_os("BLEND_SUBDIVISION_FILE").unwrap();
+        let mut file = File::open(path).unwrap();
+        assert_eq!(subdivision_levels(&mut file, &false.into()), Some([3, 4]));
+    }
+
     fn fixture(pointer: usize, little: bool, modern: bool) -> Vec<u8> {
         let mut bytes = if modern {
             b"BLENDER17-01v0500".to_vec()

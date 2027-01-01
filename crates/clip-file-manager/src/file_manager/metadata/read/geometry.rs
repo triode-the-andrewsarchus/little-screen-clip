@@ -87,11 +87,24 @@ fn scene(mut input: Input<'_>, out: &mut Summary) -> Result<(), String> {
         return Ok(());
     }
     let h = model3d::inventory(&input.entry.path, input.file, input.cancel)?;
+    if input.ext == "blend"
+        && input.wants(&[Field::ViewportLevels, Field::RenderLevels])
+        && let Some([levels, render]) =
+            little_clip_core::blend_image::subdivision_levels(input.file, input.cancel)
+    {
+        out.number(Field::ViewportLevels, levels);
+        out.number(Field::RenderLevels, render);
+    }
     if matches!(input.ext, "stl" | "obj")
         && let Some(n) = h.triangles
     {
         mesh(&mut input, n, out);
     }
+    scene_fields(h, out);
+    Ok(())
+}
+
+fn scene_fields(h: model3d::Inventory, out: &mut Summary) {
     out.text(Field::MediaFormat, h.format);
     out.text(Field::Units, &h.units);
     out.text(Field::Topology, h.topology);
@@ -139,7 +152,6 @@ fn scene(mut input: Input<'_>, out: &mut Summary) -> Result<(), String> {
             out.number(key, n)
         }
     }
-    Ok(())
 }
 
 fn appearance(m: &model3d::materials::Appearance, out: &mut Summary) {
