@@ -1,4 +1,6 @@
 //! Import monochrome bitmap faces into one bounded alpha atlas on the preview worker.
+mod inventory;
+pub use inventory::{FontInfo, font_info};
 mod pcf;
 mod psf;
 mod windows;
@@ -130,23 +132,31 @@ pub(super) fn faces(
     }
 }
 
-fn read(data: &[u8], ext: &str, report: &mut Report, token: &AtomicBool) -> Result<BitmapFont> {
-    let mut expanded = Vec::new();
-    let (data, ext) = if let Some(format) = ext.strip_suffix(".gz") {
-        use std::io::Read;
-        const LIMIT: usize = 16 << 20;
-        flate2::read::GzDecoder::new(data)
-            .take(LIMIT as u64 + 1)
-            .read_to_end(&mut expanded)
-            .map_err(|e| e.to_string())?;
-        if expanded.len() > LIMIT {
-            return Err("Expanded bitmap font exceeds 16 MiB".into());
-        }
-        check(token)?;
-        (expanded.as_slice(), format)
-    } else {
-        (data, ext)
+fn expanded<'a>(
+    data: &'a [u8],
+    ext: &'a str,
+    token: &AtomicBool,
+) -> Result<(std::borrow::Cow<'a, [u8]>, &'a str)> {
+    use std::io::Read;
+    const LIMIT: usize = 16 << 20;
+    let Some(format) = ext.strip_suffix(".gz") else {
+        return Ok((data.into(), ext));
     };
+    let mut expanded = Vec::new();
+    flate2::read::GzDecoder::new(data)
+        .take(LIMIT as u64 + 1)
+        .read_to_end(&mut expanded)
+        .map_err(|e| e.to_string())?;
+    if expanded.len() > LIMIT {
+        return Err("Expanded bitmap font exceeds 16 MiB".into());
+    }
+    check(token)?;
+    Ok((expanded.into(), format))
+}
+
+fn read(data: &[u8], ext: &str, report: &mut Report, token: &AtomicBool) -> Result<BitmapFont> {
+    let (data, ext) = expanded(data, ext, token)?;
+    let data = data.as_ref();
     let font = match ext {
         "bdf" => bdf(data, report, token)?,
         "pcf" => pcf::read(data, token)?,

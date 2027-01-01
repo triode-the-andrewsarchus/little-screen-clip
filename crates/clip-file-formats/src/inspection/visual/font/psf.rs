@@ -49,6 +49,15 @@ impl Layout {
     }
 }
 
+pub(super) fn info(data: &[u8]) -> Result<FontInfo> {
+    let h = Layout::parse(data)?;
+    h.split(data)?;
+    Ok(FontInfo {
+        glyphs: Some(h.count),
+        height: Some(h.height),
+        ..Default::default()
+    })
+}
 pub(super) fn read(data: &[u8], report: &mut Report, token: &AtomicBool) -> Result<Atlas> {
     let h = Layout::parse(data)?;
     let (bits, mut table) = h.split(data)?;

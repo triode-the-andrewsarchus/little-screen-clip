@@ -22,6 +22,7 @@ pub(super) enum Value {
     Number(u64),
     Signed(i64),
     Dimensions(Vec<usize>),
+    Channels([i64; 3]),
 }
 
 impl Summary {
@@ -111,6 +112,17 @@ impl Summary {
         if let Some(n) = shape.iter().copied().try_fold(1usize, usize::checked_mul) {
             self.number(Field::Elements, n);
         }
+    }
+
+    pub fn channels(&mut self, field: Field, rgb: [f32; 3]) {
+        let [r, g, b] = rgb;
+        let display = if r == g && g == b {
+            r.to_string()
+        } else {
+            format!("{r} {g} {b}")
+        };
+        let key = rgb.map(|v| (f64::from(v) * 1e6).round() as i64);
+        self.put(field, Value::Channels(key), display)
     }
 
     pub fn dimensions(&mut self, width: u32, height: u32) {

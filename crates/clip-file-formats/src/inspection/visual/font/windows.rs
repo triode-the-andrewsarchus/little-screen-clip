@@ -2,16 +2,44 @@
 //! Resource offsets are shifted alignment units. FNT offsets are local bytes.
 use super::*;
 
+fn font_entries(data: &[u8]) -> Result<Vec<&[u8]>> {
+    if data.starts_with(b"MZ") {
+        resources(data)
+    } else {
+        Ok(vec![data])
+    }
+}
+
+pub(super) fn info(data: &[u8], ext: &str) -> Result<FontInfo> {
+    let entries = font_entries(data)?;
+    let data = if ext == "pfm" {
+        if word(data, 0)? != 0x100 || word(data, 117)? != 30 {
+            return Err("Invalid printer font header".into());
+        }
+        data
+    } else {
+        entries
+            .iter()
+            .find_map(|entry| Strike::parse(entry).ok())
+            .ok_or("Missing raster font header")?
+            .data
+    };
+    Ok(FontInfo {
+        family: family(data)?,
+        style: if data[80] != 0 { "Italic" } else { "Regular" }.into(),
+        weight: Some(word(data, 83)?).filter(|&v| v != 0),
+        height: Some(word(data, 88)?).filter(|&v| v != 0 && ext != "pfm"),
+        glyphs: data[96].checked_sub(data[95]).map(|n| usize::from(n) + 1),
+        faces: Some(entries.len()),
+    })
+}
+
 pub(super) fn read(
     data: &[u8],
     report: &mut Report,
     token: &AtomicBool,
 ) -> Result<Vec<BitmapFont>> {
-    let entries = if data.starts_with(b"MZ") {
-        resources(data)?
-    } else {
-        vec![data]
-    };
+    let entries = font_entries(data)?;
     let mut faces = Vec::new();
     let mut pixels = 0;
     let mut error = "No raster fonts found".to_string();
@@ -179,16 +207,24 @@ fn strike(data: &[u8], token: &AtomicBool) -> Result<BitmapFont> {
         header.insert(code, &mut atlas)?;
     }
     let mut font = atlas.finish()?;
-    let name = data.get(dword(data, 105)?..).ok_or("Missing face name")?;
-    let name = name
+    let name = family(data)?;
+    font.label = format!("{name} · {height} px · {} pt", word(data, 68)?);
+    Ok(font)
+}
+
+fn family(data: &[u8]) -> Result<String> {
+    let offset = dword(data, 105)?;
+    if offset == 0 {
+        return Ok(String::new());
+    }
+    let name = data.get(offset..).ok_or("Missing face name")?;
+    Ok(name
         .iter()
         .take(128)
         .take_while(|&&b| b != 0)
         .copied()
         .map(char::from)
-        .collect::<String>();
-    font.label = format!("{name} · {height} px · {} pt", word(data, 68)?);
-    Ok(font)
+        .collect())
 }
 
 fn transpose(data: &[u8], start: usize, width: usize, height: usize) -> Result<Vec<u8>> {

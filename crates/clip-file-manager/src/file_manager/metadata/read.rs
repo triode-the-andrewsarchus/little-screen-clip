@@ -1,6 +1,7 @@
 //! Reuses each format's bounded header/package reader, never rendered previews.
 mod data;
 mod games;
+mod graphics;
 mod records;
 mod science;
 mod storage;
@@ -125,15 +126,6 @@ fn read_tags(
         | Category::Optical
         | Category::Medical
         | Category::Sensor => science::read(input, out)?,
-        Category::RasterMap => {
-            let ([width, height], bands) = clip_file_formats::inspection::raster_gis::dimensions(
-                input.file,
-                &entry.path,
-                cancel,
-            )?;
-            out.dimensions(width, height);
-            out.number(Field::Bands, bands);
-        }
         Category::Mail
         | Category::Contact
         | Category::Calendar
@@ -148,18 +140,18 @@ fn read_tags(
             storage::read(input, out)?
         }
         Category::World | Category::Level | Category::GameResource => games::read(input, out)?,
+        Category::Image
+        | Category::Layered
+        | Category::Brushes
+        | Category::Font
+        | Category::ColorProfile
+        | Category::Palette
+        | Category::Lut => graphics::read(input, out)?,
         Category::Audio => audio(entry, cancel, out),
         Category::VcvRack => vcv_patch(entry, input.file, cancel, out)?,
-        Category::Image | Category::Layered if entry.is_photo() => {
-            photo(entry, input.file, cancel, out)?
-        }
         Category::Video => video(entry, cancel, out)?,
         Category::Book | Category::Handwriting => document(entry, input.file, cancel, out)?,
-        Category::Gps | Category::VectorMap => geography(entry, input.file, cancel, out)?,
-        Category::Brushes => out.number(
-            Field::BrushCount,
-            little_clip_core::brushes::count_brushes(&entry.path, cancel)?,
-        ),
+        Category::Gps | Category::VectorMap | Category::RasterMap => geography(input, out)?,
         _ => {}
     }
     Ok(())
@@ -277,13 +269,21 @@ fn document(
     Ok(())
 }
 
-fn geography(
-    entry: &Entry,
-    file: &mut File,
-    cancel: &AtomicBool,
-    out: &mut Summary,
-) -> Result<(), String> {
+fn geography(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     use little_clip_core::geography::{Document, basemap::wrap_lon};
+    let Input {
+        entry,
+        file,
+        cancel,
+        ..
+    } = input;
+    if input.family == Category::RasterMap {
+        let ([width, height], bands) =
+            clip_file_formats::inspection::raster_gis::dimensions(file, &entry.path, cancel)?;
+        out.dimensions(width, height);
+        out.number(Field::Bands, bands);
+        return Ok(());
+    }
     let document = Document::from_desktop_handoff(&entry.path, file, cancel)?;
     if let Some(range) = document.recorded_range() {
         out.range(range);
@@ -514,6 +514,43 @@ mod tests {
             assert!(load(&entry(&path), &AtomicBool::new(true)).is_err());
         }
     }
+    #[test]
+    fn font_headers_skip_programs_and_preserve_numeric_weights() {
+        let info = record(
+            "Pier.sfd",
+            "SplineFontDB: 3.2\nFamilyName: Pier\nWeight: Bold\nItalicAngle: -12.5\nBeginChars: 65536 130\n",
+        );
+        assert_eq!(info.cell(Field::FontFamily), "Pier");
+        assert_eq!(info.cell(Field::Style), "Italic");
+        assert_eq!(info.value(Field::Weight), Some(&Value::Number(700)));
+        assert_eq!(info.value(Field::Glyphs), Some(&Value::Number(130)));
+        let pfa = record(
+            "Visible.pfa",
+            "%!PS-AdobeFont-1.0\n/FamilyName (Visible face) readonly def\ncurrentfile eexec\n/FamilyName (Body)\n",
+        );
+        assert_eq!(pfa.cell(Field::FontFamily), "Visible face");
+        assert!(pfa.value(Field::Glyphs).is_none());
+        assert!(fixture_summary("tiny.pcf").value(Field::Glyphs).is_some());
+    }
+
+    #[test]
+    fn color_fields_read_headers_without_grading_pixels() {
+        let info = record(
+            "Chart.cube",
+            "TITLE \"Dawn\"\nDOMAIN_MIN -1 -1 -1\nLUT_3D_SIZE 33\n0 0 0\n",
+        );
+        assert_eq!(info.cell(Field::Title), "Dawn");
+        assert_eq!(info.cell(Field::DomainMin), "-1");
+        assert_eq!(info.value(Field::Grid), Some(&Value::Number(33)));
+        assert_eq!(info.value(Field::Colors), Some(&Value::Number(35937)));
+        let palette = record(
+            "Series.gpl",
+            "GIMP Palette\nName: Series\n1 2 3 One\n4 5 6 Two\n",
+        );
+        assert_eq!(palette.cell(Field::Title), "Series");
+        assert_eq!(palette.value(Field::Colors), Some(&Value::Number(2)));
+    }
+
     #[test]
     fn godot_projects_count_resource_references_and_scenes_count_nodes() {
         let project = record(

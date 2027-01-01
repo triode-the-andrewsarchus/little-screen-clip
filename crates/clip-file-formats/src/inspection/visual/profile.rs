@@ -1,6 +1,35 @@
 use super::{Report, Result};
 use moxcms::{ColorProfile, ProfileText};
 
+pub struct ProfileHeader {
+    pub class: String,
+    pub space: String,
+    pub pcs: String,
+    pub version: String,
+}
+
+impl ProfileHeader {
+    /// The fixed ICC header identifies both color spaces without loading LUT tags.
+    pub fn read(data: &[u8]) -> Option<Self> {
+        use moxcms::{DataColorSpace, ProfileClass};
+        if data.len() < 128 || &data[36..40] != b"acsp" {
+            return None;
+        }
+        let word = |pos: usize| u32::from_be_bytes(data[pos..pos + 4].try_into().unwrap());
+        let class = ProfileClass::try_from(word(12)).ok()?;
+        let space = |pos| {
+            DataColorSpace::try_from(word(pos))
+                .ok()
+                .map(|space| format!("{space:?}").to_ascii_uppercase())
+        };
+        Some(Self {
+            class: format!("{class:?}").trim_end_matches("Device").to_owned(),
+            space: space(16)?,
+            pcs: space(20)?,
+            version: format!("{}.{}.{}", data[8], data[9] >> 4, data[9] & 15),
+        })
+    }
+}
 pub struct Profile {
     pub source: ColorDiagram,
     pub references: [&'static ColorDiagram; 3],

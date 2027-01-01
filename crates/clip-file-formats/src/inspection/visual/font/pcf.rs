@@ -49,6 +49,41 @@ impl<'a> Table<'a> {
         } as usize)
     }
 
+    fn properties(&self, info: &mut FontInfo) -> Result<()> {
+        // Nine-byte records are followed by a four-byte-aligned string pool.
+        let count = self.long(4)?;
+        if count > self.data.len() / 9 {
+            return Err("Invalid PCF properties".into());
+        }
+        let offset = (8 + count * 9).next_multiple_of(4);
+        let size = self.long(offset)?;
+        let pool = self
+            .data
+            .get(offset + 4..)
+            .and_then(|s| s.get(..size))
+            .ok_or("Truncated PCF strings")?;
+        let string = |pos: usize| {
+            let field = pool.get(pos..)?;
+            let end = field.iter().take(512).position(|&b| b == 0)?;
+            std::str::from_utf8(&field[..end]).ok()
+        };
+        for i in 0..count.min(256) {
+            let pos = 8 + i * 9;
+            let Some(name) = string(self.long(pos)?) else {
+                continue;
+            };
+            let value = self.long(pos + 5)?;
+            if self.data[pos + 4] != 0 {
+                if let Some(text) = string(value) {
+                    info.property(name, text)
+                }
+            } else if name == "PIXEL_SIZE" {
+                info.height = Some(value)
+            }
+        }
+        Ok(())
+    }
+
     fn metric_count(&self) -> Result<usize> {
         if self.format & 0x100 != 0 {
             self.short(4)
@@ -126,11 +161,27 @@ impl<'a> Table<'a> {
     }
 }
 
-pub(super) fn read(data: &[u8], token: &AtomicBool) -> Result<Atlas> {
+fn metrics(data: &[u8]) -> Result<Table<'_>> {
     if !data.starts_with(b"\x01fcp") {
         return Err("Invalid PCF signature".into());
     }
-    let metrics = Table::get(data, 4)?;
+    Table::get(data, 4)
+}
+
+pub(super) fn info(data: &[u8]) -> Result<FontInfo> {
+    let glyphs = metrics(data)?.metric_count()?;
+    let mut info = FontInfo {
+        glyphs: Some(glyphs),
+        ..Default::default()
+    };
+    if let Ok(table) = Table::get(data, 1) {
+        table.properties(&mut info)?;
+    }
+    Ok(info)
+}
+
+pub(super) fn read(data: &[u8], token: &AtomicBool) -> Result<Atlas> {
+    let metrics = metrics(data)?;
     let bitmaps = Table::get(data, 8)?;
     let encoding = Table::get(data, 32)?;
     let count = bitmaps.long(4)?;

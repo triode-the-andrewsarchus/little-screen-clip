@@ -18,6 +18,14 @@ impl Swatch {
 }
 
 pub(super) fn read(ext: &str, bytes: &[u8]) -> Result<Preview, String> {
+    let colors = swatches(ext, bytes)?;
+    Ok(Preview::new(
+        format!("{} · {} swatches", ext.to_ascii_uppercase(), colors.len()),
+        Content::Swatches(colors),
+    ))
+}
+
+pub fn swatches(ext: &str, bytes: &[u8]) -> Result<Vec<Swatch>, String> {
     let colors = match ext {
         "act" => act(bytes),
         "ase" => ase(bytes),
@@ -26,10 +34,7 @@ pub(super) fn read(ext: &str, bytes: &[u8]) -> Result<Preview, String> {
     }
     .filter(|v| !v.is_empty())
     .ok_or("Invalid or unsupported palette")?;
-    Ok(Preview::new(
-        format!("{} · {} swatches", ext.to_ascii_uppercase(), colors.len()),
-        Content::Swatches(colors),
-    ))
+    Ok(colors)
 }
 fn act(bytes: &[u8]) -> Option<Vec<Swatch>> {
     let n = match bytes.len() {
@@ -161,10 +166,15 @@ fn channel(x: f32) -> u8 {
     (x * 255.).round() as u8
 }
 
+pub struct CubeHeader {
+    pub title: String,
+    pub n: usize,
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+}
+
 struct Cube {
-    n: usize,
-    min: [f32; 3],
-    max: [f32; 3],
+    header: CubeHeader,
     data: Vec<[f32; 3]>,
 }
 
@@ -189,14 +199,41 @@ fn triple(mut line: &str) -> Option<[f32; 3]> {
     Some(values)
 }
 
-impl Cube {
+impl CubeHeader {
+    fn empty() -> Self {
+        Self {
+            title: String::new(),
+            n: 0,
+            min: [0.; 3],
+            max: [1.; 3],
+        }
+    }
+
+    /// Read directives only. Stop at the first grid row even for a huge LUT.
+    pub fn read(text: &str) -> Option<Self> {
+        let mut header = Self::empty();
+        for line in text.lines().map(str::trim_start) {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if !line.starts_with(|c: char| c.is_ascii_uppercase()) {
+                break;
+            }
+            header.directive(line)?;
+        }
+        header.valid().then_some(header)
+    }
+    fn valid(&self) -> bool {
+        self.n > 0
+            && (0..3).all(|i| self.min[i] < self.max[i] && (self.max[i] - self.min[i]).is_finite())
+    }
     fn directive(&mut self, line: &str) -> Option<()> {
         let directive = line.split('#').next()?;
         let (key, rest) = directive
             .split_once(char::is_whitespace)
             .unwrap_or((directive, ""));
         match key {
-            "TITLE" => (),
+            "TITLE" => self.title = rest.trim().trim_matches('"').chars().take(512).collect(),
             "LUT_3D_SIZE" => {
                 self.n = rest
                     .split_whitespace()
@@ -211,25 +248,22 @@ impl Cube {
         }
         Some(())
     }
-
+}
+impl Cube {
     fn parse(text: &str) -> Option<Self> {
         let mut lut = Self {
-            n: 0,
-            min: [0.; 3],
-            max: [1.; 3],
-            data: vec![],
+            header: CubeHeader::empty(),
+            data: Vec::new(),
         };
         for line in text.lines().map(str::trim_start) {
             match line.as_bytes().first() {
                 None | Some(b'#') => continue,
-                Some(b'A'..=b'Z') => lut.directive(line)?,
-                _ if lut.data.len() < lut.n.pow(3) => lut.data.push(triple(line)?),
+                Some(b'A'..=b'Z') => lut.header.directive(line)?,
+                _ if lut.data.len() < lut.header.n.pow(3) => lut.data.push(triple(line)?),
                 _ => return None,
             }
         }
-        let valid_domain =
-            (0..3).all(|i| lut.min[i] < lut.max[i] && (lut.max[i] - lut.min[i]).is_finite());
-        (lut.n > 0 && lut.data.len() == lut.n.pow(3) && valid_domain).then_some(lut)
+        (lut.header.valid() && lut.data.len() == lut.header.n.pow(3)).then_some(lut)
     }
 
     // Chart inputs are 8-bit. Compute each channel's two offsets and
@@ -237,13 +271,13 @@ impl Cube {
     fn sampler(&self) -> impl Fn([u8; 3]) -> [u8; 3] + '_ {
         type Axis = [(usize, f32); 2];
         let table: [[Axis; 256]; 3] = std::array::from_fn(|i| {
-            let stride = self.n.pow(i as u32);
-            let span = self.max[i] - self.min[i];
+            let stride = self.header.n.pow(i as u32);
+            let span = self.header.max[i] - self.header.min[i];
             std::array::from_fn(|byte| {
-                let x =
-                    ((byte as f32 / 255. - self.min[i]) / span).clamp(0., 1.) * (self.n - 1) as f32;
+                let x = ((byte as f32 / 255. - self.header.min[i]) / span).clamp(0., 1.)
+                    * (self.header.n - 1) as f32;
                 let low = x as usize;
-                let high = (low + 1).min(self.n - 1);
+                let high = (low + 1).min(self.header.n - 1);
                 [(stride * low, 1. - x.fract()), (stride * high, x.fract())]
             })
         });
@@ -311,7 +345,7 @@ pub(super) fn cube(text: &str) -> Result<Preview, String> {
         chart.put_pixel(x + WIDTH, y, image::Rgba([r, g, b, 255]));
     }
     Ok(Preview {
-        title: format!("3D LUT · {}³ · Original / graded", lut.n),
+        title: format!("3D LUT · {}³ · Original / graded", lut.header.n),
         content: Content::Chart,
         image: Some(ImageThumbnail::from_rgba(chart)),
     })

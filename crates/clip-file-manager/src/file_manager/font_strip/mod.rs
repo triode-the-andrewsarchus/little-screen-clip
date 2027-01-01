@@ -78,15 +78,42 @@ fn inspect(path: &Path, token: &AtomicBool) -> Result<Arc<Document>, String> {
     source.check_file(&file)?;
     Ok(document)
 }
+fn normalize(
+    path: &Path,
+    file: &mut std::fs::File,
+    token: &AtomicBool,
+) -> Result<(Vec<u8>, metadata::Fields), String> {
+    let ext = little_clip_core::file_format::lowercase_extension(path).unwrap_or_default();
+    let bytes = clip_file_formats::inspection::outline_bytes(file, &ext, token)?;
+    let (bytes, container) = envelope::unpack(bytes, &ext)?;
+    let bytes = clip_file_formats::inspection::outline::decode(bytes, token)?;
+    Ok((bytes, container))
+}
+
+pub(super) fn info(
+    path: &Path,
+    file: &mut std::fs::File,
+    token: &AtomicBool,
+) -> Result<clip_file_formats::inspection::visual::FontInfo, String> {
+    let (bytes, _) = normalize(path, file, token)?;
+    let face = ttf_parser::Face::parse(&bytes, 0).map_err(|e| format!("Invalid font: {e:?}"))?;
+    let (family, style) = names(&face);
+    Ok(clip_file_formats::inspection::visual::FontInfo {
+        family: family.unwrap_or_default(),
+        style,
+        weight: Some(usize::from(face.weight().to_number())),
+        glyphs: Some(usize::from(face.number_of_glyphs())),
+        faces: Some(ttf_parser::fonts_in_collection(&bytes).unwrap_or(1) as usize),
+        height: None,
+    })
+}
+
 pub(super) fn from_file(
     path: &Path,
     file: &mut std::fs::File,
     token: &AtomicBool,
 ) -> Result<Document, String> {
-    let ext = little_clip_core::file_format::lowercase_extension(path).unwrap_or_default();
-    let bytes = clip_file_formats::inspection::outline_bytes(file, &ext, token)?;
-    let (bytes, container) = envelope::unpack(bytes, &ext)?;
-    let bytes = clip_file_formats::inspection::outline::decode(bytes, token)?;
+    let (bytes, container) = normalize(path, file, token)?;
     let face = ttf_parser::Face::parse(&bytes, 0)
         .map_err(|e| format!("Unsupported or invalid font: {e:?}"))?;
     let faces = ttf_parser::fonts_in_collection(&bytes).unwrap_or(1);
@@ -143,15 +170,19 @@ fn specimen(face: &ttf_parser::Face<'_>, token: &AtomicBool) -> Result<(String, 
     }
     Ok((sample, start))
 }
-pub(super) fn describe(face: &ttf_parser::Face<'_>, faces: u32, selected: u32) -> (String, String) {
+fn names(face: &ttf_parser::Face<'_>) -> (Option<String>, String) {
     let family = name(face, ttf_parser::name_id::TYPOGRAPHIC_FAMILY)
-        .or_else(|| name(face, ttf_parser::name_id::FAMILY))
-        .unwrap_or_else(|| "Unnamed font".into());
+        .or_else(|| name(face, ttf_parser::name_id::FAMILY));
     let style = name(face, ttf_parser::name_id::TYPOGRAPHIC_SUBFAMILY)
         .or_else(|| name(face, ttf_parser::name_id::SUBFAMILY))
         .unwrap_or_default();
+    (family, style)
+}
+
+pub(super) fn describe(face: &ttf_parser::Face<'_>, faces: u32, selected: u32) -> (String, String) {
+    let (family, style) = names(face);
     let mut parts = vec![
-        family,
+        family.unwrap_or_else(|| "Unnamed font".into()),
         style,
         format!("{} glyphs", face.number_of_glyphs()),
         format!("weight {}", face.weight().to_number()),

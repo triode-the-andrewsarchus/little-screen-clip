@@ -16,8 +16,8 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-pub use font::{BitmapFont, Glyph};
-pub use profile::{ColorDiagram, Profile};
+pub use font::{BitmapFont, FontInfo, Glyph, font_info};
+pub use profile::{ColorDiagram, Profile, ProfileHeader};
 pub use texture::{Mip, Texture};
 
 type Result<T> = std::result::Result<T, String>;

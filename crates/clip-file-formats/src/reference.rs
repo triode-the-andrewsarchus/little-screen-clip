@@ -5,7 +5,7 @@ mod cue;
 pub mod score;
 pub mod sprite;
 use base64::{Engine, engine::general_purpose::STANDARD};
-pub use colors::{PHOTO_FRACTION as LUT_PHOTO_FRACTION, Swatch};
+pub use colors::{CubeHeader, PHOTO_FRACTION as LUT_PHOTO_FRACTION, Swatch, swatches};
 use little_clip_core::ImageThumbnail;
 use std::{io::Cursor, path::Path};
 
