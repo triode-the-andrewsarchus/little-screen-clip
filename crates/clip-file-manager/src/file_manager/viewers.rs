@@ -1358,7 +1358,7 @@ fn media_or_fallback(path: &Path) -> Kind {
         || little_clip_ops::is_text_file(path)
     {
         Kind::Text
-    } else if super::binary_strip::raw(path) {
+    } else if super::binary_strip::known(path) {
         Kind::Binary
     } else {
         Kind::External
@@ -2546,6 +2546,38 @@ mod tests {
             harness.step();
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn known_binaries_open_the_byte_inspector_without_execution() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = AppConfig::default();
+        for filename in [
+            "object.o",
+            "static.a",
+            "tool.ELF",
+            "module.wasm",
+            "tool.exe",
+            "library.so",
+            "library.so.1.2",
+            "library.dll",
+            "module.dylib",
+            "unknown.bin",
+        ] {
+            let path = directory.path().join(filename);
+            let bytes = b"\0asm\x01\0\0\0\x0a\x01\0";
+            std::fs::write(&path, bytes).unwrap();
+            assert!(matches!(kind(&path), Kind::Binary), "{filename}");
+            assert!(
+                matches!(
+                    load(&path, &config, &false.into()),
+                    Ok(Loaded::Reference(_))
+                ),
+                "{filename}"
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+        assert!(!super::super::binary_strip::known(Path::new("memo.so.txt")));
     }
 
     #[test]

@@ -57,8 +57,8 @@ fn resource_image(
     if payload.starts_with(b"\x89PNG") {
         decode(payload, "image/png")
     } else {
-        let width = super::analysis::word(payload, 4)?;
-        let height = super::analysis::word(payload, 8)? / 2;
+        let width = super::layout::word(payload, 4)?;
+        let height = super::layout::word(payload, 8)? / 2;
         if width == 0 || height == 0 || width > 256 || height > 256 {
             return None;
         }

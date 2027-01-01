@@ -2056,7 +2056,6 @@ dependencies = [
  "lyon_tessellation",
  "memchr",
  "midir",
- "object 0.40.0",
  "raw-window-handle",
  "rayon",
  "realfft",

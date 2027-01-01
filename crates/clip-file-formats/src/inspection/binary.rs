@@ -1,5 +1,8 @@
 //! Streaming, byte-exact statistics. Retain histograms, never the file payload.
+mod icon;
+mod layout;
 use super::{Report, Visual};
+pub use layout::{Layout, Section, known, uf2_payload_size};
 
 pub const CLASSES: [&str; 6] = [
     "Zero",
@@ -67,7 +70,7 @@ impl Profile {
     pub fn heap_bytes(&self) -> usize {
         size_of::<Self>() + self.windows.capacity() * size_of::<Window>()
     }
-    pub fn report(self, description: String, hash: String, sections: String) -> Report {
+    pub fn report(self, description: String, hash: String, sections: &[Section]) -> Report {
         let mut doc = Report::new("Binary · byte distribution");
         doc.summary = format!(
             "{description} · {:.3} bits/byte · {} distinct bytes",
@@ -80,8 +83,16 @@ impl Profile {
             self.total.breakdown(),
         );
         doc.row("SHA-256", hash, "");
-        if !sections.is_empty() {
-            doc.row("Sections", "File offsets", sections);
+        for section in sections {
+            doc.row(
+                &section.name,
+                format!("{} bytes", section.end - section.start),
+                format!(
+                    "File offsets 0x{:08X} – 0x{:08X}",
+                    section.start,
+                    section.end - 1
+                ),
+            );
         }
         // Keep windows last so the chart can select their rows by index.
         for w in &self.windows {

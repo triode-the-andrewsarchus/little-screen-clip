@@ -1,10 +1,13 @@
 //! Whole-file byte brightness with format-aware section colors, never hex glyphs.
 mod analysis;
-pub(super) use analysis::inspect_held;
-use clip_file_formats::inspection::{Report, binary::Profile};
-mod icon;
 use super::{filesystem::Entry, media::PreviewData, shelf::preview::Ready};
 use crate::{icons::Icon, ui_appearance::WorkbenchColors};
+pub(super) use analysis::inspect_held;
+pub(super) use clip_file_formats::inspection::binary::known;
+use clip_file_formats::inspection::{
+    Report,
+    binary::{Profile, Section},
+};
 use egui::{Rect, Ui, pos2, vec2};
 use little_clip_core::ImageThumbnail;
 use std::{
@@ -15,12 +18,6 @@ use std::{
     },
 };
 
-pub(super) struct Section {
-    start: u64,
-    end: u64,
-    name: String,
-    color: [u8; 3],
-}
 pub(super) struct Document {
     size: u64,
     description: String,
@@ -35,21 +32,6 @@ pub(super) struct Document {
 pub(super) fn raw(path: &Path) -> bool {
     path.extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("bin"))
-}
-pub(super) fn known(path: &Path) -> bool {
-    let name = path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    name.contains(".so.")
-        || matches!(
-            path.extension()
-                .and_then(|s| s.to_str())
-                .map(str::to_ascii_lowercase)
-                .as_deref(),
-            Some("bin" | "elf" | "so" | "dll" | "exe" | "o" | "a" | "dylib" | "wasm")
-        )
 }
 pub(super) fn load(path: &Path, token: &AtomicBool) -> PreviewData {
     let mut data = PreviewData::new(String::new(), "Binary".into(), Icon::Text);
@@ -76,8 +58,8 @@ pub(super) fn inspection(path: &Path, token: &AtomicBool) -> Result<PreviewData,
 
 impl Document {
     pub(super) fn into_report(self) -> Report {
-        let sections = self.section_list();
-        self.profile.report(self.description, self.hash, sections)
+        self.profile
+            .report(self.description, self.hash, &self.sections)
     }
 
     pub(super) fn heap_bytes(&self) -> usize {
@@ -102,15 +84,7 @@ impl Document {
         self.sections
             .iter()
             .take(8)
-            .map(|section| {
-                let name: String = section
-                    .name
-                    .chars()
-                    .filter(|ch| !ch.is_control())
-                    .take(48)
-                    .collect();
-                format!("{:08X}  {name}", section.start)
-            })
+            .map(|section| format!("{:08X}  {}", section.start, section.name))
             .collect::<Vec<_>>()
             .join("\n")
     }

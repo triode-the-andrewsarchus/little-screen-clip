@@ -177,20 +177,20 @@ BIM,.bcf,FALSE,FALSE,FALSE,FALSE,FALSE,,,BIM Collaboration Format.,"List coordin
 BIM,.bcfzip,FALSE,FALSE,FALSE,FALSE,FALSE,,,BIM Collaboration Format.,"List coordination issues and referenced components, then restore saved camera viewpoints on the matching IFC model."
 BIM,.ifc,TRUE,TRUE,TRUE,TRUE,FALSE,11.821,12.162,"Static IFC meshes and selectable building storeys where available through Assimp. Schema, project name, building storey and space counts, total entity count.",Full BIM property sets and semantic relationships.
 BIM,.ifczip,TRUE,TRUE,TRUE,TRUE,FALSE,173.392,175.564,Single IFC model. IfcOpenShell can also read IFC4 designs the default Assimp reader misses.,
-Binary,.a,TRUE,FALSE,TRUE,FALSE,FALSE,1.422,1.422,"Static library. Byte brightness, SHA-256 and section previews.",Open a dedicated archive inspector from the strip.
+Binary,.a,TRUE,TRUE,TRUE,FALSE,FALSE,1.422,1.422,Static libraries. Inspect member offsets and sizes alongside the byte profile. External objects in thin archives stay unopened.,
 Binary,.bin,TRUE,TRUE,TRUE,FALSE,FALSE,1.769,1.769,"Raw bytes, SHA-256, six byte classes, overlapping entropy trace, selectable profile, histogram and decoded comparison. Scope, logic and sampler signatures take priority. Entropy alone cannot identify compression or encryption.",Additional BLAKE3 and MD5 identifiers.
 Binary,.bpf.o,FALSE,FALSE,FALSE,FALSE,FALSE,,,"eBPF bytecode object file (ELF sections kprobe/, tracepoint/, xdp, cgroup/, BTF debug symbols, and relocation records).","Recognize eBPF sections, BTF records and relocation metadata."
 Binary,.class,FALSE,FALSE,FALSE,FALSE,FALSE,,,Java bytecode class,"Show class metadata, fields, methods and constant pool."
 Binary,.dex,FALSE,FALSE,FALSE,FALSE,FALSE,,,"Android Dalvik / ART executable (header magic, checksum, string IDs, type IDs, method IDs, class definitions, and bytecode structures).","Show header, class, method and string tables."
-Binary,.dll,TRUE,FALSE,TRUE,FALSE,FALSE,3.579,3.579,Windows PE section strip and an embedded icon when available.,Open a dedicated object inspector from the strip.
-Binary,.dylib,TRUE,FALSE,TRUE,FALSE,FALSE,1.765,1.765,Object sections and byte strip when recognized.,Open a dedicated object inspector from the strip.
-Binary,.elf,TRUE,FALSE,TRUE,FALSE,FALSE,5.841,5.841,"ELF architecture, section names and byte strip.",Open a dedicated object inspector from the strip.
-Binary,.exe,TRUE,FALSE,TRUE,FALSE,FALSE,5.349,5.349,Windows PE section strip and an embedded icon when available.,Open a dedicated object inspector from the strip.
-Binary,.o,TRUE,FALSE,TRUE,FALSE,FALSE,2.66,2.66,Object section and byte strips.,Open a dedicated object inspector from the strip.
+Binary,.dll,TRUE,TRUE,TRUE,FALSE,FALSE,3.579,3.579,Windows PE section strip and an embedded icon when available.,
+Binary,.dylib,TRUE,TRUE,TRUE,FALSE,FALSE,1.765,1.765,Object sections and byte strip when recognized.,
+Binary,.elf,TRUE,TRUE,TRUE,FALSE,FALSE,5.841,5.841,"ELF architecture, section names and byte strip.",
+Binary,.exe,TRUE,TRUE,TRUE,FALSE,FALSE,5.349,5.349,Windows PE section strip and an embedded icon when available.,
+Binary,.o,TRUE,TRUE,TRUE,FALSE,FALSE,2.66,2.66,"Object sections, offsets and byte distributions.",
 Binary,.obj,FALSE,FALSE,FALSE,FALSE,FALSE,,,Windows/COFF object file (extension conflicts with supported Wavefront OBJ meshes).,Distinguish COFF from Wavefront meshes and show sections.
-Binary,.so,TRUE,FALSE,TRUE,FALSE,FALSE,5.475,5.475,"ELF architecture, section names and byte strip.",Open a dedicated object inspector from the strip.
-Binary,.so.*,TRUE,FALSE,TRUE,FALSE,FALSE,,,"Versioned ELF shared objects. Architecture, sections and byte strip.",Open a dedicated object inspector from the strip.
-Binary,.wasm,TRUE,FALSE,TRUE,FALSE,FALSE,1.424,1.424,WebAssembly binary. Inspect sections without executing the module.,Open a dedicated viewer from the strip.
+Binary,.so,TRUE,TRUE,TRUE,FALSE,FALSE,5.475,5.475,"ELF architecture, section names and byte strip.",
+Binary,.so.*,TRUE,TRUE,TRUE,FALSE,FALSE,,,"Shared libraries with numeric version suffixes. Inspect ELF architecture, section names and byte distributions.",
+Binary,.wasm,TRUE,TRUE,TRUE,FALSE,FALSE,1.424,1.424,WebAssembly modules. Inspect section ranges and byte distributions without executing code.,
 Binary,[unknown binary],TRUE,FALSE,FALSE,FALSE,FALSE,,,"Unrecognized binary strip with byte brightness, distribution, entropy and SHA-256 when available.",Additional BLAKE3 and MD5 identifiers.
 Book,.azw3,FALSE,FALSE,FALSE,FALSE,FALSE,,,Kindle Format 8,Display book navigation and readable chapters.
 Book,.djv,TRUE,TRUE,TRUE,FALSE,FALSE,19.101,19.101,Scanned pages with zoom and navigation through DjVuLibre.,

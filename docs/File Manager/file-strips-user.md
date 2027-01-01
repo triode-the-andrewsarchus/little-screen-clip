@@ -426,7 +426,7 @@ Folder and archive strips show items inside a container. Binary strips show posi
 | [7z and RAR archives](strip:packed-archives) | .7z .rar | Bounded member inventory. Available member previews depend on the archive and installed helper. |
 | [CPIO and LHA archives](strip:cpio) | .cpio .lha .lzh | Browse the member list or open a supported file in a private copy. Linked files and device entries are rejected. Older LHA compression methods may allow listing only. |
 | [Compressed files](strip:compressed-stream) | .gz .bz2 .xz .zst | One decompressed stream, with a bounded preview when the stored content is recognizable. |
-| [Binary and executable files](strip:binary) | .bin .elf .so .so.N .dll .exe .o .a .dylib .wasm | Byte brightness, named sections where available and a cursor offset. Also used for detected binary data. |
+| [Binary and executable files](strip:binary) | .bin .elf .so .so.N .dll .exe .o .a .dylib .wasm | Byte brightness, named sections where available and a cursor offset. Open a listed type to inspect section offsets, byte frequencies and entropy without running the file. Static libraries show member ranges. |
 | [Linux system entries](strip:system) | /dev /sys /proc /sys/fs/cgroup | Special device and kernel rows show permitted metadata or system observations. The example uses synthetic metadata for the null device. |
 
 ### Exploring Linux system entries
