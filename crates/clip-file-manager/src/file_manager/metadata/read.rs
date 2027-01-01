@@ -1209,7 +1209,14 @@ fn should_work() {
     fn creative_groups_use_source_dimensions_and_indexes() {
         let sketch = fixture_summary("harbor.sketch");
         assert_eq!(sketch.value(Field::Artboards), Some(&Value::Number(1)));
+        assert_eq!(sketch.count(Field::Swatches), Some(2));
+        assert_eq!(sketch.count(Field::LayoutFonts), Some(1));
+        assert_eq!(sketch.count(Field::Components), Some(0));
         let page = fixture_summary("harbor.idml");
+        assert_eq!(page.count(Field::Frames), Some(2));
+        assert_eq!(page.count(Field::Spreads), Some(1));
+        assert_eq!(page.count(Field::Swatches), Some(1));
+        assert_eq!(page.count(Field::LayoutFonts), Some(1));
         assert_eq!(page.value(Field::Pages), Some(&Value::Number(2)));
         assert_eq!(page.cell(Field::PaperWidth), "480.0 pt");
         assert_eq!(page.cell(Field::PaperHeight), "650.0 pt");
@@ -1316,6 +1323,65 @@ fn should_work() {
         assert!(load(&folder, &false.into()).is_err());
         let wad = fixture_summary("harbor.wad");
         assert!(matches!(wad.value(Field::Maps), Some(Value::Number(1..))));
+    }
+
+    fn packed(name: &str, members: &[(&str, &str)]) -> Summary {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(name);
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        for &(part, source) in members {
+            zip.start_file(part, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(source.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+        load(&entry(&path), &false.into()).unwrap()
+    }
+
+    #[test]
+    fn design_resources_distinguish_definitions_and_placed_instances() {
+        let row = packed(
+            "ui.sketch",
+            &[
+                (
+                    "document.json",
+                    r#"{"pages":[{"_ref":"pages/main"}],"layerTextStyles":{"objects":[{}]}}"#,
+                ),
+                (
+                    "pages/main.json",
+                    r#"{"layers":[{"_class":"symbolMaster"},{"_class":"symbolInstance"},{"_class":"symbolInstance"}]}"#,
+                ),
+            ],
+        );
+        assert_eq!(row.count(Field::Components), Some(1));
+        assert_eq!(row.count(Field::Styles), Some(1));
+        let row = packed(
+            "book.idml",
+            &[
+                ("designmap.xml", "<Document/>"),
+                (
+                    "Resources/Fonts.xml",
+                    "<Fonts><FontFamily Name='Ada'><Font Name='Bold'/><Font Name='Regular'/></FontFamily></Fonts>",
+                ),
+                (
+                    "Resources/Styles.xml",
+                    "<Styles><ParagraphStyle/><CharacterStyle/></Styles>",
+                ),
+                (
+                    "Spreads/Spread_A.xml",
+                    "<Spread><Page/><TextFrame/></Spread>",
+                ),
+                (
+                    "MasterSpreads/MasterSpread_B.xml",
+                    "<MasterSpread><Page/><TextFrame/></MasterSpread>",
+                ),
+            ],
+        );
+        assert_eq!(row.count(Field::LayoutFonts), Some(1));
+        assert_eq!(row.count(Field::Styles), Some(2));
+        assert_eq!(row.count(Field::Frames), Some(1));
+        assert_eq!(row.count(Field::Spreads), Some(1));
     }
 
     #[test]

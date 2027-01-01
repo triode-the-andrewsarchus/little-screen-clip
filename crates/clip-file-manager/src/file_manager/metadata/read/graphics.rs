@@ -202,6 +202,12 @@ fn layout(info: inspection::artwork::LayoutInfo, out: &mut Summary) {
     for (field, count) in [
         (Field::Pages, info.pages),
         (Field::Artboards, info.artboards),
+        (Field::Components, info.components),
+        (Field::LayoutFonts, info.fonts),
+        (Field::Swatches, info.swatches),
+        (Field::Styles, info.styles),
+        (Field::Spreads, info.spreads),
+        (Field::Frames, info.frames),
         (Field::Layers, info.layers),
         (Field::Paths, info.paths),
         (Field::Objects, info.objects),

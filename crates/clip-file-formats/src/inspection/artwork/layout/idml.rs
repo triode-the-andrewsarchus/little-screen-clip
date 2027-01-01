@@ -316,11 +316,13 @@ pub(super) fn info(source: &mut Package) -> Result<super::LayoutInfo> {
     };
     let mut pages = 0;
     let mut links = 0;
+    let (mut spreads, mut frames) = (0, 0);
     for path in ordered_spreads(&design, source)
         .into_iter()
         .filter(|p| p.starts_with("Spreads/"))
     {
         let data = source.read(&path)?;
+        spreads += 1;
         for node in crate::xml(&data)?.descendants().filter(Node::is_element) {
             match node.tag_name().name() {
                 "Page" => {
@@ -332,6 +334,7 @@ pub(super) fn info(source: &mut Package) -> Result<super::LayoutInfo> {
                         info.paper_points = Some([right - left, bottom - top]);
                     }
                 }
+                "TextFrame" | "Rectangle" | "Oval" | "Polygon" | "GraphicFrame" => frames += 1,
                 "Link" => links += 1,
                 _ => {}
             }
@@ -339,5 +342,61 @@ pub(super) fn info(source: &mut Package) -> Result<super::LayoutInfo> {
     }
     info.pages = Some(pages);
     info.links = Some(links);
+    info.frames = Some(frames);
+    info.spreads = Some(spreads);
+    // Ancillary tables may be absent or exceed the remaining package budget.
+    // Keep the measurements already taken from the document spreads.
+    info.fonts = resource_count(source, "Resources/Fonts.xml", |xml| {
+        xml.descendants()
+            .filter(|n| n.has_tag_name("Font"))
+            .filter_map(|n| {
+                n.attribute("FontFamily")
+                    .or_else(|| {
+                        n.parent_element()
+                            .filter(|p| p.has_tag_name("FontFamily"))
+                            .and_then(|p| p.attribute("Name"))
+                    })
+                    .or_else(|| n.attribute("FullName"))
+                    .or_else(|| n.attribute("Name"))
+            })
+            .collect::<BTreeSet<_>>()
+            .len()
+    });
+    info.swatches = resource_count(source, "Resources/Graphic.xml", |xml| {
+        xml.descendants()
+            .filter(|n| {
+                matches!(
+                    n.tag_name().name(),
+                    "Color" | "Gradient" | "Tint" | "MixedInk" | "Swatch"
+                )
+            })
+            .count()
+    });
+    info.styles = resource_count(source, "Resources/Styles.xml", |xml| {
+        xml.descendants()
+            .filter(|n| {
+                matches!(
+                    n.tag_name().name(),
+                    "ParagraphStyle"
+                        | "CharacterStyle"
+                        | "ObjectStyle"
+                        | "TableStyle"
+                        | "CellStyle"
+                )
+            })
+            .count()
+    });
     Ok(info)
+}
+
+fn resource_count(
+    source: &mut Package,
+    name: &str,
+    count: impl FnOnce(&Document<'_>) -> usize,
+) -> Option<usize> {
+    if !source.keys.contains(name) {
+        return None;
+    }
+    let bytes = source.read(name).ok()?;
+    Some(count(&crate::xml(&bytes).ok()?))
 }

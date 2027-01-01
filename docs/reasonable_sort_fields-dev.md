@@ -367,9 +367,9 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Total output figure / image count Counts image outputs once even if they offer several MIME types.
     - [x] Workspace variable count (for `.mat`)
     - [x] Total array footprint / Memory size (for `.mat`) The sum of uncompressed element bytes for complete catalogs with known widths, excluding allocation overhead. MATLAB [characters](https://www.mathworks.com/help/matlab/ref/char.html) use UTF-16.
-  - [ ] UI/UX Design, Publishing & Visual Canvases (Figma, Sketch, InDesign, Obsidian Canvas)
+  - [x] UI/UX Design, Publishing & Visual Canvases (Figma, Sketch, InDesign, Obsidian Canvas)
     - [x] Artboard count
-    - [ ] Frame and spread counts
+    - [x] Frame and spread counts IDML spreads and frames exclude masters. OpenDocument drawings count saved frame elements.
     - [x] Page count (IDML, Sketch)
     - [x] Canvas node count (cards, notes, files)
     - [x] Edge / Connection count
@@ -377,9 +377,9 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Views, properties and formulas in knowledge bases
     - [x] Workflow nodes and links, including connected Scratch and Blockly blocks
     - [x] Page width, page height and layers for page layouts
-    - [ ] Component / Symbol definition count
-    - [ ] Referenced font family count
-    - [ ] Color swatch / Style count
+    - [x] Component / Symbol definition count Sketch symbol masters, excluding placed instances.
+    - [x] Referenced font family count IDML uses the family when known. Sketch and older exports may store individual font names instead.
+    - [x] Color swatch / Style count
   - [x] Presentations & Slides (PPTX, Keynote, ODP)
     - [x] Slide count
     - [x] Hidden slide count

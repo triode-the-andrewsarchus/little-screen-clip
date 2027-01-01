@@ -466,6 +466,10 @@ fields! {
     SchemaCheck => "Schema check" [143.0],
     FrontMatter => "Front matter",
     FrontKeys => "Front fields",
+    LayoutFonts => "Font refs" [127.0],
+    Swatches => "Swatches",
+    Styles => "Styles",
+    Spreads => "Spreads",
     Filename => "Filename",
 }
 

@@ -87,6 +87,12 @@ pub struct LayoutInfo {
     pub paths: Option<usize>,
     pub objects: Option<usize>,
     pub links: Option<usize>,
+    pub components: Option<usize>,
+    pub spreads: Option<usize>,
+    pub frames: Option<usize>,
+    pub fonts: Option<usize>,
+    pub swatches: Option<usize>,
+    pub styles: Option<usize>,
     pub title: String,
     pub version: String,
     pub paper_points: Option<[f64; 2]>,
@@ -107,6 +113,7 @@ fn open_document(source: &mut Package) -> Result<LayoutInfo> {
     let bytes = source.read("content.xml")?;
     let doc = crate::xml(&bytes)?;
     let mut pages = 0;
+    let mut frames = 0;
     let mut paths = 0;
     let mut objects = 0;
     for node in doc.descendants().filter(roxmltree::Node::is_element) {
@@ -116,14 +123,17 @@ fn open_document(source: &mut Package) -> Result<LayoutInfo> {
                 paths += 1;
                 objects += 1
             }
-            "rect" | "ellipse" | "circle" | "line" | "custom-shape" | "frame" | "connector" => {
+            "frame" => {
+                frames += 1;
                 objects += 1
             }
+            "rect" | "ellipse" | "circle" | "line" | "custom-shape" | "connector" => objects += 1,
             _ => {}
         }
     }
     Ok(LayoutInfo {
         pages: Some(pages),
+        frames: Some(frames),
         paths: Some(paths),
         objects: Some(objects),
         ..Default::default()

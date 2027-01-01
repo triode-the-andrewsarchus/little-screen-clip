@@ -152,10 +152,7 @@ fn layer(
     let name = item["name"].as_str().unwrap_or("Layer");
     let mut kind = item["_class"].as_str().unwrap_or("Layer").to_owned();
     let style = &item["style"];
-    if let Some(font) = style
-        .pointer("/textStyle/encodedAttributes/MSAttributedStringFontAttribute/attributes/name")
-        .and_then(Value::as_str)
-    {
+    if let Some(font) = font_name(style) {
         resources.fonts.insert(font.into());
     }
     let path = format!("{path} / {name}");
@@ -187,10 +184,18 @@ fn layer(
         .all(|child| layer(doc, resources, child, sheet, [x, y], path))
 }
 
+fn font_name(style: &Value) -> Option<&str> {
+    style
+        .pointer("/textStyle/encodedAttributes/MSAttributedStringFontAttribute/attributes/name")
+        .and_then(Value::as_str)
+}
+
 pub(super) fn info(source: &mut Package) -> Result<super::LayoutInfo> {
     let document = json(source, "document.json")?;
     let pages = page_refs(source, &document)?;
     let (mut artboards, mut paths, mut objects) = (0, 0, 0);
+    let mut symbols = 0;
+    let mut fonts = std::collections::BTreeSet::<String>::new();
     for path in &pages {
         let page = json(source, path)?;
         let mut stack = items(&page["layers"]).iter().collect::<Vec<_>>();
@@ -198,13 +203,36 @@ pub(super) fn info(source: &mut Package) -> Result<super::LayoutInfo> {
             objects += 1;
             match layer["_class"].as_str() {
                 Some("artboard") => artboards += 1,
+                Some("symbolMaster") => symbols += 1,
                 Some("shapePath") => paths += 1,
                 _ => {}
+            }
+            if let Some(font) = font_name(&layer["style"]) {
+                fonts.insert(font.into());
             }
             stack.extend(items(&layer["layers"]));
         }
     }
+    let meta = json(source, "meta.json").ok();
+    if let Some(meta) = &meta {
+        fonts.extend(
+            items(&meta["fonts"])
+                .iter()
+                .filter_map(Value::as_str)
+                .map(String::from),
+        );
+    }
     Ok(super::LayoutInfo {
+        fonts: (meta.is_some() || !fonts.is_empty()).then_some(fonts.len()),
+        components: Some(symbols),
+        styles: Some(
+            items(&document["layerStyles"]["objects"]).len()
+                + items(&document["layerTextStyles"]["objects"]).len(),
+        ),
+        swatches: Some(
+            items(&document["swatches"]["objects"]).len()
+                + items(&document["assets"]["colors"]).len(),
+        ),
         pages: Some(pages.len()),
         artboards: Some(artboards),
         paths: Some(paths),
