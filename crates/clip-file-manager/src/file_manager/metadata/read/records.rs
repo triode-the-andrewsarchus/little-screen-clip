@@ -26,30 +26,35 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
             out.number(Field::Links, doc.edges.len());
             out.number(Field::BrokenLinks, doc.dangling);
         }
-        Category::Notebook => {
-            let doc = jupyter::inventory(&snapshot(input.file, jupyter::MAX_BYTES)?, input.cancel)?;
-            out.number(Field::Cells, doc.cells);
-            out.number(Field::CodeCells, doc.code);
-            out.number(Field::MarkdownCells, doc.markdown);
-            out.number(Field::RawCells, doc.raw);
-            out.number(Field::Figures, doc.figures);
-            out.number(Field::Executed, doc.executed);
-            let (rank, state) = match (doc.code, doc.executed) {
-                (0, _) => (0, "No code"),
-                (_, 0) => (1, "Unexecuted"),
-                (n, m) if n == m => (3, "All executed"),
-                _ => (2, "Partial"),
-            };
-            out.amount(Field::Execution, rank, state.into());
-            out.text(Field::Kernel, doc.kernel);
-            out.text(Field::Language, doc.language);
-        }
+        Category::Notebook => notebook(input, out)?,
+        Category::Web | Category::Bibliography | Category::Genealogy => collection(input, out)?,
+        Category::Book | Category::Handwriting => document(input, out)?,
         _ => {}
     }
     Ok(())
 }
 
-pub(super) fn collection(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
+fn notebook(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
+    let doc = jupyter::inventory(&snapshot(input.file, jupyter::MAX_BYTES)?, input.cancel)?;
+    out.number(Field::Cells, doc.cells);
+    out.number(Field::CodeCells, doc.code);
+    out.number(Field::MarkdownCells, doc.markdown);
+    out.number(Field::RawCells, doc.raw);
+    out.number(Field::Figures, doc.figures);
+    out.number(Field::Executed, doc.executed);
+    let (rank, state) = match (doc.code, doc.executed) {
+        (0, _) => (0, "No code"),
+        (_, 0) => (1, "Unexecuted"),
+        (n, m) if n == m => (3, "All executed"),
+        _ => (2, "Partial"),
+    };
+    out.amount(Field::Execution, rank, state.into());
+    out.text(Field::Kernel, doc.kernel);
+    out.text(Field::Language, doc.language);
+    Ok(())
+}
+
+fn collection(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     use clip_file_formats::inspection;
     match input.family {
         Category::Web => web(input, out)?,

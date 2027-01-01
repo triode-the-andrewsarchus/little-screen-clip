@@ -9,6 +9,7 @@ mod records;
 mod science;
 mod sound;
 mod storage;
+mod text;
 use super::{
     Choices, Entry, Field, ResultSummary, Summary,
     sorting::{self, Category},
@@ -150,16 +151,19 @@ fn read_tags(
         choices,
     };
     match family {
+        Category::Text => text::read(input, out)?,
         Category::Array
         | Category::Weather
         | Category::Astronomy
         | Category::Optical
         | Category::Medical
         | Category::Sensor => science::read(input, out)?,
-        Category::Web | Category::Bibliography | Category::Genealogy => {
-            records::collection(input, out)?
-        }
-        Category::Mail
+        Category::Book
+        | Category::Handwriting
+        | Category::Web
+        | Category::Bibliography
+        | Category::Genealogy
+        | Category::Mail
         | Category::Contact
         | Category::Calendar
         | Category::Base
@@ -205,7 +209,6 @@ fn read_tags(
         | Category::Fabrication
         | Category::Laser => geometry::read(input, out)?,
         Category::Video | Category::Subtitle => av::read(input, out)?,
-        Category::Book | Category::Handwriting => document(input, out)?,
         Category::Gps | Category::VectorMap | Category::RasterMap => geography(input, out)?,
         _ => {}
     }
@@ -654,6 +657,75 @@ mod tests {
         ] {
             assert_eq!(nb.count(key), Some(1));
         }
+    }
+
+    #[test]
+    fn text_shape_and_log_clocks_are_numeric_and_do_not_count_trailing_breaks() {
+        let row = record(
+            "hello.py",
+            "\u{feff}#!/usr/bin/python3\r\nif True:\n    print('猫')\r\r",
+        );
+        assert_eq!(row.cell(Field::Language), "Python");
+        assert_eq!(row.cell(Field::HasShebang), "Yes");
+        assert_eq!(row.cell(Field::Endings), "Mixed");
+        assert_eq!(row.count(Field::Lines), Some(4));
+        assert_eq!(row.count(Field::NonBlank), Some(3));
+        assert_eq!(row.count(Field::IndentSize), Some(4));
+        let row = record("tabs.txt", "a\t猫\n\n");
+        assert_eq!(row.count(Field::MaxColumns), Some(10));
+        assert_eq!(row.count(Field::Blank), Some(1));
+        let log = record(
+            "events.log",
+            "2026-12-15T10:00:00Z [WARN] disk\n  backtrace\n2026-12-15T11:00:00+02:00 error: disconnect\n",
+        );
+        assert_eq!(log.count(Field::LogEntries), Some(2));
+        assert_eq!(log.count(Field::Errors), Some(1));
+        assert_eq!(log.count(Field::Warnings), Some(1));
+        assert_eq!(log.cell(Field::FirstLog), "2026-12-15 09:00:00 UTC");
+        let local = record(
+            "work.log",
+            "2026-12-15 09:05:02 INFO ok\n2026-12-15 08:00:00 ERROR oops",
+        );
+        assert_eq!(local.cell(Field::LastLog), "2026-12-15 09:05:02");
+    }
+
+    #[test]
+    fn utf16_line_lengths_use_display_columns_and_reject_partial_code_units() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("wide.txt");
+        let mut bytes: Vec<_> = "\u{feff}hi\r\n猫猫"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        std::fs::write(&p, &bytes).unwrap();
+        let row = load(&entry(&p), &false.into()).unwrap();
+        assert_eq!(row.cell(Field::Bom), "Yes");
+        assert_eq!(row.cell(Field::Encoding), "UTF-16LE");
+        assert_eq!(row.count(Field::MaxColumns), Some(4));
+        bytes.pop();
+        std::fs::write(&p, &bytes).unwrap();
+        assert_eq!(
+            load(&entry(&p), &false.into()).unwrap().count(Field::Lines),
+            None
+        );
+    }
+
+    #[test]
+    fn log_ranges_never_mix_clocks_or_use_a_partial_file_as_a_total() {
+        let mixed = record(
+            "clock.log",
+            "2026-12-15T10:00:00Z [WARN] disk\n2026-12-15 08:00:00 ERROR oops\n",
+        );
+        assert_eq!(mixed.count(Field::LogEntries), Some(2));
+        assert!(mixed.value(Field::FirstLog).is_none());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("large.log");
+        let file = std::fs::File::create(&path).unwrap();
+        file.write_all_at(b"INFO hi\n", 0).unwrap();
+        file.set_len((4 << 20) + 1).unwrap();
+        let row = load(&entry(&path), &false.into()).unwrap();
+        assert_eq!(row.count(Field::Lines), None);
+        assert_eq!(row.count(Field::LogEntries), None);
     }
 
     #[test]

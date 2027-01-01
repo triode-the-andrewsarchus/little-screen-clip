@@ -326,20 +326,20 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
   - [x] Bibliography references, DOI count and first and last publication years
   - [x] Genealogy records for people, families and sources
   - [ ] Plain Text, Logs & Source Code
-    - [ ] Total line count
-    - [ ] Non-empty line count
+    - [x] Total line count Text totals use complete files up to 4 MiB.
+    - [x] Non-empty line count
     - [ ] Code lines vs Comment lines vs Blank lines (SLOC count)
-    - [ ] Programming / Markup language
-    - [ ] Character encoding (UTF-8, UTF-16, ASCII, ISO-8859-1)
-    - [ ] Byte Order Mark (BOM) status
-    - [ ] Line endings format (LF Unix, CRLF Windows, CR legacy Mac)
-    - [ ] Indentation style (Spaces vs Tabs)
-    - [ ] Indentation size (2 spaces, 4 spaces, 8 spaces)
-    - [ ] Maximum line length (columns)
-    - [ ] Has shebang line (`#!`)
-    - [ ] Log entry count (for `.log` files)
-    - [ ] Earliest and latest log timestamps
-    - [ ] Error / Warning count in log
+    - [x] Programming / Markup language
+    - [x] Character encoding (UTF-8, UTF-16, ASCII, ISO-8859-1) ASCII, UTF-8 and BOM-tagged UTF-16/32. Ambiguous 8-bit files get a generic label and a Latin-1 byte mapping.
+    - [x] Byte Order Mark (BOM) status
+    - [x] Line endings format (LF Unix, CRLF Windows, CR legacy Mac)
+    - [x] Indentation style (Spaces vs Tabs)
+    - [x] Indentation size (2 spaces, 4 spaces, 8 spaces) Estimates the most common increase in leading spaces.
+    - [x] Maximum line length (columns) Uses display widths and eight-column tab stops.
+    - [x] Has shebang line (`#!`)
+    - [x] Log entry count (for `.log` files) Counts leading ISO timestamps or severity prefixes, excluding continuation lines.
+    - [x] Earliest and latest log timestamps Keeps floating timestamps separate from UTC and omits bounds for mixed clocks.
+    - [x] Error / Warning count in log
   - [ ] Software Engineering & Source Code Metrics
     - [ ] Cyclomatic complexity / Cognitive complexity score
     - [ ] Function / Method count
