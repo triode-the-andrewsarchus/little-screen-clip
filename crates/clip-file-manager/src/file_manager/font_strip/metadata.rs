@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 use ttf_parser::{Face, name_id::*, opentype_layout::LayoutTable};
 
-pub(super) type Fields = Vec<(String, String)>;
+pub(in crate::file_manager) type Fields = Vec<(String, String)>;
 
 pub(in crate::file_manager) fn fields(face: &Face<'_>) -> Fields {
     let mut fields = Vec::new();
@@ -31,7 +31,7 @@ pub(in crate::file_manager) fn fields(face: &Face<'_>) -> Fields {
     fields
 }
 
-pub(super) fn name(face: &Face<'_>, id: u16) -> Option<String> {
+pub(in crate::file_manager) fn name(face: &Face<'_>, id: u16) -> Option<String> {
     let record = face
         .names()
         .into_iter()

@@ -123,23 +123,23 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Palette name, color count and format
     - [x] ICC color space, device class, profile connection space and version
 
-- [ ] Fonts
+- [x] Fonts
   - [x] Font family name
   - [x] Subfamily / Style (Regular, Italic, Bold, Bold Italic, Light, Medium, Black)
-  - [ ] PostScript font name
+  - [x] PostScript font name
   - [x] Typographic weight class (numeric 100–900: Thin to Black)
-  - [ ] Typographic width class (Ultra-condensed to Ultra-expanded)
-  - [ ] Font format (TrueType outline, OpenType CFF, WOFF, WOFF2, Bitmap, Type 1)
+  - [x] Typographic width class (Ultra-condensed to Ultra-expanded)
+  - [x] Font format (TrueType outline, OpenType CFF, WOFF, WOFF2, Bitmap, Type 1)
   - [x] Glyph count (total character glyphs defined)
   - [x] Face count and bitmap height
-  - [ ] Variable font status (boolean: is variable font)
-  - [ ] Variable font axes count and names (Weight `wght`, Width `wdth`, Slant `slnt`, Italic `ital`)
-  - [ ] OpenType layout features count (ligatures, kerning, small caps, tabular figures)
-  - [ ] Supported character sets / Scripts (Latin, Cyrillic, Greek, CJK, Arabic, Hebrew)
-  - [ ] Font version string
-  - [ ] Designer / Typographer name
-  - [ ] Foundry / Vendor name
-  - [ ] License type / EULA link
+  - [x] Variable font status (boolean: is variable font)
+  - [x] Variable font axes count and names (Weight `wght`, Width `wdth`, Slant `slnt`, Italic `ital`)
+  - [x] OpenType layout features count (ligatures, kerning, small caps, tabular figures) Counts distinct GSUB and GPOS feature tags in the first face.
+  - [x] Supported character sets / Scripts (Latin, Cyrillic, Greek, CJK, Arabic, Hebrew) Script samples check representative characters in the glyph map. Layout scripts list the font’s own shaping declarations. Neither promises full language coverage.
+  - [x] Font version string
+  - [x] Designer / Typographer name
+  - [x] Foundry / Vendor name
+  - [x] License type / EULA link
 
 - [ ] Video
   - [ ] General Video Attributes

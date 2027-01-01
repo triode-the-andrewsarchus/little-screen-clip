@@ -31,6 +31,7 @@ pub(super) fn info(data: &[u8], ext: &str) -> Result<FontInfo> {
         height: Some(word(data, 88)?).filter(|&v| v != 0 && ext != "pfm"),
         glyphs: data[96].checked_sub(data[95]).map(|n| usize::from(n) + 1),
         faces: Some(entries.len()),
+        ..Default::default()
     })
 }
 

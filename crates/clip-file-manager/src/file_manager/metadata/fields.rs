@@ -293,6 +293,18 @@ fields! {
     ChannelNames => "Channel names" [170.0],
     WhiteLight => "White luminance",
     Parts => "Parts",
+    PostScript => "PostScript name" [160.0],
+    FontWidth => "Width class" [136.0],
+    Designer => "Designer" [146.0],
+    License => "License" [180.0],
+    LicenseUrl => "License URL" [170.0],
+    IsVariable => "Variable font",
+    AxisCount => "Axes",
+    AxisNames => "Axis names" [176.0],
+    LayoutFeatures => "Layout features" [127.0],
+    FeatureTags => "Feature tags" [156.0],
+    LayoutScripts => "Layout scripts" [136.0],
+    Coverage => "Script samples" [163.0],
     Filename => "Filename",
 }
 

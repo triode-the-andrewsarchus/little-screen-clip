@@ -5,6 +5,9 @@ use super::*;
 pub struct FontInfo {
     pub family: String,
     pub style: String,
+    pub post_script: String,
+    pub foundry: String,
+    pub version: String,
     pub weight: Option<usize>,
     pub glyphs: Option<usize>,
     pub faces: Option<usize>,
@@ -56,7 +59,15 @@ impl FontInfo {
     pub(super) fn property(&mut self, key: &str, value: &str) {
         match key {
             "FAMILY_NAME" | "FamilyName" => self.family = value.to_owned(),
-            "FontName" | "FONT" if self.family.is_empty() => self.family = value.to_owned(),
+            "FontName" => {
+                if self.family.is_empty() {
+                    self.family = value.to_owned()
+                }
+                self.post_script = value.to_owned();
+            }
+            "FONT" if self.family.is_empty() => self.family = value.to_owned(),
+            "FOUNDRY" | "Foundry" => self.foundry = value.to_owned(),
+            "Version" | "version" | "FONT_VERSION" => self.version = value.to_owned(),
             "WEIGHT_NAME" | "Weight" => self.weight = weight(value),
             "SLANT" => {
                 self.style = match value {

@@ -77,7 +77,7 @@ categories! {
     Fabrication => "Additive manufacturing" [Layers, LayerHeight, PrintTime, Slicer, Printer, Filament, Exposure, Width, Height],
     Laser => "Laser fabrication" [Layers, EnabledLayers, Engraving, Vectors, Bitmaps],
     Cad => "CAD" [],
-    Font => "Fonts" [FontFamily, Style, Weight, Glyphs, Faces, Height],
+    Font => "Fonts" [FontFamily, Style, Weight, Glyphs, Faces, Height, PostScript, FontWidth, MediaFormat, IsVariable, AxisCount, AxisNames, LayoutFeatures, FeatureTags, Coverage, LayoutScripts, Version, Designer, Vendor, License, LicenseUrl],
     Gps => "GPS tracks" [Distance, Duration, TrackStart, TrackEnd, Latitude, Longitude, Positions],
     VectorMap => "Vector maps" [Shapes, Layers, Positions, Latitude, Longitude],
     RasterMap => "Raster maps" [Width, Height, Bands, Pixels, Resolution],

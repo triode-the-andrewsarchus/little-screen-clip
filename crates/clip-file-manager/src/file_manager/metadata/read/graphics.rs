@@ -1,6 +1,7 @@
 //! Source properties only. Sorting doesn't create specimens or grade a sample.
 use super::*;
 mod animation;
+mod font;
 mod layers;
 mod photo;
 mod raster;
@@ -30,7 +31,7 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
             out.number(Field::BrushCount, count);
             out.text(Field::BrushEngine, engine);
         }
-        Category::Font => font(input, out)?,
+        Category::Font => font::read(input, out)?,
         Category::ColorProfile => {
             let bytes = prefix(input.file, 2 << 20)?;
             if let Some(name) = visual::ProfileHeader::description(&bytes) {
@@ -144,39 +145,6 @@ fn lut(text: &str, out: &mut Summary) -> Result<(), String> {
         out.text(Field::LutType, "1D");
         out.number(Field::Grid, n);
         out.number(Field::Colors, n);
-    }
-    Ok(())
-}
-
-fn font(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
-    let path = &input.entry.path;
-    let font = match input.ext {
-        "ttf" | "ttc" | "otf" | "otc" | "eot" | "woff" | "woff2" => {
-            crate::file_manager::font_strip::info(path, input.file, input.cancel)?
-        }
-        "sfd" | "pfa" | "pfb" | "afm" | "bdf" => {
-            visual::font_info(&prefix(input.file, 256 << 10)?, input.ext, input.cancel)?
-        }
-        _ => {
-            let ext = little_clip_core::file_format::inspection_extension(path);
-            visual::font_info(
-                &snapshot(input.file, 16 << 20)?,
-                ext.as_deref().unwrap_or(input.ext),
-                input.cancel,
-            )?
-        }
-    };
-    out.text(Field::FontFamily, font.family);
-    out.text(Field::Style, font.style);
-    for (field, n) in [
-        (Field::Weight, font.weight),
-        (Field::Glyphs, font.glyphs),
-        (Field::Faces, font.faces),
-        (Field::Height, font.height),
-    ] {
-        if let Some(v) = n {
-            out.number(field, v)
-        }
     }
     Ok(())
 }

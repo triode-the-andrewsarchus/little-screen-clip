@@ -78,7 +78,7 @@ fn inspect(path: &Path, token: &AtomicBool) -> Result<Arc<Document>, String> {
     source.check_file(&file)?;
     Ok(document)
 }
-fn normalize(
+pub(super) fn normalize(
     path: &Path,
     file: &mut std::fs::File,
     token: &AtomicBool,
@@ -88,24 +88,6 @@ fn normalize(
     let (bytes, container) = envelope::unpack(bytes, &ext)?;
     let bytes = clip_file_formats::inspection::outline::decode(bytes, token)?;
     Ok((bytes, container))
-}
-
-pub(super) fn info(
-    path: &Path,
-    file: &mut std::fs::File,
-    token: &AtomicBool,
-) -> Result<clip_file_formats::inspection::visual::FontInfo, String> {
-    let (bytes, _) = normalize(path, file, token)?;
-    let face = ttf_parser::Face::parse(&bytes, 0).map_err(|e| format!("Invalid font: {e:?}"))?;
-    let (family, style) = names(&face);
-    Ok(clip_file_formats::inspection::visual::FontInfo {
-        family: family.unwrap_or_default(),
-        style,
-        weight: Some(usize::from(face.weight().to_number())),
-        glyphs: Some(usize::from(face.number_of_glyphs())),
-        faces: Some(ttf_parser::fonts_in_collection(&bytes).unwrap_or(1) as usize),
-        height: None,
-    })
 }
 
 pub(super) fn from_file(
@@ -170,7 +152,7 @@ fn specimen(face: &ttf_parser::Face<'_>, token: &AtomicBool) -> Result<(String, 
     }
     Ok((sample, start))
 }
-fn names(face: &ttf_parser::Face<'_>) -> (Option<String>, String) {
+pub(super) fn names(face: &ttf_parser::Face<'_>) -> (Option<String>, String) {
     let family = name(face, ttf_parser::name_id::TYPOGRAPHIC_FAMILY)
         .or_else(|| name(face, ttf_parser::name_id::FAMILY));
     let style = name(face, ttf_parser::name_id::TYPOGRAPHIC_SUBFAMILY)
