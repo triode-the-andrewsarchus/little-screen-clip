@@ -12,6 +12,7 @@ mod raster;
 mod records;
 mod reference;
 mod spatial;
+mod text;
 pub(crate) use details::Summary;
 use little_clip_core::{
     ClipItem, ClipPayload, ImageThumbnail,
@@ -423,7 +424,11 @@ fn ordinary_kind(path: &Path, documents: bool) -> Option<Kind> {
         Kind::Office
     } else if documents && little_clip_core::pdf::is_pdf_path(path) {
         Kind::Pdf
-    } else if little_clip_core::syntax::is_code_file(path) {
+    } else if little_clip_core::syntax::is_code_file(path)
+        || (documents
+            && path.extension().is_none()
+            && little_clip_core::text_format::known_text(path))
+    {
         Kind::Text
     } else if Trajectory::is_candidate(path) {
         Kind::Trajectory
@@ -471,21 +476,7 @@ fn load(path: &Path, kind: Kind, extension: Option<&str>) -> Option<Preview> {
             Some(Preview::Midi(score))
         }
         Kind::Brush => load_brush_preview(path, extension),
-        Kind::Text => {
-            let contents = little_clip_core::kernel_interface::read_content_to_string_bounded(
-                path,
-                if extension == Some("excalidraw") {
-                    little_clip_core::diagram::MAX_DRAWING_SOURCE_BYTES
-                } else {
-                    1024 * 1024
-                },
-            )
-            .ok()?;
-            Some(Preview::Text {
-                contents,
-                extension: extension.map(str::to_owned),
-            })
-        }
+        Kind::Text => text::load(path, extension),
     }
 }
 

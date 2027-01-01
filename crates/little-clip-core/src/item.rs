@@ -886,7 +886,8 @@ impl ClipItem {
                 | "sh"
                 | "conf"
                 | "env"
-        ) {
+        ) || (ext_lower.is_empty() && crate::text_format::known_text(path))
+        {
             let file_name = path
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
