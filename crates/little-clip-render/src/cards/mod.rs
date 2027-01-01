@@ -12,6 +12,7 @@ mod rf_sweep;
 mod rich_media;
 mod splat;
 mod structured;
+mod summary;
 mod tags;
 mod text;
 
@@ -469,6 +470,10 @@ impl ScreenRenderer {
         is_hero: bool,
     ) -> bool {
         match file {
+            Some(Preview::Summary(summary)) => {
+                self.draw_file_summary(pixmap, summary, [rx, ry, rw, rh]);
+                true
+            }
             Some(Preview::Map(map)) => {
                 self.draw_image_thumbnail(
                     pixmap,

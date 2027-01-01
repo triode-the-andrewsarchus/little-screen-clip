@@ -177,20 +177,20 @@ BIM,.bcf,FALSE,FALSE,FALSE,FALSE,FALSE,,,BIM Collaboration Format.,"List coordin
 BIM,.bcfzip,FALSE,FALSE,FALSE,FALSE,FALSE,,,BIM Collaboration Format.,"List coordination issues and referenced components, then restore saved camera viewpoints on the matching IFC model."
 BIM,.ifc,TRUE,TRUE,TRUE,TRUE,FALSE,11.821,12.162,"Static IFC meshes and selectable building storeys where available through Assimp. Schema, project name, building storey and space counts, total entity count.",Full BIM property sets and semantic relationships.
 BIM,.ifczip,TRUE,TRUE,TRUE,TRUE,FALSE,173.392,175.564,Single IFC model. IfcOpenShell can also read IFC4 designs the default Assimp reader misses.,
-Binary,.a,TRUE,TRUE,TRUE,FALSE,FALSE,1.422,1.422,Static libraries. Inspect member offsets and sizes alongside the byte profile. External objects in thin archives stay unopened.,
-Binary,.bin,TRUE,TRUE,TRUE,FALSE,FALSE,1.769,1.769,"Raw bytes, SHA-256, six byte classes, overlapping entropy trace, selectable profile, histogram and decoded comparison. Scope, logic and sampler signatures take priority. Entropy alone cannot identify compression or encryption.",Additional BLAKE3 and MD5 identifiers.
+Binary,.a,TRUE,TRUE,TRUE,TRUE,FALSE,1.422,1.422,Static libraries. Inspect member offsets and sizes alongside the byte profile. External objects in thin archives stay unopened.,
+Binary,.bin,TRUE,TRUE,TRUE,TRUE,FALSE,1.769,1.769,"Raw bytes, SHA-256, six byte classes, overlapping entropy trace, selectable profile, histogram and decoded comparison. Scope, logic and sampler signatures take priority. Entropy alone cannot identify compression or encryption.",Additional BLAKE3 and MD5 identifiers.
 Binary,.bpf.o,FALSE,FALSE,FALSE,FALSE,FALSE,,,"eBPF bytecode object file (ELF sections kprobe/, tracepoint/, xdp, cgroup/, BTF debug symbols, and relocation records).","Recognize eBPF sections, BTF records and relocation metadata."
 Binary,.class,FALSE,FALSE,FALSE,FALSE,FALSE,,,Java bytecode class,"Show class metadata, fields, methods and constant pool."
 Binary,.dex,FALSE,FALSE,FALSE,FALSE,FALSE,,,"Android Dalvik / ART executable (header magic, checksum, string IDs, type IDs, method IDs, class definitions, and bytecode structures).","Show header, class, method and string tables."
-Binary,.dll,TRUE,TRUE,TRUE,FALSE,FALSE,3.579,3.579,Windows PE section strip and an embedded icon when available.,
-Binary,.dylib,TRUE,TRUE,TRUE,FALSE,FALSE,1.765,1.765,Object sections and byte strip when recognized.,
-Binary,.elf,TRUE,TRUE,TRUE,FALSE,FALSE,5.841,5.841,"ELF architecture, section names and byte strip.",
-Binary,.exe,TRUE,TRUE,TRUE,FALSE,FALSE,5.349,5.349,Windows PE section strip and an embedded icon when available.,
-Binary,.o,TRUE,TRUE,TRUE,FALSE,FALSE,2.66,2.66,"Object sections, offsets and byte distributions.",
+Binary,.dll,TRUE,TRUE,TRUE,TRUE,FALSE,3.579,3.579,Windows PE section strip and an embedded icon when available.,
+Binary,.dylib,TRUE,TRUE,TRUE,TRUE,FALSE,1.765,1.765,Object sections and byte strip when recognized.,
+Binary,.elf,TRUE,TRUE,TRUE,TRUE,FALSE,5.841,5.841,"ELF architecture, section names and byte strip.",
+Binary,.exe,TRUE,TRUE,TRUE,TRUE,FALSE,5.349,5.349,Windows PE section strip and an embedded icon when available.,
+Binary,.o,TRUE,TRUE,TRUE,TRUE,FALSE,2.66,2.66,"Object sections, offsets and byte distributions.",
 Binary,.obj,FALSE,FALSE,FALSE,FALSE,FALSE,,,Windows/COFF object file (extension conflicts with supported Wavefront OBJ meshes).,Distinguish COFF from Wavefront meshes and show sections.
-Binary,.so,TRUE,TRUE,TRUE,FALSE,FALSE,5.475,5.475,"ELF architecture, section names and byte strip.",
-Binary,.so.*,TRUE,TRUE,TRUE,FALSE,FALSE,,,"Shared libraries with numeric version suffixes. Inspect ELF architecture, section names and byte distributions.",
-Binary,.wasm,TRUE,TRUE,TRUE,FALSE,FALSE,1.424,1.424,WebAssembly modules. Inspect section ranges and byte distributions without executing code.,
+Binary,.so,TRUE,TRUE,TRUE,TRUE,FALSE,5.475,5.475,"ELF architecture, section names and byte strip.",
+Binary,.so.*,TRUE,TRUE,TRUE,TRUE,FALSE,,,"Shared libraries with numeric version suffixes. Inspect ELF architecture, section names and byte distributions.",
+Binary,.wasm,TRUE,TRUE,TRUE,TRUE,FALSE,1.424,1.424,WebAssembly modules. Inspect section ranges and byte distributions without executing code.,
 Binary,[unknown binary],TRUE,FALSE,FALSE,FALSE,FALSE,,,"Unrecognized binary strip with byte brightness, distribution, entropy and SHA-256 when available.",Additional BLAKE3 and MD5 identifiers.
 Book,.azw3,FALSE,FALSE,FALSE,FALSE,FALSE,,,Kindle Format 8,Display book navigation and readable chapters.
 Book,.djv,TRUE,TRUE,TRUE,FALSE,FALSE,19.101,19.101,Scanned pages with zoom and navigation through DjVuLibre.,
@@ -274,8 +274,8 @@ CAD,.dxf,TRUE,TRUE,TRUE,TRUE,FALSE,0.857,0.857,"ASCII and binary DXF. Points, li
 CAD,.f3d,TRUE,TRUE,TRUE,FALSE,FALSE,1.101,1.101,Fusion package contents and saved previews.,Recover native geometry where only saved views are available.
 CAD,.f3z,TRUE,TRUE,TRUE,FALSE,FALSE,0.5,0.5,Fusion package contents and saved previews.,Recover native geometry where only saved views are available.
 CAD,.FCStd,TRUE,TRUE,TRUE,FALSE,FALSE,0.532,0.532,"Saved FreeCAD preview, grouped component tree and properties. Component names, types and saved property values from Document.xml. Embedded preview render (thumbnails/Thumbnail.png).",Parametric feature dependencies and recomputation.
-CAD,.gh,TRUE,TRUE,TRUE,FALSE,FALSE,0.796,0.796,Stored Grasshopper component bounds and resolvable wires. Definitions are never executed.,
-CAD,.ghx,TRUE,TRUE,TRUE,FALSE,FALSE,1.16,1.16,Stored Grasshopper component bounds and resolvable wires. Definitions are never executed.,
+CAD,.gh,TRUE,TRUE,TRUE,TRUE,FALSE,0.796,0.796,Stored Grasshopper component bounds and resolvable wires. Definitions are never executed.,
+CAD,.ghx,TRUE,TRUE,TRUE,TRUE,FALSE,1.16,1.16,Stored Grasshopper component bounds and resolvable wires. Definitions are never executed.,
 CAD,.iam,TRUE,TRUE,TRUE,FALSE,FALSE,0.811,0.811,Inventor summary and saved view when present. Version 8 assembly browser streams can supply component instance and constraint counts without resolving linked parts.,Recover native geometry where only saved views are available.
 CAD,.idw,TRUE,TRUE,TRUE,FALSE,FALSE,,,Inventor summary and saved view when present. Version 8 assembly browser streams can supply component instance and constraint counts without resolving linked parts.,Recover native geometry where only saved views are available.
 CAD,.iges,TRUE,TRUE,TRUE,TRUE,FALSE,60.95,60.95,Tessellated faces through Open CASCADE DRAW and bubblewrap.,
@@ -298,7 +298,7 @@ CAD,.skp,TRUE,TRUE,TRUE,FALSE,FALSE,0.835,0.835,SketchUp header and saved thumbn
 CAD,.sldasm,TRUE,TRUE,TRUE,TRUE,FALSE,162.646,164.826,"Orbit saved SolidWorks display meshes, including recoverable cached assembly parts. Missing caches or external-only parts can leave a partial or unavailable preview.","Parametric features, mass properties and configurations."
 CAD,.slddrw,TRUE,TRUE,TRUE,FALSE,FALSE,1.949,1.949,Saved drawing preview and document fields.,Recover native geometry where only saved views are available.
 CAD,.sldprt,TRUE,TRUE,TRUE,TRUE,FALSE,98.863,101.06,"Orbit saved SolidWorks display meshes, including recoverable cached assembly parts. Missing caches or external-only parts can leave a partial or unavailable preview.","Parametric features, mass properties and configurations."
-CAD,.slvs,TRUE,TRUE,TRUE,FALSE,FALSE,0.508,0.508,SolveSpace XY projection from saved sketch entities and parameters.,Solve constraints and display the resulting solid.
+CAD,.slvs,TRUE,TRUE,TRUE,TRUE,FALSE,0.508,0.508,SolveSpace XY projection from saved sketch entities and parameters.,Solve constraints and display the resulting solid.
 CAD,.step,TRUE,TRUE,TRUE,TRUE,FALSE,1.63,1.991,"STEP Part 21. Read closed convex planar faces directly and show placed edges while curved surfaces load. Small solids use stepmesh in the isolated scene worker. Open CASCADE DRAW handles other surfaces. Header section metadata (FILE_DESCRIPTION, FILE_NAME, FILE_SCHEMA, author, organization, timestamp).",
 CAD,.stp,TRUE,TRUE,TRUE,TRUE,FALSE,10.576,983.357,"STEP Part 21. Read closed convex planar faces directly and show placed edges while curved surfaces load. Small solids use stepmesh in the isolated scene worker. Open CASCADE DRAW handles other surfaces. Header section metadata (FILE_DESCRIPTION, FILE_NAME, FILE_SCHEMA, author, organization, timestamp).",
 CAD,.stpnc,FALSE,FALSE,FALSE,FALSE,FALSE,,,Other STEP variants.,Recognize and display this STEP variant.
@@ -388,19 +388,19 @@ Chiptune,.sid,FALSE,FALSE,FALSE,FALSE,FALSE,,,"Commodore 64 SID tune (MOS 6581/8
 Chiptune,.spc,FALSE,FALSE,FALSE,FALSE,FALSE,,,"SNES sound file (Sony SPC700 DSP memory snapshot, 8-channel ADPCM registers, and ID666 tag metadata).",Read ID666 metadata and summarize the sound chip state.
 Chiptune,.vgm,FALSE,FALSE,FALSE,FALSE,FALSE,,,"Video Game Music log (uncompressed / gzipped sample-accurate sound chip register dumps — Yamaha YM2612/YM2151, SN76489 PSG, sound chip clock rates).",Index chip writes and stream timing.
 Chiptune,.vgz,FALSE,FALSE,FALSE,FALSE,FALSE,,,"Video Game Music log (uncompressed / gzipped sample-accurate sound chip register dumps — Yamaha YM2612/YM2151, SN76489 PSG, sound chip clock rates).",Index chip writes and stream timing.
-Circuit simulation,.ads,TRUE,TRUE,TRUE,FALSE,FALSE,,,Keysight ADS netlist index. No simulation.,Native ADS workspaces and binary simulator databases.
+Circuit simulation,.ads,TRUE,TRUE,TRUE,TRUE,FALSE,,,Keysight ADS netlist index. No simulation.,Native ADS workspaces and binary simulator databases.
 Circuit simulation,.asc,TRUE,TRUE,TRUE,TRUE,FALSE,,,LTspice schematic (content-probed drawing with local symbol definitions).,
 Circuit simulation,.cir,TRUE,TRUE,TRUE,TRUE,FALSE,0.498,1.124,"SPICE circuit simulation netlist. Subcircuit definitions, node count, component count, analysis directives. Also recognizes Micro-Cap text layouts with embedded symbols.",
-Circuit simulation,.ckt,TRUE,TRUE,TRUE,FALSE,FALSE,,,PSpice netlists and model libraries with recognized directives. No simulation.,
-Circuit simulation,.lib,TRUE,TRUE,TRUE,FALSE,FALSE,,,PSpice netlists and model libraries with recognized directives. No simulation.,
-Circuit simulation,.net,TRUE,TRUE,TRUE,FALSE,FALSE,,,PSpice netlists and model libraries with recognized directives. No simulation.,
+Circuit simulation,.ckt,TRUE,TRUE,TRUE,TRUE,FALSE,,,PSpice netlists and model libraries with recognized directives. No simulation.,
+Circuit simulation,.lib,TRUE,TRUE,TRUE,TRUE,FALSE,,,PSpice netlists and model libraries with recognized directives. No simulation.,
+Circuit simulation,.net,TRUE,TRUE,TRUE,TRUE,FALSE,,,PSpice netlists and model libraries with recognized directives. No simulation.,
 Circuit simulation,.plt,TRUE,TRUE,TRUE,TRUE,FALSE,,,LTspice plot settings (pane layout and configured trace names).,
-Circuit simulation,.psp,TRUE,TRUE,TRUE,FALSE,FALSE,,,PSpice netlists and model libraries with recognized directives. No simulation.,
+Circuit simulation,.psp,TRUE,TRUE,TRUE,TRUE,FALSE,,,PSpice netlists and model libraries with recognized directives. No simulation.,
 Circuit simulation,.raw,TRUE,TRUE,TRUE,TRUE,FALSE,3.722,3.722,"SPICE / LTspice waveform data (transient, AC and DC sweeps, and operating points).",
 Circuit simulation,.sp,TRUE,TRUE,TRUE,TRUE,FALSE,0.512,3.576,"SPICE circuit simulation netlist. Subcircuit definitions, node count, component count, analysis directives.",
 Circuit simulation,.spice,TRUE,TRUE,TRUE,TRUE,FALSE,1.839,1.839,"SPICE circuit simulation netlist. Subcircuit definitions, node count, component count, analysis directives.",
-Circuit simulation,.sub,TRUE,TRUE,TRUE,FALSE,FALSE,,,PSpice netlists and model libraries with recognized directives. No simulation.,
-Circuit simulation,netlist.log,TRUE,TRUE,TRUE,FALSE,FALSE,,,Keysight ADS netlist index. No simulation.,Native ADS workspaces and binary simulator databases.
+Circuit simulation,.sub,TRUE,TRUE,TRUE,TRUE,FALSE,,,PSpice netlists and model libraries with recognized directives. No simulation.,
+Circuit simulation,netlist.log,TRUE,TRUE,TRUE,TRUE,FALSE,,,Keysight ADS netlist index. No simulation.,Native ADS workspaces and binary simulator databases.
 Code,.4th,TRUE,TRUE,TRUE,TRUE,TRUE,0.895,0.895,Forth,
 Code,.agda,TRUE,TRUE,TRUE,TRUE,TRUE,0.956,1.31,Agda,
 Code,.ah2,TRUE,TRUE,TRUE,TRUE,TRUE,1.01,1.889,AutoHotkey,
@@ -838,19 +838,19 @@ Document,.xps,TRUE,TRUE,TRUE,FALSE,FALSE,16.251,16.251,"Fixed pages through xpst
 EDA library,.IntLib,FALSE,FALSE,FALSE,FALSE,FALSE,,,Altium integrated library.,Inspect integrated libraries and edition-specific data.
 EDA library,.kicad_mod,TRUE,TRUE,TRUE,TRUE,FALSE,0.777,0.777,KiCad footprint module (S-expression).,
 EDA library,.kicad_sym,TRUE,TRUE,TRUE,TRUE,FALSE,2.056,2.056,KiCad symbol library (S-expression).,
-EDA library,.lbr,TRUE,TRUE,TRUE,FALSE,FALSE,3.437,3.437,EAGLE / Fusion Electronics XML symbol gallery.,
-EDA library,.obk,TRUE,TRUE,TRUE,FALSE,FALSE,,,OrCAD Capture library or backup. Entry inventory.,
-EDA library,.olb,TRUE,TRUE,TRUE,FALSE,FALSE,0.478,0.478,OrCAD Capture library or backup. Entry inventory.,
-EDA library,.PcbLib,TRUE,TRUE,TRUE,FALSE,FALSE,1.248,1.248,Altium schematic symbol or footprint gallery.,
-EDA library,.SchLib,TRUE,TRUE,TRUE,FALSE,FALSE,0.795,0.795,Altium schematic symbol or footprint gallery.,
-EDA library,.sym,TRUE,TRUE,TRUE,FALSE,FALSE,0.49,0.49,gEDA / Lepton EDA symbol linework and markers.,
-EDA project,.epro,TRUE,TRUE,TRUE,FALSE,FALSE,10.259,10.259,"EasyEDA Pro 1.x routes, vias, placement centers and outlines. KiCad imports a selected layout with footprints. Tiles scale independently. Compare accepts one layout. A recognized ZIP may also contain a Standard board backup.","Multi-board Standard backups, Pro schematic sheets and selection of individual layouts for Compare."
-EDA project,.ewprj,TRUE,TRUE,TRUE,FALSE,FALSE,,,NI Ultiboard preliminary project index.,
-EDA project,.json,TRUE,TRUE,TRUE,FALSE,FALSE,,,EasyEDA Standard JSON board or first schematic sheet.,"Multi-board Standard backups, Pro schematic sheets and selection of individual layouts for Compare."
+EDA library,.lbr,TRUE,TRUE,TRUE,TRUE,FALSE,3.437,3.437,EAGLE / Fusion Electronics XML symbol gallery.,
+EDA library,.obk,TRUE,TRUE,TRUE,TRUE,FALSE,,,OrCAD Capture library or backup. Entry inventory.,
+EDA library,.olb,TRUE,TRUE,TRUE,TRUE,FALSE,0.478,0.478,OrCAD Capture library or backup. Entry inventory.,
+EDA library,.PcbLib,TRUE,TRUE,TRUE,TRUE,FALSE,1.248,1.248,Altium schematic symbol or footprint gallery.,
+EDA library,.SchLib,TRUE,TRUE,TRUE,TRUE,FALSE,0.795,0.795,Altium schematic symbol or footprint gallery.,
+EDA library,.sym,TRUE,TRUE,TRUE,TRUE,FALSE,0.49,0.49,gEDA / Lepton EDA symbol linework and markers.,
+EDA project,.epro,TRUE,TRUE,TRUE,TRUE,FALSE,10.259,10.259,"EasyEDA Pro 1.x routes, vias, placement centers and outlines. KiCad imports a selected layout with footprints. Tiles scale independently. Compare accepts one layout. A recognized ZIP may also contain a Standard board backup.","Multi-board Standard backups, Pro schematic sheets and selection of individual layouts for Compare."
+EDA project,.ewprj,TRUE,TRUE,TRUE,TRUE,FALSE,,,NI Ultiboard preliminary project index.,
+EDA project,.json,TRUE,TRUE,TRUE,TRUE,FALSE,,,EasyEDA Standard JSON board or first schematic sheet.,"Multi-board Standard backups, Pro schematic sheets and selection of individual layouts for Compare."
 EDA project,.kicad_pro,TRUE,TRUE,TRUE,TRUE,FALSE,0.774,0.774,KiCad project configuration (JSON).,
-EDA project,.pdsprj,TRUE,TRUE,TRUE,FALSE,FALSE,1.096,1.096,"Proteus project records, sheet labels and supported wire paths.",Complete symbol rendering.
-EDA project,.PrjPcb,TRUE,TRUE,TRUE,FALSE,FALSE,0.473,0.473,Altium project document list.,
-EDA project,.zip,TRUE,TRUE,TRUE,FALSE,FALSE,,,"EasyEDA Pro 1.x routes, vias, placement centers and outlines. KiCad imports a selected layout with footprints. Tiles scale independently. Compare accepts one layout. A recognized ZIP may also contain a Standard board backup.","Multi-board Standard backups, Pro schematic sheets and selection of individual layouts for Compare."
+EDA project,.pdsprj,TRUE,TRUE,TRUE,TRUE,FALSE,1.096,1.096,"Proteus project records, sheet labels and supported wire paths.",Complete symbol rendering.
+EDA project,.PrjPcb,TRUE,TRUE,TRUE,TRUE,FALSE,0.473,0.473,Altium project document list.,
+EDA project,.zip,TRUE,TRUE,TRUE,TRUE,FALSE,,,"EasyEDA Pro 1.x routes, vias, placement centers and outlines. KiCad imports a selected layout with footprints. Tiles scale independently. Compare accepts one layout. A recognized ZIP may also contain a Standard board backup.","Multi-board Standard backups, Pro schematic sheets and selection of individual layouts for Compare."
 EDA project,[CR-8000 design],FALSE,FALSE,FALSE,FALSE,FALSE,,,Zuken CR-8000.,Read native projects and designs.
 EDA project,[HFSS EDB database],FALSE,FALSE,FALSE,FALSE,FALSE,,,Ansys HFSS.,Inspect EDB databases.
 EDA project,[PADS Professional database],FALSE,FALSE,FALSE,FALSE,FALSE,,,Siemens native design database.,Add a native board and schematic reader.
@@ -978,19 +978,19 @@ Formal model,.lp,FALSE,FALSE,FALSE,FALSE,FALSE,,,"MPS, LP, DIMACS CNF, SMT-LIB o
 Formal model,.mps,FALSE,FALSE,FALSE,FALSE,FALSE,,,"MPS, LP, DIMACS CNF, SMT-LIB or MiniZinc.","Variables, constraints, dependency graphs and sparse matrices. Compare solutions only when supplied."
 Formal model,.mzn,FALSE,FALSE,FALSE,FALSE,FALSE,,,"MPS, LP, DIMACS CNF, SMT-LIB or MiniZinc.","Variables, constraints, dependency graphs and sparse matrices. Compare solutions only when supplied."
 Formal model,.smt2,FALSE,FALSE,FALSE,FALSE,FALSE,,,"MPS, LP, DIMACS CNF, SMT-LIB or MiniZinc.","Variables, constraints, dependency graphs and sparse matrices. Compare solutions only when supplied."
-Game cartridge,.gb,TRUE,TRUE,TRUE,FALSE,FALSE,0.506,0.506,"Game Boy title, display mode, cartridge type, ROM and RAM sizes.",Game Boy licensee.
-Game cartridge,.gba,TRUE,TRUE,TRUE,FALSE,FALSE,1.445,1.445,"Game Boy Advance title, game code, maker code and revision.",GBA save chip identification.
-Game cartridge,.gbc,TRUE,TRUE,TRUE,FALSE,FALSE,1.713,1.713,"Game Boy title, display mode, cartridge type, ROM and RAM sizes.",Game Boy licensee.
-Game cartridge,.gen,TRUE,TRUE,TRUE,FALSE,FALSE,1.487,1.487,Sega Mega Drive / Genesis cartridge header.,
-Game cartridge,.gg,TRUE,TRUE,TRUE,FALSE,FALSE,0.62,0.62,Sega Game Gear cartridge header.,
-Game cartridge,.n64,TRUE,TRUE,TRUE,FALSE,FALSE,0.562,0.562,"Nintendo 64 byte order, title, revision and stored CRC fields.",
-Game cartridge,.nds,TRUE,TRUE,TRUE,FALSE,FALSE,0.503,0.503,"Nintendo DS title, game and maker codes, capacity and banner artwork when available.",DS ARM entry points.
-Game cartridge,.nes,TRUE,TRUE,TRUE,FALSE,FALSE,1.624,1.624,"iNES or NES 2.0 mapper, PRG/CHR sizes, trainer and battery flags.",NES mirroring.
-Game cartridge,.sfc,TRUE,TRUE,TRUE,FALSE,FALSE,1.795,1.795,"SNES title, mapping, copier prefix and stored checksum.",SNES chipset.
-Game cartridge,.smc,TRUE,TRUE,TRUE,FALSE,FALSE,0.556,0.556,"SNES title, mapping, copier prefix and stored checksum.",SNES chipset.
-Game cartridge,.sms,TRUE,TRUE,TRUE,FALSE,FALSE,0.574,0.574,Sega Master System cartridge header.,
-Game cartridge,.v64,TRUE,TRUE,TRUE,FALSE,FALSE,0.576,0.576,"Nintendo 64 byte order, title, revision and stored CRC fields.",
-Game cartridge,.z64,TRUE,TRUE,TRUE,FALSE,FALSE,1.755,1.755,"Nintendo 64 byte order, title, revision and stored CRC fields.",
+Game cartridge,.gb,TRUE,TRUE,TRUE,TRUE,FALSE,0.506,0.506,"Game Boy title, display mode, cartridge type, ROM and RAM sizes.",Game Boy licensee.
+Game cartridge,.gba,TRUE,TRUE,TRUE,TRUE,FALSE,1.445,1.445,"Game Boy Advance title, game code, maker code and revision.",GBA save chip identification.
+Game cartridge,.gbc,TRUE,TRUE,TRUE,TRUE,FALSE,1.713,1.713,"Game Boy title, display mode, cartridge type, ROM and RAM sizes.",Game Boy licensee.
+Game cartridge,.gen,TRUE,TRUE,TRUE,TRUE,FALSE,1.487,1.487,Sega Mega Drive / Genesis cartridge header.,
+Game cartridge,.gg,TRUE,TRUE,TRUE,TRUE,FALSE,0.62,0.62,Sega Game Gear cartridge header.,
+Game cartridge,.n64,TRUE,TRUE,TRUE,TRUE,FALSE,0.562,0.562,"Nintendo 64 byte order, title, revision and stored CRC fields.",
+Game cartridge,.nds,TRUE,TRUE,TRUE,TRUE,FALSE,0.503,0.503,"Nintendo DS title, game and maker codes, capacity and banner artwork when available.",DS ARM entry points.
+Game cartridge,.nes,TRUE,TRUE,TRUE,TRUE,FALSE,1.624,1.624,"iNES or NES 2.0 mapper, PRG/CHR sizes, trainer and battery flags.",NES mirroring.
+Game cartridge,.sfc,TRUE,TRUE,TRUE,TRUE,FALSE,1.795,1.795,"SNES title, mapping, copier prefix and stored checksum.",SNES chipset.
+Game cartridge,.smc,TRUE,TRUE,TRUE,TRUE,FALSE,0.556,0.556,"SNES title, mapping, copier prefix and stored checksum.",SNES chipset.
+Game cartridge,.sms,TRUE,TRUE,TRUE,TRUE,FALSE,0.574,0.574,Sega Master System cartridge header.,
+Game cartridge,.v64,TRUE,TRUE,TRUE,TRUE,FALSE,0.576,0.576,"Nintendo 64 byte order, title, revision and stored CRC fields.",
+Game cartridge,.z64,TRUE,TRUE,TRUE,TRUE,FALSE,1.755,1.755,"Nintendo 64 byte order, title, revision and stored CRC fields.",
 Game data,.bsp,TRUE,TRUE,TRUE,FALSE,FALSE,0.469,0.469,"Source v17–21 and GoldSrc v30 header, lump directory, entities, map title when present and XY edge plan. Compressed lumps show directory metadata. Standard id Tech 3 mesh BSPs also have plan previews.",
 Game data,.craft,FALSE,FALSE,FALSE,FALSE,FALSE,,,Kerbal craft,"Inspect and compare layouts, terrain, parts and saved state."
 Game data,.dem,FALSE,FALSE,FALSE,FALSE,FALSE,,,Source Engine gameplay demo recording (also used by USGS Digital Elevation Models on .dem).,"Header metadata (demo protocol, network protocol, server name, client name, map name, playback duration / tick count)."
@@ -1130,15 +1130,15 @@ I/Q recording,.cu8,TRUE,TRUE,TRUE,TRUE,FALSE,,,"Raw I/Q strips and viewers. Mult
 I/Q recording,.iq,TRUE,TRUE,TRUE,TRUE,FALSE,,,"Raw I/Q strips and viewers. Multibyte samples default to little-endian. The .iq reader suggests an encoding from alignment and up to 4 KiB of samples. Change encoding, rate and center frequency in Raw interpretation. Generic .bin files still require Open as raw I/Q.",
 I/Q recording,.sigmf-data,TRUE,TRUE,TRUE,TRUE,FALSE,2.933,2.933,"Paired SigMF recordings. Time activity, annotations, waterfall, spectrum and I/Q range copy.",
 I/Q recording,.sigmf-meta,TRUE,TRUE,TRUE,TRUE,FALSE,2.581,2.581,"Paired SigMF recordings. Time activity, annotations, waterfall, spectrum and I/Q range copy.",
-IC layout,.cif,TRUE,TRUE,TRUE,FALSE,FALSE,,,"GDSII, OASIS, layout CIF, LEF and DEF via isolated KLayout. Header checks exclude unrelated CIF and DEF documents.",
-IC layout,.def,TRUE,TRUE,TRUE,FALSE,FALSE,,,"GDSII, OASIS, layout CIF, LEF and DEF via isolated KLayout. Header checks exclude unrelated CIF and DEF documents.",
-IC layout,.gds,TRUE,TRUE,TRUE,FALSE,FALSE,,,"GDSII, OASIS, layout CIF, LEF and DEF via isolated KLayout. Header checks exclude unrelated CIF and DEF documents.",
-IC layout,.gds2,TRUE,TRUE,TRUE,FALSE,FALSE,,,"GDSII, OASIS, layout CIF, LEF and DEF via isolated KLayout. Header checks exclude unrelated CIF and DEF documents.",
-IC layout,.gdsii,TRUE,TRUE,TRUE,FALSE,FALSE,,,"GDSII, OASIS, layout CIF, LEF and DEF via isolated KLayout. Header checks exclude unrelated CIF and DEF documents.",
-IC layout,.lef,TRUE,TRUE,TRUE,FALSE,FALSE,,,"GDSII, OASIS, layout CIF, LEF and DEF via isolated KLayout. Header checks exclude unrelated CIF and DEF documents.",
-IC layout,.oas,TRUE,TRUE,TRUE,FALSE,FALSE,,,"GDSII, OASIS, layout CIF, LEF and DEF via isolated KLayout. Header checks exclude unrelated CIF and DEF documents.",
-IC layout,.oasis,TRUE,TRUE,TRUE,FALSE,FALSE,,,"GDSII, OASIS, layout CIF, LEF and DEF via isolated KLayout. Header checks exclude unrelated CIF and DEF documents.",
-IC layout,.strm,TRUE,TRUE,TRUE,FALSE,FALSE,,,"GDSII, OASIS, layout CIF, LEF and DEF via isolated KLayout. Header checks exclude unrelated CIF and DEF documents.",
+IC layout,.cif,TRUE,TRUE,TRUE,TRUE,FALSE,,,"GDSII, OASIS, layout CIF, LEF and DEF via isolated KLayout. Header checks exclude unrelated CIF and DEF documents.",
+IC layout,.def,TRUE,TRUE,TRUE,TRUE,FALSE,,,"GDSII, OASIS, layout CIF, LEF and DEF via isolated KLayout. Header checks exclude unrelated CIF and DEF documents.",
+IC layout,.gds,TRUE,TRUE,TRUE,TRUE,FALSE,,,"GDSII, OASIS, layout CIF, LEF and DEF via isolated KLayout. Header checks exclude unrelated CIF and DEF documents.",
+IC layout,.gds2,TRUE,TRUE,TRUE,TRUE,FALSE,,,"GDSII, OASIS, layout CIF, LEF and DEF via isolated KLayout. Header checks exclude unrelated CIF and DEF documents.",
+IC layout,.gdsii,TRUE,TRUE,TRUE,TRUE,FALSE,,,"GDSII, OASIS, layout CIF, LEF and DEF via isolated KLayout. Header checks exclude unrelated CIF and DEF documents.",
+IC layout,.lef,TRUE,TRUE,TRUE,TRUE,FALSE,,,"GDSII, OASIS, layout CIF, LEF and DEF via isolated KLayout. Header checks exclude unrelated CIF and DEF documents.",
+IC layout,.oas,TRUE,TRUE,TRUE,TRUE,FALSE,,,"GDSII, OASIS, layout CIF, LEF and DEF via isolated KLayout. Header checks exclude unrelated CIF and DEF documents.",
+IC layout,.oasis,TRUE,TRUE,TRUE,TRUE,FALSE,,,"GDSII, OASIS, layout CIF, LEF and DEF via isolated KLayout. Header checks exclude unrelated CIF and DEF documents.",
+IC layout,.strm,TRUE,TRUE,TRUE,TRUE,FALSE,,,"GDSII, OASIS, layout CIF, LEF and DEF via isolated KLayout. Header checks exclude unrelated CIF and DEF documents.",
 Image,.ani,FALSE,FALSE,FALSE,FALSE,FALSE,,,Animated Windows cursor,"Show available sizes, hotspots and frame timing where applicable."
 Image,.apng,TRUE,TRUE,TRUE,TRUE,TRUE,2.291,2.291,Animated PNG. Raster edits apply to a still frame.,"Textual metadata chunks (tEXt, zTXt, iTXt, including AI generation prompts, seeds, and generation parameters). Embedded ICC color profile (iCCP) and EXIF chunk (eXIf). Animation control metadata chunks (acTL, fcTL)."
 Image,.avif,TRUE,TRUE,TRUE,TRUE,TRUE,3.247,3.247,AVIF still image.,"ISOBMFF metadata items (meta box, EXIF, XMP) and HDR color profiles."
@@ -1353,7 +1353,7 @@ Music notation,.gp5,FALSE,FALSE,FALSE,FALSE,FALSE,,,Guitar Pro tablature. Distin
 Music notation,.gpx,FALSE,FALSE,FALSE,FALSE,FALSE,,,Guitar Pro tablature. Distinguish GP from Gnuplot and GPX from GPS data.,"Song title, artist, album, composer, tempo, key signature, tuning, track count, measure count."
 Music notation,.gtp,FALSE,FALSE,FALSE,FALSE,FALSE,,,Guitar Pro tablature. Distinguish GP from Gnuplot and GPX from GPS data.,"Song title, artist, album, composer, tempo, key signature, tuning, track count, measure count."
 Music notation,.ily,TRUE,TRUE,TRUE,FALSE,FALSE,0.433,0.433,ABC and LilyPond excerpts. Files and Canvas can engrave these and MusicXML sources up to 4 MiB using isolated LilyPond and its converters. External includes are unavailable.,
-Music notation,.kar,TRUE,TRUE,TRUE,FALSE,FALSE,0.84,0.84,"Karaoke and RIFF MIDI. Piano roll, track controls and playback.",Synchronized lyrics.
+Music notation,.kar,TRUE,TRUE,TRUE,TRUE,FALSE,0.84,0.84,"Karaoke and RIFF MIDI. Piano roll, track controls and playback.",Synchronized lyrics.
 Music notation,.ly,TRUE,TRUE,TRUE,FALSE,FALSE,0.831,0.831,ABC and LilyPond excerpts. Files and Canvas can engrave these and MusicXML sources up to 4 MiB using isolated LilyPond and its converters. External includes are unavailable.,
 Music notation,.mei,FALSE,FALSE,FALSE,FALSE,FALSE,,,"Sibelius, Finale or Music Encoding Initiative.","Inspect score structure, staves, measures and notation."
 Music notation,.mid,TRUE,TRUE,TRUE,TRUE,FALSE,1.317,1.317,"Piano-roll strip, playback and track controls. Files supports MIDI range export and Canvas offers focused playback.","Track names, copyright notices, tempo events, time signature, and lyric meta-events."
@@ -1364,7 +1364,7 @@ Music notation,.musicxml,TRUE,TRUE,TRUE,FALSE,FALSE,0.439,0.439,MusicXML score e
 Music notation,.musx,FALSE,FALSE,FALSE,FALSE,FALSE,,,"Sibelius, Finale or Music Encoding Initiative.","Inspect score structure, staves, measures and notation."
 Music notation,.mxl,TRUE,TRUE,TRUE,FALSE,FALSE,0.441,0.441,MusicXML score excerpts and optional paginated engraving.,"Work, movement, and score identification metadata (composer, lyricist, rights, encoding software)."
 Music notation,.orca,FALSE,FALSE,FALSE,FALSE,FALSE,,,ORCA live-coding music sequencer.,Inspect the saved grid and operators.
-Music notation,.rmi,TRUE,TRUE,TRUE,FALSE,FALSE,0.9,0.9,"Karaoke and RIFF MIDI. Piano roll, track controls and playback.",Synchronized lyrics.
+Music notation,.rmi,TRUE,TRUE,TRUE,TRUE,FALSE,0.9,0.9,"Karaoke and RIFF MIDI. Piano roll, track controls and playback.",Synchronized lyrics.
 Music notation,.sib,FALSE,FALSE,FALSE,FALSE,FALSE,,,"Sibelius, Finale or Music Encoding Initiative.","Inspect score structure, staves, measures and notation."
 n8n workflow,.json,TRUE,TRUE,TRUE,TRUE,FALSE,0.954,0.954,"n8n workflow export. Saved node positions and connections, including multi-workflow exports. Parameters and credential fields are omitted. Clipboard shows JSON.",
 Network configuration,.conf,FALSE,FALSE,FALSE,FALSE,FALSE,,,WireGuard profiles such as wg0.conf.,"Inspect interface and peer settings, addresses, routes, ports, endpoints and keepalives with sensitive values hidden."
@@ -1391,42 +1391,42 @@ Packet capture,.cap,TRUE,TRUE,TRUE,TRUE,FALSE,0.45,0.45,"Protocol-colored packet
 Packet capture,.ntar,TRUE,TRUE,TRUE,TRUE,FALSE,0.439,0.439,"Protocol-colored packet list, linked packet diagram, hierarchical field breakdown and byte highlights. Supports packet range copy and gzip, Zstandard and LZ4 wrappers. Display filters support common protocol names, IP addresses and networks, ports, TCP flags, frame lengths and boolean expressions. Optional local TShark evaluates other Wireshark display filter expressions.",
 Packet capture,.pcap,TRUE,TRUE,TRUE,TRUE,FALSE,0.461,0.461,"Protocol-colored packet list, linked packet diagram, hierarchical field breakdown and byte highlights. Supports packet range copy and gzip, Zstandard and LZ4 wrappers. Display filters support common protocol names, IP addresses and networks, ports, TCP flags, frame lengths and boolean expressions. Optional local TShark evaluates other Wireshark display filter expressions.",
 Packet capture,.pcapng,TRUE,TRUE,TRUE,TRUE,FALSE,0.47,0.47,"Protocol-colored packet list, linked packet diagram, hierarchical field breakdown and byte highlights. Supports packet range copy and gzip, Zstandard and LZ4 wrappers. Display filters support common protocol names, IP addresses and networks, ports, TCP flags, frame lengths and boolean expressions. Optional local TShark evaluates other Wireshark display filter expressions.",
-PCB,.asc,TRUE,TRUE,TRUE,FALSE,FALSE,,,PADS Layout ASCII. Distinct from LTspice and CAN recordings.,
-PCB,.brd,TRUE,TRUE,TRUE,FALSE,FALSE,2.143,2.143,"EAGLE / Fusion XML, legacy KiCad, Cadence Allegro and plaintext BoardView. Import depends on the header.",Legacy binary EAGLE boards and package artwork.
-PCB,.bvr,TRUE,TRUE,TRUE,FALSE,FALSE,2.076,2.076,Plaintext BoardView.,
-PCB,.CMPcbDoc,TRUE,TRUE,TRUE,FALSE,FALSE,,,"Altium Designer, CircuitMaker, CircuitStudio and SolidWorks PCB. KiCad imports compatible layouts. Binary 6.0 boards up to 8 MiB can show tracks, arcs, pads, fills and vias before full import. The initial drawing omits pours and approximates curved edges.",Edition-specific readers.
-PCB,.cpa,TRUE,TRUE,TRUE,FALSE,FALSE,1.61,254.599,"CADSTAR archive. Small metric layouts can show traces, bends and simple pads while import completes. Early artwork omits pours, vias and mirrored footprints.",
-PCB,.CSPcbDoc,TRUE,TRUE,TRUE,FALSE,FALSE,,,"Altium Designer, CircuitMaker, CircuitStudio and SolidWorks PCB. KiCad imports compatible layouts. Binary 6.0 boards up to 8 MiB can show tracks, arcs, pads, fills and vias before full import. The initial drawing omits pours and approximates curved edges.",Edition-specific readers.
-PCB,.dip,TRUE,TRUE,TRUE,FALSE,FALSE,1.086,1.086,DipTrace board. Partial stored text index.,"Recover geometry, connectivity and project manifests."
-PCB,.fab,TRUE,TRUE,TRUE,FALSE,FALSE,,,Fabmaster PCB export.,
+PCB,.asc,TRUE,TRUE,TRUE,TRUE,FALSE,,,PADS Layout ASCII. Distinct from LTspice and CAN recordings.,
+PCB,.brd,TRUE,TRUE,TRUE,TRUE,FALSE,2.143,2.143,"EAGLE / Fusion XML, legacy KiCad, Cadence Allegro and plaintext BoardView. Import depends on the header.",Legacy binary EAGLE boards and package artwork.
+PCB,.bvr,TRUE,TRUE,TRUE,TRUE,FALSE,2.076,2.076,Plaintext BoardView.,
+PCB,.CMPcbDoc,TRUE,TRUE,TRUE,TRUE,FALSE,,,"Altium Designer, CircuitMaker, CircuitStudio and SolidWorks PCB. KiCad imports compatible layouts. Binary 6.0 boards up to 8 MiB can show tracks, arcs, pads, fills and vias before full import. The initial drawing omits pours and approximates curved edges.",Edition-specific readers.
+PCB,.cpa,TRUE,TRUE,TRUE,TRUE,FALSE,1.61,254.599,"CADSTAR archive. Small metric layouts can show traces, bends and simple pads while import completes. Early artwork omits pours, vias and mirrored footprints.",
+PCB,.CSPcbDoc,TRUE,TRUE,TRUE,TRUE,FALSE,,,"Altium Designer, CircuitMaker, CircuitStudio and SolidWorks PCB. KiCad imports compatible layouts. Binary 6.0 boards up to 8 MiB can show tracks, arcs, pads, fills and vias before full import. The initial drawing omits pours and approximates curved edges.",Edition-specific readers.
+PCB,.dip,TRUE,TRUE,TRUE,TRUE,FALSE,1.086,1.086,DipTrace board. Partial stored text index.,"Recover geometry, connectivity and project manifests."
+PCB,.fab,TRUE,TRUE,TRUE,TRUE,FALSE,,,Fabmaster PCB export.,
 PCB,.kicad_pcb,TRUE,TRUE,TRUE,TRUE,FALSE,0.529,0.529,"KiCad PCB layout (S-expression). Board outline dimensions, layer stackup count, footprint/component count, net count, track segment length.",
-PCB,.lay6,TRUE,TRUE,TRUE,FALSE,FALSE,0.822,0.822,Sprint Layout 6.,
-PCB,.lht,TRUE,TRUE,TRUE,FALSE,FALSE,1.068,1.068,Pcb-rnd layout.,
+PCB,.lay6,TRUE,TRUE,TRUE,TRUE,FALSE,0.822,0.822,Sprint Layout 6.,
+PCB,.lht,TRUE,TRUE,TRUE,TRUE,FALSE,1.068,1.068,Pcb-rnd layout.,
 PCB,.lyt,FALSE,FALSE,FALSE,FALSE,FALSE,,,Legacy Proteus layout.,Recover geometry and render symbols.
-PCB,.pcb,TRUE,TRUE,TRUE,FALSE,FALSE,0.786,0.786,"PADS ASCII and binary, P-CAD ASCII, gEDA, Protel AutoTrax 4/5 and limited DesignSpark or Easy-PC text. PADS 0x2021 and 0x2025–27 include outlines, rotated or mirrored footprints, pads, drills, traces, vias, pours and nets. Older SDB files may show only sections, references or nets.","Per-trace net assignment, full layer-specific pad stacks, paste and mask artwork, geometry for other PADS revisions and binary Logic designs."
-PCB,.PcbDoc,TRUE,TRUE,TRUE,FALSE,FALSE,4.391,358.463,"Altium Designer, CircuitMaker, CircuitStudio and SolidWorks PCB. KiCad imports compatible layouts. Binary 6.0 boards up to 8 MiB can show tracks, arcs, pads, fills and vias before full import. The initial drawing omits pours and approximates curved edges.",Edition-specific readers.
-PCB,.SWPcbDoc,TRUE,TRUE,TRUE,FALSE,FALSE,,,"Altium Designer, CircuitMaker, CircuitStudio and SolidWorks PCB. KiCad imports compatible layouts. Binary 6.0 boards up to 8 MiB can show tracks, arcs, pads, fills and vias before full import. The initial drawing omits pours and approximates curved edges.",Edition-specific readers.
-PCB,.txt,TRUE,TRUE,TRUE,FALSE,FALSE,,,Fabmaster PCB export.,
-PCB manufacturing,.cad,TRUE,TRUE,TRUE,FALSE,FALSE,2.064,2.064,GenCAD export.,
-PCB manufacturing,.cvg,TRUE,TRUE,TRUE,FALSE,FALSE,,,"IPC-2581 profiles, traces, pads, holes and placements. Custom pads and negative features are approximate.",
+PCB,.pcb,TRUE,TRUE,TRUE,TRUE,FALSE,0.786,0.786,"PADS ASCII and binary, P-CAD ASCII, gEDA, Protel AutoTrax 4/5 and limited DesignSpark or Easy-PC text. PADS 0x2021 and 0x2025–27 include outlines, rotated or mirrored footprints, pads, drills, traces, vias, pours and nets. Older SDB files may show only sections, references or nets.","Per-trace net assignment, full layer-specific pad stacks, paste and mask artwork, geometry for other PADS revisions and binary Logic designs."
+PCB,.PcbDoc,TRUE,TRUE,TRUE,TRUE,FALSE,4.391,358.463,"Altium Designer, CircuitMaker, CircuitStudio and SolidWorks PCB. KiCad imports compatible layouts. Binary 6.0 boards up to 8 MiB can show tracks, arcs, pads, fills and vias before full import. The initial drawing omits pours and approximates curved edges.",Edition-specific readers.
+PCB,.SWPcbDoc,TRUE,TRUE,TRUE,TRUE,FALSE,,,"Altium Designer, CircuitMaker, CircuitStudio and SolidWorks PCB. KiCad imports compatible layouts. Binary 6.0 boards up to 8 MiB can show tracks, arcs, pads, fills and vias before full import. The initial drawing omits pours and approximates curved edges.",Edition-specific readers.
+PCB,.txt,TRUE,TRUE,TRUE,TRUE,FALSE,,,Fabmaster PCB export.,
+PCB manufacturing,.cad,TRUE,TRUE,TRUE,TRUE,FALSE,2.064,2.064,GenCAD export.,
+PCB manufacturing,.cvg,TRUE,TRUE,TRUE,TRUE,FALSE,,,"IPC-2581 profiles, traces, pads, holes and placements. Custom pads and negative features are approximate.",
 PCB manufacturing,.drl,TRUE,TRUE,TRUE,TRUE,FALSE,1.256,1.256,"Excellon drill file. Tool count, hole count, coordinates format.",
-PCB manufacturing,.dsn,TRUE,TRUE,TRUE,FALSE,FALSE,1.378,1.378,"Specctra router design, identified by content.",
+PCB manufacturing,.dsn,TRUE,TRUE,TRUE,TRUE,FALSE,1.378,1.378,"Specctra router design, identified by content.",
 PCB manufacturing,.gbr,TRUE,TRUE,TRUE,TRUE,FALSE,,,"Gerber PCB fabrication and photoplot layers. Gerber X2 file attributes, layer roles and ordered polarity comparison for supported artwork. RS-274X header attributes (layer type, copper thickness, polarity, units).",
 PCB manufacturing,.gbrjob,TRUE,TRUE,TRUE,TRUE,FALSE,0.568,0.568,"KiCad Gerber Job specification (JSON board outline dimensions, multi-layer stackup [copper, dielectric, solder mask colors, silkscreen thicknesses], finish type, and layer-to-file mapping).",
-PCB manufacturing,.gcd,TRUE,TRUE,TRUE,FALSE,FALSE,2.085,2.085,GenCAD export.,
-PCB manufacturing,.gencad,TRUE,TRUE,TRUE,FALSE,FALSE,0.536,0.536,GenCAD export.,
+PCB manufacturing,.gcd,TRUE,TRUE,TRUE,TRUE,FALSE,2.085,2.085,GenCAD export.,
+PCB manufacturing,.gencad,TRUE,TRUE,TRUE,TRUE,FALSE,0.536,0.536,GenCAD export.,
 PCB manufacturing,.ger,TRUE,TRUE,TRUE,TRUE,FALSE,0.779,0.779,"Gerber PCB fabrication and photoplot layers. Gerber X2 file attributes, layer roles and ordered polarity comparison for supported artwork. RS-274X header attributes (layer type, copper thickness, polarity, units).",
-PCB manufacturing,.ipc-2581,TRUE,TRUE,TRUE,FALSE,FALSE,,,"IPC-2581 profiles, traces, pads, holes and placements. Custom pads and negative features are approximate.",
-PCB manufacturing,.ipc2581,TRUE,TRUE,TRUE,FALSE,FALSE,,,"IPC-2581 profiles, traces, pads, holes and placements. Custom pads and negative features are approximate.",
-PCB manufacturing,.odb,TRUE,TRUE,TRUE,FALSE,FALSE,,,"ODB++ archives. First board step, matrix, layer features, pads and placements.",
-PCB manufacturing,.odb++,TRUE,TRUE,TRUE,FALSE,FALSE,,,"ODB++ archives. First board step, matrix, layer features, pads and placements.",
+PCB manufacturing,.ipc-2581,TRUE,TRUE,TRUE,TRUE,FALSE,,,"IPC-2581 profiles, traces, pads, holes and placements. Custom pads and negative features are approximate.",
+PCB manufacturing,.ipc2581,TRUE,TRUE,TRUE,TRUE,FALSE,,,"IPC-2581 profiles, traces, pads, holes and placements. Custom pads and negative features are approximate.",
+PCB manufacturing,.odb,TRUE,TRUE,TRUE,TRUE,FALSE,,,"ODB++ archives. First board step, matrix, layer features, pads and placements.",
+PCB manufacturing,.odb++,TRUE,TRUE,TRUE,TRUE,FALSE,,,"ODB++ archives. First board step, matrix, layer features, pads and placements.",
 PCB manufacturing,.pho,TRUE,TRUE,TRUE,TRUE,FALSE,8.11,8.11,"Gerber PCB fabrication and photoplot layers. Gerber X2 file attributes, layer roles and ordered polarity comparison for supported artwork. RS-274X header attributes (layer type, copper thickness, polarity, units).",
 PCB manufacturing,.pos,TRUE,TRUE,TRUE,TRUE,FALSE,0.799,0.799,"Pick and place / component centroid file for automated surface-mount assembly (RefDes, package, layer [Top/Bottom], X/Y coordinates, and rotation angle).",
-PCB manufacturing,.tar,TRUE,TRUE,TRUE,FALSE,FALSE,,,"ODB++ archives. First board step, matrix, layer features, pads and placements.",
-PCB manufacturing,.tar.gz,TRUE,TRUE,TRUE,FALSE,FALSE,,,"ODB++ archives. First board step, matrix, layer features, pads and placements.",
-PCB manufacturing,.tgz,TRUE,TRUE,TRUE,FALSE,FALSE,10.813,10.813,"ODB++ archives. First board step, matrix, layer features, pads and placements.",
+PCB manufacturing,.tar,TRUE,TRUE,TRUE,TRUE,FALSE,,,"ODB++ archives. First board step, matrix, layer features, pads and placements.",
+PCB manufacturing,.tar.gz,TRUE,TRUE,TRUE,TRUE,FALSE,,,"ODB++ archives. First board step, matrix, layer features, pads and placements.",
+PCB manufacturing,.tgz,TRUE,TRUE,TRUE,TRUE,FALSE,10.813,10.813,"ODB++ archives. First board step, matrix, layer features, pads and placements.",
 PCB manufacturing,.xln,TRUE,TRUE,TRUE,TRUE,FALSE,0.649,0.649,"Excellon drill file. Tool count, hole count, coordinates format.",
-PCB manufacturing,.xml,TRUE,TRUE,TRUE,FALSE,FALSE,,,"IPC-2581 profiles, traces, pads, holes and placements. Custom pads and negative features are approximate.",
+PCB manufacturing,.xml,TRUE,TRUE,TRUE,TRUE,FALSE,,,"IPC-2581 profiles, traces, pads, holes and placements. Custom pads and negative features are approximate.",
 Performance trace,*.trace.json,TRUE,TRUE,TRUE,TRUE,FALSE,,,"Chrome trace arrays and traceEvents objects, B/E and X spans, instant and counter markers. Trace comparisons show counts, duration totals and means. No asynchronous flow reconstruction.",
 Performance trace,.etl,TRUE,TRUE,TRUE,FALSE,FALSE,0.625,0.625,"Windows ETW event headers and XPRESS buffers, timestamp ticks, CPU sample, switch, ISR and DPC markers, provider IDs and counts. No provider manifest or payload decoding.",
 Performance trace,.perfetto-trace,TRUE,TRUE,TRUE,FALSE,FALSE,0.851,0.851,"Perfetto (https://raw.githubusercontent.com/google/perfetto/main/protos/perfetto/trace/trace_packet.proto) track slices, instants, counters, interned names and ftrace scheduler switches. No general clock synchronization or SQL engine.",
@@ -1538,16 +1538,16 @@ Sampler program,.pgm,TRUE,TRUE,TRUE,FALSE,FALSE,0.904,0.904,"Akai MPC1000 PGM 1.
 Schema,.capnp,FALSE,FALSE,FALSE,FALSE,FALSE,,,Cap’n Proto definition. Workbench Structured Data handles self-contained schemas and bytes. Files has the generic text fallback.,"Add syntax highlighting and explicit schema support to Files, Canvas and the little screen."
 Schema,.proto,TRUE,TRUE,TRUE,TRUE,TRUE,0.876,3.211,Protocol Buffers definition. Highlighted source and editing in Files. Workbench Structured Data handles compatible schemas and bytes.,
 Schema,.thrift,TRUE,TRUE,TRUE,TRUE,TRUE,0.94,9.325,Apache Thrift IDL,
-Schematic,.asc,TRUE,TRUE,TRUE,FALSE,FALSE,,,PADS Logic or PowerLogic first schematic sheet in an identified export.,
-Schematic,.csa,TRUE,TRUE,TRUE,FALSE,FALSE,0.84,0.84,CADSTAR .cpa board and .csa schematic archives. Schematic preview uses first-sheet paths and component origins.,
-Schematic,.dbk,TRUE,TRUE,TRUE,FALSE,FALSE,,,OrCAD Capture backup with a matching header. First page or directory index.,
-Schematic,.dch,TRUE,TRUE,TRUE,FALSE,FALSE,1.136,1.136,DipTrace schematic. Partial stored text index.,"Recover geometry, connectivity and project manifests."
-Schematic,.dsn,TRUE,TRUE,TRUE,FALSE,FALSE,,,OrCAD Capture first page or directory index. Proteus ISIS wire paths and sheet labels. Specctra router data has a different signature.,Complete Proteus symbol rendering.
+Schematic,.asc,TRUE,TRUE,TRUE,TRUE,FALSE,,,PADS Logic or PowerLogic first schematic sheet in an identified export.,
+Schematic,.csa,TRUE,TRUE,TRUE,TRUE,FALSE,0.84,0.84,CADSTAR .cpa board and .csa schematic archives. Schematic preview uses first-sheet paths and component origins.,
+Schematic,.dbk,TRUE,TRUE,TRUE,TRUE,FALSE,,,OrCAD Capture backup with a matching header. First page or directory index.,
+Schematic,.dch,TRUE,TRUE,TRUE,TRUE,FALSE,1.136,1.136,DipTrace schematic. Partial stored text index.,"Recover geometry, connectivity and project manifests."
+Schematic,.dsn,TRUE,TRUE,TRUE,TRUE,FALSE,,,OrCAD Capture first page or directory index. Proteus ISIS wire paths and sheet labels. Specctra router data has a different signature.,Complete Proteus symbol rendering.
 Schematic,.kicad_sch,TRUE,TRUE,TRUE,TRUE,FALSE,3.302,3.302,"KiCad schematic (S-expression). Sheet title, symbol count, wire/bus count, net labels.",
-Schematic,.ms1x,TRUE,TRUE,TRUE,FALSE,FALSE,6.491,6.491,NI Multisim numbered formats .ms10–.ms19. Compressed wire paths and labels tested with MS13 and MS14.,
-Schematic,.sch,TRUE,TRUE,TRUE,FALSE,FALSE,1.155,1.155,"EAGLE XML first sheet with embedded gates. Binary EAGLE 4–5 wires, junctions and labels. Legacy KiCad markers, PADS Logic, gEDA / Lepton linework and Qucs-S wiring. DesignSpark and Easy-PC may show indexed text only.",EAGLE binary symbol art and later sheets. Recover geometry and connectivity from indexed designs.
-Schematic,.SchDoc,TRUE,TRUE,TRUE,FALSE,FALSE,0.804,0.804,Altium schematic drawing.,
-Schematic,.txt,TRUE,TRUE,TRUE,FALSE,FALSE,,,PADS Logic or PowerLogic first schematic sheet in an identified export.,
+Schematic,.ms1x,TRUE,TRUE,TRUE,TRUE,FALSE,6.491,6.491,NI Multisim numbered formats .ms10–.ms19. Compressed wire paths and labels tested with MS13 and MS14.,
+Schematic,.sch,TRUE,TRUE,TRUE,TRUE,FALSE,1.155,1.155,"EAGLE XML first sheet with embedded gates. Binary EAGLE 4–5 wires, junctions and labels. Legacy KiCad markers, PADS Logic, gEDA / Lepton linework and Qucs-S wiring. DesignSpark and Easy-PC may show indexed text only.",EAGLE binary symbol art and later sheets. Recover geometry and connectivity from indexed designs.
+Schematic,.SchDoc,TRUE,TRUE,TRUE,TRUE,FALSE,0.804,0.804,Altium schematic drawing.,
+Schematic,.txt,TRUE,TRUE,TRUE,TRUE,FALSE,,,PADS Logic or PowerLogic first schematic sheet in an identified export.,
 Scientific data,.cdf,FALSE,FALSE,FALSE,FALSE,FALSE,,,NASA Common Data Format.,"Variables, dimensions, time axes and attributes. Identify it separately from NetCDF and ANDI CDF."
 Scientific data,.dta,FALSE,FALSE,FALSE,FALSE,FALSE,,,Stata.,"Preserve value labels, missing-value conventions, types and distributions in paged tables."
 Scientific data,.h4,TRUE,TRUE,TRUE,FALSE,FALSE,77.856,77.856,"First plane, slice selector, heatmap, profile and histogram. Up to 512 fields and 192 × 192 samples. HDF4 scientific datasets and HDF5 dataset trees, types, dimensions and attributes. External and virtual HDF5 datasets show metadata only.",

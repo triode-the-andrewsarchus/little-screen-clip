@@ -13,6 +13,8 @@ harness = false
 test-support = ["clip-diagram-protocol/test-support"]
 
 [dependencies]
+clip-file-formats = { path = "../clip-file-formats" }
+serde_json.workspace = true
 clip-kernels = { path = "../clip-kernels" }
 little-clip-core = { path = "../little-clip-core" }
 clip-orbit = { path = "../clip-orbit" }
@@ -31,7 +33,6 @@ scraper = { version = "0.27", default-features = false }
 
 [dev-dependencies]
 little-clip-scene = { path = "../little-clip-scene" }
-serde_json.workspace = true
 clip-diagrams = { path = "../clip-diagrams", features = ["test-support"] }
 tempfile = "3.27"
 

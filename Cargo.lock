@@ -8065,6 +8065,7 @@ version = "0.1.0"
 dependencies = [
  "clip-diagram-protocol",
  "clip-diagrams",
+ "clip-file-formats",
  "clip-kernels",
  "clip-orbit",
  "fontdue",

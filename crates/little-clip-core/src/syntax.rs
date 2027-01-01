@@ -574,7 +574,7 @@ static LANGUAGES: &[LanguageSpec] = &[
     LanguageSpec::new("vhdl", "VHDL", &["vhd", "vhdl"], "c", &["vhd"]),
     LanguageSpec::new("vim", "Vim script", &["vim", "vimrc"], "txt", &[]),
     LanguageSpec::new("vult", "Vult", &["vult"], "c", &[]),
-    LanguageSpec::new("wat", "WebAssembly", &["wat", "wasm"], "lisp", &[]),
+    LanguageSpec::new("wat", "WebAssembly", &["wat"], "lisp", &["wasm"]),
     LanguageSpec::new("wavedrom", "WaveDrom", &[], "json", &[]),
     LanguageSpec::new(
         "wavejson",
@@ -843,6 +843,9 @@ mod tests {
 
     #[test]
     fn syntax_catalog_preserves_extension_and_fallback_aliases() {
+        assert_eq!(map_extension_to_language("wat"), Some("wat"));
+        assert_eq!(map_extension_to_language("wasm"), None);
+        assert_eq!(syntect_fallback("wasm"), "lisp");
         let mut extensions = std::collections::HashSet::new();
         for spec in LANGUAGES {
             assert_eq!(language_display_name(spec.id), spec.name);

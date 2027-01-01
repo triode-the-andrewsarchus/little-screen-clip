@@ -616,9 +616,7 @@ impl FileManagerApp {
                         if little_clip_core::audio::is_audio_path(&path)
                             || little_clip_core::audio::is_ambiguous_audio_path(&path)
                             || little_clip_core::animation::is_video_path(&path)
-                            || path.extension().is_some_and(|e| {
-                                e.eq_ignore_ascii_case("mid") || e.eq_ignore_ascii_case("midi")
-                            })
+                            || little_clip_core::file_format::is_midi(&path)
                         {
                             self.browser.stop_previews();
                         }

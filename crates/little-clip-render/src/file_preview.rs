@@ -1,5 +1,8 @@
 //! File previews prepared by the frame worker before card rasterization.
+mod details;
+mod electronics;
 mod engineering;
+pub(crate) use details::Summary;
 use little_clip_core::{
     ClipItem, ClipPayload, ImageThumbnail,
     brushes::BrushLibrary,
@@ -38,6 +41,7 @@ pub(crate) struct Iq {
 }
 
 pub(crate) enum Preview {
+    Summary(Summary),
     Page(Page),
     Spreadsheet {
         title: String,
@@ -63,6 +67,15 @@ pub(crate) enum Preview {
 }
 
 impl Preview {
+    fn thumbnail(thumbnail: ImageThumbnail) -> Self {
+        Self::Page(Page {
+            width: 0,
+            height: 0,
+            thumbnail,
+            symbol_sources: SymbolSources::default(),
+        })
+    }
+
     fn companion_sources_current(&self) -> bool {
         match self {
             Self::Page(page) => page.symbol_sources.is_current(),
@@ -74,6 +87,7 @@ impl Preview {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
+    Copied,
     Pdf,
     Office,
     Spreadsheet,
@@ -160,7 +174,7 @@ impl crate::ScreenRenderer {
             return self.minecraft_preview(path);
         }
         let extension = little_clip_core::diagram::Format::source_extension_hint(path);
-        let kind = file_kind(path, documents, extension)?;
+        let kind = file_kind(path, documents)?;
         let source = FileSource::capture(path).ok()?;
         {
             let mut cache = self
@@ -232,6 +246,11 @@ impl crate::ScreenRenderer {
                     label: Some(trajectory.name),
                 })
             });
+        }
+        if kind == Kind::Copied {
+            return readers(path)
+                .find_map(|read| read(path, &cancel))
+                .or_else(|| load(path, file_kind(path, false)?, extension));
         }
         load(path, kind, extension)
     }
@@ -320,7 +339,27 @@ impl crate::ScreenRenderer {
     }
 }
 
-fn file_kind(path: &Path, documents: bool, extension: Option<&str>) -> Option<Kind> {
+type ReadPreview = fn(&Path, &AtomicBool) -> Option<Preview>;
+type Candidate = fn(&Path) -> bool;
+
+// Try signature-aware readers before their more general alternatives.
+// In particular, a PCB project can also be a ZIP file or plain text.
+fn readers(path: &Path) -> impl Iterator<Item = ReadPreview> + '_ {
+    const READERS: &[(Candidate, ReadPreview)] = &[
+        (electronics::candidate, electronics::load),
+        (details::candidate, details::load),
+    ];
+    READERS
+        .iter()
+        .filter_map(move |(accepts, read)| accepts(path).then_some(*read))
+}
+
+fn file_kind(path: &Path, documents: bool) -> Option<Kind> {
+    // A copied file is explicit user input. A message containing a path
+    // must not trigger additional document, package or binary readers.
+    if documents && readers(path).next().is_some() {
+        return Some(Kind::Copied);
+    }
     match Format::for_path(path) {
         Some(Format::Geography) => return Some(Kind::Geography),
         Some(Format::Eda) => return Some(Kind::Eda),
@@ -333,11 +372,13 @@ fn file_kind(path: &Path, documents: bool, extension: Option<&str>) -> Option<Ki
         }
         _ => {}
     };
+    ordinary_kind(path, documents)
+}
+
+fn ordinary_kind(path: &Path, documents: bool) -> Option<Kind> {
     let kind = if spreadsheet::is_spreadsheet_file(path) {
         Kind::Spreadsheet
-    } else if extension.is_some_and(|value| {
-        value.eq_ignore_ascii_case("mid") || value.eq_ignore_ascii_case("midi")
-    }) {
+    } else if little_clip_core::file_format::is_midi(path) {
         Kind::Midi
     } else if little_clip_core::brushes::is_brush_file(path) {
         Kind::Brush
@@ -359,19 +400,13 @@ fn file_kind(path: &Path, documents: bool, extension: Option<&str>) -> Option<Ki
 
 fn load(path: &Path, kind: Kind, extension: Option<&str>) -> Option<Preview> {
     match kind {
-        Kind::Geography | Kind::Trajectory | Kind::EngineeringCandidate => None,
+        Kind::Copied | Kind::Geography | Kind::Trajectory | Kind::EngineeringCandidate => None,
         Kind::Engineering(format) => engineering::load(path, format, &AtomicBool::new(false)),
         Kind::Embroidery => {
             let cancelled = AtomicBool::new(false);
             let design = little_clip_core::embroidery::Design::read(path, &cancelled).ok()?;
             let thumbnail = design.thumbnail([320, 220], &cancelled).ok()?;
-            Some(Preview::Page(Page {
-                // These dimensions describe source pixels, which stitch files lack.
-                width: 0,
-                height: 0,
-                thumbnail,
-                symbol_sources: SymbolSources::default(),
-            }))
+            Some(Preview::thumbnail(thumbnail))
         }
         Kind::Eda => load_eda_page(path),
         Kind::Pdf | Kind::Office => load_page(path, kind == Kind::Office).map(Preview::Page),
