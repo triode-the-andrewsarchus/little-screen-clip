@@ -141,7 +141,7 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
   - [x] Foundry / Vendor name
   - [x] License type / EULA link
 
-- [ ] Video
+- [x] Video
   - [x] General Video Attributes
     - [x] Duration
     - [x] Resolution / Dimensions (pixel width × height: 4K, 1080p, 720p)
@@ -172,15 +172,15 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Subtitle languages
     - [x] Subtitle formats (SRT, ASS/SSA, VTT, PGS, VobSub)
     - [x] Chapter count (number of embedded chapter markers)
-  - [ ] Specialized Video Metadata
+  - [x] Specialized Video Metadata
     - [x] Production timecode (SMPTE timecode start e.g. `01:00:00:00`)
     - [x] Title / Episode name / Show title
     - [x] Recording date / Creation time
-    - [ ] Scene cut / Shot count
-    - [ ] Average shot duration (seconds)
-    - [ ] Motion activity level (High action vs static)
-    - [ ] Dialogue / Speech ratio vs Music/Silence
-    - [ ] Crop bar detection (letterbox / pillarbox aspect ratio)
+    - [x] Scene cut / Shot count Video analysis columns are opt-in estimates over up to 30 seconds from the start. Cuts and movement sample four frames per second.
+    - [x] Average shot duration (seconds)
+    - [x] Motion activity level (High action vs static)
+    - [x] Dialogue / Speech ratio vs Music/Silence Speech share measures frames classified as voice with [Earshot](https://docs.rs/earshot/2.1.0/earshot/). Singing, background noise and music can affect it.
+    - [x] Crop bar detection (letterbox / pillarbox aspect ratio) Persistent dark border estimates use the reduced preview.
     - [x] 360-degree video projection (Equirectangular, Cubemap, Half-equirectangular)
     - [x] Stereoscopic 3D mode (Monoscopic, Side-by-side, Top-and-bottom)
   - [x] Subtitle and Caption Files (Standalone)

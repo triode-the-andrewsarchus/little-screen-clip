@@ -1757,14 +1757,13 @@ mod tests {
                     .copied()
                     .filter(|f| !f.fields().is_empty())
                 {
+                    let visible = metadata.visible_fields(family).collect::<Vec<_>>();
                     for width in [510.0, 635.0, 844.0, 1120.0, 1900.0, 3640.0] {
                         let header = Rect::from_min_size(pos2(8.0, 40.0), vec2(width, ROW_HEIGHT));
                         let plain = ListColumns::new(header);
                         let mut offset = 0;
-                        while offset < family.fields().len() {
-                            metadata
-                                .column_focus
-                                .insert(family, family.fields()[offset]);
+                        while offset < visible.len() {
+                            metadata.column_focus.insert(family, visible[offset]);
                             let columns = plain.for_family(Some(family), &metadata);
                             let page = columns.metadata.unwrap();
                             assert_eq!(page.first, offset);

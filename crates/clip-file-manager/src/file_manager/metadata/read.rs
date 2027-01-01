@@ -10,7 +10,7 @@ mod science;
 mod sound;
 mod storage;
 use super::{
-    Entry, Field, ResultSummary, Summary,
+    Choices, Entry, Field, ResultSummary, Summary,
     sorting::{self, Category},
 };
 use little_clip_core::file_format::lowercase_extension;
@@ -24,7 +24,12 @@ pub(super) fn supported(entry: &Entry) -> bool {
     super::identify::candidate(entry) || !sorting::family(entry).fields().is_empty()
 }
 
+#[cfg(test)]
 pub(super) fn load(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
+    with_choices(entry, &Choices::default(), cancel)
+}
+
+pub(super) fn with_choices(entry: &Entry, choices: &Choices, cancel: &AtomicBool) -> ResultSummary {
     use super::super::filesystem::check_revision;
     if cancel.load(Ordering::Relaxed) {
         return Err("Metadata read cancelled".into());
@@ -33,7 +38,7 @@ pub(super) fn load(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
     let out = if entry.directory {
         package(entry, cancel)?
     } else {
-        regular(entry, cancel)?
+        regular(entry, choices, cancel)?
     };
     check_revision(&entry.path, entry.revision)?;
     if cancel.load(Ordering::Relaxed) {
@@ -71,7 +76,7 @@ fn package(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
     Ok(out)
 }
 
-fn regular(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
+fn regular(entry: &Entry, choices: &Choices, cancel: &AtomicBool) -> ResultSummary {
     let (mut file, source) =
         crate::file_source::ReadCheck::default().open(&entry.path, None, cancel)?;
     let initial = sorting::family(entry);
@@ -81,7 +86,7 @@ fn regular(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
         use std::io::Seek;
         file.rewind().map_err(|e| e.to_string())?;
         // Losing an optional tag must not undo positive format identification.
-        if let Err(error) = read_tags(family, entry, &mut file, cancel, &mut out)
+        if let Err(error) = read_tags(family, entry, &mut file, choices, cancel, &mut out)
             && initial == family
         {
             return Err(error);
@@ -118,12 +123,20 @@ struct Input<'a> {
     file: &'a mut File,
     cancel: &'a AtomicBool,
     ext: &'a str,
+    choices: &'a Choices,
+}
+
+impl Input<'_> {
+    fn wants(&self, fields: &[Field]) -> bool {
+        fields.iter().any(|&f| self.choices.enabled(self.family, f))
+    }
 }
 
 fn read_tags(
     family: Category,
     entry: &Entry,
     file: &mut File,
+    choices: &Choices,
     cancel: &AtomicBool,
     out: &mut Summary,
 ) -> Result<(), String> {
@@ -134,6 +147,7 @@ fn read_tags(
         file,
         cancel,
         ext: &ext,
+        choices,
     };
     match family {
         Category::Array
@@ -783,6 +797,26 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn sampled_video_fields_require_a_column_request_and_use_the_held_movie() {
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../little-clip-core/tests/fixtures/video/playback-tracks.mkv");
+        let folder = tempfile::tempdir().unwrap();
+        let movie = folder.path().join("tracks.mkv");
+        std::fs::copy(source, &movie).unwrap();
+        let row = entry(&movie);
+        let token = AtomicBool::new(false);
+        let mut choices = Choices::default();
+        let normal = with_choices(&row, &choices, &token).unwrap();
+        assert!(normal.value(Field::Speech).is_none() && normal.value(Field::Cuts).is_none());
+        for field in [Field::Speech, Field::Cuts] {
+            choices.edit(Category::Video, super::super::ColumnEdit::Show(field, true));
+        }
+        let sample = with_choices(&row, &choices, &token).unwrap();
+        assert!(sample.value(Field::Speech).is_some(), "{sample:?}");
+        assert!(sample.value(Field::Cuts).is_some(), "{sample:?}");
     }
 
     #[test]

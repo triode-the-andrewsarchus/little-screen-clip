@@ -147,7 +147,12 @@ impl Metadata {
                 if response.changed() {
                     action = Some(ColumnEdit::Show(field, visible));
                 }
-                if field == Field::Sha256 {
+                if Field::OPTIONAL.contains(&field) {
+                    response.on_hover_text(match family{
+                        Category::Video=>"Optional estimate from up to the first 30 seconds. Decodes a small sample on a background worker.",
+                        _=>"This column is read only when selected.",
+                    });
+                } else if field == Field::Sha256 {
                     response.on_hover_text("Reads the whole file on a background worker. Skips links and files over 256 MiB.");
                 }
             }

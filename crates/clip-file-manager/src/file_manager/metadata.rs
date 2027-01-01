@@ -1,4 +1,4 @@
-//! Small revision-checked summaries for grouped List columns; no waveform or cover decoding.
+//! Revision-checked summaries for grouped List columns. Analysis is opt-in.
 use super::{
     filesystem::{Directory, Entry},
     preview_job::Task,

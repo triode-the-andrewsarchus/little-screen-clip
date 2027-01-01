@@ -69,7 +69,7 @@ categories! {
     RadioProgramming => "Radio programming" [],
     Flowgraph => "Signal flowgraphs" [],
     IqCapture => "SDR recordings" [],
-    Video => "Video" [Duration, Width, Height, Codec, Fps, Resolution, Aspect, MediaFormat, DisplayAspect, PixelAspect, VideoBps, Bitrate, Cadence, Frames, ColorDepth, Chroma, Profile, Primaries, Transfer, ColorSpace, Scan, VideoStreams, AudioTracks, AudioCodec, Channels, Layout, Rate, AudioLanguages, SubtitleTracks, SubtitleLanguages, SubtitleCodecs, Chapters, Timecode, Title, Show, Episode, Captured, Projection, StereoMode],
+    Video => "Video" [Duration, Width, Height, Codec, Fps, Resolution, Aspect, MediaFormat, DisplayAspect, PixelAspect, VideoBps, Bitrate, Cadence, Frames, ColorDepth, Chroma, Profile, Primaries, Transfer, ColorSpace, Scan, VideoStreams, AudioTracks, AudioCodec, Channels, Layout, Rate, AudioLanguages, SubtitleTracks, SubtitleLanguages, SubtitleCodecs, Chapters, Timecode, Title, Show, Episode, Captured, Projection, StereoMode, Cuts, ShotLength, MotionScore, ActiveAspect, Bars, Speech],
     Subtitle => "Subtitles" [Cues, Duration, Language, MediaFormat],
     Scene => "3D models" [Vertices, Faces, Points, Objects, Materials, Joints, Cameras, Photos, Scans, Version, MediaFormat],
     Material => "Materials" [Materials, Textures, FirstMaterial, Roughness, Shininess],

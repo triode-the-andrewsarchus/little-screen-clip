@@ -329,6 +329,12 @@ fields! {
     Layout => "Speaker layout" [135.0],
     Episode => "Episode",
     Show => "Show",
+    Cuts => "Sample cuts" [116.0],
+    ShotLength => "Mean shot" [108.0],
+    MotionScore => "Motion" [99.0],
+    ActiveAspect => "Content aspect" [136.0],
+    Bars => "Black bars" [118.0],
+    Speech => "Speech share" [126.0],
     Filename => "Filename",
 }
 
@@ -351,7 +357,14 @@ impl Field {
         Self::ReadOnly,
         Self::Sha256,
     ];
-    pub const OPTIONAL: &[Self] = &[];
+    pub const OPTIONAL: &[Self] = &[
+        Self::Cuts,
+        Self::ShotLength,
+        Self::MotionScore,
+        Self::ActiveAspect,
+        Self::Bars,
+        Self::Speech,
+    ];
     pub fn opt_in(self) -> bool {
         Self::UNIVERSAL.contains(&self) || Self::OPTIONAL.contains(&self)
     }

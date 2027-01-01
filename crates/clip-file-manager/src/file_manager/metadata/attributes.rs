@@ -32,7 +32,7 @@ impl Lookup {
     ) -> ResultSummary {
         let regular = eligible(entry);
         let result = if regular {
-            read::load(entry, cancel)
+            read::with_choices(entry, choices, cancel)
         } else {
             Ok(Summary::default())
         };

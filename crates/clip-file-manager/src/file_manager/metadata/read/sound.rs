@@ -9,6 +9,7 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
         file,
         ext,
         cancel,
+        ..
     } = input;
     match family {
         Category::Audio => audio(entry, cancel, out),

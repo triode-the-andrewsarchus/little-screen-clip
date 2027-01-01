@@ -2097,6 +2097,7 @@ dependencies = [
  "clip-transfers",
  "clip-ui",
  "csv",
+ "earshot",
  "eframe",
  "egui",
  "egui-winit",
@@ -4200,6 +4201,12 @@ checksum = "57c2a99f740b1debac0d82d9072062660665b1fc066f5971e454f2a4e7db5893"
 dependencies = [
  "roxmltree 0.21.2",
 ]
+
+[[package]]
+name = "earshot"
+version = "2.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1f32de4d1fe8550b1b82514d26935604a9a36a8166bfffd805fb9c3134693624"
 
 [[package]]
 name = "ebur128"
