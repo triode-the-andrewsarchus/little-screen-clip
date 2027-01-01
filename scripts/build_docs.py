@@ -342,7 +342,7 @@ def build_frames(target, site, root, strips):
                     *ARTWORK_READERS,
                     'openscad', 'ifc', 'usdz', 'usd', 'vrml', 'x3d', 'collada', 'studio-mesh', 'step'}:
                 wait = 2800
-            if key in {'gaussian', 'office', 'video', 'minecraft', 'screen-viewer-office'}:
+            if key in {'gaussian', 'office', 'visio', 'video', 'minecraft', 'screen-viewer-office'}:
                 wait = 3800
             if key in {'screen-tool-character-lookup', 'screen-viewer-video', 'screen-tool-antenna-coverage'}:
                 wait = 5000

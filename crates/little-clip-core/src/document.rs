@@ -15,6 +15,7 @@ use std::time::Duration;
 mod formats;
 mod isolated;
 mod summary;
+mod visio;
 pub use summary::{OfficeSummary, office_summary};
 
 /// Returns `true` if the path has a supported office document extension.
@@ -292,7 +293,9 @@ pub fn render_to_markdown(input: &Path) -> Result<String, String> {
             formats::Package::LegacySlideshow if format != Some(anydoc::Format::Ppt) => {
                 return Err("Expected a binary PowerPoint slideshow".into());
             }
-            formats::Package::AbiWord | formats::Package::MasterDocument => {
+            formats::Package::AbiWord
+            | formats::Package::MasterDocument
+            | formats::Package::Visio => {
                 return Err("This document requires a guarded LibreOffice PDF preview".into());
             }
             formats::Package::Existing | formats::Package::LegacySlideshow => (),

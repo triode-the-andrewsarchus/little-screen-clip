@@ -368,6 +368,7 @@ Compare the first two examples. Pikchr and Mermaid describe the same three steps
 | [JSON Canvas](strip:canvas) | .canvas | Board overview with a node list. Select a node to open the [canvas viewer](../Studios/documents-user.md#json-canvas) at its position. |
 | [BPMN](strip:bpmn) | .bpmn .bpmn2 .xml | Business process diagram. |
 | [Timing and hardware](strip:timing) | .wavejson .wavedrom .json .json5 .symbolator .symbolator.v .symbolator.vlog .symbolator.vhd .symbolator.vhdl | Signal timing or hardware ports. |
+| [Visio drawings](strip:visio) | .vsdx .vdx .vsd | Browse pages, zoom in on connectors and search labels in the rendered drawing. Requires LibreOffice Draw and bubblewrap. |
 | [Drawing editors](strip:editors) | .excalidraw .excalidraw.json .json .drawio .dio .drawio.xml .dio.xml .xml | Excalidraw or diagrams.net drawing. |
 | [Wiring](strip:wiring) | .wireviz .wire.yaml .wire.yml .yaml .yml | WireViz harness. |
 | [UML and architecture](strip:uml) | .nomnoml .noml .plantuml .puml .pu .iuml .structurizr .dsl .umlet .uxf .xml | Class, deployment, sequence or architecture drawing. |

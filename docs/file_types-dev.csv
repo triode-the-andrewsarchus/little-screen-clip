@@ -771,7 +771,7 @@ Diagram,.symbolator.vlog,TRUE,TRUE,TRUE,TRUE,TRUE,,,"Symbolator Verilog source. 
 Diagram,.tikz,TRUE,TRUE,TRUE,TRUE,TRUE,39.773,39.773,TikZ figure editing for supported literal geometry and native PGF/plot previews. Binary PGF images are outside this editor.,
 Diagram,.umlet,TRUE,TRUE,TRUE,TRUE,TRUE,2.143,2.143,"UMLet classes, members and relations (diagrams/layout-editor-user.md) with a local Java 11+ preview.",
 Diagram,.uxf,TRUE,TRUE,TRUE,TRUE,TRUE,17.325,17.325,"UMLet classes, members and relations (diagrams/layout-editor-user.md) with a local Java 11+ preview.",
-Diagram,.vdx,FALSE,FALSE,FALSE,FALSE,FALSE,,,Microsoft Visio drawing,"Render pages, shapes and connectors."
+Diagram,.vdx,TRUE,TRUE,TRUE,TRUE,FALSE,,,"Visio page rendering through isolated LibreOffice Draw with bubblewrap. Read-only zoom, page navigation and text search.","Inspect individual shapes, connector endpoints and layers."
 Diagram,.vega,TRUE,TRUE,TRUE,TRUE,TRUE,24.844,24.844,"Vega (diagrams/vega-editor-user.md) marks, field mapping, records and scale controls with static previews.",
 Diagram,.vega-lite,TRUE,TRUE,TRUE,TRUE,TRUE,,,"Vega-Lite charts with inline data, field encodings and live previews.",
 Diagram,.vega-lite.json,TRUE,TRUE,TRUE,TRUE,TRUE,72.322,72.322,"Vega-Lite (diagrams/vega-editor-user.md) field mapping, layers, summaries and direct point edits with static previews.",
@@ -780,8 +780,8 @@ Diagram,.vegalite,TRUE,TRUE,TRUE,TRUE,TRUE,69.988,69.988,"Vega-Lite (diagrams/ve
 Diagram,.vegalite.json,TRUE,TRUE,TRUE,TRUE,TRUE,69.885,69.885,"Vega-Lite (diagrams/vega-editor-user.md) field mapping, layers, summaries and direct point edits with static previews.",
 Diagram,.vg.json,TRUE,TRUE,TRUE,TRUE,TRUE,24.589,24.589,"Vega (diagrams/vega-editor-user.md) marks, field mapping, records and scale controls with static previews.",
 Diagram,.vl.json,TRUE,TRUE,TRUE,TRUE,TRUE,73.837,73.837,"Vega-Lite (diagrams/vega-editor-user.md) field mapping, layers, summaries and direct point edits with static previews.",
-Diagram,.vsd,FALSE,FALSE,FALSE,FALSE,FALSE,,,Microsoft Visio drawing,"Render pages, shapes and connectors."
-Diagram,.vsdx,FALSE,FALSE,FALSE,FALSE,FALSE,,,Microsoft Visio drawing,"Render pages, shapes and connectors."
+Diagram,.vsd,TRUE,TRUE,TRUE,TRUE,FALSE,,,"Visio page rendering through isolated LibreOffice Draw with bubblewrap. Read-only zoom, page navigation and text search.","Inspect individual shapes, connector endpoints and layers."
+Diagram,.vsdx,TRUE,TRUE,TRUE,TRUE,FALSE,,,"Visio page rendering through isolated LibreOffice Draw with bubblewrap. Read-only zoom, page navigation and text search.","Inspect individual shapes, connector endpoints and layers."
 Diagram,.vss,FALSE,FALSE,FALSE,FALSE,FALSE,,,Microsoft Visio stencil,Browse stencil shapes.
 Diagram,.vst,FALSE,FALSE,FALSE,FALSE,FALSE,,,Microsoft Visio template (also used by VST audio plugins).,Preview template pages and distinguish audio plugins.
 Diagram,.wavedrom,TRUE,TRUE,TRUE,TRUE,TRUE,28.59,28.59,"WaveDrom timing, register and logic editors (diagrams/wavedrom-editing-user.md) with linked source and native preview.",

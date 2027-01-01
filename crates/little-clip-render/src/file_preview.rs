@@ -562,6 +562,20 @@ mod tests {
         copied(&path)
     }
 
+    #[test]
+    #[ignore = "requires LibreOffice Draw, bubblewrap and Poppler"]
+    fn visio_clipboard_uses_the_rendered_drawing() {
+        let renderer = crate::ScreenRenderer::new(Default::default()).unwrap();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../little-clip-core/tests/fixtures/office/process.vsdx");
+        let item = ClipItem::from_files(vec![path]);
+        let preview = renderer.file_preview(&item);
+        let Some(Preview::Page(page)) = preview.as_deref() else {
+            panic!("expected drawing")
+        };
+        assert!(page.thumbnail.width > page.thumbnail.height);
+    }
+
     pub(super) fn summary(path: &Path) -> Summary {
         let Some(Preview::Summary(card)) = copied(path) else {
             panic!("No summary for {}", path.display())

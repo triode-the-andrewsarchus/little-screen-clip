@@ -34,10 +34,10 @@ pub fn office_summary(path: &Path, cancel: &AtomicBool) -> Option<OfficeSummary>
     let format = super::formats::identify(path)?;
     let (mut input, source) = ReadCheck::default().open(path, None, cancel).ok()?;
     let summary = match format.extension {
-        "abw" | "rtf" => flat_document(&mut input, format.extension == "abw")?,
-        "doc" | "ppt" | "pps" => {
+        ext @ ("abw" | "rtf" | "vdx") => flat_document(&mut input, ext)?,
+        ext @ ("doc" | "ppt" | "pps" | "vsd") => {
             let (bytes, _) = read_held_snapshot(&mut input, 16 << 20).ok()?;
-            legacy(&bytes, format.extension == "doc")?
+            legacy(&bytes, ext)?
         }
         _ => package(input.try_clone().ok()?, format, cancel)?,
     };
@@ -47,19 +47,33 @@ pub fn office_summary(path: &Path, cancel: &AtomicBool) -> Option<OfficeSummary>
     .then_some(summary)
 }
 
-fn flat_document(input: &mut File, abiword: bool) -> Option<OfficeSummary> {
-    let limit = if abiword { 512 << 10 } else { 64 << 10 };
+fn flat_document(input: &mut File, ext: &str) -> Option<OfficeSummary> {
+    let limit = match ext {
+        "vdx" => 4 << 20,
+        "abw" => 512 << 10,
+        _ => 64 << 10,
+    };
     let (bytes, _) = read_held_snapshot(input, limit).ok()?;
-    let excerpt = if abiword {
-        let xml = super::isolated::abiword_xml(&bytes).ok()?;
-        excerpt(xml.root_element(), &["c", "p"])
-    } else {
-        flat_rtf(&bytes)?
+    let excerpt = match ext {
+        "vdx" => {
+            let doc = super::visio::drawing(&bytes).ok()?;
+            let page = doc.descendants().find(|n| n.has_tag_name("Page"))?;
+            excerpt(page, &["Text"])
+        }
+        "abw" => {
+            let xml = super::isolated::abiword_xml(&bytes).ok()?;
+            excerpt(xml.root_element(), &["c", "p"])
+        }
+        _ => flat_rtf(&bytes)?,
     };
     Some(OfficeSummary {
         thumbnail: None,
         excerpt,
-        label: "Document excerpt",
+        label: if ext == "vdx" {
+            "Diagram excerpt"
+        } else {
+            "Document excerpt"
+        },
     })
 }
 
@@ -81,6 +95,7 @@ fn package(
             ("content.xml", "Document excerpt")
         }
         "docx" | "docm" | "dotx" | "dotm" => ("word/document.xml", "Document excerpt"),
+        "vsdx" => ("visio/pages/page1.xml", "Diagram excerpt"),
         _ => ("ppt/slides/slide1.xml", "Slide excerpt"),
     };
     if !archive.by_name(body).is_ok_and(|member| member.is_file()) {
@@ -139,13 +154,19 @@ fn xml(bytes: &[u8]) -> Option<roxmltree::Document<'_>> {
 
 fn xml_excerpt(bytes: &[u8]) -> Option<String> {
     let doc = xml(bytes)?;
-    Some(excerpt(doc.root_element(), &["t", "p", "h", "span"]))
+    Some(excerpt(
+        doc.root_element(),
+        &["t", "p", "h", "span", "Text"],
+    ))
 }
 
 fn excerpt(root: roxmltree::Node<'_, '_>, run_elements: &[&str]) -> String {
     let mut text = String::new();
     for node in root.descendants() {
-        if matches!(node.tag_name().name(), "p" | "h" | "br" | "tab" | "s") {
+        if matches!(
+            node.tag_name().name(),
+            "p" | "h" | "br" | "tab" | "s" | "Text"
+        ) {
             text.push(' ');
         }
         if node.is_text()
@@ -200,7 +221,11 @@ fn flat_rtf(bytes: &[u8]) -> Option<String> {
     Some(compact(&text))
 }
 
-fn legacy(bytes: &[u8], word: bool) -> Option<OfficeSummary> {
+fn legacy(bytes: &[u8], ext: &str) -> Option<OfficeSummary> {
+    if ext == "vsd" {
+        return saved_properties(&mut super::visio::binary(bytes).ok()?);
+    }
+    let word = ext == "doc";
     let mut doc = compound::Ole::open(Cursor::new(bytes)).ok()?;
     let name = if word {
         "WordDocument"
@@ -222,8 +247,12 @@ fn legacy(bytes: &[u8], word: bool) -> Option<OfficeSummary> {
             label: "Document excerpt",
         });
     }
-    // Office often stores an uncompressed slide bitmap alongside the title.
-    let properties = compound::stream(&mut doc, compound::SUMMARY, 2 << 20)?;
+    saved_properties(&mut doc)
+}
+
+fn saved_properties(doc: &mut compound::Ole<'_>) -> Option<OfficeSummary> {
+    // Office often stores an uncompressed preview alongside the title.
+    let properties = compound::stream(doc, compound::SUMMARY, 2 << 20)?;
     let mut thumbnail = None;
     let mut parts = Vec::new();
     for (id, field) in compound::properties(&properties) {

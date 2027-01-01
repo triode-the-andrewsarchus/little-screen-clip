@@ -14,6 +14,7 @@ pub(super) enum Package {
     LegacySlideshow,
     AbiWord,
     MasterDocument,
+    Visio,
 }
 
 #[derive(Clone, Copy)]
@@ -70,6 +71,21 @@ const FORMATS: &[Format] = &[
         extension: "ott",
         mime: "application/vnd.oasis.opendocument.text-template",
         package: Package::OpenDocument,
+    },
+    Format {
+        extension: "vsd",
+        mime: "application/vnd.visio",
+        package: Package::Visio,
+    },
+    Format {
+        extension: "vdx",
+        mime: "application/vnd.visio.xml",
+        package: Package::Visio,
+    },
+    Format {
+        extension: "vsdx",
+        mime: "application/vnd.ms-visio.drawing",
+        package: Package::Visio,
     },
     Format {
         extension: "odg",
@@ -158,7 +174,10 @@ pub(super) fn has_mime(mime: &str) -> bool {
 
 impl Format {
     pub(super) fn isolated(self) -> bool {
-        matches!(self.package, Package::AbiWord | Package::MasterDocument)
+        matches!(
+            self.package,
+            Package::AbiWord | Package::MasterDocument | Package::Visio
+        )
     }
 
     pub(super) fn check_file(self, file: &File) -> Result<(), String> {
@@ -168,7 +187,7 @@ impl Format {
                 let file = file.try_clone().map_err(|error| error.to_string())?;
                 self.check_archive(&mut zip_content::archive_file(file, 64 * 1024 * 1024)?)
             }
-            Package::AbiWord | Package::MasterDocument => {
+            Package::AbiWord | Package::MasterDocument | Package::Visio => {
                 Err("This document requires an isolated input check".into())
             }
         }
@@ -203,6 +222,7 @@ impl Format {
                         .by_name("content.xml")
                         .is_ok_and(|part| part.is_file())
             }
+            Package::Visio => self.extension == "vsdx" && super::visio::package(archive)?,
             Package::Existing | Package::LegacySlideshow | Package::AbiWord => false,
         };
         if valid {

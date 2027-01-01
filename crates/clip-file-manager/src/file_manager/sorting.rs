@@ -363,7 +363,7 @@ fn named_family(ext: &str) -> Option<Category> {
         "rpp" | "bwproject" | "dawproject" | "als" | "maxpat" | "pd" | "vcvs" | "vcvm" | "sysx"
         | "vstpreset" | "wt" => C::AudioProject,
         "eph" | "horizons" | "oem" | "kvn" => C::Geography,
-        "xmind" => C::Diagram,
+        "xmind" | "vsd" | "vdx" | "vsdx" => C::Diagram,
         "xmp" | "cpg" | "aae" | "pp3" => C::Sidecar,
         "har" => C::PacketCapture,
         "dbc" => C::CanCapture,
@@ -685,7 +685,7 @@ mod tests {
             (C::Chess, "pgn"),
             (
                 C::Diagram,
-                "mErMaId puml drawio drawio.xml vl.json wire.yaml seqdiag",
+                "mErMaId puml drawio drawio.xml vl.json wire.yaml seqdiag vsd VDX vsdx",
             ),
             (C::Embroidery, "jef dst pes vp3 10o tap xxx"),
             (

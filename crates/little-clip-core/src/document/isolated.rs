@@ -54,6 +54,18 @@ pub(super) fn command(
     let (bytes, _) = read_held_snapshot(&mut source, LIMIT).map_err(|e| e.to_string())?;
     let bytes = match format.package {
         Package::AbiWord => abiword(&bytes)?.to_vec(),
+        Package::Visio => {
+            match format.extension {
+                "vsd" => {
+                    super::visio::binary(&bytes)?;
+                }
+                "vdx" => {
+                    super::visio::drawing(&bytes)?;
+                }
+                _ => format.check_archive(&mut zip_content::archive(&bytes)?)?,
+            }
+            bytes
+        }
         Package::MasterDocument => {
             master_document(format, &bytes)?;
             bytes
@@ -316,6 +328,16 @@ mod tests {
         let mime = "application/vnd.oasis.opendocument.text-master";
         for (name, bytes, expected) in [
             ("document.ABW", ABIWORD.to_vec(), "AbiWord preview"),
+            (
+                "diagram.vsdx",
+                include_bytes!("../../tests/fixtures/office/process.vsdx").to_vec(),
+                "Capture",
+            ),
+            (
+                "diagram.vdx",
+                include_bytes!("../../tests/fixtures/office/process.vdx").to_vec(),
+                "Capture",
+            ),
             (
                 "master.odm",
                 master("<text:p>Master document preview</text:p>", mime),

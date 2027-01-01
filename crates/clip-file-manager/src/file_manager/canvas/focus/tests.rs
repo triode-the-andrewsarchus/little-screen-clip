@@ -192,24 +192,12 @@ fn office_templates_render_as_strips_and_canvas_attachments() {
     let token = AtomicBool::new(false);
     let root = Arc::new(DocumentResources::in_directory(dir.path()).unwrap());
 
-    let word = dir.path().join("preview.dotx");
-    std::fs::copy(fixtures.join("preview.dotx"), &word).unwrap();
-    let page = files::pdf_strip::load_page(&word, 1, 128, &token);
-    assert!(page.image.is_some(), "{}", page.text);
-    assert!(matches!(
-        cards::load(
-            &mut File::open(&word).unwrap(),
-            "preview.dotx",
-            128,
-            &token,
-            None
-        ),
-        Some(cards::Output::Pixels(_))
-    ));
-    assert!(matches!(
-        open(root.clone(), "preview.dotx", "", vec![], &token),
-        Ok(View::Paper(_))
-    ));
+    std::fs::copy(
+        fixtures.join("preview.dotx"),
+        dir.path().join("preview.dotx"),
+    )
+    .unwrap();
+    check_paginated(dir.path(), root.clone(), "preview.dotx", 1);
 
     let sheet = dir.path().join("forecast.ots");
     std::fs::copy(fixtures.join("forecast.ots"), &sheet).unwrap();
@@ -237,6 +225,35 @@ fn office_templates_render_as_strips_and_canvas_attachments() {
             std::fs::read(dir.path().join(name)).unwrap(),
             std::fs::read(fixtures.join(name)).unwrap()
         );
+    }
+}
+
+fn check_paginated(folder: &Path, root: Arc<DocumentResources>, name: &str, page: usize) {
+    let path = folder.join(name);
+    let token = AtomicBool::new(false);
+    let page = files::pdf_strip::load_page(&path, page, 128, &token);
+    assert!(page.image.is_some(), "{name}: {}", page.text);
+    assert!(
+        matches!(
+            cards::load(&mut File::open(&path).unwrap(), name, 128, &token, None),
+            Some(cards::Output::Pixels(_))
+        ),
+        "{name}"
+    );
+    assert!(
+        matches!(open(root, name, "", vec![], &token), Ok(View::Paper(_))),
+        "{name}"
+    );
+}
+
+#[test]
+#[ignore = "requires LibreOffice Draw, bubblewrap and Poppler"]
+fn visio_strips_and_canvas_load_multipage_drawings() {
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../little-clip-core/tests/fixtures/office");
+    let root = Arc::new(DocumentResources::in_directory(&fixtures).unwrap());
+    for name in ["process.vsdx", "process.vdx"] {
+        check_paginated(&fixtures, root.clone(), name, 2);
     }
 }
 
