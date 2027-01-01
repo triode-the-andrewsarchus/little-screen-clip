@@ -241,7 +241,7 @@ impl ScreenRenderer {
             clip_right,
         );
 
-        if self.draw_prepared_file(pixmap, file, [rx, ry, rw, rh], is_hero) {
+        if self.draw_prepared_file(pixmap, file, &item.title, [rx, ry, rw, rh], is_hero) {
             return;
         }
 
@@ -466,12 +466,13 @@ impl ScreenRenderer {
         &self,
         pixmap: &mut Pixmap,
         file: Option<&Preview>,
+        item_title: &str,
         [rx, ry, rw, rh]: [f32; 4],
         is_hero: bool,
     ) -> bool {
         match file {
             Some(Preview::Summary(summary)) => {
-                self.draw_file_summary(pixmap, summary, [rx, ry, rw, rh]);
+                self.draw_file_summary(pixmap, summary, item_title, [rx, ry, rw, rh]);
                 true
             }
             Some(Preview::Map(map)) => {

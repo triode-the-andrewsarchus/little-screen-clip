@@ -168,3 +168,24 @@ fn changing_an_included_region_refreshes_the_cached_mapping() {
     let next = renderer.file_preview(&item).unwrap();
     assert!(matches!(&*next,Preview::Summary(s) if s.rows[0].1.contains("25–80")));
 }
+
+#[test]
+fn narrow_history_cards_keep_the_seconds_of_cue_times_visible() {
+    use little_clip_core::{ClipItem, SlotManager};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("timing.vtt");
+    let renderer = crate::ScreenRenderer::new(Default::default()).unwrap();
+    let render = |second: u8| {
+        let text = format!(
+            "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nIntro\n\n00:00:0{second}.000 --> 00:00:04.000\nThe garden at dusk\n"
+        );
+        fs::write(&path, text).unwrap();
+        let mut slots = SlotManager::default();
+        slots.push_left(ClipItem::from_files(vec![path.clone()]));
+        slots.push_left(ClipItem::from_text("Another item"));
+        renderer.render_pixmap(&slots).unwrap()
+    };
+    // The duration, headers, file size and cue text are identical.
+    assert!(render(2).data() != render(3).data());
+}

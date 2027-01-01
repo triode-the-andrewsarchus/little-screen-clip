@@ -1,35 +1,57 @@
 //! Compact passive document and file inspection cards.
 use crate::{ScreenRenderer, file_preview::Summary};
-use tiny_skia::{Paint, Pixmap, Rect, Transform};
+use tiny_skia::{Color, Paint, Pixmap, Rect, Transform};
 
 impl ScreenRenderer {
     pub(super) fn draw_file_summary(
         &self,
         pixmap: &mut Pixmap,
         card: &Summary,
+        item_title: &str,
         [x, y, w, h]: [f32; 4],
     ) {
         let left = x + 14.0;
         let right = x + w - 14.0;
         let ink = self.color_from_hex(&self.palette.colors.text_primary);
         let muted = self.color_from_hex(&self.palette.colors.text_secondary);
-        let accent = self.color_from_hex(&self.palette.harmonies.base);
-        self.draw_text_clipped(pixmap, &card.title, left, y + 119., 16., ink, true, right);
-        let mut top = y + 130.;
-        if !card.subtitle.is_empty() {
-            self.draw_text_clipped(
-                pixmap,
-                &card.subtitle,
-                left,
-                y + 141.,
-                14.,
-                muted,
-                false,
-                right,
-            );
+        let mut top = y + 119.;
+        let (heading, detail) = if card.title == item_title || card.title.is_empty() {
+            card.subtitle
+                .split_once(" · ")
+                .unwrap_or((&card.subtitle, ""))
+        } else {
+            (card.title.as_str(), card.subtitle.as_str())
+        };
+        self.summary_line(pixmap, heading, [left, right, top], 16., true, ink);
+        top += 25.;
+        if !detail.is_empty() {
+            self.summary_line(pixmap, detail, [left, right, top], 14., false, muted);
             top += 22.;
         }
-        let bottom = y + h - 16.;
+        self.draw_summary_data(pixmap, card, [left, top, right, y + h - 16.]);
+    }
+
+    fn summary_line(
+        &self,
+        pixmap: &mut Pixmap,
+        text: &str,
+        [x, end, top]: [f32; 3],
+        size: f32,
+        bold: bool,
+        color: Color,
+    ) {
+        let line = self.truncate_filename_elided(text, end - x, size, bold);
+        let accent = self.color_from_hex(&self.palette.harmonies.base);
+        self.draw_elided_text_clipped(pixmap, &line, x, top, size, color, accent, bold, end);
+    }
+
+    fn draw_summary_data(
+        &self,
+        pixmap: &mut Pixmap,
+        card: &Summary,
+        [left, mut top, right, bottom]: [f32; 4],
+    ) {
+        let accent = self.color_from_hex(&self.palette.harmonies.base);
         if !card.bars.is_empty() {
             let height = 38.;
             let step = (right - left) / card.bars.len() as f32;
@@ -48,41 +70,53 @@ impl ScreenRenderer {
             }
             top += height + 8.;
         }
-        if card.rows.is_empty()
-            || self
-                .draw_card_viewport_frame(pixmap, left, top, right - left, bottom - top)
-                .is_none()
+        if card.rows.is_empty() {
+            return;
+        }
+        let size = if right - left > 260. { 14. } else { 13. };
+        let (label, value) = card
+            .rows
+            .iter()
+            .filter(|(name, value)| !name.is_empty() && !value.is_empty())
+            .fold((0_f32, 0_f32), |(a, b), (name, value)| {
+                (
+                    a.max(self.measure_text_width(name, size, false)),
+                    b.max(self.measure_text_width(value, size, false)),
+                )
+            });
+        let stacked = label + value + 32. > right - left;
+        let step = if stacked { 38. } else { 26. };
+        let height = (card.rows.len() as f32 * step + 10.).min(bottom - top);
+        if self
+            .draw_card_viewport_frame(pixmap, left, top, right - left, height)
+            .is_none()
         {
             return;
         }
-        let split = left + (right - left) * 0.42;
+        let ink = self.color_from_hex(&self.palette.colors.text_primary);
+        let muted = self.color_from_hex(&self.palette.colors.text_secondary);
+        let split = left + label + 18.;
         for (index, (name, value)) in card.rows.iter().enumerate() {
-            let baseline = top + 19. + index as f32 * 23.;
-            if baseline > bottom - 5. {
+            let y = top + 6. + index as f32 * step;
+            if y + step - 4. > bottom {
                 break;
             }
-            let label_end = if value.is_empty() { right } else { split };
-            self.draw_text_clipped(
-                pixmap,
-                name,
-                left + 6.,
-                baseline,
-                13.,
-                muted,
-                false,
-                label_end - 5.,
-            );
-            let value_left = if name.is_empty() { left } else { split };
-            self.draw_text_clipped(
-                pixmap,
-                value,
-                value_left + 6.,
-                baseline,
-                13.,
-                ink,
-                false,
-                right - 5.,
-            );
+            let single = name.is_empty() || value.is_empty();
+            if stacked || single {
+                self.summary_line(pixmap, name, [left + 7., right - 7., y], size, false, muted);
+                let dy = if single { 0. } else { 17. };
+                self.summary_line(
+                    pixmap,
+                    value,
+                    [left + 7., right - 7., y + dy],
+                    size,
+                    false,
+                    ink,
+                );
+            } else {
+                self.summary_line(pixmap, name, [left + 7., split - 5., y], size, false, muted);
+                self.summary_line(pixmap, value, [split, right - 7., y], size, false, ink);
+            }
         }
     }
 }
