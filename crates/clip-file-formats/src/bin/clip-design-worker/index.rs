@@ -218,6 +218,29 @@ struct Pro {
     hidden: bool,
 }
 
+impl Pro {
+    fn set(&mut self, key: &str, value: &[u8]) {
+        if !(14..=4096).contains(&value.len()) {
+            return;
+        }
+        let payload = &value[12..];
+        match (key, &value[..8]) {
+            ("name", b"4-tPnrtS") => {
+                if let Some((size, bytes)) = payload.split_first_chunk::<4>()
+                    && let Some(text) = bytes.get(..u32::from_le_bytes(*size) as usize)
+                {
+                    self.name = String::from_utf8_lossy(text).trim_matches('\0').into();
+                }
+            }
+            ("flags", b"4-tP46IU") => self.hidden = payload[0] & 1 == 0,
+            ("opacity", b"4-tPcpOL") => {
+                self.opacity = Some(u16::from_le_bytes([payload[0], payload[1]]))
+            }
+            _ => {}
+        }
+    }
+}
+
 fn pro_attributes(db: &Connection) -> Result<BTreeMap<i64, Pro>> {
     let mut stmt = db.prepare(
         "SELECT layer_id, key, value FROM layer_info
@@ -229,22 +252,19 @@ fn pro_attributes(db: &Connection) -> Result<BTreeMap<i64, Pro>> {
         let ValueRef::Blob(value) = r.get_ref(2)? else {
             continue;
         };
-        if !(14..=4096).contains(&value.len()) {
-            continue;
-        }
         let item = attributes.entry(r.get(0)?).or_insert_with(Pro::default);
-        match (r.get_ref(1)?.as_str()?, &value[..8]) {
-            ("name", b"4-tPnrtS") if value.len() >= 16 => {
-                let n = u32::from_le_bytes(value[12..16].try_into()?) as usize;
-                let text = &value[16..][..n.min(value.len() - 16)];
-                item.name = String::from_utf8_lossy(text).trim_matches('\0').into();
-            }
-            ("flags", b"4-tP46IU") => item.hidden = value[12] & 1 == 0,
-            ("opacity", b"4-tPcpOL") => {
-                item.opacity = Some(u16::from_le_bytes([value[12], value[13]]))
-            }
-            _ => {}
-        }
+        item.set(r.get_ref(1)?.as_str()?, value);
     }
     Ok(attributes)
+}
+
+#[test]
+fn truncated_or_mistyped_pro_values_do_not_override_layer_properties() {
+    let mut layer = Pro::default();
+    layer.set("name", b"4-tPnrtS\0\0\0\0\x04\0\0\0Sky\0");
+    layer.set("name", b"4-tPnrtS\0\0\0\0\x10\0\0\0Bad");
+    layer.set("name", b"4-tPnrtS\0\0\0\0\x01\0");
+    layer.set("opacity", b"4-tP46IU\0\0\0\0\x32\0");
+    assert_eq!(layer.name, "Sky");
+    assert_eq!(layer.opacity, None);
 }
