@@ -301,3 +301,43 @@ pub(super) fn read(source: &mut Package, res: &mut Resources) -> Result<Drawing>
     );
     Ok(doc)
 }
+
+pub(super) fn info(source: &mut Package) -> Result<super::LayoutInfo> {
+    let bytes = source.read("designmap.xml")?;
+    let design = crate::xml(&bytes)?;
+    let mut info = super::LayoutInfo {
+        layers: Some(
+            design
+                .descendants()
+                .filter(|n| n.tag_name().name() == "Layer")
+                .count(),
+        ),
+        ..Default::default()
+    };
+    let mut pages = 0;
+    let mut links = 0;
+    for path in ordered_spreads(&design, source)
+        .into_iter()
+        .filter(|p| p.starts_with("Spreads/"))
+    {
+        let data = source.read(&path)?;
+        for node in crate::xml(&data)?.descendants().filter(Node::is_element) {
+            match node.tag_name().name() {
+                "Page" => {
+                    pages += 1;
+                    if pages == 1
+                        && let Some([top, left, bottom, right]) =
+                            node.attribute("GeometricBounds").and_then(numbers)
+                    {
+                        info.paper_points = Some([right - left, bottom - top]);
+                    }
+                }
+                "Link" => links += 1,
+                _ => {}
+            }
+        }
+    }
+    info.pages = Some(pages);
+    info.links = Some(links);
+    Ok(info)
+}

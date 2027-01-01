@@ -114,8 +114,7 @@ impl Pictures {
     }
 }
 
-pub(super) fn read(file: &File, cancel: &AtomicBool) -> Result<Inspection, String> {
-    let size = file.metadata().map_err(|e| e.to_string())?.len();
+pub fn dreams_blocks(file: &File, size: u64) -> Result<u64, String> {
     let magic = |offset| {
         let mut buf = [0; 8];
         file.read_exact_at(&mut buf, offset).is_ok() && &buf == MAGIC
@@ -123,9 +122,14 @@ pub(super) fn read(file: &File, cancel: &AtomicBool) -> Result<Inspection, Strin
     if size < 32 || !magic(0) || (size > BLOCK as u64 && !magic(BLOCK as u64)) {
         return Err("Expected a Procreate Dreams Valkyrie document".into());
     }
+    Ok(size.div_ceil(BLOCK as u64))
+}
+
+pub(super) fn read(file: &File, cancel: &AtomicBool) -> Result<Inspection, String> {
+    let size = file.metadata().map_err(|e| e.to_string())?.len();
+    let blocks = dreams_blocks(file, size)?;
     let mut doc = Drawing::new("Procreate Dreams");
     doc.report.limited = true;
-    let blocks = size.div_ceil(BLOCK as u64);
     doc.row(
         "Document",
         "Valkyrie",

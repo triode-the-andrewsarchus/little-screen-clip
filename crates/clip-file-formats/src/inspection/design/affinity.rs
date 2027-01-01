@@ -10,7 +10,15 @@ fn block<const N: usize>(file: &File, offset: u64) -> Result<[u8; N], String> {
     Ok(bytes)
 }
 
-pub(super) fn read(file: &File, ext: &str, token: &AtomicBool) -> Result<Inspection, String> {
+pub struct AffinityHeader {
+    pub timestamp: Option<chrono::DateTime<chrono::Utc>>,
+    pub revision: u32,
+    pub version: u16,
+    fat: u64,
+    thumb: u64,
+}
+
+pub fn affinity_inventory(file: &File) -> Result<AffinityHeader, String> {
     let h = block::<64>(file, 0)?;
     let version = u16::from_le_bytes([h[4], h[5]]);
     if &h[..4] != b"\0\xffKA"
@@ -20,21 +28,36 @@ pub(super) fn read(file: &File, ext: &str, token: &AtomicBool) -> Result<Inspect
     {
         return Err("Unsupported Affinity document header".into());
     }
+    let timestamp = u64::from_le_bytes(h[48..56].try_into().unwrap());
+    Ok(AffinityHeader {
+        version,
+        fat: u64::from_le_bytes(h[16..24].try_into().unwrap()),
+        thumb: u64::from_le_bytes(h[24..32].try_into().unwrap()),
+        timestamp: i64::try_from(timestamp)
+            .ok()
+            .filter(|t| (1..253402300800).contains(t))
+            .and_then(|t| chrono::DateTime::from_timestamp(t, 0)),
+        revision: u32::from_le_bytes(h[56..60].try_into().unwrap()),
+    })
+}
+
+pub(super) fn read(file: &File, ext: &str, token: &AtomicBool) -> Result<Inspection, String> {
+    let AffinityHeader {
+        version,
+        revision,
+        timestamp,
+        fat,
+        thumb,
+    } = affinity_inventory(file)?;
     let title = match ext {
         "afphoto" => "Affinity Photo",
         "afpub" => "Affinity Publisher",
         _ => "Affinity Designer",
     };
     let mut report = Report::new(title);
-    let fat = u64::from_le_bytes(h[16..24].try_into().unwrap());
-    let thumb = u64::from_le_bytes(h[24..32].try_into().unwrap());
-    let timestamp = u64::from_le_bytes(h[48..56].try_into().unwrap());
-    let revision = u32::from_le_bytes(h[56..60].try_into().unwrap());
     report.summary = format!("Container v{version} · revision {revision}");
     report.row("Document", title, report.summary.clone());
-    if (1..253402300800).contains(&timestamp)
-        && let Some(time) = chrono::DateTime::from_timestamp(timestamp as i64, 0)
-    {
+    if let Some(time) = timestamp {
         report.row("Document timestamp", time.to_rfc3339(), "");
     }
     current_index(&mut report, file, fat)?;

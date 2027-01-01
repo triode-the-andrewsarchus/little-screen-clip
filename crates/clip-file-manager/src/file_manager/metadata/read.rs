@@ -46,6 +46,18 @@ fn package(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
     let source = crate::file_source::FileSource::capture_file(&file)?;
     let mut out = Summary::default();
     match sorting::family(entry) {
+        Category::Layered => {
+            let ext = if entry
+                .path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("pxd"))
+            {
+                "pxd-directory"
+            } else {
+                "pxm-directory"
+            };
+            graphics::layers(&mut file, ext, cancel, &mut out)?;
+        }
         Category::Array => science::datasets(&file, "zarr", Some(&root), cancel, &mut out)?,
         Category::Medical => science::volume(&mut file, "dcm", Some(&root), cancel, &mut out)?,
         Category::Sensor => science::recording(&mut file, "ros2-directory", cancel, &mut out)?,
@@ -142,6 +154,9 @@ fn read_tags(
         Category::World | Category::Level | Category::GameResource => games::read(input, out)?,
         Category::Image
         | Category::Layered
+        | Category::PageLayout
+        | Category::VectorDesign
+        | Category::Sprite
         | Category::Brushes
         | Category::Font
         | Category::ColorProfile
@@ -514,6 +529,39 @@ mod tests {
             assert!(load(&entry(&path), &AtomicBool::new(true)).is_err());
         }
     }
+    #[test]
+    fn creative_groups_use_source_dimensions_and_indexes() {
+        let sketch = fixture_summary("harbor.sketch");
+        assert_eq!(sketch.value(Field::Artboards), Some(&Value::Number(1)));
+        let page = fixture_summary("harbor.idml");
+        assert_eq!(page.value(Field::Pages), Some(&Value::Number(2)));
+        assert_eq!(page.cell(Field::PaperWidth), "480.0 pt");
+        assert_eq!(page.cell(Field::PaperHeight), "650.0 pt");
+        let cdr = fixture_summary("harbor.cdr");
+        assert_eq!(cdr.value(Field::Pages), Some(&Value::Number(1)));
+        let affinity = fixture_summary("harbor.afdesign");
+        assert!(affinity.value(Field::Revision).is_some());
+        assert!(affinity.value(Field::Width).is_none());
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../little-clip-core/tests/fixtures");
+        for name in [
+            "hidden.xcf",
+            "layered.kra",
+            "layered.ora",
+            "composite-16-0.psd",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let p = dir.path().join(name);
+            std::fs::copy(root.join(name), &p).unwrap();
+            let info = load(&entry(&p), &false.into()).unwrap();
+            assert!(info.value(Field::Width).is_some(), "{name}");
+            assert!(info.value(Field::Layers).is_some(), "{name}");
+            if name.ends_with(".ora") {
+                assert!(info.value(Field::ColorSpace).is_none())
+            }
+        }
+    }
+
     #[test]
     fn font_headers_skip_programs_and_preserve_numeric_weights() {
         let info = record(

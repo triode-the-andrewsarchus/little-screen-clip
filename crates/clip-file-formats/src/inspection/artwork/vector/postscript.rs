@@ -13,7 +13,17 @@ pub(super) fn inspect(
     if ext == "ai" && header.starts_with(b"%PDF-") {
         return illustrator_pdf(doc, render, &header, len);
     }
-    let (offset, length) = postscript_range(&header, len)?;
+    let (start, fields) = dsc(render, &header, len, ext)?;
+    describe(doc, &start, &fields, render.edge)
+}
+
+fn dsc(
+    render: &Render<'_>,
+    header: &[u8],
+    len: u64,
+    ext: &str,
+) -> Result<(Vec<u8>, HashMap<String, String>)> {
+    let (offset, length) = postscript_range(header, len)?;
     let start = region(render.file, offset, length.min(131072))?;
     let mut fields = HashMap::new();
     comments(&start, &mut fields);
@@ -24,7 +34,36 @@ pub(super) fn inspect(
         );
     }
     check_type(&start, &fields, ext)?;
-    describe(doc, &start, &fields, render.edge)
+    Ok((start, fields))
+}
+
+pub(super) fn inventory(render: &Render<'_>) -> Result<super::super::LayoutInfo> {
+    let len = render.file.metadata().map_err(|e| e.to_string())?.len();
+    let header = region(render.file, 0, len.min(12))?;
+    let fields = if header.starts_with(b"%PDF-") {
+        if len > 64 << 20 {
+            return Err("Large Illustrator project".into());
+        }
+        let metadata = render.convert(&["/usr/bin/pdfinfo", "/input"], 32768)?;
+        String::from_utf8_lossy(&metadata)
+            .lines()
+            .filter_map(|line| {
+                let (key, value) = line.split_once(':')?;
+                Some((key.to_string(), value.trim().to_string()))
+            })
+            .collect()
+    } else {
+        dsc(render, &header, len, "ai")?.1
+    };
+    Ok(super::super::LayoutInfo {
+        title: fields.get("Title").cloned().unwrap_or_default(),
+        pages: fields.get("Pages").and_then(|n| n.parse().ok()),
+        version: fields
+            .get("PDF version")
+            .map(|v| format!("PDF {v}"))
+            .unwrap_or_default(),
+        ..Default::default()
+    })
 }
 
 fn illustrator_pdf(

@@ -14,6 +14,9 @@ pub fn recognizes(bytes: &[u8]) -> bool {
     bytes.len() >= 128 && !bytes.starts_with(b"ASEF") && bytes.get(4..6) == Some(b"\xe0\xa5")
 }
 
+mod inventory;
+pub use inventory::{Inventory, inventory};
+
 /// Decode an admitted snapshot in the packaged worker. Only hosts that
 /// implement the internal sprite mode can supply a fallback request.
 pub fn render(

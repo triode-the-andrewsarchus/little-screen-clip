@@ -54,6 +54,30 @@ pub(super) fn read(source: &mut Package, resources: &mut Resources) -> Result<Dr
     );
     let document = json(source, "document.json")?;
     swatches(resources, &document);
+    let pages = page_refs(source, &document)?;
+    for path in &pages {
+        page(source, &mut doc, resources, path)?;
+    }
+    let preview = "previews/preview.png";
+    if source.keys.contains(preview) {
+        doc.preview(0, &source.read(preview)?);
+    }
+    let count = doc
+        .report
+        .rows
+        .iter()
+        .filter(|r| r.value.split(" · ").next() == Some("artboard"))
+        .count();
+    doc.report.summary = format!(
+        "{} pages · {count} artboards · {} fonts · {} colors",
+        pages.len(),
+        resources.fonts.len(),
+        resources.swatches.len()
+    );
+    Ok(doc)
+}
+
+fn page_refs(source: &Package, document: &Value) -> Result<Vec<String>> {
     let mut pages = Vec::new();
     for page in items(&document["pages"]) {
         let path = page["_ref"]
@@ -76,26 +100,7 @@ pub(super) fn read(source: &mut Package, resources: &mut Resources) -> Result<Dr
     if pages.len() > 256 {
         return Err("Too many Sketch pages".into());
     }
-    for path in &pages {
-        page(source, &mut doc, resources, path)?;
-    }
-    let preview = "previews/preview.png";
-    if source.keys.contains(preview) {
-        doc.preview(0, &source.read(preview)?);
-    }
-    let count = doc
-        .report
-        .rows
-        .iter()
-        .filter(|r| r.value.split(" · ").next() == Some("artboard"))
-        .count();
-    doc.report.summary = format!(
-        "{} pages · {count} artboards · {} fonts · {} colors",
-        pages.len(),
-        resources.fonts.len(),
-        resources.swatches.len()
-    );
-    Ok(doc)
+    Ok(pages)
 }
 
 fn page(
@@ -180,4 +185,30 @@ fn layer(
     items(&item["layers"])
         .iter()
         .all(|child| layer(doc, resources, child, sheet, [x, y], path))
+}
+
+pub(super) fn info(source: &mut Package) -> Result<super::LayoutInfo> {
+    let document = json(source, "document.json")?;
+    let pages = page_refs(source, &document)?;
+    let (mut artboards, mut paths, mut objects) = (0, 0, 0);
+    for path in &pages {
+        let page = json(source, path)?;
+        let mut stack = items(&page["layers"]).iter().collect::<Vec<_>>();
+        while let Some(layer) = stack.pop() {
+            objects += 1;
+            match layer["_class"].as_str() {
+                Some("artboard") => artboards += 1,
+                Some("shapePath") => paths += 1,
+                _ => {}
+            }
+            stack.extend(items(&layer["layers"]));
+        }
+    }
+    Ok(super::LayoutInfo {
+        pages: Some(pages.len()),
+        artboards: Some(artboards),
+        paths: Some(paths),
+        objects: Some(objects),
+        ..Default::default()
+    })
 }

@@ -61,7 +61,7 @@ impl Resources {
     }
 }
 
-pub(super) fn read(file: &File, ext: &str, cancel: &AtomicBool) -> Result<Inspection> {
+fn open<'a>(file: &File, cancel: &'a AtomicBool, budget: usize) -> Result<Package<'a>> {
     let zip = zip_content::package_archive(file.try_clone().map_err(|e| e.to_string())?, 0)?;
     if zip.len() > 20_000 {
         return Err("Too many layout package entries".into());
@@ -70,12 +70,66 @@ pub(super) fn read(file: &File, ext: &str, cancel: &AtomicBool) -> Result<Inspec
         .file_names()
         .map(|name| name.map(|s| s.into_owned()).map_err(|e| e.to_string()))
         .collect::<Result<BTreeSet<_>>>()?;
-    let mut source = Package {
+    Ok(Package {
         zip,
         keys,
-        remaining: 32 << 20,
+        remaining: budget,
         cancel,
-    };
+    })
+}
+
+#[derive(Default)]
+pub struct LayoutInfo {
+    pub pages: Option<usize>,
+    pub layers: Option<usize>,
+    pub artboards: Option<usize>,
+    pub paths: Option<usize>,
+    pub objects: Option<usize>,
+    pub links: Option<usize>,
+    pub title: String,
+    pub version: String,
+    pub paper_points: Option<[f64; 2]>,
+}
+
+pub fn layout_info(file: &File, ext: &str, cancel: &AtomicBool) -> Result<LayoutInfo> {
+    match ext {
+        "cdr" | "ai" => super::vector::inventory(file, ext, cancel),
+        "idml" => idml::info(&mut open(file, cancel, 6 << 20)?),
+        "sketch" => sketch::info(&mut open(file, cancel, 6 << 20)?),
+        "odg" | "otg" => open_document(&mut open(file, cancel, 6 << 20)?),
+        _ => Err("Unknown layout".into()),
+    }
+}
+
+fn open_document(source: &mut Package) -> Result<LayoutInfo> {
+    let bytes = source.read("content.xml")?;
+    let doc = crate::xml(&bytes)?;
+    let mut pages = 0;
+    let mut paths = 0;
+    let mut objects = 0;
+    for node in doc.descendants().filter(roxmltree::Node::is_element) {
+        match node.tag_name().name() {
+            "page" => pages += 1,
+            "path" | "polygon" | "polyline" => {
+                paths += 1;
+                objects += 1
+            }
+            "rect" | "ellipse" | "circle" | "line" | "custom-shape" | "frame" | "connector" => {
+                objects += 1
+            }
+            _ => {}
+        }
+    }
+    Ok(LayoutInfo {
+        pages: Some(pages),
+        paths: Some(paths),
+        objects: Some(objects),
+        ..Default::default()
+    })
+}
+
+pub(super) fn read(file: &File, ext: &str, cancel: &AtomicBool) -> Result<Inspection> {
+    let mut source = open(file, cancel, 32 << 20)?;
     let mut resources = Resources::default();
     let mut doc = match ext {
         "idml" => idml::read(&mut source, &mut resources)?,

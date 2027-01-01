@@ -115,3 +115,17 @@ fn invalid_quick_look_images_keep_the_index_and_unsupported_layouts_defer() {
     assert_eq!(drawing.header["limited"], true);
     assert!(drawing.image.is_empty());
 }
+
+#[test]
+fn sort_metadata_skips_all_preview_blobs() {
+    for ext in ["pxd", "pxm", "clip"] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("tests/fixtures/harbor.{ext}"));
+        let meta = inventory::read(File::open(path).unwrap(), ext).unwrap();
+        assert!(matches!(meta.layers, Some(1..)));
+        if ext != "clip" {
+            assert_eq!(meta.dimensions, Some((520, 320)));
+            assert_eq!(meta.layers, Some(4));
+        }
+    }
+}

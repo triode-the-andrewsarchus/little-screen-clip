@@ -1,8 +1,9 @@
-//! Passive document readers. The launcher supplies either a pinned Pixelmator
-//! ZIP or a single compressed Outlook rich text property at /input.
+//! Passive readers for a retained Pixelmator project or index, Clip Studio
+//! document or compressed Outlook rich text property at /input.
 #![forbid(unsafe_code)]
 
 mod index;
+mod inventory;
 mod picture;
 #[cfg(test)]
 mod tests;
@@ -35,6 +36,10 @@ impl Drawing {
 }
 
 fn read(file: File) -> Result<Option<Drawing>> {
+    let (archive, first) = package(&file)?;
+    project(archive, &file, first)
+}
+fn package(file: &File) -> Result<(ZipArchive<File>, u64)> {
     let mut header = [0; 12];
     file.read_exact_at(&mut header, 0)?;
     // Classic counts the leading property list in its offsets. Read the index
@@ -45,7 +50,7 @@ fn read(file: File) -> Result<Option<Drawing>> {
         0
     };
     let archive = zip_content::absolute_package_archive(file.try_clone()?, first)?;
-    project(archive, &file, first)
+    Ok((archive, first))
 }
 
 fn member(archive: &mut ZipArchive<File>, file: &File, first: u64, name: &str) -> Result<Vec<u8>> {
@@ -99,22 +104,44 @@ fn local_checksum(file: &File, start: u64, name: &str, size: u32) -> Result<u32>
     Ok(u32::from_le_bytes(header[14..18].try_into()?))
 }
 
-fn project(mut archive: ZipArchive<File>, file: &File, first: u64) -> Result<Option<Drawing>> {
+fn project_index(
+    archive: &mut ZipArchive<File>,
+    file: &File,
+    first: u64,
+) -> Result<(rusqlite::Connection, bool)> {
     if archive.len() > 65536 {
         return Err("Too many design entries".into());
     }
     let pro = archive.index_for_name("metadata.info").is_some();
-    let (key, title) = if pro {
-        ("metadata.info", "Pixelmator Pro")
+    let data = member(archive, file, first, index_key(pro))?;
+    Ok((open_index(&data)?, pro))
+}
+
+fn index_key(pro: bool) -> &'static str {
+    if pro {
+        "metadata.info"
     } else {
-        ("document/info", "Pixelmator Classic")
-    };
-    let data = member(&mut archive, file, first, key)?;
+        "document/info"
+    }
+}
+
+fn open_index(data: &[u8]) -> Result<rusqlite::Connection> {
     if !data.starts_with(b"SQLite format 3\0") {
         return Err("Missing design database".into());
     }
-    let mut db = sqlite_snapshot::open(&data, MEMBER_LIMIT as i32)?;
+    let mut db = sqlite_snapshot::open(data, MEMBER_LIMIT as i32)?;
     sqlite_snapshot::authorize_reads(&mut db)?;
+    Ok(db)
+}
+
+fn project(mut archive: ZipArchive<File>, file: &File, first: u64) -> Result<Option<Drawing>> {
+    let (db, pro) = project_index(&mut archive, file, first)?;
+    let key = index_key(pro);
+    let title = if pro {
+        "Pixelmator Pro"
+    } else {
+        "Pixelmator Classic"
+    };
     let mut layers = index::Layers::read(&db, pro)?;
     let summary = layers.summary();
     layers.rows.insert(
@@ -174,10 +201,11 @@ fn rich_text(input: File) -> Result<()> {
 fn run() -> Result<ExitCode> {
     let input =
         little_clip_core::kernel_interface::open_content(std::path::Path::new("/input"), false)?;
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|v| v == "--outlook-rtf")
-    {
+    let mode = std::env::args_os().nth(1);
+    if mode.as_deref() == Some(std::ffi::OsStr::new("--inventory")) {
+        let ext = std::env::args().nth(2).ok_or("Missing inventory format")?;
+        serde_json::to_writer(io::stdout().lock(), &inventory::read(input, &ext)?)?;
+    } else if mode.is_some_and(|v| v == "--outlook-rtf") {
         rich_text(input)?;
     } else if let Some(drawing) = read(input)? {
         drawing.write(io::stdout().lock())?;

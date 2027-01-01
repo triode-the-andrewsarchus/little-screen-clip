@@ -84,6 +84,19 @@ enum Import {
     Saved,
 }
 
+pub(super) fn inventory(file: &File, ext: &str, cancel: &AtomicBool) -> Result<super::LayoutInfo> {
+    if ext == "cdr" {
+        return corel::inventory(file);
+    }
+    let render = Render {
+        file,
+        edge: 0,
+        cancel,
+        deadline: Instant::now() + Duration::from_secs(4),
+    };
+    postscript::inventory(&render)
+}
+
 pub(in crate::inspection) fn read(
     file: &File,
     ext: &str,

@@ -1,7 +1,9 @@
 //! Read-only artwork and layout projections shared by native and isolated readers.
 mod dreams;
+pub use dreams::dreams_blocks;
 mod film;
 mod layout;
+pub use layout::{LayoutInfo, layout_info};
 mod office;
 pub(super) mod vector;
 use super::{AtomicBool, File, ImageThumbnail, Inspection, Report, Visual, sandbox};

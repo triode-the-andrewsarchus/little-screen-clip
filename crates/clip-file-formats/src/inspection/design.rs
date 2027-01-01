@@ -1,6 +1,7 @@
 //! Keep the isolated reader pinned to the database and Quick Look images.
 //! Only the full viewer can load individual, validated bitmap members.
 mod affinity;
+pub use affinity::{AffinityHeader, affinity_inventory};
 pub mod layers;
 mod pixlr;
 
@@ -15,6 +16,27 @@ const SCRIPT: &str = concat!(
     include_str!("design/layers.py"),
     include_str!("design/reader.py")
 );
+
+/// Query only the retained index. Folder packages pass the observed SQLite
+/// marker directly and need no access to assets, previews or sibling files.
+pub fn layer_inventory(
+    file: &mut File,
+    ext: &str,
+    cancel: &AtomicBool,
+) -> Result<little_clip_core::image_document::Inventory, String> {
+    if ext == "pxd" {
+        let mut byte = [0];
+        file.read_exact_at(&mut byte, 0)
+            .map_err(|e| e.to_string())?;
+        if byte[0] == 0x78 {
+            return pixlr::inventory(file);
+        }
+    }
+    let reply = sandbox::Worker::Design
+        .read(file, &["--inventory".into(), ext.into()], cancel)?
+        .ok_or("Design reader unavailable")?;
+    serde_json::from_slice(&reply).map_err(|e| e.to_string())
+}
 
 pub(super) fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
     if matches!(ext, "afdesign" | "afphoto" | "afpub") {

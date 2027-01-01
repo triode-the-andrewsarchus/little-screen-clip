@@ -44,15 +44,19 @@ fn package_names(zip: &zip::ZipArchive<File>) -> Result<HashMap<String, String>>
     Ok(keys)
 }
 
+fn stream_name(keys: &HashMap<String, String>) -> Result<&str> {
+    keys.get("content/root.dat")
+        .or_else(|| keys.get("content/riffdata.cdr"))
+        .map(String::as_str)
+        .ok_or_else(|| "Missing CorelDRAW document stream".into())
+}
+
 fn validate_stream(
     doc: &mut Drawing,
     zip: &mut zip::ZipArchive<File>,
     keys: &HashMap<String, String>,
 ) -> Result<()> {
-    let root = keys
-        .get("content/root.dat")
-        .or_else(|| keys.get("content/riffdata.cdr"))
-        .ok_or("Missing CorelDRAW document stream")?;
+    let root = stream_name(keys)?;
     let mut stream = zip.by_name(root).map_err(|e| e.to_string())?;
     let mut header = [0; 12];
     stream.read_exact(&mut header).map_err(|e| e.to_string())?;
@@ -100,4 +104,64 @@ fn saved_preview(
         }
     }
     Import::Vector
+}
+
+fn drawing_stream(file: &File) -> Result<Vec<u8>> {
+    if region(file, 0, 4)? == b"RIFF" {
+        let len = file.metadata().map_err(|e| e.to_string())?.len();
+        region(file, 0, len.min(4 << 20))
+    } else {
+        let mut zip =
+            zip_content::package_archive(file.try_clone().map_err(|e| e.to_string())?, 0)?;
+        let keys = package_names(&zip)?;
+        let root = stream_name(&keys)?;
+        zip_content::entry(&mut zip, root, 4 << 20)
+    }
+}
+
+pub(super) fn inventory(file: &File) -> Result<super::super::LayoutInfo> {
+    let data = drawing_stream(file)?;
+    if data.get(..4) != Some(b"RIFF") || data.get(8..11) != Some(b"CDR") {
+        return Err("Invalid CorelDRAW stream".into());
+    }
+    let mut info = super::super::LayoutInfo {
+        version: String::from_utf8_lossy(data.get(8..12).ok_or("Short CDR header")?).into_owned(),
+        ..Default::default()
+    };
+    let end = 8 + le32_at(&data, 4)? as usize;
+    if let Some(body) = data.get(12..end)
+        && let Some([pages, layers, objects]) = list_counts(body)
+    {
+        info.pages = Some(pages);
+        info.layers = Some(layers);
+        info.objects = Some(objects);
+    }
+    Ok(info)
+}
+
+// Count only real RIFF lists. Compressed streams and partial records have
+// unknown totals. A tag-like byte sequence in a preview must never count.
+fn list_counts(body: &[u8]) -> Option<[usize; 3]> {
+    let mut counts = [0; 3];
+    let mut pending = vec![body];
+    let mut budget = 65536usize;
+    while let Some(mut slice) = pending.pop() {
+        while !slice.is_empty() {
+            budget = budget.checked_sub(1)?;
+            let len = le32_at(slice, 4).ok()? as usize;
+            if &slice[..4] == b"LIST" {
+                let list = slice.get(8..8 + len)?;
+                match list.get(..4)? {
+                    b"page" => counts[0] += 1,
+                    b"layr" => counts[1] += 1,
+                    b"obj " => counts[2] += 1,
+                    b"cmpr" => return None,
+                    _ => {}
+                }
+                pending.push(&list[4..]);
+            }
+            slice = slice.get(8 + len.next_multiple_of(2)..)?;
+        }
+    }
+    (counts[0] > 0).then_some(counts)
 }

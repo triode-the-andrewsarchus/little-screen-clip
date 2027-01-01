@@ -83,3 +83,27 @@ pub struct Summary {
     /// Number of saved paths.
     pub paths: usize,
 }
+
+/// Facts available without projecting layer contents or loading the saved composite.
+#[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
+pub struct Inventory {
+    /// Full canvas dimensions, in pixels.
+    pub dimensions: Option<(u32, u32)>,
+    /// Layer records present in the document index.
+    pub layers: Option<usize>,
+    /// Bits per channel, when specified.
+    pub depth: Option<i32>,
+    /// Color model as stored.
+    pub color_mode: String,
+}
+
+impl From<Summary> for Inventory {
+    fn from(summary: Summary) -> Self {
+        Self {
+            dimensions: Some(summary.dimensions),
+            layers: Some(summary.layers.len()),
+            depth: summary.depth,
+            color_mode: summary.color_mode,
+        }
+    }
+}

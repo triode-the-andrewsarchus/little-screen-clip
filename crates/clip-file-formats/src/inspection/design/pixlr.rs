@@ -42,6 +42,20 @@ fn decompress(file: &mut File, cancel: &AtomicBool) -> Result<Vec<u8>> {
     }
 }
 
+pub(super) fn inventory(file: &mut File) -> Result<little_clip_core::image_document::Inventory> {
+    use std::io::Read;
+    let mut bytes = [0; 14];
+    flate2::read::ZlibDecoder::new(file.take(65536))
+        .read_exact(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    let h = Header::parse(&bytes)?;
+    Ok(little_clip_core::image_document::Inventory {
+        dimensions: Some((h.w, h.hgt)),
+        layers: Some(h.count.into()),
+        ..Default::default()
+    })
+}
+
 pub(super) fn read(file: &mut File, cancel: &AtomicBool) -> Result<Inspection> {
     let raw = decompress(file, cancel)?;
     let Header {

@@ -144,27 +144,59 @@ impl<'a> Properties<'a> {
 /// Rejects invalid headers, properties, offsets or exceeded source/layer budgets.
 pub fn inspect(bytes: &[u8]) -> Result<Summary, String> {
     let Document { header, layers, .. } = Document::read(bytes)?;
-    let depth = match header.precision {
-        None | Some(0 | 100 | 150 | 175) => Some(8),
-        Some(200 | 250 | 275 | 500 | 550 | 575) => Some(16),
-        Some(300 | 350 | 375 | 600 | 650 | 675) => Some(32),
-        Some(700 | 750 | 775) => Some(64),
-        _ => None,
-    };
+    let info = header.inventory();
     Ok(Summary {
         dimensions: (header.width, header.height),
-        depth,
+        depth: info.depth,
         profile: None,
-        color_mode: match header.mode {
-            0 => "RGB",
-            1 => "Grayscale",
-            2 => "Indexed",
-            _ => "Unknown",
-        }
-        .into(),
+        color_mode: info.color_mode,
         layers: layers.into_iter().map(|entry| entry.info).collect(),
         paths: 0,
     })
+}
+
+impl Header {
+    fn inventory(&self) -> crate::image_document::Inventory {
+        let depth = match self.precision {
+            None | Some(0 | 100 | 150 | 175) => Some(8),
+            Some(200 | 250 | 275 | 500 | 550 | 575) => Some(16),
+            Some(300 | 350 | 375 | 600 | 650 | 675) => Some(32),
+            Some(700 | 750 | 775) => Some(64),
+            _ => None,
+        };
+        crate::image_document::Inventory {
+            dimensions: Some((self.width, self.height)),
+            depth,
+            layers: None,
+            color_mode: match self.mode {
+                0 => "RGB",
+                1 => "Grayscale",
+                2 => "Indexed",
+                _ => "Unknown",
+            }
+            .into(),
+        }
+    }
+}
+
+/// Read the layer offset table from a prefix without visiting the layer records.
+/// If a large property extends past the prefix, keep the validated canvas size.
+///
+/// # Errors
+/// Rejects unsupported canvas headers.
+pub fn inventory(bytes: &[u8], size: u64) -> Result<crate::image_document::Inventory, String> {
+    let header = Header::read(bytes)?;
+    let mut info = header.inventory();
+    let mut cursor = Cursor {
+        bytes,
+        position: header.position,
+    };
+    if cursor.properties().is_ok()
+        && let Ok(offsets) = layer_offsets(size, cursor, header.version >= 11)
+    {
+        info.layers = Some(offsets.len())
+    }
+    Ok(info)
 }
 
 struct Document<'a> {
@@ -195,14 +227,14 @@ impl<'a> Document<'a> {
     }
 }
 
-fn read_layers(bytes: &[u8], mut cursor: Cursor<'_>, wide: bool) -> Result<Vec<Entry>, String> {
+fn layer_offsets(size: u64, mut cursor: Cursor<'_>, wide: bool) -> Result<Vec<usize>, String> {
     let mut offsets = Vec::new();
     for _ in 0..4097 {
         let offset = cursor.offset(wide)?;
         if offset == 0 {
             break;
         }
-        if offset >= bytes.len() || offsets.contains(&offset) {
+        if offset as u64 >= size || offsets.contains(&offset) {
             return Err("Invalid or repeated XCF layer offset".into());
         }
         offsets.push(offset);
@@ -210,6 +242,11 @@ fn read_layers(bytes: &[u8], mut cursor: Cursor<'_>, wide: bool) -> Result<Vec<E
     if offsets.len() > 4096 {
         return Err("XCF exceeds the 4,096-layer limit".into());
     }
+    Ok(offsets)
+}
+
+fn read_layers(bytes: &[u8], cursor: Cursor<'_>, wide: bool) -> Result<Vec<Entry>, String> {
+    let offsets = layer_offsets(bytes.len() as u64, cursor, wide)?;
     let mut layers = Vec::new();
     let mut pixels = 0u64;
     let mut names = 0usize;

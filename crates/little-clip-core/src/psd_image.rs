@@ -65,6 +65,63 @@ pub fn inspect(bytes: &[u8]) -> Result<Summary, String> {
     })
 }
 
+/// Read a canvas header and skip the color and resource sections to the layer index.
+/// A document may omit that index or keep it in additional layer information.
+///
+/// # Errors
+/// Invalid canvas dimensions and unsupported PSD versions are rejected.
+pub fn inventory(file: &std::fs::File) -> Result<crate::image_document::Inventory, String> {
+    use std::os::unix::fs::FileExt;
+    let mut bytes = [0; 26];
+    file.read_exact_at(&mut bytes, 0)
+        .map_err(|e| e.to_string())?;
+    let header = Header::read(&bytes).map_err(|e| e.to_string())?;
+    let mode = match u16::from_be_bytes([bytes[24], bytes[25]]) {
+        0 => "Bitmap",
+        1 => "Grayscale",
+        2 => "Indexed",
+        3 => "RGB",
+        4 => "CMYK",
+        8 => "Duotone",
+        _ => "",
+    };
+    Ok(crate::image_document::Inventory {
+        dimensions: Some((header.width, header.height)),
+        layers: layer_count(file),
+        depth: Some(header.depth.into()),
+        color_mode: mode.into(),
+    })
+}
+
+fn layer_count(file: &std::fs::File) -> Option<usize> {
+    use std::os::unix::fs::FileExt;
+    let length = file.metadata().ok()?.len();
+    let read = |pos| {
+        let mut bytes = [0; 4];
+        file.read_exact_at(&mut bytes, pos).ok()?;
+        Some(u64::from(u32::from_be_bytes(bytes)))
+    };
+    let mut pos = 26;
+    for _ in 0..2 {
+        pos += 4 + read(pos)?
+    }
+    let section = read(pos)?;
+    if section == 0 {
+        return Some(0);
+    }
+    if section < 6 || pos + 4 + section > length {
+        return None;
+    }
+    let len = read(pos + 4)?;
+    if len < 2 || len + 4 > section {
+        return None;
+    }
+    let mut count = [0; 2];
+    file.read_exact_at(&mut count, pos + 8).ok()?;
+    let count = i16::from_be_bytes(count).unsigned_abs();
+    (u64::from(count) * 34 + 2 <= len).then_some(usize::from(count))
+}
+
 /// Borrows the modern Photoshop JPEG thumbnail resource, when present.
 ///
 /// This inspects only section and resource headers and never decodes layer pixels.

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 pub struct Layers {
     pub rows: Vec<Value>,
     pub limited: bool,
-    dimensions: Option<String>,
+    dimensions: Option<(u32, u32)>,
     remaining: usize,
 }
 
@@ -68,7 +68,7 @@ impl Layers {
         let prefix = self
             .dimensions
             .as_ref()
-            .map(|s| format!("{s} px · "))
+            .map(|(w, h)| format!("{w} × {h} px · "))
             .unwrap_or_default();
         let count = self.rows.len();
         let plural = if count == 1 { "" } else { "s" };
@@ -77,7 +77,7 @@ impl Layers {
     }
 }
 
-fn dimensions(db: &Connection, pro: bool) -> Result<Option<String>> {
+pub(super) fn dimensions(db: &Connection, pro: bool) -> Result<Option<(u32, u32)>> {
     let query = if pro {
         "SELECT value FROM document_info WHERE key = 'size' LIMIT 1"
     } else {
@@ -92,12 +92,12 @@ fn dimensions(db: &Connection, pro: bool) -> Result<Option<String>> {
         (true, ValueRef::Blob(value)) if value.starts_with(b"4-tPzSDB") && value.len() >= 28 => {
             let w = u64::from_le_bytes(value[12..20].try_into()?);
             let h = u64::from_le_bytes(value[20..28].try_into()?);
-            Some(format!("{w} × {h}"))
+            u32::try_from(w).ok().zip(u32::try_from(h).ok())
         }
         (false, ValueRef::Text(value)) if value.len() <= 128 => String::from_utf8_lossy(value)
             .trim_matches(['{', '}'])
             .split_once(',')
-            .map(|(w, h)| format!("{} × {}", w.trim(), h.trim())),
+            .and_then(|(w, h)| Some((w.trim().parse().ok()?, h.trim().parse().ok()?))),
         _ => None,
     })
 }

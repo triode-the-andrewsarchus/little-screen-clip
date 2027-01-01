@@ -17,12 +17,18 @@ type Archive<'a> = ZipArchive<Cursor<&'a [u8]>>;
 
 fn archive(bytes: &[u8]) -> Result<(Archive<'_>, Format), String> {
     let mut archive = crate::zip_content::archive(bytes)?;
-    let format = match entry(&mut archive, "mimetype", 64)?.as_slice() {
+    let format = package_format(&mut archive)?;
+    Ok((archive, format))
+}
+fn package_format<R: std::io::Read + std::io::Seek>(
+    archive: &mut ZipArchive<R>,
+) -> Result<Format, String> {
+    let format = match entry(archive, "mimetype", 64)?.as_slice() {
         b"application/x-krita" => Format::Krita,
         b"image/openraster" if archive.index_for_name("stack.xml").is_some() => Format::OpenRaster,
         _ => return Err("Expected a Krita or OpenRaster document".into()),
     };
-    Ok((archive, format))
+    Ok(format)
 }
 
 /// Returns the saved full-resolution PNG, without developing native layer tiles.
@@ -62,9 +68,27 @@ fn png_entry(archive: &mut Archive<'_>, name: &str, limit: usize) -> Result<Vec<
 /// Returns an error for malformed or oversized source metadata.
 pub fn inspect(bytes: &[u8]) -> Result<Summary, String> {
     let (mut archive, format) = archive(bytes)?;
+    metadata(&mut archive, format)
+}
+
+/// Load only the central directory and canvas XML from the retained file.
+///
+/// # Errors
+/// Rejects unrecognized packages and invalid or oversized indexes.
+pub fn inspect_file(file: &std::fs::File) -> Result<Summary, String> {
+    let mut archive =
+        crate::zip_content::package_archive(file.try_clone().map_err(|e| e.to_string())?, 0)?;
+    let format = package_format(&mut archive)?;
+    metadata(&mut archive, format)
+}
+
+fn metadata<R: std::io::Read + std::io::Seek>(
+    archive: &mut ZipArchive<R>,
+    format: Format,
+) -> Result<Summary, String> {
     match format {
-        Format::Krita => inspect_krita(&entry(&mut archive, "maindoc.xml", MAX_XML)?),
-        Format::OpenRaster => openraster::inspect(&entry(&mut archive, "stack.xml", MAX_XML)?),
+        Format::Krita => inspect_krita(&entry(archive, "maindoc.xml", MAX_XML)?),
+        Format::OpenRaster => openraster::inspect(&entry(archive, "stack.xml", MAX_XML)?),
     }
 }
 
