@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<LightBurnProject FormatVersion="1" MirrorX="False" MirrorY="False">
+    <CutSetting type="Cut">
+        <index Value="2"/><name Value="Outline"/><speed Value="14"/><maxPower Value="56"/><numPasses Value="2"/><priority Value="1"/>
+    </CutSetting>
+    <CutSetting type="Scan">
+        <index Value="1"/><name Value="Petals"/><speed Value="140"/><maxPower Value="22"/><interval Value="0.1"/><priority Value="0"/>
+    </CutSetting>
+    <Shape Type="Group"><XForm>1 0 0 1 60 30</XForm><Children>
+        <Shape Type="Rect" W="70" H="46" Cr="5" CutIndex="2"/>
+        <Shape Type="Ellipse" Rx="3" Ry="3" CutIndex="2"><XForm>1 0 0 1 -28 16</XForm></Shape>
+        <Shape Type="Path" CutIndex="1" VertID="2" PrimID="1">
+            <VertList>V2 0c0x7c0y17c1x7c1y-17V28 0c0x22c0y-14c1x22c1y14</VertList>
+            <PrimList>B0 1B1 0</PrimList>
+        </Shape>
+        <Shape Type="Path" CutIndex="1" VertID="2" PrimID="1"><XForm>-1 0 0 1 0 0</XForm></Shape>
+        <Shape Type="Path" CutIndex="1" VertID="2" PrimID="1"><XForm>0 0.67 0.63 0 0 0</XForm></Shape>
+        <Shape Type="Path" CutIndex="1" VertID="2" PrimID="1"><XForm>0 -0.67 0.63 0 0 0</XForm></Shape>
+    </Children></Shape>
+</LightBurnProject>

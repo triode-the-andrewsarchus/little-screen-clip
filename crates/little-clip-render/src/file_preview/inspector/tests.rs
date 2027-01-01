@@ -47,6 +47,8 @@ fn display_uses_positive_signatures_and_preserves_plain_text_fallbacks() {
 fn scientific_maps_and_textures_retain_only_pixels_that_fit() {
     for name in [
         "tide.nc",
+        "pennant.lbrn",
+        "tile.lbrn2",
         "surface.npy",
         "surface.npz",
         "tide.mat",

@@ -347,7 +347,7 @@ fn named_family(ext: &str) -> Option<Category> {
         "sat" | "sab" | "rvt" | "rfa" | "ipt" | "iam" | "idw" | "slddrw" | "skp" | "fcstd"
         | "f3d" | "f3z" | "dwf" | "dwfx" | "3dxml" | "catpart" | "catdrawing" | "catproduct"
         | "slvs" | "gh" | "ghx" => C::Cad,
-        "ctb" | "photon" | "pws" | "pwma" => C::Scene,
+        "lbrn" | "lbrn2" | "ctb" | "photon" | "pws" | "pwma" => C::Scene,
         "pdf" | "djv" | "djvu" | "xps" | "oxps" => C::Book,
         "gslides" => C::Presentation,
         "musicxml" | "mxl" | "abc" | "ly" | "ily" | "mscz" | "scl" => C::Notation,
@@ -675,7 +675,7 @@ mod tests {
                 C::Cad,
                 "CATPart CATProduct iam ipt ifc scad stp 3dm sldasm dwg",
             ),
-            (C::Scene, "obj fbx ctb photon gcode gco stl 3mf"),
+            (C::Scene, "obj fbx lbrn lbrn2 ctb photon gcode gco stl 3mf"),
             (C::Notation, "musicxml mxl abc mscz ly scl mid"),
             (
                 C::Presentation,

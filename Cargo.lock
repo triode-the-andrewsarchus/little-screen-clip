@@ -1971,6 +1971,7 @@ dependencies = [
  "cesu8",
  "cfb",
  "chrono",
+ "clip-font-assets",
  "clip-kernels",
  "codepage",
  "compressed-rtf",

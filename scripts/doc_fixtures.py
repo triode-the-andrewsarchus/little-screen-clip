@@ -72,6 +72,7 @@ SAMPLES = {
     'indesign': FORMATS / 'harbor.idml',
     'hdf': FORMATS / 'tide.h5',
     'visio': CORE / 'office/process.vsdx',
+    'lightburn': FORMATS / 'tile.lbrn2',
     'numpy': FORMATS / 'surface.npz',
     'netcdf': FORMATS / 'tide.nc',
     'matlab': FORMATS / 'tide.mat',

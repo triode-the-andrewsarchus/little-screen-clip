@@ -5,6 +5,7 @@ mod blocks;
 mod graph;
 mod layers;
 mod levels;
+mod lightburn;
 pub(super) mod materials;
 mod outline;
 mod paging;
@@ -30,6 +31,7 @@ pub(in crate::file_manager) struct Inspector {
     voxel: voxel::State,
     blocks: blocks::State,
     levels: levels::State,
+    lightburn: lightburn::State,
     asset: visual::State,
     query: String,
     matches: Vec<usize>,
@@ -99,6 +101,16 @@ impl Inspector {
             self.pager = pager;
             return;
         }
+        match &doc.visual {
+            Visual::LightBurn(project) => {
+                self.lightburn
+                    .show(ui, ready.texture.as_ref(), doc, project)
+            }
+            _ => self.show_records(ui, ready, doc, c),
+        }
+    }
+
+    fn show_records(&mut self, ui: &mut Ui, ready: &Ready, doc: &Report, c: WorkbenchColors) {
         self.prepare_selection(doc);
         if self.collection(ui, ready, doc, c) {
             return;
@@ -659,7 +671,9 @@ pub(in crate::file_manager) fn canvas_image(ui: &Ui, rect: Rect, ready: &Ready) 
         return false;
     };
     match (&report.visual, &ready.texture) {
-        (Visual::Artwork(_), Some(texture)) => paint_picture(ui, rect, texture),
+        (Visual::Artwork(_) | Visual::LightBurn(_), Some(texture)) => {
+            paint_picture(ui, rect, texture)
+        }
         (Visual::Frames(frames), _) if frames.fps > 0. => paging::strip(ui, rect, frames),
         _ => return false,
     }
@@ -700,6 +714,7 @@ pub(super) fn strip(ui: &Ui, rect: Rect, doc: &Report, c: WorkbenchColors) {
         Visual::Binary(profile) => {
             return binary::ribbon(ui, with_summary(ui, rect, doc, c), profile, c);
         }
+        Visual::LightBurn(_) => return facts(ui, rect, &doc.summary, doc.rows.iter(), c),
         Visual::Artwork(data) => return artwork::strip(ui, rect, doc, data, c),
         Visual::Arrays(data) => return arrays::strip(ui, rect, data, c),
         Visual::Voxel(data) => return voxel::strip(ui, rect, data, c),

@@ -14,6 +14,7 @@ pub mod engineering;
 pub mod firmware;
 pub mod hardware;
 pub mod levels;
+pub mod lightburn;
 pub mod linux_config;
 pub mod outline;
 pub mod probe;
@@ -93,6 +94,7 @@ pub enum Visual {
     Voxel(Box<voxel::Voxel>),
     Blocks(Box<blocks::Blocks>),
     Levels(Box<levels::Levels>),
+    LightBurn(std::sync::Arc<lightburn::Project>),
     Graph(Box<graph::Graph>),
     Asset(Box<visual::Asset>),
     Frames(paging::Frames),
@@ -231,6 +233,7 @@ impl Report {
     }
     pub fn heap_bytes(&self) -> usize {
         let visual = match &self.visual {
+            Visual::LightBurn(v) => v.heap_bytes(),
             Visual::Artwork(v) => v.heap_bytes(),
             Visual::Arrays(v) => v.heap_bytes(),
             Visual::Voxel(v) => v.heap_bytes(),
@@ -445,6 +448,7 @@ fn decode(
         "vpk" => levels::read_vpk(file, cancel),
         "vmf" | "bsp" => levels::read(file, ext, cancel),
         "maxpat" | "sb3" | "blocks" => blocks::read(file, ext, cancel),
+        "lbrn" | "lbrn2" => lightburn::read(file, cancel, strip),
         "hdf" | "h4" | "hdf4" | "h5" | "hdf5" | "nc4" | "npy" | "npz" | "zarr" | "grib"
         | "grib2" | "grb" | "grb2" | "nc" | "mat" => arrays::read(file, ext, cancel),
         "nbt" | "mcr" | "schematic" | "schem" | "litematic" | "mcworld" | "mctemplate"

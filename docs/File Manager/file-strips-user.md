@@ -205,6 +205,7 @@ Each row fits its subject into the available space. Use the dimensions and units
 | [FreeCAD packages](strip:cad-package) | .fcstd | Saved thumbnail and feature properties from the project package. |
 | [Blender](strip:blender) | .blend | Shows the saved picture or a view of the mesh if there’s no picture. Open the file to orbit compatible meshes. If the scene can’t be imported, the viewer keeps the saved picture. |
 | [Wavefront materials](strip:materials) | .mtl | Move across a material to change the light on the sphere. Select it to inspect colors and texture references. Click a hex value to copy it. Choose **Source** for the text. |
+| [LightBurn](strip:lightburn) | .lbrn .lbrn2 | Review the layout, isolate a cut or engraving layer, and check saved speed, power and passes. Drag to pan and scroll to zoom. The preview never controls hardware. |
 | [G-code](strip:toolpath) | .gcode .gco | Inspect the toolpath and read the slicer’s reported time, material and temperatures when available. |
 | [GIS layers](strip:gis) | .osm .gpkg .shp .shx .dbf .prj | Inspect local vector layers and feature properties. Keep shapefile companions together. |
 | [Geographic data](strip:maps) | .gpx .geojson .rctrk .poi .kml .kmz .tcx | Tracks, shapes or points of interest. KML links and overlays stay offline. TCX tracks show gaps where GPS positions are missing. |

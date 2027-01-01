@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<LightBurnProject FormatVersion="0" MirrorX="True" MirrorY="False">
+    <CutSetting type="Cut"><index Value="0"/><name Value="Flag"/></CutSetting>
+    <Shape Type="Path" CutIndex="0">
+        <XForm>2 0 0 1 12 4</XForm>
+        <V vx="0" vy="0"/><V vx="0" vy="25" c0x="-8" c0y="32"/>
+        <V vx="-20" vy="15" c1x="-14" c1y="11"/><V vx="0" vy="8"/>
+        <P T="L" p0="0" p1="1"/><P T="B" p0="1" p1="2"/><P T="L" p0="2" p1="3"/>
+    </Shape>
+</LightBurnProject>
