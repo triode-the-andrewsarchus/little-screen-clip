@@ -653,7 +653,7 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [ ] Key derivation function (Argon2id, Argon2d, AES-KDF)
     - [ ] Last database modification / backup date
 
-- [ ] Geographic Data and GPS Tracks
+- [x] Geographic Data and GPS Tracks
   - [x] Track distance
   - [x] Total elapsed time
   - [x] Total moving time FIT moving time when supplied. An ≈ value sums timed segments at least 0.5 m/s.
@@ -679,7 +679,7 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
   - [x] Vector map layer count
   - [x] Raster map width, height and bands
   - [x] Orbital body, start and end times and position count
-  - [ ] Coordinate Reference System (CRS / EPSG code e.g. EPSG:4326)
+  - [x] Coordinate Reference System (CRS / EPSG code e.g. EPSG:4326) Uses source EPSG codes where available, including before conversion to map coordinates. Geographic interchange formats show WGS 84.
 
 - [ ] Astronomy and Scientific Imaging
   - [ ] Astronomical Images (FITS, XISF)

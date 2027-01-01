@@ -135,6 +135,7 @@ fn geopackage_features_are_read_only_layered_and_reprojected() {
     let snapshot = db.serialize(rusqlite::MAIN_DB).unwrap();
     let doc = geopackage(&snapshot, &AtomicBool::new(false)).unwrap();
     assert_eq!(doc.layers.len(), 2);
+    assert_eq!(doc.source_epsg, [3857]);
     assert_eq!(doc.features[0].name, "Station");
     assert!((doc.features[0].paths[0][0].point.lon - 1.).abs() < 1e-8);
     assert!(doc.features[1].properties[0].1.contains("256"));

@@ -180,6 +180,7 @@ impl Viewer {
             features: Vec::new(),
             activity_plots: Vec::new(),
             track: Default::default(),
+            source_epsg: Vec::new(),
             layers: Vec::new(),
             bounds: [0.0, 0.0, 1.0, 1.0],
             geographic_bounds: None,

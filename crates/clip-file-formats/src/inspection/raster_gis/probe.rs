@@ -56,6 +56,21 @@ pub(super) struct Directory {
     pub size: [u32; 2],
     pub bands: Option<usize>,
     pub photo: Option<(u64, u16)>,
+    keys: Option<(u64, usize, bool)>,
+}
+
+impl Directory {
+    pub fn epsg(&self, file: &File) -> Option<u16> {
+        let (position, count, little) = self.keys?;
+        position.checked_add(count as u64 * 2)?;
+        let mut bytes = vec![0; count * 2];
+        file.read_exact_at(&mut bytes, position).ok()?;
+        let keys = bytes
+            .chunks_exact(2)
+            .map(|b| integer(b, little) as u16)
+            .collect::<Vec<_>>();
+        super::tiff::epsg(&keys)
+    }
 }
 
 pub(super) fn directory(
@@ -115,6 +130,13 @@ fn entries_info(entries: &[u8], start: u64, stride: usize, little: bool) -> Dire
                     result.bands = Some(n as usize);
                 } else {
                     result.size[(tag - 256) as usize] = n;
+                }
+            }
+            34735 if number(&v[2..4]) == 3 => {
+                result.geo = true;
+                let count = number(&v[4..at]);
+                if (8..=32768).contains(&count) {
+                    result.keys = Some((number(&v[at..]), count as usize, little));
                 }
             }
             33550 | 33922 | 34264 | 34735 | 42113 => result.geo = true,

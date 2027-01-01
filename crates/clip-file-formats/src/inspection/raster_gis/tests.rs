@@ -17,6 +17,10 @@ fn geo_keys_channels_and_cell_centers_survive_the_preview() {
         dimensions(&f, Path::new("ridge.tif"), token).unwrap(),
         ([96, 64], 4)
     );
+    assert_eq!(
+        metadata(&f, Path::new("ridge.tif"), token).unwrap().epsg,
+        Some(4326)
+    );
     assert_eq!(f.stream_position().unwrap(), 0);
     let result = super::super::read(&mut f, "geotiff", token).unwrap();
     let Visual::Raster(r) = result.report.visual else {

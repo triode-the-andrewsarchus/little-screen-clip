@@ -13,7 +13,7 @@ pub(super) use shape::{parse as shape, shape_path};
 
 use super::{Document, Kind, MAX_BYTES, MAX_PATHS, MAX_POINTS, Point, RawFeature, clip, prepare};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -31,6 +31,7 @@ pub(super) fn check(token: &AtomicBool) -> Import<()> {
 struct Dataset {
     features: Vec<RawFeature>,
     layers: BTreeMap<String, Vec<usize>>,
+    epsg: BTreeSet<i32>,
     notes: Vec<String>,
     paths: usize,
     points: usize,
@@ -67,6 +68,7 @@ impl Dataset {
     fn finish(self, title: String) -> Import<Document> {
         let mut doc = prepare(title, self.features, self.notes)?;
         doc.layers = self.layers.into_iter().collect();
+        doc.source_epsg = self.epsg.into_iter().collect();
         Ok(doc)
     }
 }

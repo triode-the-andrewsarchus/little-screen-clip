@@ -70,9 +70,7 @@ pub(super) fn decode(
     let keys = d
         .get_tag_u16_vec(Tag::GeoKeyDirectoryTag)
         .unwrap_or_default();
-    r.epsg = key(&keys, 3072)
-        .or_else(|| key(&keys, 2048))
-        .filter(|&v| v != 0 && v != 32767);
+    r.epsg = epsg(&keys);
     r.coordinates = coordinates(&mut d, key(&keys, 1025) == Some(2));
     r.nodata = d
         .get_tag_ascii_string(Tag::GdalNodata)
@@ -89,6 +87,12 @@ pub(super) fn decode(
         convert_ycbcr(&mut r)?;
     }
     Ok(r)
+}
+
+pub(super) fn epsg(keys: &[u16]) -> Option<u16> {
+    key(keys, 3072)
+        .or_else(|| key(keys, 2048))
+        .filter(|&v| v != 0 && v != 32767)
 }
 
 fn key(keys: &[u16], id: u16) -> Option<u16> {

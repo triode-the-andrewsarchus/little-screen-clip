@@ -229,6 +229,7 @@ fn metadata(db: &Connection, data: &mut Dataset, name: &str) -> rusqlite::Result
     let schema = format!("{} · {} · SRS {srs}", clip(&column, 96), clip(&ty, 96));
 
     let schema = if epsg > 0 {
+        data.epsg.insert(epsg);
         format!("{schema} · EPSG {epsg}")
     } else {
         schema

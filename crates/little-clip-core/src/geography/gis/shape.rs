@@ -111,6 +111,7 @@ fn crs(data: &mut Dataset, bytes: Option<&Vec<u8>>) -> Option<Projection> {
     let name = text.to_ascii_uppercase().replace([' ', '_', '-'], "");
     let label = name.split_once(',').map_or(name.as_str(), |(s, _)| s);
     if label.contains("WEBMERCATOR") || label.contains("PSEUDOMERCATOR") {
+        data.epsg.insert(3857);
         return Some(Projection::WebMercator);
     }
     if (label.starts_with("GEOGCS[")
@@ -118,6 +119,7 @@ fn crs(data: &mut Dataset, bytes: Option<&Vec<u8>>) -> Option<Projection> {
         || label.starts_with("GEODCRS["))
         && (label.contains("WGS84") || label.contains("WGS1984"))
     {
+        data.epsg.insert(4326);
         return Some(Projection::Geographic);
     }
     data.notes

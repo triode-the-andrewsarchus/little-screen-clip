@@ -22,19 +22,40 @@ pub fn dimensions(
     path: &std::path::Path,
     cancel: &AtomicBool,
 ) -> Result<([u32; 2], usize), String> {
+    let m = metadata(file, path, cancel)?;
+    Ok((m.size, m.bands))
+}
+
+pub struct Metadata {
+    pub size: [u32; 2],
+    pub bands: usize,
+    pub epsg: Option<u16>,
+}
+
+/// Source dimensions and CRS, without sampling pixels or opening any sidecars.
+pub fn metadata(
+    file: &File,
+    path: &std::path::Path,
+    cancel: &AtomicBool,
+) -> Result<Metadata, String> {
     use std::os::unix::fs::FileExt;
     let len = file.metadata().map_err(|e| e.to_string())?.len() as usize;
     let tag = identify(file, path, len).ok_or("Not a recognized raster map")?;
-    match tag {
+    let mut epsg = None;
+    let (size, bands) = match tag {
         "geotiff" => {
             let dir = probe::directory(len, |buf, offset| file.read_exact_at(buf, offset))
                 .ok_or("Missing TIFF directory")?;
             if dir.size.contains(&0) {
                 return Err("Invalid raster dimensions".into());
             }
+            epsg = dir.epsg(file);
             Ok((dir.size, dir.bands.unwrap_or(1)))
         }
-        "srtm" => Ok(([(len as u32 / 2).isqrt(); 2], 1)),
+        "srtm" => {
+            epsg = Some(4326);
+            Ok(([(len as u32 / 2).isqrt(); 2], 1))
+        }
         "arcgrid" => Ok((grids::header_size(file)?, 1)),
         "gdal-hfa" => probe::imagine(file)
             .ok_or_else(|| "Unsupported or invalid ERDAS layer directory".into()),
@@ -47,7 +68,8 @@ pub fn dimensions(
             ))
         }
         _ => gdal::dimensions(file, tag, cancel),
-    }
+    }?;
+    Ok(Metadata { size, bands, epsg })
 }
 
 pub struct Band {

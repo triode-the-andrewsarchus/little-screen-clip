@@ -1584,6 +1584,7 @@ fn should_work() {
         <trkpt lat="1" lon="1"><ele>5</ele><time>2020-01-01T01:01:00Z</time></trkpt>
         </trkseg></trk></gpx>"#,
         );
+        assert_eq!(gpx.cell(Field::Crs), "WGS 84");
         assert_eq!(gpx.cell(Field::Sport), "Ride");
         assert_eq!(gpx.cell(Field::Descent), "5.0 m");
         assert_eq!(gpx.cell(Field::Ascent), "20.0 m");

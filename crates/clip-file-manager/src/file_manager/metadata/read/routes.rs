@@ -8,13 +8,33 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
         ..
     } = input;
     if input.family == Category::RasterMap {
-        let ([width, height], bands) =
-            clip_file_formats::inspection::raster_gis::dimensions(file, &entry.path, cancel)?;
-        out.dimensions(width, height);
-        out.number(Field::Bands, bands);
+        let header =
+            clip_file_formats::inspection::raster_gis::metadata(file, &entry.path, cancel)?;
+        out.dimensions(header.size[0], header.size[1]);
+        out.number(Field::Bands, header.bands);
+        if let Some(epsg) = header.epsg {
+            out.text(Field::Crs, format!("EPSG:{epsg}"));
+        }
         return Ok(());
     }
     let document = Document::from_desktop_handoff(&entry.path, file, cancel)?;
+    if !document.source_epsg.is_empty() {
+        out.text(
+            Field::Crs,
+            document
+                .source_epsg
+                .iter()
+                .take(40)
+                .map(|n| format!("EPSG:{n}"))
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+    } else if matches!(
+        input.ext,
+        "fit" | "gpx" | "tcx" | "kml" | "kmz" | "osm" | "geojson" | "json"
+    ) {
+        out.text(Field::Crs, "WGS 84");
+    }
     if let Some(range) = document.recorded_range() {
         out.range(range);
     }

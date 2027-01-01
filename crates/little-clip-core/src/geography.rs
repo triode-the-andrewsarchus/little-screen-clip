@@ -117,6 +117,8 @@ pub struct Document {
     pub features: Vec<Feature>,
     /// Source layer name and ordered feature indices for multi-layer datasets.
     pub layers: Vec<(String, Vec<usize>)>,
+    /// Declared projection codes before conversion for map display.
+    pub source_epsg: Vec<i32>,
     /// Sensor plots in recording order, including readings without a GPS fix.
     pub activity_plots: Vec<ActivityPlot>,
     /// Measurements over the complete recording before map sampling.
@@ -543,6 +545,7 @@ fn prepare(
             layers: Vec::new(),
             activity_plots: Vec::new(),
             track: TrackStats::default(),
+            source_epsg: Vec::new(),
             capture_time: None,
             features: raw
                 .into_iter()
@@ -598,6 +601,7 @@ fn prepare(
         title,
         layers: Vec::new(),
         activity_plots: Vec::new(),
+        source_epsg: Vec::new(),
         track,
         capture_time: None,
         features,
