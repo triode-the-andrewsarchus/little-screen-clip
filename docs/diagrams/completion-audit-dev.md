@@ -93,7 +93,7 @@ checkpoint. Full flowchart/whiteboard/WireViz upstream editor parity is not impl
 ## Standalone catalog at the time of the audit
 
 For current strip, viewer, editing and display coverage, filter the
-[format tracker](../file_types-dev.csv) by the Diagram category.
+[format tracker](../file_types-dev.csv) by the Diagrams category.
 
 “Baseline present” means real routing/renderer/editor code exists; it does not
 claim the pending final native pass has already passed.

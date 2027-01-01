@@ -13,6 +13,8 @@ use std::{
 };
 
 mod identify;
+#[cfg(test)]
+pub(super) use identify::candidate as can_refine;
 mod read;
 
 const CAPACITY: usize = 8192;
@@ -53,31 +55,6 @@ pub(super) enum Field {
     Filename,
 }
 impl Field {
-    pub const AUDIO: [Self; 4] = [Self::Artist, Self::Album, Self::Genre, Self::Duration];
-    pub const VCV_RACK: [Self; 3] = [Self::Modules, Self::Cables, Self::Rows];
-    pub fn for_family(family: Category) -> &'static [Self] {
-        match family {
-            Category::Audio => &Self::AUDIO,
-            Category::CharacterCard => &[Self::Title, Self::Creator, Self::Greetings, Self::Lore],
-            Category::Cartridge => &[Self::Console, Self::Title],
-            Category::Workflow => &[Self::Nodes, Self::Links],
-            Category::Multisample => &[Self::Instruments, Self::Regions],
-            Category::VcvRack => &Self::VCV_RACK,
-            Category::Image | Category::Design => &[Self::Width, Self::Height, Self::Pixels],
-            Category::Video => &[Self::Duration, Self::Width, Self::Height, Self::Codec],
-            Category::Book | Category::Document => &[Self::Title, Self::Author, Self::Pages],
-            Category::Brushes => &[Self::BrushCount],
-            Category::Geography => &[
-                Self::TrackStart,
-                Self::TrackEnd,
-                Self::Latitude,
-                Self::Longitude,
-                Self::Positions,
-                Self::Shapes,
-            ],
-            _ => &[],
-        }
-    }
     pub fn label(self) -> &'static str {
         match self {
             Self::Artist => "Artist",
@@ -606,7 +583,7 @@ mod tests {
         let (_folder, directory) = fixture();
         let mut state = summaries(&directory);
         state.classify(&directory);
-        for field in Field::AUDIO {
+        for &field in Category::Audio.fields() {
             state.toggle_sort(Category::Audio, field);
             for descending in [false, true] {
                 if descending {
@@ -786,14 +763,14 @@ mod tests {
         assert!(summary.value(Field::Pages) == Some(Value::Number(10)));
         assert_eq!(summary.cell(Field::Duration), "305 ms");
         assert_eq!(
-            Field::for_family(Category::Document),
+            Category::Document.fields(),
             [Field::Title, Field::Author, Field::Pages]
         );
         assert_eq!(
-            Field::for_family(Category::VcvRack),
+            Category::VcvRack.fields(),
             [Field::Modules, Field::Cables, Field::Rows]
         );
-        assert!(Field::for_family(Category::Folder).is_empty());
+        assert!(Category::Folder.fields().is_empty());
     }
 
     #[test]

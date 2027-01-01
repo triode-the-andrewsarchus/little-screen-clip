@@ -8,7 +8,7 @@ Initial branch: `feat/native-diagram-previews` (merged); continuations: `feat/na
 
 ## Required outcome
 
-Markdown features from front matter through Symbolator must render in the large text viewer and the little-screen preview. See the Markup and Diagram rows in the [format tracker](file_types-dev.csv). Formats with standalone extensions also need guarded opening, highlighted editable source, live preview and visible diagnostics. Investigate existing graphical editors and use direct manipulation with source correspondence where practical. No browser engine or silent network rendering. Make reviewable commits as each part lands.
+Markdown features from front matter through Symbolator must render in the large text viewer and the little-screen preview. See the Markup and Diagram rows in the Format column in the [format tracker](file_types-dev.csv). Formats with standalone extensions also need guarded opening, highlighted editable source, live preview and visible diagnostics. Investigate existing graphical editors and use direct manipulation with source correspondence where practical. No browser engine or silent network rendering. Make reviewable commits as each part lands.
 
 Preserve FileSource identity checks, atomic save/Save As semantics, accepted write completion, preview cancellation and per-host lifecycle. Rendering must not resolve arbitrary network URLs, include files, execute diagram directives or read unguarded resources. Enforce input, complexity, output and raster budgets. Unknown/unsupported syntax must remain inspectable with a diagnostic, never silently treated as fully supported.
 

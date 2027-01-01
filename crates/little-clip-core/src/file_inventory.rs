@@ -19,9 +19,23 @@ pub enum FormatHint {
     Document(file_format::Format),
     PhaseOneCapture,
     NxPart,
-    IqCapture { pair_revision: Option<u64> },
-    Colmap { group_revision: u64 },
-    Package { marker_revision: u64 },
+    IqCapture {
+        pair_revision: Option<u64>,
+    },
+    Colmap {
+        group_revision: u64,
+    },
+    Package {
+        kind: PackageKind,
+        marker_revision: u64,
+    },
+}
+
+/// Directory formats recognized by content, independent of the directory name.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PackageKind {
+    Ros2,
+    Dicom,
 }
 
 /// One enumeration snapshot, including metadata failures and source revision.
@@ -125,7 +139,9 @@ impl Entry {
     }
     pub fn package_revision(&self) -> Option<u64> {
         match self.recognized_format {
-            Some(FormatHint::Package { marker_revision }) => Some(marker_revision),
+            Some(FormatHint::Package {
+                marker_revision, ..
+            }) => Some(marker_revision),
             _ => None,
         }
     }
@@ -478,10 +494,13 @@ fn directory_read_error(path: &Path, error: std::io::Error) -> String {
 
 fn directory_hint(path: &Path) -> Option<FormatHint> {
     let root = crate::kernel_interface::DocumentResources::in_directory(path).ok()?;
-    let marker = file_format::ros2_metadata(&root).or_else(|| file_format::dicom_marker(&root))?;
+    let (kind, marker) = file_format::ros2_metadata(&root)
+        .map(|file| (PackageKind::Ros2, file))
+        .or_else(|| file_format::dicom_marker(&root).map(|file| (PackageKind::Dicom, file)))?;
     let mut revision = std::collections::hash_map::DefaultHasher::new();
     identity(&marker.metadata().ok()?).hash(&mut revision);
     Some(FormatHint::Package {
+        kind,
         marker_revision: revision.finish(),
     })
 }

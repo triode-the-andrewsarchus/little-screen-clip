@@ -9,6 +9,7 @@ use std::{fs::File, io::BufReader, os::unix::fs::FileExt, sync::atomic::AtomicBo
 #[derive(Clone, Copy)]
 enum Probe {
     Image,
+    Electronics,
     Cartridge,
     Sampler,
     Trajectory,
@@ -18,6 +19,19 @@ enum Probe {
 
 fn kind(entry: &Entry) -> Option<Probe> {
     let path = &entry.path;
+    if entry.is_eda() {
+        return matches!(
+            file_format::lowercase_extension(path).as_deref(),
+            Some("asc" | "txt" | "dsn" | "plt")
+        )
+        .then_some(Probe::Electronics);
+    }
+    if entry
+        .document_format()
+        .is_some_and(file_format::Format::is_engineering)
+    {
+        return None;
+    }
     if inspection::boot::candidate(path).is_some() || inspection::profile::candidate(path) {
         return Some(Probe::Header);
     }
@@ -40,7 +54,7 @@ fn kind(entry: &Entry) -> Option<Probe> {
     })
 }
 
-pub(super) fn candidate(entry: &Entry) -> bool {
+pub(in crate::file_manager) fn candidate(entry: &Entry) -> bool {
     kind(entry).is_some()
 }
 
@@ -67,13 +81,25 @@ pub(super) fn probe(entry: &Entry, cancel: &AtomicBool) -> Result<Option<Summary
         crate::file_source::ReadCheck::default().open(&entry.path, None, cancel)?;
     let summary = match kind {
         Probe::Image => image(&file, cancel),
+        Probe::Electronics => {
+            let mut head = [0; 8192];
+            let n = file.read_at(&mut head, 0).map_err(|e| e.to_string())?;
+            let prefix = &head[..n];
+            if little_clip_core::eda::is_sheet_header(&entry.path, prefix) {
+                Some(group(Category::Schematic))
+            } else if little_clip_core::eda::spice::looks_like_ltspice_plt(prefix) {
+                Some(group(Category::Circuit))
+            } else {
+                None
+            }
+        }
         Probe::Header => header(entry, &file, cancel).map(group),
         Probe::Drawing | Probe::Trajectory => {
             if let Some(track) = Trajectory::read_open_file(&entry.path, &mut file, cancel)? {
                 Some(Summary {
                     track_times: Some(track.range()),
                     positions: Some(track.positions().count() as u64),
-                    ..group(Category::Geography)
+                    ..group(Category::Orbit)
                 })
             } else if matches!(kind, Probe::Drawing) {
                 drawing(entry, &mut file, cancel)
@@ -135,7 +161,7 @@ fn header(entry: &Entry, file: &File, cancel: &AtomicBool) -> Option<Category> {
             file.read_exact_at(&mut head, 0).ok()?;
             match (path.extension()?, head) {
                 (ext, [_, _, _, _, 0xe0, 0xa5]) if ext.eq_ignore_ascii_case("ase") => {
-                    Some(Category::Design)
+                    Some(Category::Sprite)
                 }
                 (ext, [0 | 1, 1, 0, ..]) if ext.eq_ignore_ascii_case("exs") => {
                     Some(Category::Multisample)
@@ -144,16 +170,16 @@ fn header(entry: &Entry, file: &File, cancel: &AtomicBool) -> Option<Category> {
             }
         }
         _ => match reference::probe::recognize(file, path, cancel)? {
-            "geotiff" | "srtm" | "arcgrid" => Some(Category::Geography),
-            tag if tag.starts_with("gdal-") => Some(Category::Geography),
+            "geotiff" | "srtm" | "arcgrid" => Some(Category::RasterMap),
+            tag if tag.starts_with("gdal-") => Some(Category::RasterMap),
             "pfm" => Some(Category::Font),
             "key" => Some(Category::Presentation),
             "img" => Some(Category::Disk),
-            "mat" | "nc" => Some(Category::Scientific),
+            "mat" | "nc" => Some(Category::Array),
             "mpd" => Some(Category::Playlist),
             "scala" => Some(Category::Notation),
             "hex" | "dts" | "bit" | "sof" | "svf" => Some(Category::Firmware),
-            "map" => Some(Category::Binary),
+            "map" => Some(Category::Firmware),
             tag if tag.starts_with("boot-") => Some(Category::Firmware),
             tag if tag.starts_with("capture-") => Some(Category::Diagnostics),
             _ => None,
@@ -276,7 +302,7 @@ mod tests {
             ("scale.scala", Category::Notation),
             ("code.scala", Category::Text),
             ("graph.json", Category::Workflow),
-            ("track.csv", Category::Geography),
+            ("track.csv", Category::Orbit),
             ("data.csv", Category::Spreadsheet),
             ("vector.xml", Category::Diagram),
         ] {

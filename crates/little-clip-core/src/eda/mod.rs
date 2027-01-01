@@ -126,6 +126,18 @@ impl EdaFormat {
     }
 }
 
+/// Distinguish schematic exports from board layouts with the same suffix.
+/// Use only after identifying the source as an electronics document.
+pub fn is_sheet_header(path: &Path, prefix: &[u8]) -> bool {
+    match crate::file_format::lowercase_extension(path).as_deref() {
+        Some("asc" | "txt") => {
+            layout::detect(path, prefix).is_some() || ltspice::is_schematic_bytes(prefix)
+        }
+        Some("dsn") => projects::detect(path, prefix).is_some(),
+        _ => false,
+    }
+}
+
 /// Decoded EDA document across fabrication, KiCad, and simulation formats.
 #[derive(Debug, Clone)]
 pub enum Document {

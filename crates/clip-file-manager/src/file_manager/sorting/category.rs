@@ -1,0 +1,123 @@
+//! Type order, user-visible group names and the metadata applicable to each group.
+use super::super::metadata::Field;
+
+// Keep group order and column order explicit. A field has one label and one
+// ordering rule even when several groups expose it.
+macro_rules! categories {
+    ($($id:ident => $label:literal [$($field:ident),*]),* $(,)?) => {
+        #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
+        pub(in crate::file_manager) enum Category { $($id),* }
+
+        impl Category {
+            pub fn label(self) -> &'static str {
+                match self { $(Self::$id => $label),* }
+            }
+
+            pub fn fields(self) -> &'static [Field] {
+                match self { $(Self::$id => &[$(Field::$field),*]),* }
+            }
+
+            #[cfg(test)]
+            pub const ALL: &[Self] = &[$(Self::$id),*];
+        }
+    };
+}
+
+categories! {
+    Folder => "Folders" [],
+    Audio => "Audio" [Artist, Album, Genre, Duration],
+    Multisample => "Multisamples" [Instruments, Regions],
+    Notation => "Music notation & tuning" [],
+    Daw => "DAW projects" [],
+    AudioPatch => "Audio patches" [],
+    Preset => "Instrument presets" [],
+    Wavetable => "Wavetables" [],
+    Playlist => "Playlists & streaming" [],
+    VcvRack => "VCV Rack" [Modules, Cables, Rows],
+    Image => "Images" [Width, Height, Pixels],
+    CharacterCard => "Character cards" [Title, Creator, Greetings, Lore],
+    Workflow => "Workflows" [Nodes, Links],
+    Layered => "Layered images" [Width, Height, Pixels],
+    VectorDesign => "Vector design" [],
+    PageLayout => "Page layouts" [],
+    Sprite => "Sprite projects" [],
+    ColorProfile => "Color profiles" [],
+    Lut => "LUTs" [],
+    Palette => "Palettes" [],
+    Brushes => "Brushes" [BrushCount],
+    Embroidery => "Embroidery" [],
+    AnalysisSession => "Analysis sessions" [],
+    Oscilloscope => "Oscilloscope captures" [],
+    PowerRecording => "Power recordings" [],
+    RfSweep => "RF measurements" [],
+    LogicCapture => "Logic captures" [],
+    PacketCapture => "Packet captures" [],
+    CanCapture => "CAN logs" [],
+    PulseSignals => "Infrared and Sub-GHz captures" [],
+    TagCapture => "NFC and RFID" [],
+    OneWire => "1-Wire" [],
+    RadioProgramming => "Radio programming" [],
+    Flowgraph => "Signal flowgraphs" [],
+    IqCapture => "SDR recordings" [],
+    Video => "Video" [Duration, Width, Height, Codec],
+    Subtitle => "Subtitles" [],
+    Scene => "3D models" [],
+    Material => "Materials" [],
+    Motion => "Motion capture" [],
+    Fabrication => "Additive manufacturing" [],
+    Laser => "Laser fabrication" [],
+    Cad => "CAD" [],
+    Font => "Fonts" [],
+    Gps => "GPS tracks" [TrackStart, TrackEnd, Latitude, Longitude, Positions, Shapes],
+    VectorMap => "Vector maps" [Shapes, Positions, Latitude, Longitude],
+    RasterMap => "Raster maps" [],
+    Orbit => "Orbital trajectories" [TrackStart, TrackEnd, Positions],
+    Pcb => "PCB layouts" [],
+    Schematic => "Schematics" [],
+    Component => "Component libraries" [],
+    Artwork => "Manufacturing artwork" [],
+    Circuit => "Circuit simulations" [],
+    Chip => "IC layouts" [],
+    EdaProject => "EDA projects" [],
+    Array => "Scientific arrays" [],
+    Weather => "Weather data" [],
+    Astronomy => "Astronomical images" [],
+    Optical => "Optical data" [],
+    Sensor => "Sensor recordings" [],
+    Medical => "Medical imaging" [],
+    Spreadsheet => "Spreadsheets" [],
+    Table => "Tabular datasets" [],
+    Database => "Databases" [],
+    Model => "AI models" [],
+    Diagram => "Diagrams" [],
+    Book => "Books, comics & PDFs" [Title, Author, Pages],
+    Presentation => "Presentations" [],
+    Mail => "Email" [],
+    Contact => "Contacts" [],
+    Calendar => "Calendars" [],
+    Sidecar => "Metadata sidecars" [],
+    Document => "Office documents" [Title, Author, Pages],
+    Handwriting => "Handwritten notebooks" [Pages],
+    Notebook => "Notebooks" [],
+    Base => "Knowledge bases" [],
+    Canvas => "Canvases" [],
+    Web => "Web pages & shortcuts" [],
+    Bibliography => "Bibliographies" [],
+    Genealogy => "Genealogy" [],
+    Text => "Text & code" [],
+    Chess => "Chess" [],
+    Cartridge => "Game ROMs" [Console, Title],
+    World => "Game worlds" [],
+    Level => "Level geometry" [],
+    GameResource => "Game resources" [],
+    Application => "Applications & packages" [],
+    Firmware => "Firmware & boot files" [],
+    Diagnostics => "Profiles & crash dumps" [],
+    Disk => "Filesystem images" [],
+    VirtualDisk => "Virtual disks" [],
+    Vm => "VM definitions" [],
+    Archive => "Archives" [],
+    Binary => "Binary files" [],
+    Other => "Other files" [],
+    System => "System interfaces" [],
+}

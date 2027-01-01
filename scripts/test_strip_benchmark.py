@@ -16,11 +16,12 @@ class FormatTracker(unittest.TestCase):
         flags = ['File strip', 'Big viewer', 'Canvas', 'Little screen', 'Big viewer editing']
         rows = read_csv(TRACKER)
         self.assertEqual(list(rows[0]), ['Category', 'Extension', *flags,
-                                         'first_ms', 'settled_ms', 'Notes', 'TODOs'])
+                                         'first_ms', 'settled_ms', 'Notes', 'TODOs', 'Format'])
         keys = set()
         for row in rows:
-            key = row['Category'], row['Extension'].lower()
+            key = row['Format'], row['Extension'].lower()
             with self.subTest(key=key):
+                self.assertTrue(row['Category'].strip())
                 self.assertTrue(all(s.strip() for s in key))
                 self.assertNotIn(key, keys)
                 keys.add(key)
@@ -36,12 +37,20 @@ class FormatTracker(unittest.TestCase):
                     self.assertGreaterEqual(float(row['settled_ms']), float(row['first_ms']))
 
     def test_inapplicable_features_are_distinct_from_missing_ones(self):
-        by_type = {(r['Category'], r['Extension']): r for r in read_csv(TRACKER)}
+        by_type = {(r['Format'], r['Extension']): r for r in read_csv(TRACKER)}
         self.assertEqual(by_type['Folder', 'Folder/']['Big viewer'], 'N/A')
         self.assertEqual(by_type['Binary', '.exe']['Big viewer editing'], 'N/A')
         self.assertEqual(by_type['Linux interface', '/proc/']['Little screen'], 'N/A')
         self.assertEqual(by_type['Configuration', '.env']['Canvas'], 'N/A')
         self.assertEqual(by_type['Configuration', '.env']['Little screen'], 'TRUE')
+
+    def test_shared_groups_keep_distinct_measurements(self):
+        rows = read_csv(TRACKER)
+        workflows = [r for r in rows if r['Category'] == 'Workflows' and r['Extension'] == '.json']
+        self.assertEqual({r['Format'] for r in workflows},
+                         {'ComfyUI workflow', 'n8n workflow', 'Node-RED workflow'})
+        times = [(r['first_ms'], r['settled_ms']) for r in workflows]
+        self.assertTrue(all(first and settled for first, settled in times))
 
     def test_reject_malformed_tables_before_refresh(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -70,19 +79,19 @@ class FormatTracker(unittest.TestCase):
         refresh(refreshed, measurements)
         for current, expected in zip(rows, refreshed):
             self.assertEqual(current, expected, 'Run python3 scripts/sync_strip_timings.py')
-        examples = {(r['Category'], r['Extension']): r for r in rows}
+        examples = {(r['Format'], r['Extension']): r for r in rows}
         by_case = {r['case']: r for r in measurements}
-        for name, category in [('sheet', 'Spreadsheet'), ('orbits', 'Trajectory'),
+        for name, fmt in [('sheet', 'Spreadsheet'), ('orbits', 'Trajectory'),
                                ('radio', 'Radio programming'), ('scope', 'Oscilloscope')]:
             sample = by_case[name]
             for field in ('first_ms', 'settled_ms'):
-                self.assertEqual(examples[category, '.csv'][field], sample[field])
+                self.assertEqual(examples[fmt, '.csv'][field], sample[field])
 
     def test_ambiguous_cases_require_a_mapping(self):
-        variant = {'Extension': '.abc', 'File strip': 'TRUE', 'Category': 'Music'}
+        variant = {'Extension': '.abc', 'File strip': 'TRUE', 'Category': 'Music notation & tuning', 'Format': 'Music'}
         sample = {'case': 'example', 'suffix': 'abc', 'first_ms': '4', 'settled_ms': '8'}
         with self.assertRaisesRegex(ValueError, 'example'):
-            timings([variant, dict(variant, Category='Model')], [sample])
+            timings([variant, dict(variant, Format='Model')], [sample])
         earlier = dict(sample, first_ms='3', settled_ms='17')
         for samples in ([earlier, sample], [sample, earlier]):
             self.assertEqual(timings([variant], samples), {('Music', '.abc'): ('4', '8')})

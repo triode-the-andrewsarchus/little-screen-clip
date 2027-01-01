@@ -18,8 +18,8 @@ NAMES = {
 }
 
 # A suffix alone cannot distinguish these fixtures. Keep their reader identities
-# here so adding a second use of a suffix never copies timings across formats.
-CATEGORIES = {
+# independent of the Files category so adding a second use of a suffix never copies timings across formats.
+FORMATS = {
     'extra-raw': 'Circuit simulation', 'extra-cap': 'Packet capture',
     'dts': 'Hardware description', 'disk-image': 'Disk image',
     'character-card': 'Character card', 'extra-webp': 'Character card',
@@ -65,7 +65,7 @@ def timings(rows, measurements):
     by_name = defaultdict(list)
     for row in rows:
         if row['File strip'] == 'TRUE':
-            by_name[row['Extension'].lower()].append(row['Category'])
+            by_name[row['Extension'].lower()].append(row['Format'])
 
     result = {}
     for sample in measurements:
@@ -74,8 +74,8 @@ def timings(rows, measurements):
             continue
         name = NAMES.get(case, '.' + sample['suffix'] if sample['suffix'] else case).lower()
         options = by_name[name]
-        if case in CATEGORIES:
-            options = [category for category in options if category == CATEGORIES[case]]
+        if case in FORMATS:
+            options = [fmt for fmt in options if fmt == FORMATS[case]]
         if len(options) != 1:
             raise ValueError(f'Check the tracker mapping for {case!r} ({name!r}, {options})')
         key = options[0], name
@@ -88,7 +88,7 @@ def timings(rows, measurements):
 def refresh(rows, measurements):
     expected = timings(rows, measurements)
     for row in rows:
-        key = row['Category'], row['Extension'].lower()
+        key = row['Format'], row['Extension'].lower()
         row['first_ms'], row['settled_ms'] = expected.get(key, ('', ''))
     return len(expected)
 

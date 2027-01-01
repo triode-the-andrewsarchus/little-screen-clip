@@ -1206,7 +1206,7 @@ fn group_header(
     }
     ui.painter().rect_filled(rect, 0.0, colors.recessed);
     let title = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + 24.0));
-    let label = if !super::super::metadata::Field::for_family(family).is_empty() {
+    let label = if !family.fields().is_empty() {
         format!("{} · {}", family.label(), metadata.status(family))
     } else {
         family.label().into()

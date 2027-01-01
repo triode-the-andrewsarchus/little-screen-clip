@@ -57,16 +57,16 @@ fn read_tags(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
     Ok(match sorting::family(entry) {
         Category::Audio => audio(entry, cancel),
         Category::VcvRack => vcv_patch(entry, cancel)?,
-        Category::Image | Category::Design if entry.is_photo() => photo(entry, cancel)?,
+        Category::Image | Category::Layered if entry.is_photo() => photo(entry, cancel)?,
         Category::Video => video(entry, cancel)?,
-        Category::Book | Category::Document
+        Category::Book | Category::Handwriting
             if little_clip_core::pdf::is_pdf_path(&entry.path)
                 || reflowable_book(entry)
                 || little_clip_core::notebook::is_candidate_path(&entry.path) =>
         {
             document(entry, cancel)?
         }
-        Category::Geography => geography(entry)?,
+        Category::Gps | Category::VectorMap => geography(entry)?,
         Category::Brushes => Summary {
             brush_count: Some(
                 little_clip_core::brushes::count_brushes(&entry.path, cancel)? as u64,
@@ -201,7 +201,7 @@ mod tests {
         std::fs::copy(fixture.join("harbor.geojson"), &geojson).unwrap();
         let cancel = AtomicBool::new(false);
         let dated_entry = entry(&gpx);
-        assert_eq!(sorting::family(&dated_entry), Category::Geography);
+        assert_eq!(sorting::family(&dated_entry), Category::Gps);
         let track = load(&dated_entry, &cancel).unwrap();
         assert_eq!(track.cell(Field::TrackStart), "2026-11-09 15:00:00 UTC");
         assert_eq!(track.cell(Field::TrackEnd), "2026-11-09 15:25:00 UTC");
@@ -264,7 +264,7 @@ mod tests {
         assert!(!supported(&notebook));
         notebook.path.set_extension("xopp");
         assert!(supported(&notebook));
-        assert_eq!(sorting::family(&notebook), Category::Document);
+        assert_eq!(sorting::family(&notebook), Category::Handwriting);
     }
 
     #[test]

@@ -1871,12 +1871,10 @@ impl ListColumns {
     }
     pub(super) fn for_family(mut self, family: Option<super::sorting::Category>) -> Self {
         self.metadata = None;
-        if let Some(family) =
-            family.filter(|family| !super::metadata::Field::for_family(*family).is_empty())
-        {
+        if let Some(family) = family.filter(|family| !family.fields().is_empty()) {
             let end = self.extra.unwrap_or(self.size);
             let available = (end - self.left).max(0.0);
-            let name_share = if family == super::sorting::Category::Geography {
+            let name_share = if family == super::sorting::Category::Gps {
                 0.25
             } else {
                 0.4
@@ -1887,9 +1885,7 @@ impl ListColumns {
         self
     }
     pub(super) fn metadata_fields(self) -> &'static [super::metadata::Field] {
-        self.metadata.map_or(&[], |(_, _, family)| {
-            super::metadata::Field::for_family(family)
-        })
+        self.metadata.map_or(&[], |(_, _, family)| family.fields())
     }
     pub(super) fn metadata_cell(self, row: Rect, index: usize) -> Option<Rect> {
         let (left, right, family) = self.metadata?;
@@ -1897,7 +1893,7 @@ impl ListColumns {
         if index >= fields.len() {
             return None;
         }
-        let (count, start, end) = if family == super::sorting::Category::Geography {
+        let (count, start, end) = if family == super::sorting::Category::Gps {
             // The date columns need more room than counts or coordinates.
             const EDGES: [f32; 7] = [0.0, 2.0, 4.0, 5.0, 6.0, 7.0, 8.0];
             (EDGES[fields.len()], EDGES[index], EDGES[index + 1])

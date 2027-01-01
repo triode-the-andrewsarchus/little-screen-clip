@@ -6,6 +6,8 @@ The [60 Hz table](strip-budget-dev.csv) tracks the latest List preview times. Th
 
 The [tracker](file_types-dev.csv) copies the median time to the first usable preview (`first_ms`) and to completion of the strip (`settled_ms`) from the [detailed measurements](strip-budget-dev.csv). Blank cells mean there is no matching measurement. Neither column measures opening the big viewer.
 
+**Category** is the Files group for the recognized content. Planned formats without an existing group keep their subject area. **Format** and **Extension** identify the reader variant for timing updates. Keep that pair unique even if two variants share a group, such as ComfyUI and Node-RED JSON workflows. A category can change without invalidating measurements.
+
 After updating the detailed CSV, run `python3 scripts/sync_strip_timings.py`. It matches supported rows by suffix, using fixture names for named files and ambiguous formats. When multiple samples exercise the same row, both numbers come from the sample with the slowest first preview. Plain text fixtures that bypassed diagram rendering stay in the detailed CSV only. If a new suffix has multiple readers, identify the measured case in the script before refreshing.
 
 ## One frame at 60 Hz
