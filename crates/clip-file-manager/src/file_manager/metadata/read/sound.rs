@@ -75,11 +75,29 @@ fn project(
     if let Some(bpm) = tags.bpm.filter(|bpm| *bpm > 0.) {
         out.measurement(Field::Tempo, bpm, bpm.to_string())
     }
-    if let Some(n) = tags.tracks {
-        out.number(Field::Tracks, n)
+    for (field, n) in [
+        (Field::Tracks, tags.tracks),
+        (Field::Clips, tags.clips),
+        (Field::MissingMembers, tags.absent_members),
+    ] {
+        if let Some(n) = n {
+            out.number(field, n)
+        }
     }
-    if let Some(n) = tags.clips {
-        out.number(Field::Clips, n)
+    if let Some(v) = tags.signature {
+        out.text(Field::Meter, v)
+    }
+    if let Some(rate) = tags.rate {
+        out.number(Field::Rate, rate)
+    }
+    if let Some(bits) = tags.record_bits {
+        out.number(Field::RecordingBits, bits)
+    }
+    if let Some(counts) = tags.arrangement {
+        out.number(Field::Markers, counts.markers);
+        out.number(Field::MediaRefs, counts.references);
+        out.number(Field::PluginCount, counts.plugins);
+        out.number(Field::Automation, counts.automation);
     }
     out.text(Field::SavedWith, tags.application);
     out.text(Field::Title, tags.title);

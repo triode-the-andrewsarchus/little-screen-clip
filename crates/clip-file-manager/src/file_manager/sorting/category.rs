@@ -38,7 +38,7 @@ categories! {
     Audio => "Audio" [Artist, Album, Genre, Duration, Rate, Channels, Title, AlbumArtist, Track, Disc, Release, OriginalYear, Composer, Lyricist, Producer, Publisher, Isrc, Compilation, Rating, Cover, Lyrics, Codec, Profile, SampleDepth, Bitrate, BpsMode, Layout, Compression, SavedWith, Tempo, MusicalKey, TrackGain, AlbumGain, Integrated, LoudnessRange, TruePeak, DrRating, RootNote, HasLoop, LoopStart, LoopEnd, LoopType, Beats, Tuning, Chapters, Narrator, Series, SeriesIndex, Bookmark, Tracker, TrackerVoices, PatternCount, Orders, Instruments, Samples, Cues, Meter, IntroSilence, Attack, PitchHz, Harmonicity, SampleLufs, SamplePeak, SampleRange],
     Multisample => "Multisamples" [Instruments, Regions, Pads, Samples, Patches, BankNumber, MidiProgram, Instrument, PitchRange, HasLoop, SoundType, Polyphony, Waveform, Filter, Cutoff, Resonance, ResonanceDb, Lfos, Envelopes, ModRoutes, Effects, Arpeggiator, Sequencer],
     Notation => "Music notation & tuning" [Title, Composer, Measures, NoteCount, Parts, Tracks, Meter, KeySignature, PitchRange, Tempo, Degrees, ScaleSpan],
-    Daw => "DAW projects" [Tempo, Tracks, Clips, Title, Creator, SavedWith],
+    Daw => "DAW projects" [Tempo, Tracks, Clips, Title, Creator, SavedWith, Meter, Rate, RecordingBits, MediaRefs, PluginCount, MissingMembers, Markers, Automation],
     AudioPatch => "Audio patches" [Nodes, Links, Sheets],
     Preset => "Instrument presets" [Instrument, Vendor, Author, Title, Parameters, Messages, Channels, PluginId, SoundType, Genre],
     Wavetable => "Wavetables" [Cycles, CycleLength, SampleDepth],

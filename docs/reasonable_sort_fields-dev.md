@@ -280,19 +280,19 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Time signature (e.g. 4/4, 3/4, 6/8)
     - [x] Initial key signature (e.g. 2 sharps, 3 flats)
     - [x] Pitch range (Lowest pitch to highest pitch e.g. C2 to G5) Sort by span in semitones.
-  - [ ] Digital Audio Workstation (DAW) Projects (Ableton Live, FL Studio, REAPER, Logic Pro, Bitwig)
+  - [x] Digital Audio Workstation (DAW) Projects (Ableton Live, FL Studio, REAPER, Logic Pro, Bitwig)
     - [x] Project title
     - [x] Application that saved the project, including its version when available
     - [x] Master tempo / BPM
-    - [ ] Project time signature
-    - [ ] Project sample rate and bit depth (44.1 kHz, 48 kHz, 96 kHz; 24-bit, 32-bit float)
+    - [x] Project time signature
+    - [x] Project sample rate and bit depth (44.1 kHz, 48 kHz, 96 kHz; 24-bit, 32-bit float) Reads REAPER’s saved rate and explicit [WAV recording format](https://github.com/Ultraschall/ultraschall-lua-api-for-reaper/blob/master/ultraschall_api/Modules/ultraschall_functions_Render_Module.lua).
     - [x] Track count
     - [x] Clip count
-    - [ ] Sample reference count
-    - [ ] Virtual instrument and plugin FX count (VST2, VST3, AU, CLAP)
-    - [ ] Missing media / Unresolved sample reference count
-    - [ ] Marker and cue point count
-    - [ ] Automation lane count
+    - [x] Sample reference count
+    - [x] Virtual instrument and plugin FX count (VST2, VST3, AU, CLAP)
+    - [x] Missing media / Unresolved sample reference count Files checks [package-local DAWproject audio](https://github.com/bitwig/dawproject/blob/main/src/main/java/com/bitwig/dawproject/FileReference.java) against the ZIP directory. External paths stay unverified.
+    - [x] Marker and cue point count
+    - [x] Automation lane count
   - [ ] Guitar Tablature & Notation (Guitar Pro GP, GP3, GP4, GP5, GPX)
     - [ ] Song title and artist / band
     - [ ] Album and transcriber credit

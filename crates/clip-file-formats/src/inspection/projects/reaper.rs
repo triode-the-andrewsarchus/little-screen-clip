@@ -32,10 +32,24 @@ impl<'a> Chunk<'a> {
     }
 
     fn property(&mut self, line: &'a str) -> bool {
+        // Record only the small WAVE format descriptor, never plug-in state.
+        if self.key == "RECORD_CFG" && self.props.is_empty() && line.len() <= 256 {
+            self.props.push(("config", line));
+            return true;
+        }
         let (key, args) = fields(line);
         if !matches!(
             key,
-            "TEMPO" | "NAME" | "POSITION" | "LENGTH" | "PEAKCOL" | "FILE" | "PT" | "SOFFS"
+            "TEMPO"
+                | "NAME"
+                | "POSITION"
+                | "LENGTH"
+                | "PEAKCOL"
+                | "FILE"
+                | "PT"
+                | "SOFFS"
+                | "MARKER"
+                | "SAMPLERATE"
         ) {
             return false;
         }
@@ -58,7 +72,11 @@ impl<'a> Chunk<'a> {
 pub(super) fn inventory(bytes: &[u8], cancel: &AtomicBool) -> Result<super::Inventory, String> {
     let project = project(bytes, cancel)?;
     let tracks = project.labeled("TRACK");
-    let bpm = project.prop("TEMPO").and_then(first_field);
+    let mut tempo = project
+        .prop("TEMPO")
+        .unwrap_or_default()
+        .split_ascii_whitespace();
+    let bpm = tempo.next();
     Ok(super::Inventory {
         bpm: super::number(bpm),
         tracks: Some(tracks.count()),
@@ -69,8 +87,58 @@ pub(super) fn inventory(bytes: &[u8], cancel: &AtomicBool) -> Result<super::Inve
                 .sum(),
         ),
         application: "REAPER".into(),
+        signature: super::signature(tempo.next(), tempo.next()),
+        rate: project
+            .prop("SAMPLERATE")
+            .and_then(first_field)
+            .and_then(|s| s.parse().ok())
+            .filter(|&n| n > 0),
+        record_bits: project
+            .labeled("RECORD_CFG")
+            .next()
+            .and_then(|c| c.prop("config"))
+            .and_then(wave_depth),
+        arrangement: Some(arrangement(&project)),
         ..Default::default()
     })
+}
+
+fn wave_depth(encoded: &str) -> Option<u8> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let bytes = STANDARD.decode(encoded).ok()?;
+    match bytes.strip_prefix(b"evaw")?.first()? {
+        &bits @ (8 | 16 | 24 | 32 | 64) => Some(bits),
+        33 => Some(32),
+        _ => None,
+    }
+}
+
+fn plugin(key: &str) -> bool {
+    matches!(
+        key,
+        "VST" | "AU" | "CLAP" | "JS" | "LV2" | "DX" | "VIDEO_EFFECT"
+    )
+}
+
+fn arrangement(project: &Chunk<'_>) -> super::Counts {
+    let mut counts = super::Counts {
+        markers: project.props.iter().filter(|(k, _)| *k == "MARKER").count(),
+        ..Default::default()
+    };
+    let mut stack = vec![project];
+    while let Some(chunk) = stack.pop() {
+        if chunk.key == "SOURCE" && chunk.prop("FILE").is_some() {
+            counts.references += 1;
+        }
+        if plugin(chunk.key) {
+            counts.plugins += 1
+        }
+        if chunk.prop("PT").is_some() && chunk.key.contains("ENV") {
+            counts.automation += 1;
+        }
+        stack.extend(&chunk.children);
+    }
+    counts
 }
 
 fn project<'a>(bytes: &'a [u8], cancel: &AtomicBool) -> Result<Chunk<'a>, String> {
@@ -225,12 +293,7 @@ fn plugins(report: &mut Report, track: &Chunk<'_>, label: &str) {
     for plugin in track
         .labeled("FXCHAIN")
         .flat_map(|chain| chain.children.iter())
-        .filter(|child| {
-            matches!(
-                child.key,
-                "VST" | "AU" | "CLAP" | "JS" | "LV2" | "DX" | "VIDEO_EFFECT"
-            )
-        })
+        .filter(|child| plugin(child.key))
     {
         if !report.row(
             first_field(plugin.args).unwrap_or(plugin.key),

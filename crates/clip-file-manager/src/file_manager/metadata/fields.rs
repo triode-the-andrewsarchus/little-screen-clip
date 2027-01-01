@@ -401,6 +401,12 @@ fields! {
     Effects => "Effects",
     Arpeggiator => "Arpeggiator",
     Sequencer => "Sequencer",
+    PluginCount => "Plug-ins",
+    MediaRefs => "Sample refs" [109.0],
+    MissingMembers => "Missing in ZIP" [133.0],
+    Markers => "Markers",
+    Automation => "Automation",
+    RecordingBits => "Record bits",
     Filename => "Filename",
 }
 

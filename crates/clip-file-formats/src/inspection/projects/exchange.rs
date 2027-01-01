@@ -6,7 +6,7 @@ fn project<T>(
     file: &File,
     cancel: &AtomicBool,
     limit: usize,
-    visit: impl FnOnce(Xml<'_, '_>, &[(&str, &str)]) -> Result<T, String>,
+    visit: impl FnOnce(Xml<'_, '_>, &[(&str, &str)], &zip::ZipArchive<File>) -> Result<T, String>,
 ) -> Result<T, String> {
     let mut archive = archive_file(file.try_clone().map_err(|e| e.to_string())?, 1 << 30)?;
     let project = entry(&mut archive, "project.xml", limit)?;
@@ -29,39 +29,84 @@ fn project<T>(
             ))
         })
         .collect();
-    visit(root, &fields)
+    visit(root, &fields, &archive)
 }
 
 pub(super) fn inventory(file: &File, cancel: &AtomicBool) -> Result<super::Inventory, String> {
-    project(file, cancel, super::INDEX_LIMIT as usize, |root, fields| {
-        let mut info = super::Inventory {
-            application: item(root, "Application")
-                .and_then(|n| n.attribute("name"))
-                .unwrap_or_default()
-                .to_owned(),
-            bpm: number(
-                item(root, "Transport")
-                    .and_then(|t| item(t, "Tempo"))
-                    .and_then(|n| n.attribute("value")),
-            ),
-            tracks: item(root, "Structure")
-                .map(|s| s.descendants().filter(|n| n.has_tag_name("Track")).count()),
-            clips: item(root, "Arrangement").map(|a| {
-                a.descendants()
-                    .filter(|n| n.has_tag_name("Clip") && !nested(*n))
-                    .count()
-            }),
-            ..Default::default()
-        };
-        for &(name, text) in fields {
-            match name {
-                "Title" => info.title = text.into(),
-                "Artist" | "Creator" => info.creator = text.into(),
-                _ => {}
+    project(
+        file,
+        cancel,
+        super::INDEX_LIMIT as usize,
+        |root, fields, archive| {
+            let (counts, absent_members) = counts(root, archive);
+            let signature = item(root, "Transport")
+                .and_then(|n| item(n, "TimeSignature"))
+                .and_then(|t| {
+                    super::signature(t.attribute("numerator"), t.attribute("denominator"))
+                });
+            let mut info = super::Inventory {
+                signature,
+                arrangement: Some(counts),
+                absent_members,
+                application: item(root, "Application")
+                    .and_then(|n| n.attribute("name"))
+                    .unwrap_or_default()
+                    .to_owned(),
+                bpm: number(
+                    item(root, "Transport")
+                        .and_then(|t| item(t, "Tempo"))
+                        .and_then(|n| n.attribute("value")),
+                ),
+                tracks: item(root, "Structure")
+                    .map(|s| s.descendants().filter(|n| n.has_tag_name("Track")).count()),
+                clips: item(root, "Arrangement").map(|a| {
+                    a.descendants()
+                        .filter(|n| n.has_tag_name("Clip") && !nested(*n))
+                        .count()
+                }),
+                ..Default::default()
+            };
+            for &(name, text) in fields {
+                match name {
+                    "Title" => info.title = text.into(),
+                    "Artist" | "Creator" => info.creator = text.into(),
+                    _ => {}
+                }
             }
+            Ok(info)
+        },
+    )
+}
+
+// Only compare package-local audio references with the ZIP directory.
+// Plug-in state files and paths marked external are never opened or counted as missing.
+fn counts(root: Xml<'_, '_>, archive: &zip::ZipArchive<File>) -> (super::Counts, Option<usize>) {
+    let mut counts = super::Counts::default();
+    let mut missing = None;
+    for n in root.descendants().filter(Xml::is_element) {
+        match n.tag_name().name() {
+            "Marker" => counts.markers += 1,
+            "Points" if item(n, "Target").is_some() => counts.automation += 1,
+            name if name.ends_with("Plugin")
+                && n.parent().is_some_and(|p| p.has_tag_name("Devices")) =>
+            {
+                counts.plugins += 1
+            }
+            "File" if n.parent().is_some_and(|p| p.has_tag_name("Audio")) => {
+                counts.references += 1;
+                if !matches!(n.attribute("external"), Some("1" | "true")) {
+                    let path = n
+                        .attribute("path")
+                        .unwrap_or_default()
+                        .trim_start_matches("./");
+                    *missing.get_or_insert(0) +=
+                        usize::from(archive.index_for_name(path).is_none());
+                }
+            }
+            _ => {}
         }
-        Ok(info)
-    })
+    }
+    (counts, missing)
 }
 
 fn nested(node: Xml<'_, '_>) -> bool {
@@ -71,7 +116,7 @@ fn nested(node: Xml<'_, '_>) -> bool {
 }
 
 pub(super) fn read(file: &File, cancel: &AtomicBool) -> Result<Report, String> {
-    project(file, cancel, 24 << 20, |root, fields| {
+    project(file, cancel, 24 << 20, |root, fields, _| {
         let arrangement = item(root, "Arrangement");
         let unit = arrangement
             .and_then(|node| item(node, "Lanes"))

@@ -23,6 +23,11 @@ fn entry(report: &Report, name: &str) -> (usize, f64, f64) {
 fn reaper_items_and_overlapping_envelopes_have_separate_lanes() {
     let bytes = br#"<REAPER_PROJECT 0.1 "7.0"
   TEMPO 118 7 8
+  SAMPLERATE 48000 1 0
+  MARKER 1 8 "Start" 0
+  <RECORD_CFG
+    ZXZhdxgA
+  >
   <TRACK {fixture}
     NAME "Field group"
     PEAKCOL 33488896
@@ -49,6 +54,19 @@ fn reaper_items_and_overlapping_envelopes_have_separate_lanes() {
     assert_eq!(
         (info.bpm, info.tracks, info.clips),
         (Some(118.0), Some(1), Some(1))
+    );
+    assert_eq!(info.signature.as_deref(), Some("7/8"));
+    assert_eq!((info.rate, info.record_bits), (Some(48000), Some(24)));
+    assert_eq!(info.absent_members, None);
+    let counts = info.arrangement.unwrap();
+    assert_eq!(
+        (
+            counts.references,
+            counts.plugins,
+            counts.automation,
+            counts.markers
+        ),
+        (1, 1, 1, 1)
     );
     file.rewind().unwrap();
     let report = read(&mut file, "rpp", &AtomicBool::new(false)).unwrap();
@@ -93,6 +111,7 @@ fn ableton_arrangement_ignores_launcher_spans_and_keeps_sample_paths_passive() {
     gzip.write_all(xml).unwrap();
     let mut file = source(&gzip.finish().unwrap());
     let info = inventory(&mut file, "als", &false.into()).unwrap();
+    assert_eq!(info.arrangement.as_ref().unwrap().references, 1);
     assert_eq!(
         (info.bpm, info.tracks, info.clips),
         (Some(96.0), Some(1), Some(1))
@@ -126,7 +145,7 @@ fn dawproject_uses_arrangement_lanes_and_skips_conflicting_time_units() {
   </Track></Structure>
   <Arrangement><Lanes timeUnit="beats"><Lanes track="t1">
     <Clips><Clip name="Recorder" time="4" duration="8">
-      <Clips><Clip time="0" duration="8"><Audio><File path="../absent.wav"/></Audio></Clip></Clips>
+      <Clips><Clip time="0" duration="8"><Audio><File path="../absent.wav"/></Audio><Audio><File external="true" path="file:///offline.wav"/></Audio></Clip></Clips>
     </Clip></Clips>
     <Clips timeUnit="seconds"><Clip name="Seconds clip" time="2" duration="2"/></Clips>
     <Points><Target parameter="volume"/><RealPoint time="5" value="0.7"/><RealPoint time="10" value="0.8"/></Points>
@@ -134,6 +153,13 @@ fn dawproject_uses_arrangement_lanes_and_skips_conflicting_time_units() {
 </Project>"##).unwrap();
     let mut file = source(&archive.finish().unwrap().into_inner());
     let info = inventory(&mut file, "dawproject", &false.into()).unwrap();
+    assert_eq!(info.signature.as_deref(), Some("5/4"));
+    assert_eq!(info.absent_members, Some(1));
+    let counts = info.arrangement.as_ref().unwrap();
+    assert_eq!(
+        (counts.references, counts.plugins, counts.automation),
+        (2, 1, 1)
+    );
     assert_eq!(
         (info.bpm, info.tracks, info.clips),
         (Some(105.0), Some(1), Some(2))

@@ -26,6 +26,26 @@ pub struct Inventory {
     pub title: String,
     pub creator: String,
     pub application: String,
+    pub signature: Option<String>,
+    pub rate: Option<u32>,
+    pub record_bits: Option<u8>,
+    pub arrangement: Option<Counts>,
+    /// Only checked against a project's own archive index.
+    pub absent_members: Option<usize>,
+}
+
+#[derive(Default)]
+pub struct Counts {
+    pub references: usize,
+    pub plugins: usize,
+    pub markers: usize,
+    pub automation: usize,
+}
+
+fn signature(numerator: Option<&str>, denominator: Option<&str>) -> Option<String> {
+    let n = numerator?.parse::<std::num::NonZeroU16>().ok()?;
+    let d = denominator?.parse::<std::num::NonZeroU16>().ok()?;
+    Some(format!("{n}/{d}"))
 }
 
 const INDEX_LIMIT: u64 = 8 << 20;
@@ -129,12 +149,8 @@ fn number(text: Option<&str>) -> Option<f64> {
 }
 
 fn meter(report: &mut Report, numerator: Option<&str>, denominator: Option<&str>) {
-    if let (Some(numerator), Some(denominator)) = (numerator, denominator) {
-        report.row(
-            "Time signature",
-            format!("{numerator}/{denominator}"),
-            "Saved meter",
-        );
+    if let Some(signature) = signature(numerator, denominator) {
+        report.row("Time signature", signature, "Saved meter");
     }
 }
 

@@ -24,8 +24,31 @@ pub(super) fn inventory(bytes: &[u8]) -> Result<super::Inventory, String> {
                 .count()
         }),
         application: root.attribute("Creator").unwrap_or("Ableton Live").into(),
+        signature: main
+            .and_then(meter)
+            .and_then(|n| super::signature(value(n, "Numerator"), value(n, "Denominator"))),
+        arrangement: Some(counts(set)),
         ..Default::default()
     })
+}
+
+fn counts(set: Xml<'_, '_>) -> super::Counts {
+    let mut counts = super::Counts::default();
+    for node in set.descendants().filter(Xml::is_element) {
+        match node.tag_name().name() {
+            "SampleRef" if item(node, "FileRef").is_some() => counts.references += 1,
+            "AutomationEnvelope" => counts.automation += 1,
+            "Locator" => counts.markers += 1,
+            "PluginDevice" | "AuPluginDevice" => counts.plugins += 1,
+            _ => {}
+        }
+    }
+    counts
+}
+
+fn meter<'a, 'b>(main: Xml<'a, 'b>) -> Option<Xml<'a, 'b>> {
+    main.descendants()
+        .find(|node| node.has_tag_name("RemoteableTimeSignature"))
 }
 
 pub(super) fn read(bytes: &[u8], cancel: &AtomicBool) -> Result<Report, String> {
@@ -71,10 +94,7 @@ fn transport(report: &mut Report, main: Xml<'_, '_>) {
     if let Some(bpm) = tempo(main) {
         report.row("Tempo", format!("{bpm} BPM"), "Saved manual tempo");
     }
-    let signature = main
-        .descendants()
-        .find(|node| node.has_tag_name("RemoteableTimeSignature"));
-    if let Some(signature) = signature {
+    if let Some(signature) = meter(main) {
         super::meter(
             report,
             value(signature, "Numerator"),
