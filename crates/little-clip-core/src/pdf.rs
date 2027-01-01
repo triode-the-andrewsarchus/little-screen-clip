@@ -58,10 +58,16 @@ pub fn get_pdf_info_cancellable(
     path: &Path,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<PdfInfo, String> {
+    let file = crate::file_source::open_regular_file(path, true).map_err(|e| e.to_string())?;
+    pdf_info_from_file(file, cancel)
+}
+
+/// Read PDF tags on the same admitted descriptor as the caller's other probes.
+pub fn pdf_info_from_file(file: File, cancel: &AtomicBool) -> Result<PdfInfo, String> {
     let output = CommandRequest::new("pdfinfo")
         .preview_worker()
         .die_with_parent()
-        .arg_content_file(path)
+        .arg_owned_content_file(file)
         .map_err(|error| error.to_string())?
         .max_output_bytes(64 * 1024)
         .run_cancellable(cancel)

@@ -20,6 +20,39 @@ pub fn page_count(file: &File, ext: &str, token: &AtomicBool) -> Result<usize, S
     }
 }
 
+/// Look for extractable text in the first 32 pages without running OCR.
+/// A blank sample in a longer document cannot prove the absence of text.
+pub fn text_layer(file: &File, ext: &str, pages: usize, token: &AtomicBool) -> Option<bool> {
+    let end = pages.min(32);
+    if end == 0 {
+        return None;
+    }
+    let input = sandbox::input(file).ok()?;
+    let command = match ext {
+        "pdf" => input
+            .args(["/usr/bin/pdftotext", "-enc", "UTF-8", "-f", "1", "-l"])
+            .arg(end.to_string())
+            .args(["/input", "-"]),
+        "djv" | "djvu" => input
+            .arg("/usr/bin/djvutxt")
+            .arg(format!("-page=1-{end}"))
+            .arg("/input"),
+        _ => return None,
+    };
+    let bytes = sandbox::output(
+        command
+            .timeout(Duration::from_secs(4))
+            .max_output_bytes(2 << 20),
+        token,
+    )
+    .ok()?;
+    let has_text = std::str::from_utf8(&bytes)
+        .ok()?
+        .chars()
+        .any(|c| !c.is_control() && !c.is_whitespace());
+    (has_text || pages <= end).then_some(has_text)
+}
+
 fn djvu_pages(file: &File, token: &AtomicBool) -> Result<usize, String> {
     let count = sandbox::input(file)?
         .args(["/usr/bin/djvused", "/input", "-e", "n"])

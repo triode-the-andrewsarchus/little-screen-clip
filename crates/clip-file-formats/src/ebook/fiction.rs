@@ -69,6 +69,7 @@ fn metadata(node: Node<'_, '_>) -> Metadata {
             .map(author)
             .filter(|s| !s.is_empty())
             .collect(),
+        ..Default::default()
     }
 }
 
@@ -78,7 +79,29 @@ pub(super) fn read_metadata(file: &File) -> Result<Metadata, String> {
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
     let document = document(&bytes)?;
-    Ok(metadata(info(&document)?))
+    let root = document.root_element();
+    let mut tags = metadata(info(&document)?);
+    if let Some(print) = children(root, "description")
+        .flat_map(|n| children(n, "publish-info"))
+        .next()
+    {
+        tags.publisher = children(print, "publisher").next().map(text);
+        tags.identifier = children(print, "isbn").next().map(text);
+    }
+    tags.chapters = Some(
+        children(root, "body")
+            .flat_map(|n| children(n, "section"))
+            .count(),
+    );
+    tags.images = Some(
+        children(root, "binary")
+            .filter(|n| {
+                n.attribute("content-type")
+                    .is_some_and(|t| t.starts_with("image/"))
+            })
+            .count(),
+    );
+    Ok(tags)
 }
 
 fn local_image(node: Node<'_, '_>) -> Option<String> {

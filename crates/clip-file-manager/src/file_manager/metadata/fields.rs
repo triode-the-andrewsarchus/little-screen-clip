@@ -470,6 +470,19 @@ fields! {
     Swatches => "Swatches",
     Styles => "Styles",
     Spreads => "Spreads",
+    BookId => "Identifier" [161.0],
+    Illustrations => "Illustrations",
+    TextLayer => "Text layer",
+    TocDepth => "TOC depth",
+    Writer => "Writer",
+    Issue => "Issue",
+    ComicVolume => "Volume no.",
+    Penciller => "Penciller",
+    Colorist => "Colorist",
+    Letterer => "Letterer",
+    CoverArtist => "Cover artist",
+    Imprint => "Imprint",
+    AgeRating => "Age rating",
     Filename => "Filename",
 }
 
@@ -493,6 +506,7 @@ impl Field {
         Self::Sha256,
     ];
     pub const OPTIONAL: &[Self] = &[
+        Self::TextLayer,
         Self::SchemaCheck,
         Self::CodeLines,
         Self::CommentLines,

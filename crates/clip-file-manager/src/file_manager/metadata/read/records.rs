@@ -28,7 +28,7 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
         }
         Category::Notebook => notebook(input, out)?,
         Category::Web | Category::Bibliography | Category::Genealogy => collection(input, out)?,
-        Category::Book | Category::Handwriting => document(input, out)?,
+        Category::Book | Category::Handwriting => books::read(input, out)?,
         _ => {}
     }
     Ok(())

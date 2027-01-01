@@ -100,7 +100,7 @@ categories! {
     Database => "Databases" [Tables, Indexes, Views, Rows],
     Model => "AI models" [Architecture, Parameters, Quantization, Tensors, Nodes],
     Diagram => "Diagrams" [],
-    Book => "Books, comics & PDFs" [Title, Author, Pages, Language],
+    Book => "Books, comics & PDFs" [Title, Author, Pages, Language, Chapters, Publisher, BookId, TocDepth, Illustrations, TextLayer, Series, Issue, ComicVolume, Writer, Penciller, Colorist, Letterer, CoverArtist, Imprint, AgeRating],
     Presentation => "Presentations" [Title, Author, Slides, Words, Language, SavedWith, Website, TextChars, NonSpaces, Reading, Subject, Keywords, Authored, Saved, Revision, EditTime, Encrypted, SignaturePart, HiddenSlides, Aspect, SlideTheme, SpeakerNotes, MediaClips],
     Mail => "Email" [Sender, Subject, Sent, Recipient],
     Contact => "Contacts" [ContactName, Organization, Email, Phone, Contacts],

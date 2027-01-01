@@ -17,6 +17,12 @@ enum Archive {
     Other(Sequential),
 }
 impl Archive {
+    fn member(&mut self, name: &str, limit: usize, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
+        match self {
+            Self::Zip(zip) => zip_content::entry(zip, name, limit),
+            Self::Other(reader) => reader.member(name, limit, cancel),
+        }
+    }
     fn open(file: File, path: &Path, token: &AtomicBool) -> Result<(Self, Vec<String>), String> {
         if path
             .extension()
@@ -37,13 +43,26 @@ impl Archive {
     }
 }
 
-pub(in crate::file_manager) fn page_count(
+/// Use the same listing for the page total and the optional ComicInfo record.
+/// Do not guess when multiple issues share one bundle.
+pub(in crate::file_manager) fn inventory(
     file: &File,
     path: &Path,
     cancel: &AtomicBool,
-) -> Result<usize, String> {
-    let (_, pages) = Archive::open(file.try_clone().map_err(|e| e.to_string())?, path, cancel)?;
-    Ok(pages.iter().filter(|name| comic_page_name(name)).count())
+) -> Result<(usize, Option<Vec<u8>>), String> {
+    let (mut archive, entries) =
+        Archive::open(file.try_clone().map_err(|e| e.to_string())?, path, cancel)?;
+    let pages = entries.iter().filter(|name| comic_page_name(name)).count();
+    let mut records = entries.iter().filter(|name| {
+        name.rsplit('/')
+            .next()
+            .is_some_and(|leaf| leaf.eq_ignore_ascii_case("ComicInfo.xml"))
+    });
+    let info = match (records.next(), records.next()) {
+        (Some(name), None) => archive.member(name, 1 << 20, cancel).ok(),
+        _ => None,
+    };
+    Ok((pages, info))
 }
 
 pub(super) struct Document {
@@ -122,10 +141,7 @@ impl Document {
             .lock()
             .map_err(|_| "Comic archive lock failed")?;
         self.check()?;
-        let bytes = match &mut *archive {
-            Archive::Zip(zip) => zip_content::entry(zip, resource, 32 * 1024 * 1024)?,
-            Archive::Other(reader) => reader.page(resource, token)?,
-        };
+        let bytes = archive.member(resource, 32 << 20, token)?;
         self.check()?;
         Ok(bytes)
     }

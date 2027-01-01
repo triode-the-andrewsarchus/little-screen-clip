@@ -32,7 +32,7 @@ enum Contents {
     Fiction(fiction::Content),
 }
 /// Publication tags read from the package without retaining the book container.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Metadata {
     /// Dublin Core title, when supplied by the publication.
     pub title: String,
@@ -40,6 +40,16 @@ pub struct Metadata {
     pub authors: Vec<String>,
     /// First declared language tag, without inferring it from the title.
     pub language: Option<String>,
+    /// Publisher saved in the package or print edition record.
+    pub publisher: Option<String>,
+    /// Publication identifier, which may be an ISBN.
+    pub identifier: Option<String>,
+    /// Declared reading order, independent of chapter payload availability.
+    pub chapters: Option<usize>,
+    /// Distinct embedded images in the publication inventory.
+    pub images: Option<usize>,
+    /// Deepest nested level in the supplied table of contents.
+    pub toc_depth: Option<usize>,
 }
 
 /// Reads EPUB package or FictionBook tags through a guarded file handle.
@@ -55,37 +65,99 @@ pub fn read_metadata(
     path: &std::path::Path,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<Metadata, String> {
-    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-        return Err("Book metadata cancelled".into());
-    }
-    let source = little_clip_core::file_source::FileSource::capture(path)?;
-    let file = little_clip_core::file_source::open_regular_file(path, true)
-        .map_err(|error| error.to_string())?;
-    source.check_file(&file)?;
-    let metadata = if path
+    let (file, source) =
+        little_clip_core::file_source::ReadCheck::default().open(path, None, cancel)?;
+    let fiction = path
         .extension()
-        .is_some_and(|s| s.eq_ignore_ascii_case("fb2"))
-    {
-        fiction::read_metadata(&file)?
-    } else {
-        let mut archive = little_clip_core::zip_content::archive_file(file, 64 * 1024 * 1024)?;
-        let (_, bytes) = package(&mut archive)?;
-        let metadata = publication_metadata(&xml(&bytes)?)?;
-        source.check_file(&archive.into_inner())?;
-        metadata
-    };
-    source.check()?;
+        .is_some_and(|s| s.eq_ignore_ascii_case("fb2"));
+    let metadata = metadata_from_file(&file, fiction, cancel)?;
+    source.check_file(&file)?;
     if cancel.load(std::sync::atomic::Ordering::Relaxed) {
         return Err("Book metadata cancelled".into());
     }
     Ok(metadata)
 }
 
+/// Read the package and at most one navigation document on an admitted handle.
+/// Missing navigation data leaves the other fields available.
+pub fn metadata_from_file(
+    file: &std::fs::File,
+    fiction: bool,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Metadata, String> {
+    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err("Book metadata cancelled".into());
+    }
+    if fiction {
+        return fiction::read_metadata(file);
+    }
+    let mut archive = little_clip_core::zip_content::archive_file(
+        file.try_clone().map_err(|e| e.to_string())?,
+        64 << 20,
+    )?;
+    let (path, bytes) = package(&mut archive)?;
+    let document = xml(&bytes)?;
+    let mut metadata = publication_metadata(&document)?;
+    if let Ok(items) = manifest(&document, &path) {
+        let paths = items
+            .values()
+            .filter(|(_, n)| {
+                n.attribute("media-type")
+                    .is_some_and(|s| s.starts_with("image/"))
+            })
+            .map(|(p, _)| p)
+            .collect::<std::collections::BTreeSet<_>>();
+        metadata.images = Some(paths.len());
+        if !cancel.load(std::sync::atomic::Ordering::Relaxed)
+            && let Some((path, _)) = items
+                .values()
+                .filter(|(_, n)| is_navigation(*n))
+                .min_by_key(|(_, n)| n.attribute("media-type") == Some("application/x-dtbncx+xml"))
+            && let Ok(nav) = entry(&mut archive, path, XML_LIMIT)
+            && let Ok(xml) = xml(&nav)
+        {
+            metadata.toc_depth = toc_depth(&xml);
+        }
+    }
+    Ok(metadata)
+}
+
+fn toc_depth(document: &Xml<'_>) -> Option<usize> {
+    let nav = named(document.root(), "nav").find(|n| {
+        n.attribute(("http://www.idpf.org/2007/ops", "type"))
+            .is_none_or(|t| t.split_whitespace().any(|word| word == "toc"))
+    });
+    if let Some(nav) = nav {
+        named(nav, "li")
+            .map(|n| {
+                n.ancestors()
+                    .take_while(|a| *a != nav)
+                    .filter(|a| a.has_tag_name("li"))
+                    .count()
+            })
+            .max()
+    } else {
+        named(document.root(), "navPoint")
+            .map(|n| n.ancestors().filter(|a| a.has_tag_name("navPoint")).count())
+            .max()
+    }
+}
+
 fn publication_metadata(document: &Xml<'_>) -> Result<Metadata, String> {
     let metadata = named(document.root(), "metadata")
         .next()
         .ok_or("Missing EPUB metadata")?;
+    let primary = document.root_element().attribute("unique-identifier");
+    let identifier = named(metadata, "identifier")
+        .min_by_key(|n| primary.is_none() || n.attribute("id") != primary);
     Ok(Metadata {
+        chapters: named(document.root(), "spine")
+            .next()
+            .map(|n| named(n, "itemref").count()),
+        identifier: identifier.map(text),
+        publisher: named(metadata, "publisher").next().map(text),
+        images: None,
+        toc_depth: None,
         title: named(metadata, "title")
             .next()
             .map(text)
@@ -288,18 +360,19 @@ fn cover(metadata: Node<'_, '_>, items: &Items<'_>) -> Option<String> {
         })
         .map(|(_, (path, _))| path.clone())
 }
+fn is_navigation(item: Node<'_, '_>) -> bool {
+    item.attribute("media-type") == Some("application/x-dtbncx+xml")
+        || item
+            .attribute("properties")
+            .is_some_and(|p| p.split_whitespace().any(|s| s == "nav"))
+}
+
 fn labels(
     zip: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>,
     items: &Items<'_>,
 ) -> Result<BTreeMap<String, String>, String> {
     let mut labels = BTreeMap::new();
-    for (path, _) in items.values().filter(|(_, n)| {
-        n.attribute("media-type") == Some("application/x-dtbncx+xml")
-            || n.attribute("properties")
-                .unwrap_or("")
-                .split_whitespace()
-                .any(|p| p == "nav")
-    }) {
+    for (path, _) in items.values().filter(|(_, n)| is_navigation(*n)) {
         let nav = entry(zip, path, XML_LIMIT)?;
         navigation(&xml(&nav)?, path, &mut labels)?;
     }

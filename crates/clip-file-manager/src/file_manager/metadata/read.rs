@@ -1,5 +1,6 @@
 //! Reuses each format's bounded header/package reader, never rendered previews.
 mod av;
+mod books;
 mod data;
 mod electronics;
 mod games;
@@ -229,44 +230,6 @@ fn vcv_patch(
     out.number(Field::Modules, document.modules.len());
     out.number(Field::Cables, document.cables.len());
     out.number(Field::Rows, document.row_count());
-    Ok(())
-}
-
-fn document(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
-    let Input {
-        entry,
-        file,
-        cancel,
-        ext,
-        ..
-    } = input;
-    let path = &entry.path;
-    if little_clip_core::pdf::is_pdf_path(path) {
-        let metadata = little_clip_core::pdf::get_pdf_info_cancellable(path, cancel)?;
-        out.text(Field::Title, metadata.title.unwrap_or_default());
-        out.text(Field::Author, metadata.author.unwrap_or_default());
-        out.number(Field::Pages, metadata.page_count);
-    } else if matches!(ext, "xps" | "oxps" | "djv" | "djvu") {
-        out.number(
-            Field::Pages,
-            clip_file_formats::inspection::paging::page_count(file, ext, cancel)?,
-        );
-    } else if matches!(ext, "epub" | "fb2") {
-        let metadata = clip_file_formats::ebook::read_metadata(path, cancel)?;
-        out.text(Field::Title, metadata.title);
-        out.text(Field::Author, metadata.authors.join("; "));
-        if let Some(lang) = metadata.language {
-            out.text(Field::Language, lang);
-        }
-    } else if matches!(ext, "cbz" | "cbt" | "cbr" | "cb7") {
-        out.number(
-            Field::Pages,
-            super::super::ebook::comic_page_count(file, path, cancel)?,
-        );
-    } else if little_clip_core::notebook::is_candidate_path(path) {
-        let metadata = little_clip_core::notebook::inspect(path, cancel)?;
-        out.number(Field::Pages, metadata.pages.len());
-    }
     Ok(())
 }
 
@@ -1163,6 +1126,9 @@ fn should_work() {
             let summary = load(&entry(&path), &AtomicBool::new(false)).unwrap();
             if name.ends_with("epub") {
                 assert_eq!(summary.cell(Field::Title), "A Small Journey");
+                assert_eq!(summary.count(Field::TocDepth), Some(1));
+                assert_eq!(summary.count(Field::Chapters), Some(2));
+                assert_eq!(summary.count(Field::Illustrations), Some(1));
                 assert_eq!(summary.cell(Field::Author), "Example Author");
                 assert_eq!(summary.cell(Field::Language), "en");
                 assert!(summary.value(Field::Pages).is_none());
@@ -1404,6 +1370,118 @@ fn should_work() {
         let iso = fixture_summary("harbor.iso");
         assert_eq!(iso.cell(Field::Filesystem), "ISO 9660");
         assert_eq!(iso.value(Field::BlockSize), Some(&Value::Number(2048)));
+    }
+
+    #[test]
+    fn book_tags_keep_the_primary_identifier_and_nested_navigation() {
+        let row = packed(
+            "short.epub",
+            &[
+                ("mimetype", "application/epub+zip"),
+                (
+                    "META-INF/container.xml",
+                    r#"<container><rootfile full-path="main.opf" media-type="application/oebps-package+xml"/></container>"#,
+                ),
+                (
+                    "main.opf",
+                    r#"<package unique-identifier="p"><metadata><identifier>old</identifier><identifier id="p">new</identifier><publisher>Example</publisher></metadata><manifest><item id="nav" href="nav.xhtml" properties="nav"/></manifest></package>"#,
+                ),
+                (
+                    "nav.xhtml",
+                    "<nav><ol><li>One<ol><li>Two</li></ol></li></ol></nav>",
+                ),
+            ],
+        );
+        assert_eq!(row.cell(Field::BookId), "new");
+        assert_eq!(row.cell(Field::Publisher), "Example");
+        assert_eq!(row.count(Field::TocDepth), Some(2));
+        let fb2 = fixture_summary("harbor.fb2");
+        assert_eq!(fb2.count(Field::Illustrations), Some(1));
+    }
+
+    #[test]
+    #[ignore = "requires bubblewrap, Poppler and DjVuLibre"]
+    fn saved_text_layers_are_checked_on_request() {
+        let pdf = include_bytes!(
+            "../../../../little-clip-core/tests/fixtures/notebooks/xournal/cjk/测试.pdf"
+        );
+        let djvu = include_bytes!("../../../../clip-file-formats/tests/fixtures/shore.djvu");
+        for (name, bytes, label) in [
+            ("read.pdf", &pdf[..], "Yes"),
+            ("scan.djvu", &djvu[..], "No"),
+        ] {
+            let row = requested(name, bytes, Category::Book, Field::TextLayer);
+            assert_eq!(row.cell(Field::TextLayer), label, "{row:?}");
+        }
+    }
+
+    #[test]
+    fn credits_use_a_unique_record_and_keep_nonnumeric_issue_labels() {
+        let row = packed(
+            "pages.cbz",
+            &[
+                ("p.jpg", ""),
+                (
+                    "meta/ComicInfo.xml",
+                    r#"<ComicInfo><Series>S</Series><Number>02.5</Number><Volume>1</Volume><Writer>A</Writer><Penciller>B</Penciller><Colorist>C</Colorist><Letterer>D</Letterer><CoverArtist>E</CoverArtist><Imprint>F</Imprint><AgeRating>G</AgeRating></ComicInfo>"#,
+                ),
+            ],
+        );
+        assert_eq!(row.count(Field::Pages), Some(1));
+        assert_eq!(row.cell(Field::Series), "S");
+        assert_eq!(row.value(Field::Issue), Some(&Value::Signed(2_500_000)));
+        assert_eq!(row.cell(Field::Issue), "02.5");
+        for field in [
+            Field::ComicVolume,
+            Field::Writer,
+            Field::Penciller,
+            Field::Colorist,
+            Field::Letterer,
+            Field::CoverArtist,
+            Field::Imprint,
+            Field::AgeRating,
+        ] {
+            assert!(row.value(field).is_some(), "{field:?}");
+        }
+        let special = "<ComicInfo><Number>Holiday</Number></ComicInfo>";
+        let row = packed("extra.cbz", &[("ComicInfo.xml", special)]);
+        assert_eq!(row.cell(Field::Issue), "Holiday");
+        let both = packed(
+            "issues.cbz",
+            &[
+                ("first/ComicInfo.xml", special),
+                ("second/ComicInfo.xml", special),
+                ("page.jpg", ""),
+            ],
+        );
+        assert_eq!(both.count(Field::Pages), Some(1));
+        assert!(both.value(Field::Issue).is_none());
+    }
+
+    #[test]
+    fn sequential_comic_entries_share_the_metadata_size_guard() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("book.cbt");
+        for n in [10, 1 << 20] {
+            let mut archive = tar::Builder::new(std::fs::File::create(&path).unwrap());
+            let xml = format!(
+                "<ComicInfo><Series>Coast</Series>{}</ComicInfo>",
+                " ".repeat(n)
+            );
+            for (name, data) in [("page.png", "page"), ("ComicInfo.xml", xml.as_str())] {
+                let mut header = tar::Header::new_gnu();
+                header.set_size(data.len() as u64);
+                header.set_mode(0o644);
+                header.set_cksum();
+                archive
+                    .append_data(&mut header, name, data.as_bytes())
+                    .unwrap();
+            }
+            archive.finish().unwrap();
+            let row = load(&entry(&path), &false.into()).unwrap();
+            assert_eq!(row.count(Field::Pages), Some(1));
+            assert_eq!(row.cell(Field::Series), if n == 10 { "Coast" } else { "" });
+        }
     }
 
     #[test]

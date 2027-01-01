@@ -2,7 +2,7 @@
 use super::*;
 use std::sync::Arc;
 mod documents;
-pub use documents::page_count;
+pub use documents::{page_count, text_layer};
 #[path = "heif.rs"]
 mod heif;
 pub use heif::{SequenceInfo, sequence_dimensions, sequence_info};

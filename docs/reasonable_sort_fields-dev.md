@@ -399,15 +399,15 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Has header row Header hint uses saved table markers or a change from distinct text labels to numeric data. Ambiguous delimited rows are left blank.
   - [x] Tabular dataset rows, columns and batch or row group counts
   - [x] Database tables, indexes, views and row counts where available
-  - [ ] eBooks & Scanned Documents (EPUB, MOBI, PDF, DjVu)
+  - [x] eBooks & Scanned Documents (EPUB, MOBI, PDF, DjVu)
     - [x] Title, author and language where saved
     - [x] Page count for PDF, DjVu and XPS documents
-    - [ ] Chapter count
-    - [ ] Publisher
-    - [ ] ISBN / Identifier
-    - [ ] Table of contents depth
-    - [ ] Embedded illustrations / Image count
-    - [ ] OCR / Searchable text layer presence (for scanned PDFs/DjVu)
+    - [x] Chapter count EPUB spine entries or top-level FictionBook sections.
+    - [x] Publisher
+    - [x] ISBN / Identifier
+    - [x] Table of contents depth EPUB navigation or NCX nesting.
+    - [x] Embedded illustrations / Image count Image resources in the EPUB manifest or FictionBook binary records, including covers.
+    - [x] OCR / Searchable text layer presence (for scanned PDFs/DjVu) Opt-in. Checks up to 32 pages for extractable text, never runs OCR, and reports absence only after reading the entire document.
   - [ ] Technical Diagrams, Schematics & Diagram-as-Code (Visio, Draw.io, PlantUML, Mermaid, D2, Graphviz, BPMN, Excalidraw)
     - [ ] Page / Sheet count
     - [ ] Shape / Node / Box count
@@ -875,17 +875,17 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [ ] Event date / Year
     - [ ] ECO opening code (e.g. B90, E60)
     - [ ] Move count / Half-move count
-  - [ ] Comics & Graphic Novels (CBZ, CBR, CB7)
+  - [x] Comics & Graphic Novels (CBZ, CBR, CB7)
     - [x] Page count (image files inside archive)
-    - [ ] Series / Comic title
-    - [ ] Issue number
-    - [ ] Publication volume
-    - [ ] Writer
-    - [ ] Penciller / Artist
-    - [ ] Colorist
-    - [ ] Letterer
-    - [ ] Cover artist
-    - [ ] Comic age / Imprint
+    - [x] Series / Comic title Reads a unique [ComicInfo.xml](https://github.com/anansi-project/comicinfo/blob/main/DOCUMENTATION.md) up to 1 MiB. Ambiguous bundles still show page counts.
+    - [x] Issue number Numeric labels sort by value, including fractional issues.
+    - [x] Publication volume
+    - [x] Writer
+    - [x] Penciller / Artist
+    - [x] Colorist
+    - [x] Letterer
+    - [x] Cover artist
+    - [x] Comic age / Imprint Age rating and imprint when saved.
   - [ ] Screenwriting (FDX)
     - [ ] Script title
     - [ ] Author

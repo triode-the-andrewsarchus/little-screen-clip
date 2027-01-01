@@ -58,8 +58,13 @@ impl Sequential {
         self.ordinals.keys().cloned()
     }
 
-    pub fn page(&mut self, name: &str, token: &AtomicBool) -> Result<Vec<u8>, String> {
-        let ordinal = *self.ordinals.get(name).ok_or("Unknown comic page")?;
+    pub fn member(
+        &mut self,
+        name: &str,
+        limit: usize,
+        token: &AtomicBool,
+    ) -> Result<Vec<u8>, String> {
+        let ordinal = *self.ordinals.get(name).ok_or("Unknown comic member")?;
         self.source.rewind().map_err(|error| error.to_string())?;
         let listing = scan(
             &mut self.source,
@@ -67,13 +72,11 @@ impl Sequential {
             token,
             Members {
                 target: Some(ordinal),
-                comic_page: true,
+                member_limit: Some(limit),
                 display_limit: Some(0),
                 ..Default::default()
             },
         )?;
-        listing
-            .payload
-            .ok_or_else(|| "Missing comic book page".into())
+        listing.payload.ok_or_else(|| "Missing comic member".into())
     }
 }

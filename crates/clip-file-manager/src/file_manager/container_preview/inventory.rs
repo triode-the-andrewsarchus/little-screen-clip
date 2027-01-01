@@ -402,7 +402,7 @@ struct Members {
     display_limit: Option<usize>,
     decoded_limit: Option<u64>,
     target: Option<usize>,
-    comic_page: bool,
+    member_limit: Option<usize>,
     payload: Option<Vec<u8>>,
     output: Option<extract::Output>,
 }
@@ -462,11 +462,7 @@ impl Members {
     }
 
     fn payload_limit(&self) -> usize {
-        if self.comic_page {
-            32 * 1024 * 1024
-        } else {
-            8 * 1024 * 1024
-        }
+        self.member_limit.unwrap_or(8 << 20)
     }
 
     fn read_payload(
