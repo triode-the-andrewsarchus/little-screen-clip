@@ -14,6 +14,56 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+// Only list direct names from an ordinary directory. Inventory collection
+// would open files to identify their formats and read through symlinks.
+pub(super) fn folder(path: &Path) -> Option<Preview> {
+    const LIMIT: usize = 128;
+    let directory = pin_content_directory(path).ok()?;
+    let revision = identity(&directory.metadata().ok()?);
+    let mut entries = std::fs::read_dir(directory.anchor()).ok()?;
+    let mut names = Vec::new();
+    for entry in entries.by_ref().take(LIMIT) {
+        let entry = entry.ok()?;
+        let name = entry.file_name();
+        if name.as_encoded_bytes().starts_with(b".") {
+            continue;
+        }
+        let kind = entry.file_type().ok()?;
+        names.push((!kind.is_dir(), name, entry_label(kind)));
+    }
+    let title = if entries.next().is_some() {
+        format!("{} visible in first {LIMIT}", names.len())
+    } else {
+        format!("{} visible", names.len())
+    };
+    if identity(&directory.metadata().ok()?) != revision
+        || identity(&path.metadata().ok()?) != revision
+    {
+        return None;
+    }
+    names.sort_unstable();
+    let mut card = Summary::new("Folder contents", title);
+    for (_, name, label) in names.into_iter().take(6) {
+        card.row(
+            label,
+            little_clip_core::path_address::display_path(Path::new(&name)),
+        );
+    }
+    Some(Preview::Summary(card))
+}
+
+fn entry_label(kind: std::fs::FileType) -> &'static str {
+    if kind.is_dir() {
+        "Folder"
+    } else if kind.is_symlink() {
+        "Link"
+    } else if kind.is_file() {
+        "File"
+    } else {
+        "Other"
+    }
+}
+
 fn metadata_name(path: &Path) -> Option<&str> {
     match path.file_name()?.to_str()? {
         name @ (".zarray" | ".zgroup" | "zarr.json") => Some(name),

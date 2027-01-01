@@ -93,3 +93,39 @@ fn pixelmator_directory_packages_show_the_saved_thumbnail() {
         );
     }
 }
+
+#[test]
+fn regular_folders_only_show_visible_direct_names_and_mark_partial_lists() {
+    use little_clip_core::ClipItem;
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path();
+    std::fs::create_dir(path.join("subfolder")).unwrap();
+    std::fs::write(path.join("subfolder/private"), "secret").unwrap();
+    std::fs::write(path.join(".hidden"), "secret").unwrap();
+    std::fs::write(path.join("alpha"), "secret").unwrap();
+    std::os::unix::fs::symlink("/dev/random", path.join("link")).unwrap();
+    let item = ClipItem::from_directory(path.to_owned());
+    let renderer = crate::ScreenRenderer::fallback(Default::default());
+    let preview = renderer.file_preview(&item).unwrap();
+    let Preview::Summary(card) = preview.as_ref() else {
+        panic!("missing listing")
+    };
+    assert_eq!(card.subtitle, "3 visible");
+    assert_eq!(
+        card.rows,
+        [
+            ("Folder".into(), "subfolder".into()),
+            ("File".into(), "alpha".into()),
+            ("Link".into(), "link".into())
+        ]
+    );
+    assert!(!renderer.cached_minecraft_map_for_file(path));
+    for index in 0..130 {
+        std::fs::write(path.join(index.to_string()), []).unwrap();
+    }
+    assert!(
+        matches!(renderer.file_preview(&item).as_deref(), Some(Preview::Summary(c))
+        if c.rows.len() == 6 && c.subtitle.ends_with("in first 128"))
+    );
+    assert!(folder(Path::new("/proc")).is_none());
+}

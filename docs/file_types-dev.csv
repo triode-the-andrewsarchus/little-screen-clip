@@ -32,7 +32,7 @@ Category,Extension,File strip,Big viewer,Canvas,Little screen,Big viewer editing
 3D printing,.photon,TRUE,TRUE,TRUE,TRUE,FALSE,0.508,0.508,"Photon Workshop and Photon previews, job and lift settings, exposure, print duration and layer selection. Photon shows the primary exposure plane. Bounded on-demand decoding of one layer at a time, with up to 16 MiB of encoded data and a 1,536 pixel preview edge.",
 3D printing,.pwma,TRUE,TRUE,TRUE,TRUE,FALSE,0.608,0.608,"Photon Workshop and Photon previews, job and lift settings, exposure, print duration and layer selection. Photon shows the primary exposure plane. Bounded on-demand decoding of one layer at a time, with up to 16 MiB of encoded data and a 1,536 pixel preview edge.",
 3D printing,.pws,TRUE,TRUE,TRUE,TRUE,FALSE,0.679,0.679,"Photon Workshop and Photon previews, job and lift settings, exposure, print duration and layer selection. Photon shows the primary exposure plane. Bounded on-demand decoding of one layer at a time, with up to 16 MiB of encoded data and a 1,536 pixel preview edge.",
-3D project,.blend,TRUE,FALSE,TRUE,FALSE,FALSE,4.51,4.51,Embedded Blender thumbnail in Files and Canvas.,"Add a full viewer, scene import and editing."
+3D project,.blend,TRUE,FALSE,TRUE,TRUE,FALSE,4.51,4.51,"Embedded Blender thumbnail in Files, Canvas and on the little screen.","Add a full viewer, scene import and editing."
 3D project,.c4d,FALSE,FALSE,FALSE,FALSE,FALSE,,,Cinema 4D,"Recover scene hierarchies, saved geometry and materials."
 3D project,.ma,FALSE,FALSE,FALSE,FALSE,FALSE,,,Maya,"Recover scene hierarchies, saved geometry and materials."
 3D project,.max,FALSE,FALSE,FALSE,FALSE,FALSE,,,3ds Max,"Recover scene hierarchies, saved geometry and materials."
@@ -322,7 +322,7 @@ Camera RAW,.dng,TRUE,TRUE,TRUE,TRUE,TRUE,0.429,120.401,Adobe Digital Negative. F
 Camera RAW,.drf,TRUE,TRUE,TRUE,TRUE,TRUE,,,Kodak candidates. Files routes them through the RAW reader. No original file verified. The little screen requires an embedded image.,Verify development using original camera files.
 Camera RAW,.erf,TRUE,TRUE,TRUE,TRUE,TRUE,0.752,126.702,Epson. Files can develop sensor data. The little screen needs an embedded preview.,
 Camera RAW,.fff,TRUE,TRUE,TRUE,TRUE,TRUE,16.355,731.257,Hasselblad. Files can develop sensor data. The little screen needs an embedded preview.,
-Camera RAW,.gpr,TRUE,TRUE,TRUE,FALSE,TRUE,,,GoPro RAW. VC-5 conversion via gpr_tools and LibRaw. Six tested examples had no embedded image.,
+Camera RAW,.gpr,TRUE,TRUE,TRUE,TRUE,TRUE,,,GoPro RAW. VC-5 conversion via gpr_tools and LibRaw. Six tested examples had no embedded image.,
 Camera RAW,.iiq,TRUE,TRUE,TRUE,TRUE,TRUE,12.472,190.715,Phase One. Files can develop sensor data. The little screen needs an embedded preview.,
 Camera RAW,.k25,TRUE,TRUE,TRUE,TRUE,TRUE,,,Kodak candidates. Files routes them through the RAW reader. No original file verified. The little screen requires an embedded image.,Verify development using original camera files.
 Camera RAW,.kdc,TRUE,TRUE,TRUE,TRUE,TRUE,0.803,120.573,"Kodak. For early DCS mosaics with no recorded white balance, use the camera’s daylight calibration. The Files strip skips uncorrected sensor thumbnails on those cameras. Files can develop sensor data. The little screen needs an embedded preview.",
@@ -951,7 +951,7 @@ Flight telemetry,.bin,FALSE,FALSE,FALSE,FALSE,FALSE,,,ArduPilot DataFlash,Link h
 Flight telemetry,.log,FALSE,FALSE,FALSE,FALSE,FALSE,,,ArduPilot DataFlash,Link historical flight paths with synchronized recorded signals independently of CAN decoding.
 Flight telemetry,.ulg,FALSE,FALSE,FALSE,FALSE,FALSE,,,PX4 ULog,Link historical flight paths with synchronized recorded signals independently of CAN decoding.
 Flight telemetry,[GNSS flight log],FALSE,FALSE,FALSE,FALSE,FALSE,,,GNSS,Link historical flight paths with synchronized recorded signals independently of CAN decoding.
-Folder,Folder/,TRUE,FALSE,TRUE,FALSE,FALSE,1.193,5.64,Ordinary directory. Open to browse its contents. Canvas lists visible entries and can show a contact sheet of nearby images.,
+Folder,Folder/,TRUE,FALSE,TRUE,TRUE,FALSE,1.193,5.64,"Open to browse. Canvas lists visible children. Clipboard previews show only direct visible names, sampling at most 128 entries.",
 Font,.afm,TRUE,TRUE,TRUE,TRUE,FALSE,0.441,0.441,"ASCII and Windows printer metrics, searchable records, selectable horizontal advance bars and kerning pairs. PFM requires the extended metrics header. Codes stay in the font encoding.",
 Font,.bdf,TRUE,TRUE,TRUE,TRUE,FALSE,0.456,0.456,"Monochrome bitmap font specimens with glyph metrics and editable sample text. Character codes are used directly. The shared bitmap atlas is limited to 4,194,304 pixels.",
 Font,.eot,TRUE,TRUE,TRUE,TRUE,FALSE,1.789,1.789,Embedded OpenType with a plain sfnt payload. Compressed and protected payloads are unsupported.,

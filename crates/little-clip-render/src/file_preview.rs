@@ -141,6 +141,24 @@ pub(crate) struct Cache {
 }
 
 impl Cache {
+    fn lookup(
+        &mut self,
+        source: &FileSource,
+        kind: Kind,
+        extension: Option<&str>,
+    ) -> Option<CachedPreview> {
+        let index = self.files.iter().position(|entry| {
+            &entry.source == source && entry.kind == kind && entry.extension.as_deref() == extension
+        })?;
+        let entry = self.files.remove(index)?;
+        if entry.preview.is_none() && entry.prepared.elapsed() >= RETRY_AFTER {
+            return None;
+        }
+        let preview = entry.preview.clone();
+        self.files.push_back(entry);
+        Some(preview)
+    }
+
     fn has_minecraft_map(&self, path: &Path) -> bool {
         self.minecraft
             .iter()
@@ -193,26 +211,18 @@ impl crate::ScreenRenderer {
         let extension = little_clip_core::diagram::Format::source_extension_hint(path);
         let kind = file_kind(path, documents)?;
         let source = FileSource::capture(path).ok()?;
+        let cached = self
+            .file_previews
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .lookup(&source, kind, extension);
+        // Companion checks can involve I/O. Never hold the cache lock here.
+        if let Some(preview) = cached
+            && preview
+                .as_deref()
+                .is_none_or(Preview::companion_sources_current)
         {
-            let mut cache = self
-                .file_previews
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            if let Some(index) = cache.files.iter().position(|entry| {
-                entry.source == source
-                    && entry.kind == kind
-                    && entry.extension.as_deref() == extension
-            }) {
-                let entry = cache.files.remove(index).expect("cache entry exists");
-                if entry.preview.as_deref().map_or_else(
-                    || entry.prepared.elapsed() < RETRY_AFTER,
-                    Preview::companion_sources_current,
-                ) {
-                    let preview = entry.preview.clone();
-                    cache.files.push_back(entry);
-                    return preview;
-                }
-            }
+            return preview;
         }
         let preview = self.load_path_preview(path, kind, extension).map(Arc::new);
         if FileSource::capture(path).ok().as_ref() != Some(&source)
@@ -291,6 +301,7 @@ impl crate::ScreenRenderer {
             return packages::load(path, &false.into()).map(Arc::new);
         }
         self.minecraft_preview(path)
+            .or_else(|| packages::folder(path).map(Arc::new))
     }
 
     fn minecraft_preview(&self, path: &Path) -> CachedPreview {
@@ -384,6 +395,7 @@ fn readers(path: &Path) -> impl Iterator<Item = ReadPreview> + '_ {
         (spatial::candidate, spatial::load),
         (reference::candidate, reference::load),
         (inspector::candidate, inspector::load),
+        (raster::candidate, raster::load),
         (details::candidate, details::load),
         (containers::candidate, containers::load),
     ];

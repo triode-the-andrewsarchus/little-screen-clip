@@ -598,7 +598,12 @@ pub fn check_revision(path: &Path, revision: u64) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn current_revision(path: &Path) -> Result<u64, String> {
+/// Capture the revision used by file readers when a path did not come from
+/// a directory listing. This is a cache key, not permission to open the file.
+///
+/// # Errors
+/// Reports a missing or inaccessible path or link target.
+pub fn current_revision(path: &Path) -> Result<u64, String> {
     let mut version = std::collections::hash_map::DefaultHasher::new();
     identity(&std::fs::metadata(path).map_err(|e| e.to_string())?).hash(&mut version);
     Some(identity(
