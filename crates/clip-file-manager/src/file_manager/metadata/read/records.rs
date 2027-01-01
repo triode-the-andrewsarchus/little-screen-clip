@@ -27,15 +27,20 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
             out.number(Field::BrokenLinks, doc.dangling);
         }
         Category::Notebook => {
-            let doc = jupyter::parse(&snapshot(input.file, jupyter::MAX_BYTES)?, input.cancel)?;
-            out.number(Field::Cells, doc.cells.len());
-            out.number(
-                Field::CodeCells,
-                doc.cells
-                    .iter()
-                    .filter(|cell| cell.kind == jupyter::Kind::Code)
-                    .count(),
-            );
+            let doc = jupyter::inventory(&snapshot(input.file, jupyter::MAX_BYTES)?, input.cancel)?;
+            out.number(Field::Cells, doc.cells);
+            out.number(Field::CodeCells, doc.code);
+            out.number(Field::MarkdownCells, doc.markdown);
+            out.number(Field::RawCells, doc.raw);
+            out.number(Field::Figures, doc.figures);
+            out.number(Field::Executed, doc.executed);
+            let (rank, state) = match (doc.code, doc.executed) {
+                (0, _) => (0, "No code"),
+                (_, 0) => (1, "Unexecuted"),
+                (n, m) if n == m => (3, "All executed"),
+                _ => (2, "Partial"),
+            };
+            out.amount(Field::Execution, rank, state.into());
             out.text(Field::Kernel, doc.kernel);
             out.text(Field::Language, doc.language);
         }
@@ -145,9 +150,14 @@ fn mail(
 }
 
 fn contact(file: &File, out: &mut Summary) -> Result<(), String> {
-    let bytes = prefix(file, 1 << 20)?;
+    let bytes = prefix(file, 4 << 20)?;
     let text = String::from_utf8_lossy(&bytes);
     let fields = reference::contact_fields(&text)?;
+    if file.metadata().is_ok_and(|m| m.len() == bytes.len() as u64)
+        && let Some(n) = reference::contact_count(&text)
+    {
+        out.number(Field::Contacts, n);
+    }
     for (field, names) in [
         (Field::ContactName, &["Formatted name", "Name"][..]),
         (Field::Organization, &["Company"]),
@@ -167,6 +177,7 @@ fn contact(file: &File, out: &mut Summary) -> Result<(), String> {
 fn events(file: &mut File, out: &mut Summary) -> Result<(), String> {
     let doc = calendar::Document::parse(&snapshot(file, calendar::MAX_BYTES)?)?;
     out.number(Field::Events, doc.events.len());
+    out.number(Field::Tasks, doc.tasks);
     if let Some(name) = doc.names.first() {
         out.text(Field::CalendarName, name)
     }

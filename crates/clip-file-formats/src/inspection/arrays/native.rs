@@ -66,7 +66,7 @@ pub(in crate::inspection) enum Kind {
     F64,
 }
 
-const TYPES: [(Kind, &str, &str); 10] = [
+pub(super) const TYPES: [(Kind, &str, &str); 10] = [
     (Kind::I8, "i1", "int8"),
     (Kind::U8, "u1", "uint8"),
     (Kind::I16, "i2", "int16"),

@@ -357,16 +357,16 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [ ] Associated schema URI / Namespace
     - [ ] Front matter format (YAML, TOML, JSON, None)
     - [ ] Front matter field count
-  - [ ] Data Science Notebooks & Computational Workspaces (Jupyter, Mathematica, MATLAB)
+  - [x] Data Science Notebooks & Computational Workspaces (Jupyter, Mathematica, MATLAB)
     - [x] Total cell count
     - [x] Code cell count
-    - [ ] Markdown cell count
-    - [ ] Raw cell count
-    - [ ] Execution state (All executed, Partially executed, Unexecuted)
+    - [x] Markdown cell count
+    - [x] Raw cell count
+    - [x] Execution state (All executed, Partially executed, Unexecuted) Uses the saved execution counts, which may have been cleared.
     - [x] Kernel / Language specification (Python 3, R, Julia, Wolfram, MATLAB)
-    - [ ] Total output figure / image count
-    - [ ] Workspace variable count (for `.mat`)
-    - [ ] Total array footprint / Memory size (for `.mat`)
+    - [x] Total output figure / image count Counts image outputs once even if they offer several MIME types.
+    - [x] Workspace variable count (for `.mat`)
+    - [x] Total array footprint / Memory size (for `.mat`) The sum of uncompressed element bytes for complete catalogs with known widths, excluding allocation overhead. MATLAB [characters](https://www.mathworks.com/help/matlab/ref/char.html) use UTF-16.
   - [ ] UI/UX Design, Publishing & Visual Canvases (Figma, Sketch, InDesign, Obsidian Canvas)
     - [x] Artboard count
     - [ ] Frame and spread counts
@@ -422,13 +422,13 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [ ] Cable / Harness connector count (for WireViz)
     - [ ] Whiteboard element / Freehand stroke count (for Excalidraw)
     - [ ] Stencil / Master names
-  - [ ] Calendars & Contact Cards (ICS, VCF)
+  - [x] Calendars & Contact Cards (ICS, VCF)
     - [x] Event count (VCALENDAR VEVENT count)
-    - [ ] To-Do / Task count (VTODO count)
+    - [x] To-Do / Task count (VTODO count)
     - [x] First and last event start times
     - [x] Calendar name
     - [x] Contact name, organization, email and phone
-    - [ ] Contact count (vCard card count)
+    - [x] Contact count (vCard card count)
 
 - [ ] 3D and CAD
   - [ ] General 3D Models & Meshes (glTF, OBJ, STL, FBX, USD, Blend)

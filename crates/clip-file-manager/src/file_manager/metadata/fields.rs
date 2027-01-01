@@ -425,6 +425,14 @@ fields! {
     WorkbookCells => "Workbook cells" [130.0],
     Delimiter => "Delimiter",
     HeaderHint => "Header hint",
+    Tasks => "Tasks",
+    Contacts => "Contacts",
+    Figures => "Figures",
+    Execution => "Execution" [129.0],
+    Executed => "Executed",
+    RawCells => "Raw cells",
+    MarkdownCells => "Markdown cells",
+    ArrayBytes => "Array bytes",
     Filename => "Filename",
 }
 

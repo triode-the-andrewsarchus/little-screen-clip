@@ -30,10 +30,36 @@ pub struct Dataset {
     pub units: String,
     pub weather: Option<Weather>,
     pub numeric: bool,
+    #[serde(skip)]
+    string_bytes: Option<u64>,
     detail: String,
 }
 
 impl Dataset {
+    /// Logical, uncompressed element bytes. Excludes container and allocator
+    /// overhead. Variable-width and structured elements have no safe estimate.
+    pub fn payload_bytes(&self) -> Option<u64> {
+        let (name, parts) = self
+            .dtype
+            .strip_prefix("complex ")
+            .map_or((self.dtype.as_str(), 1), |ty| (ty, 2));
+        let width = match name {
+            "double" | "complex64" => 8,
+            "single" => 4,
+            "logical" | "bool" => 1,
+            "float16" => 2,
+            "char" => self.string_bytes?,
+            "complex128" => 16,
+            _ => native::TYPES
+                .into_iter()
+                .find(|(_, _, ty)| name == *ty)?
+                .0
+                .size() as u64,
+        };
+        self.shape
+            .iter()
+            .try_fold(width * parts, |size, &n| size.checked_mul(n as u64))
+    }
     pub fn dimensions(&self) -> String {
         if self.shape.is_empty() {
             return "scalar".into();

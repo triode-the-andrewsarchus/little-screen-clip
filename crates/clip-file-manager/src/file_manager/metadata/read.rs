@@ -622,6 +622,41 @@ mod tests {
     }
 
     #[test]
+    fn complete_record_counts_do_not_decode_outputs_or_count_folded_lines() {
+        let cards = record(
+            "both.vcf",
+            "\u{feff}BEGIN:VCARD\r\nFN:One\r\nNOTE:hi\r\n END:VCARD\r\nEND:VCARD\r\nbegin:vcard\nFN:Two\nend:vcard\n",
+        );
+        assert_eq!(cards.count(Field::Contacts), Some(2));
+        assert_eq!(
+            record("partial.vcf", "BEGIN:VCARD\nFN:One\n").count(Field::Contacts),
+            None
+        );
+        let plan = record(
+            "work.ics",
+            "BEGIN:VCALENDAR\nBEGIN:VTODO\nSUMMARY:Work\nEND:VTODO\nEND:VCALENDAR",
+        );
+        assert_eq!(plan.count(Field::Tasks), Some(1));
+        assert_eq!(plan.count(Field::Events), Some(0));
+        let nb = record(
+            "results.ipynb",
+            r#"{"nbformat":4,"cells":[
+            {"cell_type":"code","source":"exit()","execution_count":null},
+            {"cell_type":"code","source":[],"execution_count":2,"outputs":[{"data":{"image/png":"bad","image/svg+xml":"bad"}}]},
+            {"cell_type":"markdown","source":"Note"},{"cell_type":"raw","source":""}]}"#,
+        );
+        assert_eq!(nb.cell(Field::Execution), "Partial");
+        for key in [
+            Field::MarkdownCells,
+            Field::RawCells,
+            Field::Executed,
+            Field::Figures,
+        ] {
+            assert_eq!(nb.count(key), Some(1));
+        }
+    }
+
+    #[test]
     fn csv_dialect_and_header_evidence_are_not_assumed_from_suffix() {
         let row = record("table.csv", "Shape|Pieces\n\"Round, small\"|7\nSquare|\n");
         assert_eq!(row.cell(Field::HeaderHint), "Yes");
@@ -642,6 +677,16 @@ mod tests {
             Some(&Value::Dimensions(vec![3, 18, 32]))
         );
         assert_eq!(matrix.cell(Field::Elements), "1728");
+        assert_eq!(
+            matrix.count(Field::Variables),
+            matrix.count(Field::Datasets)
+        );
+        // 1,728 singles, 50 int64 values and the six-character station name.
+        assert_eq!(matrix.count(Field::Variables), Some(4));
+        assert_eq!(
+            matrix.count(Field::ArrayBytes),
+            Some(1728 * 4 + 50 * 8 + 6 * 2)
+        );
         for name in ["breeze.grib", "breeze.grib2"] {
             let forecast = fixture_summary(name);
             assert_eq!(forecast.cell(Field::Forecast), "2026-03-15 06:00:00 UTC");

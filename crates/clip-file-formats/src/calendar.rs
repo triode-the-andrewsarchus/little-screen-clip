@@ -104,6 +104,8 @@ pub struct Document {
     pub events: Vec<Event>,
     /// Other component count, available in the source preview.
     pub other_components: usize,
+    /// Number of VTODO components, independent of events and reminders.
+    pub tasks: usize,
     /// Time-zone definition count, retained as source metadata.
     pub timezones: usize,
     /// Sorted event indices for the agenda.
@@ -134,6 +136,7 @@ impl Document {
             properties: Vec::new(),
             events: Vec::new(),
             other_components: 0,
+            tasks: 0,
             timezones: 0,
             order: Vec::new(),
             plans: Vec::new(),
@@ -157,6 +160,7 @@ impl Document {
                     .into_iter()
                     .map(|(key, val)| (format!("Calendar {} / {key}", index + 1), val)),
             );
+            doc.tasks += calendar.todos.len();
             doc.other_components += calendar.todos.len()
                 + calendar.journals.len()
                 + calendar.free_busys.len()
@@ -176,7 +180,7 @@ impl Document {
                 doc.events.push(event_record(event, &name));
             }
         }
-        if doc.properties.is_empty() && doc.events.is_empty() {
+        if doc.properties.is_empty() && doc.events.is_empty() && doc.tasks == 0 {
             return Err("No VCALENDAR data found".into());
         }
         doc.order = (0..doc.events.len()).collect();

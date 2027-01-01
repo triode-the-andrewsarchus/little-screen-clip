@@ -74,6 +74,27 @@ pub fn load(path: &Path, token: &AtomicBool) -> Result<Document, String> {
 }
 /// Parse an already bounded notebook snapshot without evaluating outputs.
 pub fn parse(bytes: &[u8], token: &AtomicBool) -> Result<Document, String> {
+    let value = root(bytes, token)?;
+    let cells = records(&value)?;
+    let (language, kernel) = labels(&value);
+    let mut document = Document {
+        language,
+        kernel,
+        metadata: value.get("metadata").unwrap_or(&Value::Null).to_string(),
+        cells: Vec::with_capacity(cells.len()),
+    };
+    for (index, cell) in cells.iter().enumerate() {
+        if token.load(Ordering::Relaxed) {
+            return Err("Notebook loading cancelled".into());
+        }
+        document
+            .cells
+            .push(parse_cell(cell, token).map_err(|e| format!("Cell {}: {e}", index + 1))?);
+    }
+    Ok(document)
+}
+
+fn root(bytes: &[u8], token: &AtomicBool) -> Result<Value, String> {
     if token.load(Ordering::Relaxed) {
         return Err("Notebook loading cancelled".into());
     }
@@ -85,45 +106,99 @@ pub fn parse(bytes: &[u8], token: &AtomicBool) -> Result<Document, String> {
     if value["nbformat"].as_u64() != Some(4) {
         return Err("This viewer supports nbformat 4 notebooks".into());
     }
+    Ok(value)
+}
+
+fn records(value: &Value) -> Result<&[Value], String> {
     let cells = value["cells"]
         .as_array()
         .ok_or("Notebook cells must be an array")?;
     if cells.len() > 10_000 {
         return Err("Notebook opening is limited to 10,000 cells".into());
     }
-    let mut document = Document {
-        language: value["metadata"]["language_info"]["name"]
-            .as_str()
-            .unwrap_or("text")
-            .chars()
-            .take(80)
-            .collect(),
-        kernel: value["metadata"]["kernelspec"]["display_name"]
-            .as_str()
-            .unwrap_or("")
-            .chars()
-            .take(160)
-            .collect(),
-        metadata: value.get("metadata").unwrap_or(&Value::Null).to_string(),
-        cells: Vec::with_capacity(cells.len()),
+    Ok(cells)
+}
+
+fn labels(value: &Value) -> (String, String) {
+    let language = value["metadata"]["language_info"]["name"]
+        .as_str()
+        .unwrap_or("text")
+        .chars()
+        .take(80)
+        .collect();
+    let kernel = value["metadata"]["kernelspec"]["display_name"]
+        .as_str()
+        .unwrap_or("")
+        .chars()
+        .take(160)
+        .collect();
+    (language, kernel)
+}
+
+/// Saved notebook state. Display alternatives for one result count once.
+/// No source, image, output or arbitrary metadata is cloned for the columns.
+#[derive(Default)]
+pub struct Inventory {
+    pub language: String,
+    pub kernel: String,
+    pub cells: usize,
+    pub code: usize,
+    pub markdown: usize,
+    pub raw: usize,
+    pub executed: usize,
+    pub figures: usize,
+}
+
+pub fn inventory(bytes: &[u8], token: &AtomicBool) -> Result<Inventory, String> {
+    let value = root(bytes, token)?;
+    let cells = records(&value)?;
+    let (language, kernel) = labels(&value);
+    let mut stats = Inventory {
+        cells: cells.len(),
+        language,
+        kernel,
+        ..Default::default()
     };
-    for (index, cell) in cells.iter().enumerate() {
+    for cell in cells {
         if token.load(Ordering::Relaxed) {
             return Err("Notebook loading cancelled".into());
         }
-        document
-            .cells
-            .push(parse_cell(cell, token).map_err(|error| format!("Cell {}: {error}", index + 1))?);
+        match cell_kind(cell)? {
+            Kind::Code => {
+                stats.code += 1;
+                stats.executed += usize::from(cell["execution_count"].as_u64().is_some());
+                if let Some(outputs) = cell.get("outputs") {
+                    let outputs = outputs.as_array().ok_or("Cell outputs must be an array")?;
+                    stats.figures += outputs
+                        .iter()
+                        .filter(|o| {
+                            o["data"]
+                                .as_object()
+                                .is_some_and(|d| d.keys().any(|k| k.starts_with("image/")))
+                        })
+                        .count();
+                }
+            }
+            Kind::Markdown => stats.markdown += 1,
+            Kind::Raw => stats.raw += 1,
+            Kind::Other => {}
+        }
     }
-    Ok(document)
+    Ok(stats)
+}
+
+fn cell_kind(cell: &Value) -> Result<Kind, String> {
+    Ok(
+        match cell["cell_type"].as_str().ok_or("Missing cell_type")? {
+            "code" => Kind::Code,
+            "markdown" => Kind::Markdown,
+            "raw" => Kind::Raw,
+            _ => Kind::Other,
+        },
+    )
 }
 fn parse_cell(cell: &Value, token: &AtomicBool) -> Result<Cell, String> {
-    let kind = match cell["cell_type"].as_str().ok_or("Missing cell_type")? {
-        "code" => Kind::Code,
-        "markdown" => Kind::Markdown,
-        "raw" => Kind::Raw,
-        _ => Kind::Other,
-    };
+    let kind = cell_kind(cell)?;
     let source = Arc::new(multiline(cell.get("source").ok_or("Missing cell source")?)?);
     let title = source
         .lines()

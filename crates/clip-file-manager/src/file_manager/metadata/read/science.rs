@@ -34,6 +34,19 @@ pub(super) fn datasets(
     let (items, limited) = arrays::catalog(file, ext, root, cancel)?;
     if !limited {
         out.number(Field::Datasets, items.len());
+        if ext == "mat"
+            && items
+                .iter()
+                .all(|d| !d.name.trim_start_matches('/').contains('/'))
+        {
+            out.number(Field::Variables, items.len());
+        }
+        if let Some(total) = items
+            .iter()
+            .try_fold(0u64, |n, d| n.checked_add(d.payload_bytes()?))
+        {
+            out.bytes(Field::ArrayBytes, total);
+        }
     }
     let Some(first) = items.first() else {
         return Ok(());

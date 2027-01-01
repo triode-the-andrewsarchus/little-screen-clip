@@ -82,6 +82,7 @@ impl Forecast {
             }),
             detail,
             numeric: true,
+            ..Default::default()
         })
     }
 }

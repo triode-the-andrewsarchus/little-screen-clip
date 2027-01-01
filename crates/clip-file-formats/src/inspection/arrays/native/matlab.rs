@@ -82,10 +82,12 @@ impl Endian {
 
 fn dataset(flags: u32, name: String, mut shape: Vec<usize>) -> Option<Dataset> {
     let class = flags & 0xff;
+    let mut string_bytes = None;
     let dtype = match class {
         4 => {
             // SciPy reports each final-axis string as one character field.
-            shape.pop();
+            // The collapsed axis still occupies UTF-16 units in MATLAB.
+            string_bytes = Some((shape.pop()? as u64).checked_mul(2)?);
             "char"
         }
         6..=15 if flags & 0x200 != 0 => "logical",
@@ -99,8 +101,13 @@ fn dataset(flags: u32, name: String, mut shape: Vec<usize>) -> Option<Dataset> {
     Some(Dataset {
         name,
         shape,
-        dtype: dtype.into(),
+        dtype: if flags & 0x800 != 0 {
+            format!("complex {dtype}")
+        } else {
+            dtype.into()
+        },
         numeric,
+        string_bytes,
         ..Default::default()
     })
 }
@@ -294,6 +301,7 @@ mod tests {
         let token = AtomicBool::new(false);
         let packet = read(&file, Some((0, &[])), &token).unwrap();
         assert_eq!(packet.items[0].name, "x");
+        assert_eq!(packet.items[0].payload_bytes(), Some(32));
         let plane = packet.plane.unwrap();
         assert!(plane.magnitude);
         assert_eq!(plane.values, [Some(5.), Some(17.), Some(13.), None]);

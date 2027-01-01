@@ -147,6 +147,30 @@ fn shortcut(address: Option<&str>) -> Result<Preview, String> {
         Content::Link(url.to_string()),
     ))
 }
+/// Count only complete records. An indented physical line continues a value.
+pub fn contact_count(text: &str) -> Option<usize> {
+    let (mut open, mut count) = (false, 0);
+    for line in text
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim_end)
+    {
+        if line.eq_ignore_ascii_case("BEGIN:VCARD") {
+            if open {
+                return None;
+            }
+            open = true;
+        } else if line.eq_ignore_ascii_case("END:VCARD") {
+            if !open {
+                return None;
+            }
+            count += 1;
+            open = false;
+        }
+    }
+    (!open && count > 0).then_some(count)
+}
+
 /// Extract the first card's text fields without decoding embedded artwork.
 pub fn contact_fields(text: &str) -> Result<Vec<(String, String)>, String> {
     if text.len() > 4 << 20 {
