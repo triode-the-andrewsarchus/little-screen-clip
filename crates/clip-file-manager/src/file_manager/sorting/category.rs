@@ -44,7 +44,7 @@ categories! {
     Wavetable => "Wavetables" [Cycles, CycleLength, SampleDepth],
     Playlist => "Playlists & streaming" [],
     VcvRack => "VCV Rack" [Modules, Cables, Rows],
-    Image => "Images" [Width, Height, Pixels, Captured, Camera, Focal, Resolution, Aspect, Orientation],
+    Image => "Images" [Width, Height, Pixels, Captured, Camera, Focal, Resolution, Aspect, Orientation, Make, Lens, Focal35, Aperture, Exposure, Iso, Bias, Program, Metering, Flash, Balance, Kelvin, FocusDistance, Rating, ColorLabel, Copyright, Creator, HasGps, Latitude, Longitude, Altitude, City, Region, Country, Xmp, SavedWith, ColorSpace, ColorDepth, Channels, Density, Dpi, PrintSize, TextureRole, Packing, Tileable, Tangent, Projection, SunAzimuth, SunElevation, PeakLight],
     CharacterCard => "Character cards" [Title, Creator, Greetings, Lore],
     Workflow => "Workflows" [Nodes, Links],
     Layered => "Layered images" [Layers, Width, Height, Pixels, ColorDepth, ColorSpace, Revision, Saved, Version, Blocks, Resolution, Aspect, Orientation],

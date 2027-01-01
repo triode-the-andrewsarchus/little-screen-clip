@@ -1,0 +1,191 @@
+//! Only scalar capture settings are carried over from the RAW probe. Never put
+//! preview data, source paths or arbitrary XML in the gallery metadata cache.
+use exif::{In, Tag, Value};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, io::Cursor};
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(transparent)]
+pub struct Capture(BTreeMap<String, String>);
+
+impl Capture {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.0.get(name).map(String::as_str)
+    }
+
+    pub fn number(&self, name: &str) -> Option<f64> {
+        let value = self.get(name)?;
+        let v = if let Some((n, d)) = value.split_once('/') {
+            n.trim().parse::<f64>().ok()? / d.trim().parse::<f64>().ok()?
+        } else {
+            value.parse().ok()?
+        };
+        v.is_finite().then_some(v)
+    }
+
+    fn store(&mut self, tag: &str, raw: &str) {
+        let s = raw.trim_matches(['\0', '"']).trim();
+        if !s.is_empty() && s.len() <= 1024 {
+            self.0.insert(tag.to_owned(), s.to_owned());
+        }
+    }
+
+    pub(super) fn raw(v: &serde_json::Value) -> Self {
+        let mut tags = Self::default();
+        for arg in super::RAW_HEADER_ARGUMENTS
+            .iter()
+            .skip_while(|a| **a != "-Make")
+        {
+            let key = arg.rsplit(':').next().unwrap().trim_start_matches('-');
+            match &v[key] {
+                serde_json::Value::Number(n) => tags.store(key, &n.to_string()),
+                serde_json::Value::String(s) => tags.store(key, s),
+                _ => {}
+            }
+        }
+        tags
+    }
+
+    /// Read capture fields and embedded XMP only. External resources, including
+    /// sidecars and links in an XML packet, are never dereferenced.
+    pub fn embedded(&mut self, bytes: &[u8]) {
+        if let Ok(data) = exif::Reader::new().read_from_container(&mut Cursor::new(bytes)) {
+            self.exif(&data);
+        }
+        if let Some(packet) = xmp_packet(bytes) {
+            self.xmp(packet)
+        }
+    }
+
+    fn exif(&mut self, data: &exif::Exif) {
+        let field = |tag| data.get_field(tag, In::PRIMARY);
+        for (key, tag) in [
+            ("Make", Tag::Make),
+            ("Model", Tag::Model),
+            ("LensModel", Tag::LensModel),
+            ("DateTimeOriginal", Tag::DateTimeOriginal),
+            ("DateTime", Tag::DateTime),
+            ("Copyright", Tag::Copyright),
+            ("Artist", Tag::Artist),
+            ("Software", Tag::Software),
+            ("ExposureProgram", Tag::ExposureProgram),
+            ("MeteringMode", Tag::MeteringMode),
+            ("WhiteBalance", Tag::WhiteBalance),
+            ("ColorSpace", Tag::ColorSpace),
+        ] {
+            if let Some(f) = field(tag)
+                && match &f.value {
+                    Value::Ascii(list) => list.len() == 1 && list[0].len() <= 1024,
+                    Value::Short(v) => v.len() == 1,
+                    _ => false,
+                }
+            {
+                self.store(key, &f.display_value().to_string());
+            }
+        }
+        let integer = |tag| field(tag)?.value.get_uint(0);
+        for (key, tag) in [
+            ("ISO", Tag::PhotographicSensitivity),
+            ("FocalLengthIn35mmFormat", Tag::FocalLengthIn35mmFilm),
+            ("Flash", Tag::Flash),
+            ("BitsPerSample", Tag::BitsPerSample),
+            ("SamplesPerPixel", Tag::SamplesPerPixel),
+            ("ResolutionUnit", Tag::ResolutionUnit),
+            ("Rating", Tag(exif::Context::Tiff, 0x4746)),
+        ] {
+            if let Some(n) = integer(tag) {
+                self.store(key, &n.to_string())
+            }
+        }
+        for (key, tag) in [
+            ("FocalLength", Tag::FocalLength),
+            ("FNumber", Tag::FNumber),
+            ("ExposureTime", Tag::ExposureTime),
+            ("ExposureCompensation", Tag::ExposureBiasValue),
+            ("SubjectDistance", Tag::SubjectDistance),
+            ("GPSAltitude", Tag::GPSAltitude),
+            ("XResolution", Tag::XResolution),
+            ("YResolution", Tag::YResolution),
+        ] {
+            let Some(mut n) = field(tag).and_then(|f| rational(&f.value)) else {
+                continue;
+            };
+            if tag == Tag::GPSAltitude && integer(Tag::GPSAltitudeRef) == Some(1) {
+                n = -n
+            }
+            self.store(key, &n.to_string());
+        }
+    }
+
+    fn xmp(&mut self, xml: &str) {
+        let Ok(doc) = roxmltree::Document::parse_with_options(
+            xml,
+            roxmltree::ParsingOptions {
+                nodes_limit: 8192,
+                ..Default::default()
+            },
+        ) else {
+            return;
+        };
+        for node in doc.descendants().filter(|n| n.is_element()) {
+            for a in node.attributes() {
+                self.property(a.name(), a.value())
+            }
+            if let Some(value) = node.text() {
+                self.property(node.tag_name().name(), value)
+            }
+        }
+    }
+    fn property(&mut self, key: &str, value: &str) {
+        match key {
+            "Rating" | "Label" | "City" | "State" | "Country" | "Copyright" | "Artist"
+            | "LensModel" | "Make" | "Model" | "DateTimeOriginal" | "ExposureTime" | "FNumber"
+            | "FocalLength" | "WhiteBalance" | "ISO" | "ColorTemperature" | "ColorSpace"
+            | "ProjectionType" | "SourceExposure" | "Luminance" | "LightDirection"
+            | "LightAzimuth" | "LightElevation" | "NormalMapFormat" | "Tileable"
+            | "TextureType" | "ChannelPacking" => self.store(key, value),
+            "Temperature" => self.store("ColorTemperature", value),
+            "ExposureBiasValue" => self.store("ExposureCompensation", value),
+            "FocalLengthIn35mmFilm" => self.store("FocalLengthIn35mmFormat", value),
+            _ => {}
+        }
+    }
+}
+
+fn xmp_packet(bytes: &[u8]) -> Option<&str> {
+    let start = memchr::memmem::find(bytes, b"<x:xmpmeta")?;
+    let end = b"</x:xmpmeta>";
+    let len = memchr::memmem::find(&bytes[start..], end)? + end.len();
+    std::str::from_utf8(&bytes[start..start + len]).ok()
+}
+
+fn rational(value: &Value) -> Option<f64> {
+    let v = match value {
+        Value::Rational(rs) => rs.first()?.to_f64(),
+        Value::SRational(rs) => rs.first()?.to_f64(),
+        _ => return None,
+    };
+    v.is_finite().then_some(v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_capture_fields_survive_the_primary_query() {
+        let mut t = Capture::raw(
+            &serde_json::json!({"SourceFile":"untrusted","ISO":160,"GPSAltitude":-42.3,"PreviewImage":"binary","GPSLatitude":0}),
+        );
+        assert!(t.get("SourceFile").is_none() && t.get("PreviewImage").is_none());
+        assert_eq!(t.number("GPSAltitude"), Some(-42.3));
+        t.embedded(br#"<x:xmpmeta xmlns:x="adobe:ns:meta/" xmlns:ex="urn:test"><ex:a ex:Label="Blue" ex:Rating="3" ex:ExposureTime="1/500" ex:FNumber="1/0"/></x:xmpmeta>"#);
+        assert_eq!(t.get("Label"), Some("Blue"));
+        assert_eq!(t.number("ExposureTime"), Some(0.002));
+        assert_eq!(t.number("ISO"), Some(160.));
+        assert_eq!(t.number("FNumber"), None);
+    }
+}

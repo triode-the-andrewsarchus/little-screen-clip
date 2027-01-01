@@ -1,5 +1,6 @@
 //! Source properties only. Sorting doesn't create specimens or grade a sample.
 use super::*;
+mod photo;
 use clip_file_formats::{
     inspection::{self, visual},
     reference,
@@ -59,7 +60,7 @@ fn image(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
         }
         "lottie" => little_clip_core::animation::lottie::dimensions(input.file)?,
         "heics" | "heifs" => inspection::paging::sequence_dimensions(input.file, input.cancel)?,
-        _ if input.entry.is_photo() => return photo(input.entry, input.file, input.cancel, out),
+        _ if input.entry.is_photo() => return photo::read(input, out),
         _ => return Ok(()),
     };
     out.dimensions(w, h);

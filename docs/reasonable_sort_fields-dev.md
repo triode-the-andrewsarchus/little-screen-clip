@@ -38,33 +38,33 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [ ] Channel count (1-channel gray, 3-channel RGB, 4-channel RGBA, CMYK)
     - [ ] Alpha / Transparency presence (binary boolean)
     - [ ] Compression type (Lossless, Lossy, Uncompressed)
-    - [ ] Bits per pixel (bpp) / Compression density (bytes per pixel)
+    - [x] Bits per pixel (bpp) / Compression density (bytes per pixel)
     - [ ] Embedded color profile presence (ICC / ICM profile name)
-  - [ ] Camera RAW & Photography (EXIF / Capture Metadata)
+  - [x] Camera RAW & Photography (EXIF / Capture Metadata)
     - [x] Capture date / Date taken (original exposure timestamp)
-    - [ ] Camera manufacturer / Make (Sony, Canon, Nikon, Fujifilm, Leica, Apple)
+    - [x] Camera manufacturer / Make (Sony, Canon, Nikon, Fujifilm, Leica, Apple)
     - [x] Camera model or make
-    - [ ] Lens model / Lens specification
+    - [x] Lens model / Lens specification
     - [x] Focal length (actual mm)
-    - [ ] 35mm equivalent focal length (full-frame equivalent mm)
-    - [ ] Aperture / F-number (e.g. f/1.4, f/2.8, f/8)
-    - [ ] Shutter speed / Exposure time (fractions of a second e.g. 1/250s, or seconds)
-    - [ ] ISO sensitivity (ISO rating e.g. 100, 400, 3200)
-    - [ ] Exposure compensation (EV offset e.g. +0.7 EV, -1.0 EV)
-    - [ ] Exposure program (Manual, Aperture priority, Shutter priority, Program)
-    - [ ] Metering mode (Matrix, Center-weighted, Spot)
-    - [ ] Flash fired status (Fired / Did not fire)
-    - [ ] White balance mode (Auto, Daylight, Tungsten, Custom Kelvin)
-    - [ ] Color temperature (Kelvin)
-    - [ ] Focus distance / Subject distance (meters)
-    - [ ] User rating / Star rating (1 to 5 stars)
-    - [ ] Color label / Tag (Red, Yellow, Green, Blue, Purple)
-    - [ ] Copyright notice / Photographer credit
-    - [ ] Geolocation presence (has GPS coordinates)
-    - [ ] GPS Latitude / Longitude
-    - [ ] GPS Altitude (elevation above sea level)
-    - [ ] GPS City / Region / Country (reverse-geocoded place names)
-    - [ ] Sidecar XMP status (linked `.xmp` file exists)
+    - [x] 35mm equivalent focal length (full-frame equivalent mm)
+    - [x] Aperture / F-number (e.g. f/1.4, f/2.8, f/8)
+    - [x] Shutter speed / Exposure time (fractions of a second e.g. 1/250s, or seconds)
+    - [x] ISO sensitivity (ISO rating e.g. 100, 400, 3200)
+    - [x] Exposure compensation (EV offset e.g. +0.7 EV, -1.0 EV)
+    - [x] Exposure program (Manual, Aperture priority, Shutter priority, Program)
+    - [x] Metering mode (Matrix, Center-weighted, Spot)
+    - [x] Flash fired status (Fired / Did not fire)
+    - [x] White balance mode (Auto, Daylight, Tungsten, Custom Kelvin)
+    - [x] Color temperature (Kelvin)
+    - [x] Focus distance / Subject distance (meters)
+    - [x] User rating / Star rating (1 to 5 stars)
+    - [x] Color label / Tag (Red, Yellow, Green, Blue, Purple)
+    - [x] Copyright notice / Photographer credit
+    - [x] Geolocation presence (has GPS coordinates)
+    - [x] GPS Latitude / Longitude
+    - [x] GPS Altitude (elevation above sea level)
+    - [x] GPS City / Region / Country (reverse-geocoded place names) Place names come from saved tags or a nearby city in the bundled offline gazetteer. Approximate matches are labeled.
+    - [x] Sidecar XMP status (linked `.xmp` file exists) Matches either `name.xmp` or `name.ext.xmp` in the current directory listing. No sidecar contents are loaded.
   - [ ] Multi-layer & Deep Raster Images (PSD, TIFF, EXR, AI)
     - [x] Layer count
     - [ ] Channel count (beauty, cryptomatte, depth/Z, normals, emission)
@@ -99,13 +99,13 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Frame count, duration, dimensions and layers in sprite projects
     - [x] Brush count
   - [ ] Texture Maps & GPU Game Textures (KTX, KTX2, DDS, TGA, PNG)
-    - [ ] Texture semantic role (Albedo / Diffuse, Normal, Roughness, Metallic, Height / Displacement, Ambient Occlusion, ORM packed, Emissive, Lightmap)
+    - [x] Texture semantic role (Albedo / Diffuse, Normal, Roughness, Metallic, Height / Displacement, Ambient Occlusion, ORM packed, Emissive, Lightmap) Uses declared tags or a labeled filename convention, such as `_normalgl` and `_orm`.
     - [ ] Mipmap levels count / Has mipmaps
     - [ ] GPU block compression format (BC1/DXT1, BC3/DXT5, BC4, BC5, BC7, ASTC, ETC2, Basis Universal ETC1S, UASTC)
     - [ ] Texture target dimensionality (2D, 3D volume, Cube map, 2D Array)
-    - [ ] Texture channel packing layout (e.g. R=AO, G=Roughness, B=Metallic)
-    - [ ] Seamless / Tileable status
-    - [ ] Normal map tangent space (OpenGL Y+ vs DirectX Y-)
+    - [x] Texture channel packing layout (e.g. R=AO, G=Roughness, B=Metallic)
+    - [x] Seamless / Tileable status Only explicit tileability metadata is used.
+    - [x] Normal map tangent space (OpenGL Y+ vs DirectX Y-)
   - [ ] Environment Lighting & HDRI Panoramas (HDR, EXR)
     - [ ] Dynamic range (exposure stops EV)
     - [ ] Peak luminance (nits / cd/m²)

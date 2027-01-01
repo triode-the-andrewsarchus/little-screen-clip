@@ -232,32 +232,6 @@ fn vcv_patch(
     Ok(())
 }
 
-fn photo(entry: &Entry, file: &File, cancel: &AtomicBool, out: &mut Summary) -> Result<(), String> {
-    let metadata = little_clip_core::gallery_image::metadata::probe_cancellable(
-        &entry.path,
-        entry.revision,
-        cancel,
-    )?;
-    let (w, h) = if (5..=8).contains(&metadata.orientation) {
-        (metadata.height, metadata.width)
-    } else {
-        (metadata.width, metadata.height)
-    };
-    out.dimensions(w, h);
-    // Only the embedded header, never a sidecar, RAW development or an external export.
-    let tags = little_clip_ops::metadata::extract_image_metadata(&prefix(file, 256 << 10)?);
-    if let Some(date) = tags.date_time {
-        out.text(Field::Captured, date);
-    }
-    if let Some(model) = tags.model.or(tags.make) {
-        out.text(Field::Camera, model);
-    }
-    if let Some(mm) = tags.focal_length {
-        out.measurement(Field::Focal, mm.into(), format!("{mm} mm"));
-    }
-    Ok(())
-}
-
 fn video(entry: &Entry, cancel: &AtomicBool, out: &mut Summary) -> Result<(), String> {
     let metadata = super::super::media::inspect_video_header(&entry.path, cancel)?;
     out.dimensions(metadata.dimensions.0, metadata.dimensions.1);
@@ -307,6 +281,29 @@ fn document(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
         out.number(Field::Pages, metadata.pages.len());
     }
     Ok(())
+}
+
+fn nearby([lat, lon]: [f64; 2], field: Field, out: &mut Summary) {
+    use little_clip_core::geography::{basemap::wrap_lon_delta, preview::Context};
+    let Some(city) = Context::new([lon, lat, lon, lat]).city else {
+        return;
+    };
+    let [y, x] = city.lat_lon;
+    if (y - lat).hypot(wrap_lon_delta(x - lon) * lat.to_radians().cos()) > 0.25 {
+        return;
+    }
+    if field == Field::City {
+        out.text(field, format!("Near {}", city.name));
+        let (region, country) = city.area.rsplit_once(", ").unwrap_or(("", city.area));
+        if !region.is_empty() {
+            out.text(Field::Region, format!("≈ {region}"))
+        }
+        if !country.is_empty() {
+            out.text(Field::Country, format!("≈ {country}"))
+        }
+    } else {
+        out.text(field, format!("Near {}, {}", city.name, city.area));
+    }
 }
 
 fn geography(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
@@ -690,6 +687,35 @@ mod tests {
         assert_eq!(summary.cell(Field::Resolution), "48 × 32");
         assert_eq!(summary.cell(Field::Orientation), "Landscape");
         assert_eq!(summary.cell(Field::Aspect), "3:2");
+    }
+
+    #[test]
+    fn camera_settings_and_display_coordinates_keep_numeric_sort_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("dune_orm.jpg");
+        little_clip_core::gallery_image::metadata::test_support::write_gps_jpeg(
+            &file,
+            [b'S', 0, 0, 0],
+            [b'W', 0, 0, 0],
+        )
+        .unwrap();
+        let mut jpg = std::fs::read(&file).unwrap();
+        let xml=br#"<x:xmpmeta xmlns:x="adobe:ns:meta/" xmlns:c="urn:test"><c:a c:Rating="3" c:ExposureTime="1/250" c:ISO="160" c:FNumber="28/10" c:Label="Blue" c:City="Test city" c:Temperature="5000"/></x:xmpmeta>"#;
+        jpg.extend_from_slice(xml);
+        std::fs::write(&file, jpg).unwrap();
+        let info = load(&entry(&file), &false.into()).unwrap();
+        assert_eq!(
+            info.value(Field::Longitude),
+            Some(&Value::Signed(-70_500_000))
+        );
+        assert_eq!(info.cell(Field::HasGps), "Yes");
+        assert_eq!(info.cell(Field::City), "Test city");
+        assert_eq!(info.cell(Field::Exposure), "1/250 s");
+        assert_eq!(info.value(Field::Exposure), Some(&Value::Signed(4000)));
+        assert_eq!(info.cell(Field::Aperture), "f/2.8");
+        assert_eq!(info.cell(Field::ColorLabel), "Blue");
+        assert_eq!(info.cell(Field::Kelvin), "5000 K");
+        assert!(info.cell(Field::Packing).contains("roughness"));
     }
 
     #[test]

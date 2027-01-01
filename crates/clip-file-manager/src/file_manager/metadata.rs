@@ -49,6 +49,7 @@ pub(super) struct Metadata {
     reload: HashSet<Category>,
     attributes: std::sync::Arc<attributes::Lookup>,
     present: HashSet<(Category, Field)>,
+    sidecars: HashSet<PathBuf>,
     total: usize,
     progress: HashMap<Category, (usize, usize)>,
     candidates: Vec<usize>,
@@ -116,6 +117,20 @@ impl Metadata {
     }
 
     pub fn reconcile(&mut self, directory: &Directory, visible: &[usize]) {
+        self.sidecars.clear();
+        self.sidecars.extend(
+            directory
+                .entries
+                .iter()
+                .filter(|e| {
+                    e.regular_file
+                        && !e.symlink
+                        && e.path
+                            .extension()
+                            .is_some_and(|s| s.eq_ignore_ascii_case("xmp"))
+                })
+                .map(|e| e.path.with_extension("")),
+        );
         let mut candidates = Vec::new();
         self.total = 0;
         self.progress.clear();
@@ -156,11 +171,17 @@ impl Metadata {
         self.candidates = candidates;
     }
     fn count_ready(&mut self, family: Category, key: &Key) {
-        let Some(result) = self.values.get(key) else {
+        let Some(result) = self.values.get_mut(key) else {
             return;
         };
         self.progress.entry(family).or_default().0 += 1;
         if let Ok(summary) = result {
+            if family == Category::Image {
+                let linked = self.sidecars.contains(&key.0)
+                    || (!self.sidecars.is_empty()
+                        && self.sidecars.contains(&key.0.with_extension("")));
+                summary.flag(Field::Xmp, linked);
+            }
             self.present
                 .extend(summary.fields().map(|field| (family, field)));
         }
@@ -782,6 +803,37 @@ mod tests {
             ordered(&mut state, Field::Rows, true),
             ["dense.vcv", "sparse.vcv", "chain.vcvss", "broken.vcv"]
         );
+    }
+
+    #[test]
+    fn sidecar_presence_follows_the_current_listing_without_reading_the_companion() {
+        let (dir, mut directory) = fixture();
+        let entry = directory
+            .entries
+            .iter()
+            .find(|e| e.name == "photo.png")
+            .unwrap()
+            .clone();
+        let mut state = Metadata::default();
+        state.values.insert(key(&entry), Ok(Summary::default()));
+        for (sidecar, expected) in [
+            ("other.xmp", "No"),
+            ("photo.png.XMP", "Yes"),
+            ("photo.xmp", "Yes"),
+            ("unrelated.xmp", "No"),
+        ] {
+            let file = dir.path().join(sidecar);
+            std::fs::write(&file, "not XML").unwrap();
+            directory =
+                super::super::filesystem::read_directory(dir.path(), &false.into()).unwrap();
+            state.classify(&directory);
+            state.reconcile(
+                &directory,
+                &(0..directory.entries.len()).collect::<Vec<_>>(),
+            );
+            assert_eq!(state.cell(&entry, Field::Xmp), expected);
+            std::fs::remove_file(file).unwrap();
+        }
     }
 
     #[test]

@@ -14,6 +14,7 @@ pub struct Context {
 #[derive(Clone, Copy)]
 pub struct City {
     pub name: &'static str,
+    pub area: &'static str,
     pub lat_lon: [f64; 2],
 }
 
@@ -78,7 +79,7 @@ fn nearest_city(lat: f64, lon: f64) -> Option<City> {
     let longitude_scale = lat.to_radians().cos().abs();
     PLACES
         .iter()
-        .filter_map(|(kind, name, _, _, [city_lat, city_lon], population)| {
+        .filter_map(|(kind, name, area, _, [city_lat, city_lon], population)| {
             if *kind != PlaceKind::City || *population < 40_000.0 {
                 return None;
             }
@@ -87,6 +88,7 @@ fn nearest_city(lat: f64, lon: f64) -> Option<City> {
                 distance,
                 City {
                     name,
+                    area,
                     lat_lon: [*city_lat, *city_lon],
                 },
             ))

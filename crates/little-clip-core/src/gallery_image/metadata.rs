@@ -1,5 +1,7 @@
 //! Header-only probes and a persistent cache, independent of thumbnail decoding.
+mod capture;
 mod location;
+pub use capture::Capture;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 
@@ -43,6 +45,8 @@ struct CachedMetadata {
     metadata: Metadata,
     #[serde(default)]
     raw_previews: Option<[bool; 3]>,
+    #[serde(default, skip_serializing_if = "Capture::is_empty")]
+    capture: Capture,
 }
 
 fn read_cache(path: &Path) -> Option<CachedMetadata> {
@@ -89,6 +93,19 @@ pub fn probe_cancellable(
     revision: u64,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<Metadata, String> {
+    probe_with_capture(path, revision, cancel).map(|(metadata, _)| metadata)
+}
+
+/// Return the primary RAW capture tags from the same request that probes the
+/// dimensions. For other images use [`Capture::embedded`] on a bounded prefix.
+///
+/// # Errors
+/// Returns the same source and cancellation failures as [`probe_cancellable`].
+pub fn probe_with_capture(
+    path: &Path,
+    revision: u64,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<(Metadata, Capture), String> {
     if cancel.load(std::sync::atomic::Ordering::Relaxed) {
         return Err("Photo metadata cancelled".into());
     }
@@ -97,7 +114,7 @@ pub fn probe_cancellable(
     let cache = cache_path(path, revision);
     if let Some(cached) = cache.as_deref().and_then(read_cache) {
         source.check()?;
-        return Ok(cached.metadata);
+        return Ok((cached.metadata, cached.capture));
     }
     let value = if crate::raw_image::is_raw_image_path(path) {
         let record = exiftool_metadata(path, cancel);
@@ -106,6 +123,7 @@ pub fn probe_cancellable(
         CachedMetadata {
             metadata: raster_metadata(path)?,
             raw_previews: None,
+            capture: Capture::default(),
         }
     };
     if cancel.load(std::sync::atomic::Ordering::Relaxed) {
@@ -118,7 +136,7 @@ pub fn probe_cancellable(
     if let Some(cache) = cache {
         save_cache(&cache, &value);
     }
-    Ok(value.metadata)
+    Ok((value.metadata, value.capture))
 }
 
 fn raster_metadata(path: &Path) -> Result<Metadata, String> {
@@ -233,6 +251,34 @@ pub const RAW_HEADER_ARGUMENTS: &[&str] = &[
     "-ThumbnailImage",
     "-PreviewImage",
     "-JpgFromRaw",
+    "-Make",
+    "-Model",
+    "-LensModel",
+    "-LensID",
+    "-FNumber",
+    "-ISO",
+    "-DateTimeOriginal",
+    "-FocalLength",
+    "-FocalLengthIn35mmFormat",
+    "-ExposureTime",
+    "-ExposureCompensation",
+    "-ExposureProgram",
+    "-MeteringMode",
+    "-Flash",
+    "-WhiteBalance",
+    "-ColorTemperature",
+    "-SubjectDistance",
+    "-Rating",
+    "-Label",
+    "-Artist",
+    "-Copyright",
+    "-City",
+    "-State",
+    "-Country",
+    "-Composite:GPSAltitude",
+    "-BitsPerSample",
+    "-Software",
+    "-ColorSpace",
 ];
 
 /// An optional header request to append to an existing RAW metadata process.
@@ -283,6 +329,7 @@ fn raw_metadata(
     Ok(CachedMetadata {
         metadata,
         raw_previews,
+        capture: record.map(Capture::raw).unwrap_or_default(),
     })
 }
 
@@ -370,7 +417,7 @@ fn cache_path(path: &Path, revision: u64) -> Option<PathBuf> {
     path.hash(&mut hash);
     revision.hash(&mut hash);
     if crate::raw_image::is_raw_image_path(path) {
-        "raw-sensor-dimensions-v2".hash(&mut hash);
+        "raw-sensor-capture-v3".hash(&mut hash);
     }
     if crate::item::guess_image_mime(path) == "image/svg+xml" {
         "svg-xml-dimensions-v2".hash(&mut hash);
