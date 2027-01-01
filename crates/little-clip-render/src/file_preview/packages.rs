@@ -1,6 +1,6 @@
 //! Read copied directory packages without mounting the surrounding filesystem.
 use super::{Preview, Summary};
-use clip_file_formats::inspection::{self, Inspection};
+use clip_file_formats::inspection;
 use little_clip_core::{
     file_format::package_markers,
     file_inventory::identity,
@@ -74,7 +74,7 @@ fn inspect_directory(
     let marker_source = FileSource::capture_file(&marker).ok()?;
     let result = match inspection::read_with_resources(&mut marker, format, cancel, Some(resources))
     {
-        Ok(result) => summarize(result),
+        Ok(result) => super::inspector::summarize(result),
         Err(_) if format == "zarr-directory" && !cancel.load(Ordering::Relaxed) => {
             zarr_metadata(&mut marker, name)?
         }
@@ -84,18 +84,6 @@ fn inspect_directory(
         .check_file(&resources.open_reference(name).ok()?)
         .ok()?;
     Some(result)
-}
-
-fn summarize(result: Inspection) -> Preview {
-    if let Some(image) = result.image {
-        return Preview::thumbnail(image);
-    }
-    let report = result.report;
-    let mut summary = Summary::new(&report.title, &report.summary);
-    for row in report.rows.into_iter().take(6) {
-        summary.row(row.name, row.value);
-    }
-    Preview::Summary(summary)
 }
 
 // A copied metadata file does not authorize reads from its parent directory.

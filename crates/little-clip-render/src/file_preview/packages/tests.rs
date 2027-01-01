@@ -55,14 +55,12 @@ fn copied_zarr_roots_only_use_their_own_markers() {
     std::fs::remove_file(nearby.join(".zarray")).unwrap();
     std::fs::write(nearby.join(".zarray"), ARRAY).unwrap();
     std::fs::write(nearby.join("0.0"), [1, 0, 2, 0, 3, 0, 4, 0]).unwrap();
-    let summary = card(&nearby);
-    assert!(summary.title.contains("Zarr"));
-    assert!(
-        summary
-            .rows
-            .iter()
-            .any(|(_, value)| value.contains("2 × 2"))
-    );
+    let Some(Preview::Page(page)) = load(&nearby, &false.into()) else {
+        panic!("the copied array should use its heatmap")
+    };
+    assert!(page.thumbnail.width > 2);
+    let pixels = &page.thumbnail.premultiplied_rgba;
+    assert_ne!(pixels.first_chunk::<4>(), pixels.last_chunk::<4>());
 }
 
 #[test]

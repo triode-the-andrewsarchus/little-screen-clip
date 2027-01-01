@@ -86,13 +86,12 @@ fn card(doc: reference::Preview, ext: &str) -> Option<Preview> {
         Content::Score(marks) => score(&doc.title, &marks),
         Content::Playlist(tracks) => playlist(&doc.title, ext, &tracks),
         Content::Inspection(report) => {
-            let mut summary = Summary::new(report.title, report.summary);
-            let timeline = report.rows.iter().filter(|row| row.span.is_some());
-            let metadata = report.rows.iter().filter(|row| row.span.is_none());
-            for row in timeline.chain(metadata).take(6) {
-                summary.row(&row.name, &row.value);
-            }
-            summary
+            return Some(super::inspector::summarize(
+                clip_file_formats::inspection::Inspection {
+                    report: *report,
+                    image: doc.image,
+                },
+            ));
         }
         Content::Lines(fields) => {
             let mut summary = Summary::new(doc.title, "vCard contact");

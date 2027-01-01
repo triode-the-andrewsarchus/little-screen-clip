@@ -4,6 +4,7 @@ mod details;
 mod electronics;
 mod engineering;
 mod fonts;
+mod inspector;
 mod music;
 mod optical;
 mod packages;
@@ -250,7 +251,11 @@ impl crate::ScreenRenderer {
             return self.earth_preview(&Document::from_path(path).ok()?);
         }
         let cancel = AtomicBool::new(false);
-        if let Some(format) = little_clip_core::file_format::recognize_engineering(path, &cancel) {
+        // The engineering probe also recognizes artwork under shared CAD,
+        // Pixelmator and waveform suffixes. Leave those to the document reader.
+        if let Some(format) = little_clip_core::file_format::recognize_engineering(path, &cancel)
+            && format.is_engineering()
+        {
             return engineering::load(path, format, &cancel);
         }
         if let Ok(Some(trajectory)) = Trajectory::read_if_identified(path, &AtomicBool::new(false))
@@ -377,6 +382,7 @@ fn readers(path: &Path) -> impl Iterator<Item = ReadPreview> + '_ {
         (records::candidate, records::load),
         (spatial::candidate, spatial::load),
         (reference::candidate, reference::load),
+        (inspector::candidate, inspector::load),
         (details::candidate, details::load),
         (containers::candidate, containers::load),
     ];

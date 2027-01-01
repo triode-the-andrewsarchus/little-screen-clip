@@ -23,7 +23,19 @@ pub(super) fn read(text: &str, ext: &str) -> Result<Report, String> {
             .map(|c| (c.get(1).unwrap().as_str(), c.get(2).unwrap().as_str()))
             .collect();
         let attr = |k| attrs.get(k).copied();
-        let name = attr("name")
+        // A project stores its title inside [application], not in the
+        // section header used by scenes and resources.
+        let project = (ext == "godot" && kind == "application")
+            .then(|| {
+                body.lines().find_map(|line| {
+                    let (key, value) = line.split_once('=')?;
+                    (key.trim() == "config/name").then(|| value.trim().trim_matches('"'))
+                })
+            })
+            .flatten()
+            .filter(|s| !s.is_empty());
+        let name = project
+            .or_else(|| attr("name"))
             .or_else(|| attr("path"))
             .or_else(|| attr("id"))
             .unwrap_or(kind);

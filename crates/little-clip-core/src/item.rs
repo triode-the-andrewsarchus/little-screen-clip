@@ -644,6 +644,15 @@ impl ClipItem {
 
     fn from_image_file(path: &Path) -> Option<Self> {
         let bytes = crate::file_source::read_file_snapshot(path, MAX_IMAGE_SOURCE_BYTES).ok()?;
+        // A sampler or MIDI program also has a .pgm suffix. Keep the original
+        // file reference for its reader instead of an undecodable graymap.
+        if path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("pgm"))
+            && crate::file_format::program_header(&bytes[..bytes.len().min(20)])
+        {
+            return None;
+        }
         let mime = guess_image_mime(path);
         let (w, h) = read_image_dimensions_with_mime(&bytes, Some(&mime)).unwrap_or((0, 0));
         let size_kb = bytes.len() as f64 / 1024.0;
