@@ -3,6 +3,7 @@ mod containers;
 mod details;
 mod electronics;
 mod engineering;
+mod fonts;
 mod packages;
 pub(crate) use details::Summary;
 use little_clip_core::{
@@ -360,6 +361,7 @@ type Candidate = fn(&Path) -> bool;
 fn readers(path: &Path) -> impl Iterator<Item = ReadPreview> + '_ {
     const READERS: &[(Candidate, ReadPreview)] = &[
         (electronics::candidate, electronics::load),
+        (fonts::candidate, fonts::load),
         (packages::candidate, packages::load),
         (details::candidate, details::load),
         (containers::candidate, containers::load),

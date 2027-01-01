@@ -7,25 +7,27 @@ use std::{
 };
 
 /// Text formats that keep their source editor alongside a decoded view.
-pub(in crate::file_manager) fn source_ext(path: &Path) -> Option<&'static str> {
+pub fn source_ext(path: &Path) -> Option<&'static str> {
     let ext = path.extension()?;
-    clip_file_formats::inspection::linux_config::EXTENSIONS
+    super::linux_config::EXTENSIONS
         .iter()
         .copied()
         .chain(["scala", "scl"])
         .find(|candidate| ext.eq_ignore_ascii_case(candidate))
 }
 
-pub(in crate::file_manager) fn specialized(path: &Path) -> bool {
-    clip_file_formats::inspection::boot::candidate(path).is_some()
-        || clip_file_formats::inspection::profile::candidate(path)
+/// Whether detection needs the filename as well as a suffix decision.
+pub fn specialized(path: &Path) -> bool {
+    super::boot::candidate(path).is_some()
+        || super::profile::candidate(path)
         || path
             .extension()
             .is_some_and(|s| s.eq_ignore_ascii_case("pgm"))
         || source_ext(path).is_some()
 }
 
-pub(in crate::file_manager) fn candidate(path: &Path) -> bool {
+/// Tests a filename without opening it. The worker checks the actual bytes.
+pub fn candidate(path: &Path) -> bool {
     specialized(path)
         || little_clip_core::file_format::artwork_probe_extension(path).is_some()
         || matches!(
@@ -51,7 +53,7 @@ pub(in crate::file_manager) fn candidate(path: &Path) -> bool {
 }
 
 fn special_format(file: &File, path: &Path, len: usize) -> Option<&'static str> {
-    use clip_file_formats::inspection::{linux_config, profile, visual};
+    use super::{linux_config, profile, visual};
     if let Some(ext) = source_ext(path) {
         let mut head = vec![0; len.min(65536)];
         file.read_exact_at(&mut head, 0).ok()?;
@@ -82,17 +84,15 @@ fn special_format(file: &File, path: &Path, len: usize) -> Option<&'static str> 
             return Some(tag);
         }
     }
-    let hint = clip_file_formats::inspection::boot::candidate(path)?;
+    let hint = super::boot::candidate(path)?;
     let mut bytes = vec![0; len.min(if hint == "boot-loader" { 1 << 20 } else { 8192 })];
     file.read_exact_at(&mut bytes, 0).ok()?;
-    clip_file_formats::inspection::boot::recognize(hint, &bytes)
+    super::boot::recognize(hint, &bytes)
 }
 
-pub(in crate::file_manager) fn recognize(
-    file: &File,
-    path: &Path,
-    token: &AtomicBool,
-) -> Option<&'static str> {
+/// Identifies a specialized reader from bounded, position-independent reads.
+/// Returns no reader on mismatch or cancellation.
+pub fn recognize(file: &File, path: &Path, token: &AtomicBool) -> Option<&'static str> {
     if token.load(Ordering::Relaxed) || !candidate(path) {
         return None;
     }
@@ -160,7 +160,7 @@ fn dash(bytes: &[u8]) -> bool {
 }
 
 fn embedded(ext: &str, bytes: &[u8]) -> Option<&'static str> {
-    use clip_file_formats::inspection::{engineering, hardware};
+    use super::{engineering, hardware};
     match ext {
         "hex" => {
             let bytes = bytes
@@ -201,8 +201,8 @@ fn identify(ext: &str, bytes: &[u8]) -> Option<&'static str> {
         {
             Some("mat")
         }
-        "json" if clip_file_formats::inspection::blocks::detect_json(bytes) => Some("blocks"),
-        "xml" if clip_file_formats::inspection::blocks::detect_xml(bytes) => Some("blocks"),
+        "json" if super::blocks::detect_json(bytes) => Some("blocks"),
+        "xml" if super::blocks::detect_xml(bytes) => Some("blocks"),
         _ => embedded(ext, bytes)
             .or_else(|| little_clip_core::file_format::artwork_signature(ext, bytes)),
     }

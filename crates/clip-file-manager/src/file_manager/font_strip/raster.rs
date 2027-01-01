@@ -1,26 +1,9 @@
 use super::Document;
+use clip_file_formats::inspection::outline::glyph_path;
 use little_clip_core::ImageThumbnail;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
+use tiny_skia::{FillRule, Paint, Pixmap, Transform};
 
-struct Outline(PathBuilder);
-impl ttf_parser::OutlineBuilder for Outline {
-    fn move_to(&mut self, x: f32, y: f32) {
-        self.0.move_to(x, y);
-    }
-    fn line_to(&mut self, x: f32, y: f32) {
-        self.0.line_to(x, y);
-    }
-    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
-        self.0.quad_to(x1, y1, x, y);
-    }
-    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
-        self.0.cubic_to(x1, y1, x2, y2, x, y);
-    }
-    fn close(&mut self) {
-        self.0.close();
-    }
-}
 pub(super) fn draw(
     pixmap: &mut Pixmap,
     face: &ttf_parser::Face<'_>,
@@ -55,9 +38,7 @@ pub(super) fn draw(
             x += f32::from(face.units_per_em()) * scale * 0.5;
             continue;
         };
-        let mut outline = Outline(PathBuilder::new());
-        face.outline_glyph(glyph, &mut outline);
-        if let Some(path) = outline.0.finish() {
+        if let Some(path) = glyph_path(face, glyph) {
             pixmap.fill_path(
                 &path,
                 &paint,

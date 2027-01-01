@@ -2,7 +2,7 @@
 //! Active actions live only in the reader and selected attachment controls.
 mod engraving;
 mod grading;
-pub(super) mod probe;
+pub(super) use clip_file_formats::inspection::probe;
 pub(super) fn package_metadata(dir: &Path) -> Result<std::path::PathBuf, String> {
     let root = DocumentResources::in_directory(dir).map_err(|e| e.to_string())?;
     for &name in little_clip_core::file_format::package_markers(dir) {

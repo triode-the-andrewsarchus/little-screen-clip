@@ -15,6 +15,8 @@ pub mod firmware;
 pub mod hardware;
 pub mod levels;
 pub mod linux_config;
+pub mod outline;
+pub mod probe;
 pub mod profile;
 mod software;
 mod special_raster;

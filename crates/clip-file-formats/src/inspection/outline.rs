@@ -1,9 +1,13 @@
-//! Normalize compressed web fonts once, before metadata and specimen rendering.
+//! Normalize enveloped fonts and extract a single glyph's outline without shaping.
 use std::sync::atomic::{AtomicBool, Ordering};
+use tiny_skia::{Path, PathBuilder};
+use ttf_parser::{Face, GlyphId, OutlineBuilder};
 
 const MAX_FONT_BYTES: usize = 32 * 1024 * 1024;
 
-pub(super) fn decode(bytes: Vec<u8>, token: &AtomicBool) -> Result<Vec<u8>, String> {
+/// Remove a WOFF/WOFF2 envelope after checking the declared and actual sizes.
+/// Other blobs are returned unchanged for the face parser to validate.
+pub fn decode(bytes: Vec<u8>, token: &AtomicBool) -> Result<Vec<u8>, String> {
     let signature = bytes.get(..4).unwrap_or_default();
     if !matches!(signature, b"wOFF" | b"wOF2") {
         return Ok(bytes);
@@ -65,15 +69,63 @@ fn validate_woff_tables(bytes: &[u8], tables: usize, declared_size: usize) -> Re
     }
     Ok(())
 }
-pub(super) fn word(bytes: &[u8], offset: usize) -> Result<u32, String> {
-    Ok(u32::from_be_bytes(
-        bytes
-            .get(offset..offset + 4)
-            .ok_or("Truncated web font")?
-            .try_into()
-            .map_err(|_| "Invalid web font")?,
-    ))
+fn word(bytes: &[u8], offset: usize) -> Result<u32, String> {
+    super::field_at(bytes, offset).map(u32::from_be_bytes)
 }
+
+/// Return the offset and version of an uncompressed, unprotected EOT payload.
+pub fn eot_payload(data: &[u8]) -> Result<(usize, u32), String> {
+    let le = |at| word(data, at).map(u32::swap_bytes);
+    let version = le(8)?;
+    if le(0)? as usize != data.len()
+        || data.get(34..36) != Some(b"LP")
+        || !matches!(version, 0x10000 | 0x20001 | 0x20002)
+    {
+        return Err("Invalid Embedded OpenType header".into());
+    }
+    if le(12)? & (0x4 | 0x10000000) != 0 {
+        return Err("Compressed or protected EOT payloads cannot be previewed".into());
+    }
+    let length = le(4)? as usize;
+    let start = data
+        .len()
+        .checked_sub(length)
+        .filter(|&n| n >= 82 && length >= 12)
+        .ok_or("Invalid EOT payload length")?;
+    Ok((start, version))
+}
+
+/// Obtain the filled path of a glyph in design units (positive y is up).
+pub fn glyph_path(face: &Face<'_>, id: GlyphId) -> Option<Path> {
+    let mut outline = Outline(PathBuilder::new());
+    face.outline_glyph(id, &mut outline)?;
+    outline.0.finish()
+}
+
+struct Outline(PathBuilder);
+
+impl OutlineBuilder for Outline {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.0.move_to(x, y);
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.0.line_to(x, y);
+    }
+
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        self.0.quad_to(x1, y1, x, y);
+    }
+
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        self.0.cubic_to(x1, y1, x2, y2, x, y);
+    }
+
+    fn close(&mut self) {
+        self.0.close();
+    }
+}
+
 fn cancelled(token: &AtomicBool) -> Result<(), String> {
     if token.load(Ordering::Relaxed) {
         Err("Preview cancelled".into())

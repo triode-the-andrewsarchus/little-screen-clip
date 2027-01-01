@@ -3,7 +3,6 @@ mod envelope;
 pub(super) mod metadata;
 mod raster;
 pub(super) mod viewer;
-mod web_font;
 use super::{filesystem::Entry, media::PreviewData, shelf::preview::Ready};
 use crate::{icons::Icon, ui_appearance::WorkbenchColors};
 use egui::{Rect, Ui, pos2, vec2};
@@ -87,7 +86,7 @@ pub(super) fn from_file(
     let ext = little_clip_core::file_format::lowercase_extension(path).unwrap_or_default();
     let bytes = clip_file_formats::inspection::outline_bytes(file, &ext, token)?;
     let (bytes, container) = envelope::unpack(bytes, &ext)?;
-    let bytes = web_font::decode(bytes, token)?;
+    let bytes = clip_file_formats::inspection::outline::decode(bytes, token)?;
     let face = ttf_parser::Face::parse(&bytes, 0)
         .map_err(|e| format!("Unsupported or invalid font: {e:?}"))?;
     let faces = ttf_parser::fonts_in_collection(&bytes).unwrap_or(1);

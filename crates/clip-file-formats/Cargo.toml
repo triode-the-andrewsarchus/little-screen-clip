@@ -48,6 +48,9 @@ xz2 = "0.1"
 object = { version = "0.40", default-features = false, features = ["read", "std"] }
 roxmltree.workspace = true
 resvg.workspace = true
+tiny-skia.workspace = true
+ttf-parser = "0.25"
+wuff = "0.2.10"
 tar = "0.4"
 scraper = { version = "0.27", default-features = false }
 mail-parser = { version = "1.0.1", features = ["full_encoding"] }

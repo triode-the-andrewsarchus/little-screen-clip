@@ -1,5 +1,6 @@
 //! Optional web metadata is inert text. A broken block must not hide a valid face.
-use super::{metadata::Fields, web_font::word};
+use super::metadata::Fields;
+use clip_file_formats::inspection::outline::eot_payload;
 use std::io::Read;
 
 pub(super) fn unpack(mut data: Vec<u8>, ext: &str) -> Result<(Vec<u8>, Fields), String> {
@@ -8,7 +9,7 @@ pub(super) fn unpack(mut data: Vec<u8>, ext: &str) -> Result<(Vec<u8>, Fields), 
         Some(b"wOFF") => web(&data, 24, &mut fields),
         Some(b"wOF2") => web(&data, 28, &mut fields),
         _ if ext == "eot" => {
-            let (start, version) = eot(&data)?;
+            let (start, version) = eot_payload(&data)?;
             fields.push((
                 "Embedded OpenType".into(),
                 format!(
@@ -23,25 +24,12 @@ pub(super) fn unpack(mut data: Vec<u8>, ext: &str) -> Result<(Vec<u8>, Fields), 
     Ok((data, fields))
 }
 
-fn eot(data: &[u8]) -> Result<(usize, u32), String> {
-    let le = |at| word(data, at).map(u32::swap_bytes);
-    let version = le(8)?;
-    if le(0)? as usize != data.len()
-        || data.get(34..36) != Some(b"LP")
-        || !matches!(version, 0x10000 | 0x20001 | 0x20002)
-    {
-        return Err("Invalid Embedded OpenType header".into());
-    }
-    if le(12)? & (0x4 | 0x10000000) != 0 {
-        return Err("Compressed or protected EOT payloads cannot be previewed".into());
-    }
-    let length = le(4)? as usize;
-    let start = data
-        .len()
-        .checked_sub(length)
-        .filter(|&n| n >= 82 && length >= 12)
-        .ok_or("Invalid EOT payload length")?;
-    Ok((start, version))
+fn word(data: &[u8], offset: usize) -> Result<u32, String> {
+    data.get(offset..)
+        .and_then(|bytes| bytes.first_chunk())
+        .copied()
+        .map(u32::from_be_bytes)
+        .ok_or_else(|| "Truncated web font".into())
 }
 
 fn web(data: &[u8], offset: usize, fields: &mut Fields) {
@@ -174,10 +162,10 @@ mod tests {
         assert_eq!(unpack(data.clone(), "eot").unwrap().0, &data[112..]);
         for flags in [4u32, 0x10000000] {
             data[12..16].copy_from_slice(&flags.to_le_bytes());
-            assert!(eot(&data).is_err());
+            assert!(eot_payload(&data).is_err());
         }
         data[12..16].fill(0);
         data[4..8].fill(0xff);
-        assert!(eot(&data).is_err());
+        assert!(eot_payload(&data).is_err());
     }
 }
