@@ -6,6 +6,7 @@ pub mod stretch;
 
 mod automation;
 mod edit;
+pub mod rhythm;
 mod sequence;
 pub use sequence::*;
 mod media;

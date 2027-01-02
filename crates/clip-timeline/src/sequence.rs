@@ -221,6 +221,7 @@ pub struct Sequence {
     pub bend_range: u8,
     pub tuning: Tuning,
     pub layers: Vec<Layer>,
+    pub grid: crate::rhythm::Grid,
 }
 impl Default for Sequence {
     fn default() -> Self {
@@ -231,6 +232,7 @@ impl Default for Sequence {
             bend_range: 48,
             tuning: Tuning::default(),
             layers: vec![],
+            grid: Default::default(),
         }
     }
 }
@@ -261,6 +263,7 @@ impl Sequence {
             && self.layers.iter().all(Layer::valid)
             && (1..=96).contains(&self.bend_range)
             && self.tuning.valid()
+            && self.grid.valid()
     }
 }
 
