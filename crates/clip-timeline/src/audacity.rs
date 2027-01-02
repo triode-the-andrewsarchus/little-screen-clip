@@ -233,4 +233,61 @@ mod tests {
         }
         assert!(n > 0);
     }
+
+    #[test]
+    #[ignore = "Set LITTLE_CLIP_TEST_AUDACITY to the private timewarp-3 and timewarp-4 fixtures"]
+    fn real_time_track_matches_stock_audacity_reference() {
+        let folder = std::path::PathBuf::from(
+            std::env::var_os("LITTLE_CLIP_TEST_AUDACITY").expect("Set the fixture directory"),
+        );
+        let open = |name: &str| {
+            Connection::open_with_flags(
+                format!("file:{}?mode=ro&immutable=1", folder.join(name).display()),
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+            )
+            .unwrap()
+        };
+        let cancel = false.into();
+        let aup3 = load(open("timewarp-3.aup3"), "Time track", &cancel).unwrap();
+        let aup4 = saved(&open("timewarp-4-retained.aup4"), &cancel).unwrap();
+        let aup4 = index(&aup4, "Retained draft", &cancel).unwrap();
+        assert_eq!(aup3.project.time_warp, aup4.project.time_warp);
+        assert_eq!(aup3.project.time_warp.as_ref().unwrap().points().len(), 3);
+        let rate = aup3.project.rate;
+        let mut renderer = crate::mix::Renderer::new(aup3, rate, 0.).unwrap();
+        let mut output = std::io::Cursor::new(Vec::new());
+        let frames = renderer.end_frame() as u64;
+        crate::wave::export_file(
+            &mut renderer,
+            frames,
+            crate::wave::Depth::Float32,
+            &mut output,
+            &cancel,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(output.position(), output.get_ref().len() as u64);
+        let pcm = wave_data(output.get_ref());
+        let wav = std::fs::read(folder.join("timewarp-3-ref.wav")).unwrap();
+        let reference = wave_data(&wav);
+        assert_eq!(pcm.len(), reference.len());
+        assert!(
+            pcm == reference,
+            "Rendered samples differ from Audacity 3.7.9"
+        );
+    }
+
+    fn wave_data(wave: &[u8]) -> &[u8] {
+        assert_eq!(&wave[..4], b"RIFF");
+        assert_eq!(&wave[8..12], b"WAVE");
+        let mut chunk = &wave[12..];
+        while chunk.len() >= 8 {
+            let size = u32::from_le_bytes(chunk[4..8].try_into().unwrap()) as usize;
+            if &chunk[..4] == b"data" {
+                return &chunk[8..8 + size];
+            }
+            chunk = &chunk[8 + size + size % 2..];
+        }
+        panic!("Reference WAV has no PCM data");
+    }
 }

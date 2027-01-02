@@ -39,7 +39,7 @@ impl Send {
                 .track(self.track)
                 .filter(|_| playback.renderer.audible(self.track))
             {
-                Some(t) => Output::new(t, &p.clock, playback.rate)?,
+                Some(t) => Output::timed(t, &p.clock, playback.rate, p.playback_warp())?,
                 None => Output::default(),
             };
             next.resume(&self.output);
@@ -48,7 +48,7 @@ impl Send {
         }
         let events = self
             .output
-            .block(block.start, block.count, self.lease.sysex_allowed())?;
+            .block(block.wall, block.count, self.lease.sysex_allowed())?;
         self.queued.push(events).map_err(|_| {
             "MIDI output cannot keep up. Playback stopped to release held notes.".into()
         })

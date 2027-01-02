@@ -4,6 +4,7 @@ use super::{AtomicBool, Element, Result, allegro, check};
 use crate::{
     Anchor, Clip, ClipTempo, Curve, Id, Kind, Label, MAX_TIME, MAX_TRACKS, PanLaw, Point, Project,
     Shape, Track,
+    timewarp::{Display, Interpolation, RatePoint, TimeWarp},
 };
 use std::collections::HashMap;
 
@@ -179,6 +180,44 @@ fn envelope(node: &Element, ratio: f64) -> Result<Curve> {
         shape: Shape::Log,
         points,
     })
+}
+
+fn time_track(node: &Element, cancel: &AtomicBool) -> Result<TimeWarp> {
+    let mut display = Display::default();
+    display.range_lower = node.number("rangelower", display.range_lower)?;
+    display.range_upper = node.number("rangeupper", display.range_upper)?;
+    display.log = node.flag("displaylog");
+    if let Some(name) = node.attr("name") {
+        display.name = name.into();
+    }
+    let interpolation = if node.attr("interpolatelog").is_none() || node.flag("interpolatelog") {
+        Interpolation::Log
+    } else {
+        Interpolation::Linear
+    };
+    // Old projects stored normalized values and omitted both range attributes.
+    let normalized = node.attr("rangelower").is_none() && node.attr("rangeupper").is_none();
+    let mut points = Vec::new();
+    for point in node.named("envelope").flat_map(|e| e.named("controlpoint")) {
+        check(cancel)?;
+        let value = point.number("val", 1.)?;
+        let rate = if normalized {
+            display.range_lower + value * (display.range_upper - display.range_lower)
+        } else {
+            value
+        };
+        points.push(RatePoint {
+            time: point.number("t", 0.)?,
+            rate,
+        });
+    }
+    if normalized && points.is_empty() {
+        points.push(RatePoint {
+            time: 0.,
+            rate: display.range_upper,
+        });
+    }
+    TimeWarp::new(interpolation, &points)?.with_display(display)
 }
 
 fn track_config(id: Id, node: &Element) -> Result<Track> {
@@ -389,7 +428,7 @@ impl Reader<'_> {
                     self.audio(node,partner)?;
                 }
                 "labeltrack"=>self.labels(node)?,
-                "timetrack"=>self.index.project.warn("Time tracks are retained only in the Audacity original. Playback uses the unwarped timeline."),
+                "timetrack"=>self.read_time_track(node)?,
                 "notetrack" => {
                     if let Err(error) = allegro::import(node, &mut self.index.project, self.cancel) {
                         check(self.cancel)?;
@@ -399,6 +438,22 @@ impl Reader<'_> {
                 "import"=>self.index.project.warn("This legacy project references external media. Save a self-contained copy in Audacity."),
                 _=>(),
             }
+        }
+        Ok(())
+    }
+
+    fn read_time_track(&mut self, node: &Element) -> Result<()> {
+        let project = &mut self.index.project;
+        if project.time_warp.is_some() {
+            project
+                .warn("Audacity uses the first time track. Additional time tracks were skipped.");
+            return Ok(());
+        }
+        project.time_warp = Some(time_track(node, self.cancel)?);
+        if self.v4 {
+            project.warn(
+                "Time track recovered from this project. Audacity 4 removes time tracks on open.",
+            );
         }
         Ok(())
     }
@@ -553,5 +608,30 @@ mod tests {
         assert!(read(&xml.replace("-2", "-1")).is_err());
         assert!(read(&xml.replace("<wavetrack>", r#"<wavetrack linked="3">"#)).is_err());
         assert!(read(&xml.replace("<waveclip>", r#"<waveclip offset="NaN">"#)).is_err());
+    }
+
+    #[test]
+    fn imports_time_track_curve_display_and_legacy_normalization() {
+        let xml = r#"<project audacityversion="4.0.2"><timetrack name="Tape speed"
+            rangelower="0.5" rangeupper="3" displaylog="1" interpolatelog="0">
+            <envelope><controlpoint t="-1" val="0.5"/><controlpoint t="1" val="1.5"/></envelope>
+            </timetrack></project>"#;
+        let index = read(xml).unwrap();
+        let warp = index.project.time_warp.unwrap();
+        assert_eq!(warp.interpolation(), Interpolation::Linear);
+        assert_eq!(warp.display().name, "Tape speed");
+        assert_eq!(warp.display().range_upper, 3.);
+        assert!(warp.display().log);
+        assert_eq!(warp.rate_at(0.), 1.);
+        assert!(index.project.warnings[0].contains("Audacity 4"));
+
+        let legacy = r#"<project><timetrack><envelope><controlpoint t="0" val="0"/>
+            <controlpoint t="1" val="1"/></envelope></timetrack></project>"#;
+        let warp = read(legacy).unwrap().project.time_warp.unwrap();
+        assert_eq!(warp.interpolation(), Interpolation::Log);
+        assert_eq!(warp.points()[0].rate, 0.2);
+        assert_eq!(warp.points()[1].rate, 2.);
+        let empty = read("<project><timetrack><envelope/></timetrack></project>").unwrap();
+        assert_eq!(empty.project.time_warp.unwrap().rate_at(0.), 2.);
     }
 }

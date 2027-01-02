@@ -11,7 +11,9 @@ mod regions;
 mod routing;
 mod sampler;
 mod strip;
+mod transport;
 pub use strip::{Observation, Observer};
+pub use transport::Transport;
 mod voice;
 
 use crate::{Id, Kind, Session, Track};

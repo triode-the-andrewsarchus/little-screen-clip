@@ -31,6 +31,7 @@ pub(super) struct Pass {
     pub row: Id,
     pub span: (f64, f64),
     clock: Clock,
+    time_warp: Option<clip_timeline::timewarp::TimeWarp>,
     source: Source,
     began: Option<Instant>,
     pub ending: bool,
@@ -60,7 +61,13 @@ impl Pass {
             return Ok(());
         };
         if let Some(elapsed) = event.at.checked_duration_since(origin) {
-            let t = self.span.0 + elapsed.as_secs_f64();
+            let elapsed = elapsed.as_secs_f64();
+            let t = self
+                .time_warp
+                .as_ref()
+                .map_or(self.span.0 + elapsed, |warp| {
+                    warp.source_at(warp.wall_at(self.span.0) + elapsed)
+                });
             if t < self.span.1 {
                 capture.push(self.clock.beat(t), &event.bytes)?;
                 self.status = format!(
@@ -168,6 +175,7 @@ impl Studio {
             return Err("Choose a recording range.".into());
         }
         let source = match row.kind {
+            Kind::Audio if p.playback_warp().is_some()=>return Err("Disable the time track before recording a microphone take. MIDI recording follows the time track.".into()),
             Kind::Audio => Source::Mic(capture::Recording::start(self.live.input.clone())?),
             Kind::Instrument => {
                 let ports = self
@@ -187,6 +195,7 @@ impl Studio {
             row: row.id,
             span,
             clock: p.clock.clone(),
+            time_warp: p.playback_warp().cloned(),
             source,
             began: None,
             ending: false,
@@ -328,12 +337,35 @@ mod tests {
             row,
             span: (2., 2.5),
             clock: Clock::default(),
+            time_warp: None,
             source: Source::Notes(Box::new(Capture::new(InputMode::Lower, 48))),
             began: Some(at),
             ending: false,
             status: String::new(),
             peaks: vec![],
         }
+    }
+    #[test]
+    fn recorded_notes_land_in_warped_project_time() {
+        use clip_timeline::timewarp::{Interpolation, RatePoint, TimeWarp};
+        let at = Instant::now();
+        let mut s = Studio::blank(Default::default());
+        let mut take = pass(s.doc.project().tracks[1].id, at);
+        take.time_warp = Some(
+            TimeWarp::new(Interpolation::Linear, &[RatePoint { time: 0., rate: 2. }]).unwrap(),
+        );
+        for (ms, data) in [(100, vec![0x91, 64, 100]), (200, vec![0x81, 64, 64])] {
+            take.push(&InputEvent {
+                at: at + Duration::from_millis(ms),
+                bytes: data,
+            })
+            .unwrap();
+        }
+        s.live.pass = Some(take);
+        s.cursor = 2.5;
+        s.stop();
+        let n = &s.doc.project().tracks[1].sequence.notes[0];
+        assert!((n.beat - 4.4).abs() < 1e-6 && (n.end() - 4.8).abs() < 1e-6);
     }
     #[test]
     fn arming_is_explicit_and_a_pending_take_guards_close() {

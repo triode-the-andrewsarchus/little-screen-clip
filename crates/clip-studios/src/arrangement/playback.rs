@@ -121,6 +121,10 @@ impl Meter {
 struct Block {
     data: [Frame; BLOCK],
     start: i64,
+    wall: i64,
+    /// Number of project frames traversed. A zero here is legitimate for
+    /// a very short block at low speed.
+    advance: i64,
     count: usize,
 }
 impl Default for Block {
@@ -128,6 +132,8 @@ impl Default for Block {
         Self {
             data: [[0.; 2]; BLOCK],
             start: 0,
+            wall: 0,
+            advance: 0,
             count: 0,
         }
     }
@@ -195,9 +201,13 @@ impl Iterator for Reader {
         let value = self.block.data[i][channel];
         self.at += 1;
         if channel == 1 && !self.starved {
+            let mut offset = i as i64 + 1;
+            if self.block.advance != self.block.count as i64 {
+                offset = offset * self.block.advance / self.block.count as i64;
+            }
             self.clock
                 .frame
-                .store(self.block.start + i as i64 + 1, Ordering::Relaxed);
+                .store(self.block.start + offset, Ordering::Relaxed);
         }
         Some(value.clamp(-1., 1.))
     }
@@ -316,50 +326,87 @@ fn render_block(
     status: &Meter,
     cancel: &AtomicBool,
 ) -> Result<Block, String> {
+    let count = BLOCK.min((end - pos) as usize);
     let mut block = Block {
-        count: BLOCK.min((end - pos) as usize),
+        count,
         start: pos,
+        wall: pos,
+        advance: count as i64,
         ..Default::default()
     };
-    let data = &mut block.data[..block.count];
-    renderer.read(data, cancel)?;
-    status.measure(renderer);
-    let peak = data.iter().flatten().fold(0f32, |m, x| m.max(x.abs()));
-    status.master.fetch_max(peak.to_bits(), Ordering::Relaxed);
+    renderer.read(&mut block.data[..count], cancel)?;
+    block.measure(renderer, status);
     Ok(block)
+}
+
+impl Block {
+    fn measure(&self, renderer: &Renderer, status: &Meter) {
+        status.measure(renderer);
+        let peak = self.data[..self.count]
+            .iter()
+            .flatten()
+            .fold(0f32, |m, x| m.max(x.abs()));
+        status.master.fetch_max(peak.to_bits(), Ordering::Relaxed);
+    }
 }
 
 struct ClockedRender {
     plan: Plan,
     renderer: Renderer,
-    pos: i64,
+    transport: clip_timeline::mix::Transport,
     rate: u32,
 }
 
 impl ClockedRender {
+    fn new(plan: Plan, rate: u32, pos: i64, cancel: &AtomicBool) -> Result<Self, String> {
+        let renderer = plan.renderer(rate, pos, Racks::new(), cancel)?;
+        let (_, end) = plan.frames(rate, renderer.end_frame())?;
+        let transport = renderer.transport(end.max(pos))?;
+        Ok(Self {
+            plan,
+            renderer,
+            transport,
+            rate,
+        })
+    }
+    fn restart(&mut self, pos: i64, cancel: &AtomicBool) -> Result<(), String> {
+        self.renderer = self
+            .plan
+            .renderer(self.rate, pos, self.renderer.take_racks(), cancel)?;
+        let (_, end) = self.plan.frames(self.rate, self.renderer.end_frame())?;
+        self.transport = self.renderer.transport(end.max(pos))?;
+        Ok(())
+    }
     fn next(
         &mut self,
         status: &Meter,
         cancel: &AtomicBool,
     ) -> Result<Option<(Block, bool)>, String> {
         if let Some(revised) = status.revision()? {
-            self.renderer =
-                revised.renderer(self.rate, self.pos, self.renderer.take_racks(), cancel)?;
             self.plan = revised;
+            self.restart(self.transport.frame(), cancel)?;
         }
-        let (start, end) = self.plan.frames(self.rate, self.renderer.end_frame())?;
-        if self.pos >= end {
+        if self.transport.remaining() == 0 {
             if !self.plan.repeat {
                 return Ok(None);
             }
-            self.pos = start;
-            self.renderer =
-                self.plan
-                    .renderer(self.rate, self.pos, self.renderer.take_racks(), cancel)?;
+            let (start, _) = self.plan.frames(self.rate, self.renderer.end_frame())?;
+            self.restart(start, cancel)?;
+            if self.transport.remaining() == 0 {
+                return Err("Loop is shorter than one output sample".into());
+            }
         }
-        let block = render_block(&mut self.renderer, self.pos, end, status, cancel)?;
-        self.pos += block.count as i64;
-        Ok(Some((block, self.pos == end)))
+        let mut block = Block {
+            start: self.transport.frame(),
+            wall: self.transport.wall_frame(),
+            ..Default::default()
+        };
+        block.count = self
+            .transport
+            .read(&mut self.renderer, &mut block.data, cancel)?;
+        block.advance = self.transport.frame() - block.start;
+        block.measure(&self.renderer, status);
+        Ok(Some((block, self.transport.remaining() == 0)))
     }
 }
 
@@ -375,12 +422,7 @@ fn produce(
     let mut midi = external
         .map(|(id, lease)| midi::Send::open(id, lease, rate, &mut reader))
         .transpose()?;
-    let mut playback = ClockedRender {
-        renderer: plan.renderer(rate, pos, Racks::new(), cancel)?,
-        plan,
-        rate,
-        pos,
-    };
+    let mut playback = ClockedRender::new(plan, rate, pos, cancel)?;
     pump(tx, reader, 3, cancel, || {
         let next = playback.next(&status, cancel)?;
         if let (Some(m), Some((block, _))) = (&mut midi, &next) {
@@ -423,6 +465,48 @@ fn pump(
 mod tests {
     use super::*;
     #[test]
+    fn looping_warped_audio_restarts_the_filter_and_external_clock_together() {
+        use clip_timeline::{
+            Audio,
+            timewarp::{Interpolation, RatePoint, TimeWarp},
+        };
+        let mut s = Session::new("Loop", 48000);
+        s.append(
+            Audio::planar(48000, vec![vec![0.1; 48000]]).unwrap(),
+            "Tone",
+            0.,
+            None,
+        );
+        s.project.time_warp = Some(
+            TimeWarp::new(Interpolation::Linear, &[RatePoint { time: 0., rate: 2. }]).unwrap(),
+        );
+        let status = Meter::new(&s, 4800);
+        let plan = Plan {
+            session: s.into(),
+            runtime: Default::default(),
+            range: (0.1, 0.125),
+            repeat: true,
+            include_tails: false,
+            recording: false,
+        };
+        let cancel = false.into();
+        let mut play = ClockedRender::new(plan, 48000, 4800, &cancel).unwrap();
+        for _ in 0..2 {
+            let (first, end) = play.next(&status, &cancel).unwrap().unwrap();
+            assert!(!end);
+            assert_eq!(
+                (first.start, first.wall, first.advance, first.count),
+                (4800, 2400, 1024, 512)
+            );
+            let (last, end) = play.next(&status, &cancel).unwrap().unwrap();
+            assert!(end);
+            assert_eq!(
+                (last.start, last.wall, last.advance, last.count),
+                (5824, 2912, 176, 88)
+            );
+        }
+    }
+    #[test]
     fn device_starvation_preserves_time_and_packet_channel_order() {
         let meter = Arc::new(Meter::new(&Session::new("", 48000), 7));
         let (mut tx, mut source) = audio_queue(48000, meter.clone(), 6);
@@ -433,6 +517,7 @@ mod tests {
         let mut block = Block {
             count: 1,
             start: 7,
+            advance: 1,
             ..Default::default()
         };
         block.data[0] = [-0.5, 0.25];

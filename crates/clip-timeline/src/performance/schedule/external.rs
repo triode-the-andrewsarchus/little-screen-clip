@@ -11,13 +11,27 @@ pub struct Output {
 }
 impl Output {
     pub fn new(track: &Track, clock: &Clock, rate: u32) -> Result<Self, String> {
+        Self::timed(track, clock, rate, None)
+    }
+
+    /// Schedule external messages on the same audible clock as a time track.
+    pub fn timed(
+        track: &Track,
+        clock: &Clock,
+        rate: u32,
+        warp: Option<&crate::timewarp::TimeWarp>,
+    ) -> Result<Self, String> {
         if !clock.valid() || rate == 0 {
             return Err("Invalid output clock".into());
         }
         let mut elapsed = clock.ordered_seconds();
         let packets = messages(track)?
             .into_iter()
-            .map(|e| ((elapsed(e.beat) * rate as f64).round() as i64, e.data))
+            .map(|e| {
+                let source = elapsed(e.beat);
+                let wall = warp.map_or(source, |w| w.wall_at(source));
+                ((wall * rate as f64).round() as i64, e.data)
+            })
             .collect();
         Ok(Self {
             master: track.sequence.mpe,
@@ -84,6 +98,20 @@ impl Output {
 mod tests {
     use super::*;
     use crate::{Event, Kind, Note, Tempo};
+    #[test]
+    fn a_time_track_moves_the_packet_once_without_changing_its_midi_data() {
+        use crate::timewarp::{Interpolation, RatePoint, TimeWarp};
+        let mut t = Track::new(1, Kind::Instrument, "Wired");
+        t.sequence.events.push(Event {
+            beat: 1.,
+            data: vec![0xc0, 5],
+        });
+        let warp =
+            TimeWarp::new(Interpolation::Linear, &[RatePoint { time: 0., rate: 2. }]).unwrap();
+        let mut out = Output::timed(&t, &Clock::default(), 8000, Some(&warp)).unwrap();
+        let events = out.block(1970, 100, false).unwrap();
+        assert_eq!(events, vec![(30, vec![0xc0, 5])]);
+    }
     #[test]
     fn exact_offsets_for_program_bend_and_notes_without_replaying_prior_sysex() {
         let mut t = Track::new(1, Kind::Instrument, "Out");

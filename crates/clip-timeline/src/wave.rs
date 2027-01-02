@@ -2,7 +2,7 @@
 //! Float exports retain overs. No clock or output device is involved.
 use crate::mix::{Frame, Renderer};
 use std::{
-    io::{self, Write},
+    io::{self, Seek, SeekFrom, Write},
     sync::atomic::AtomicBool,
 };
 
@@ -35,24 +35,108 @@ pub fn export(
     cancel: &AtomicBool,
     mut progress: impl FnMut(u64),
 ) -> Result<Levels, String> {
-    let mut levels = Levels::default();
-    let mut dither = Dither(0x41c64e6d);
+    let start = renderer.frame();
+    let mut transport = renderer.transport(range_end(renderer, frames)?)?;
+    header(output, renderer.rate(), transport.remaining(), depth, false).map_err(io_error)?;
+    let mut encoder = Encoder::new(depth);
     let mut pcm = vec![[0.; 2]; 8192];
-    let mut bytes = Vec::with_capacity(pcm.len() * 8);
-    header(output, renderer.rate(), frames, depth).map_err(|e| e.to_string())?;
-    let mut done = 0;
-    while done < frames {
-        let n = (frames - done).min(pcm.len() as u64) as usize;
-        renderer.read(&mut pcm[..n], cancel)?;
-        bytes.clear();
-        for &frame in &pcm[..n] {
-            encode(&mut bytes, frame, depth, &mut dither, &mut levels);
-        }
-        output.write_all(&bytes).map_err(|e| e.to_string())?;
-        done += n as u64;
-        progress(done);
+    while transport.remaining() > 0 {
+        let n = transport.read(renderer, &mut pcm, cancel)?;
+        encoder.write(output, &pcm[..n])?;
+        progress((transport.frame() - start).max(0) as u64);
     }
-    Ok(levels)
+    Ok(encoder.levels)
+}
+
+/// Seekable WAV exports can preserve the packet boundaries and variable
+/// drain length of an Audacity time track. Patch the WAV header in place.
+pub fn export_file(
+    renderer: &mut Renderer,
+    frames: u64,
+    depth: Depth,
+    output: &mut (impl Write + Seek),
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(u64),
+) -> Result<Levels, String> {
+    let Some(warp) = renderer.time_warp() else {
+        return export(renderer, frames, depth, output, cancel, progress);
+    };
+    let start = renderer.frame();
+    let end = range_end(renderer, frames)?;
+    let rate = renderer.rate();
+    let (min, max) = warp.rate_bounds();
+    let mut stream = crate::timewarp::AudacityResampler::new(
+        warp.clone().into(),
+        rate,
+        rate,
+        start..end,
+        warp.display().range_upper.max(max),
+    )?;
+    // A RIFF header cannot grow to RF64 in place. Reserve using an upper
+    // bound on output length and a guard for the filter drain.
+    let max_bytes = (frames as f64 / min + 4096.) * f64::from(depth.bits() / 4);
+    let force64 = max_bytes > f64::from(u32::MAX);
+    let first = output.stream_position().map_err(io_error)?;
+    header(output, rate, 0, depth, force64).map_err(io_error)?;
+    let mut encoder = Encoder::new(depth);
+    let mut pcm = vec![[0.; 2]; 8192];
+    let mut done = 0;
+    loop {
+        let n = stream.read(&mut pcm, |at, s| renderer.read_at(at, s, cancel))?;
+        if n == 0 {
+            break;
+        }
+        encoder.write(output, &pcm[..n])?;
+        done += n as u64;
+        progress((renderer.frame() - start).max(0) as u64);
+    }
+    let last = output.stream_position().map_err(io_error)?;
+    output.seek(SeekFrom::Start(first)).map_err(io_error)?;
+    header(output, rate, done, depth, force64).map_err(io_error)?;
+    output.seek(SeekFrom::Start(last)).map_err(io_error)?;
+    Ok(encoder.levels)
+}
+
+fn io_error(e: io::Error) -> String {
+    e.to_string()
+}
+
+fn range_end(renderer: &Renderer, frames: u64) -> Result<i64, String> {
+    renderer
+        .frame()
+        .checked_add_unsigned(frames)
+        .ok_or_else(|| "Mixdown duration exceeds the project clock".into())
+}
+
+struct Encoder {
+    depth: Depth,
+    levels: Levels,
+    bytes: Vec<u8>,
+    dither: Dither,
+}
+
+impl Encoder {
+    fn new(depth: Depth) -> Self {
+        Self {
+            depth,
+            levels: Levels::default(),
+            dither: Dither(0x41c64e6d),
+            bytes: Vec::with_capacity(8192 * 8),
+        }
+    }
+    fn write(&mut self, out: &mut impl Write, pcm: &[Frame]) -> Result<(), String> {
+        self.bytes.clear();
+        for &frame in pcm {
+            encode(
+                &mut self.bytes,
+                frame,
+                self.depth,
+                &mut self.dither,
+                &mut self.levels,
+            );
+        }
+        out.write_all(&self.bytes).map_err(io_error)
+    }
 }
 
 struct Dither(u32);
@@ -87,7 +171,13 @@ fn encode(dst: &mut Vec<u8>, frame: Frame, depth: Depth, dither: &mut Dither, le
     }
 }
 
-fn header(w: &mut impl Write, rate: u32, frames: u64, depth: Depth) -> io::Result<()> {
+fn header(
+    w: &mut impl Write,
+    rate: u32,
+    frames: u64,
+    depth: Depth,
+    force64: bool,
+) -> io::Result<()> {
     let align = depth.bits() / 4;
     let data = frames
         .checked_mul(u64::from(align))
@@ -95,7 +185,7 @@ fn header(w: &mut impl Write, rate: u32, frames: u64, depth: Depth) -> io::Resul
         .ok_or_else(|| io::Error::other("Wave file is too large"))?;
     let float = depth == Depth::Float32;
     let riff = data + 36 + if float { 14 } else { 0 };
-    let large = riff > u64::from(u32::MAX);
+    let large = force64 || riff > u64::from(u32::MAX);
     let size = |v: u64| if large { u32::MAX } else { v as u32 };
     let mut h = Vec::<u8>::with_capacity(96);
     h.extend_from_slice(if large { b"RF64" } else { b"RIFF" });
@@ -168,7 +258,7 @@ mod tests {
     #[test]
     fn large_file_writes_64_bit_sizes() {
         let mut h = Vec::new();
-        header(&mut h, 44100, 1 << 32, Depth::Pcm16).unwrap();
+        header(&mut h, 44100, 1 << 32, Depth::Pcm16, false).unwrap();
         assert_eq!(&h[..4], b"RF64");
         assert_eq!(u64::from_le_bytes(h[28..36].try_into().unwrap()), 1 << 34);
     }

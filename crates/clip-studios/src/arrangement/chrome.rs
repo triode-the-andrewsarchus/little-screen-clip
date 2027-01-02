@@ -241,12 +241,14 @@ impl Studio {
             self.timing(ui);
             ui.separator();
             self.tools(ui, ink);
+            self.speed_toggle(ui);
         });
         ui.add_space(3.);
     }
     fn file_menu(&mut self, ui: &mut Ui) {
         ui.menu_button("Timeline", |ui| {
             ui.menu_button("Edit arrangement", |ui| self.transfer_menu(ui));
+            self.speed_menu(ui);
             if ui.button("Import audio or MIDI…     Ctrl I").clicked() {
                 self.import_dialog();
                 ui.close();

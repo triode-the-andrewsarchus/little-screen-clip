@@ -185,7 +185,7 @@ impl Destination {
         if frames == 0 {
             return Err("Select a nonempty range or add audio or notes".into());
         }
-        let levels = wave::export(&mut mix, frames, depth, file, &cancel, |done| {
+        let levels = wave::export_file(&mut mix, frames, depth, file, &cancel, |done| {
             progress.store(done * 100 / frames, Ordering::Relaxed)
         })?;
         mix.finish(&cancel)?;

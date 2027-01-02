@@ -2,7 +2,10 @@
 // WaveTrack.cpp, WaveClip.cpp and Sequence.cpp describe the project tags.
 use std::{collections::HashMap, sync::atomic::AtomicBool};
 
-use crate::{Audio, Clip, Label, LabelLane, Project, Session, Track};
+use crate::{
+    Audio, Clip, Label, LabelLane, Project, Session, Track,
+    timewarp::{Interpolation, TimeWarp},
+};
 
 use super::{
     Result,
@@ -22,15 +25,7 @@ pub(super) fn encode(
 ) -> Result<(Vec<u8>, Vec<u8>)> {
     let mut writer = Document::new();
     writer.element("project", |writer| {
-        project_attributes(writer, &session.project, format)?;
-        effects(
-            writer,
-            &session
-                .project
-                .master_effects
-                .audacity(session.project.rate)?,
-            format,
-        )?;
+        project_header(writer, &session.project, format, cancel)?;
         let mut lanes = label_lanes(&session.project, cancel)?
             .into_iter()
             .peekable();
@@ -129,7 +124,37 @@ fn note_track(writer: &mut Document, track: &Track, offset: f64, data: &str) -> 
     })
 }
 
-fn project_attributes(writer: &mut Document, project: &Project, format: u8) -> Result<()> {
+fn time_track(writer: &mut Document, warp: &TimeWarp, cancel: &AtomicBool) -> Result<()> {
+    let display = warp.display();
+    writer.element("timetrack", |writer| {
+        writer.attrs([
+            ("name", Text(&display.name)),
+            ("height", Int(100)),
+            ("rangelower", Number(display.range_lower)),
+            ("rangeupper", Number(display.range_upper)),
+            ("displaylog", Bool(display.log)),
+            (
+                "interpolatelog",
+                Bool(warp.interpolation() == Interpolation::Log),
+            ),
+        ])?;
+        writer.element("envelope", |writer| {
+            writer.attrs([("numpoints", Size(warp.points().len() as u32))])?;
+            for point in warp.points() {
+                check_cancel(cancel)?;
+                control_point(writer, point.time, point.rate)?;
+            }
+            Ok(())
+        })
+    })
+}
+
+fn project_header(
+    writer: &mut Document,
+    project: &Project,
+    format: u8,
+    cancel: &AtomicBool,
+) -> Result<()> {
     let (version, app) = if format == 3 {
         ("1.3.0", "3.7.9")
     } else {
@@ -163,6 +188,14 @@ fn project_attributes(writer: &mut Document, project: &Project, format: u8) -> R
             }
             Ok(())
         })?;
+    }
+    effects(
+        writer,
+        &project.master_effects.audacity(project.rate)?,
+        format,
+    )?;
+    if let Some(warp) = &project.time_warp {
+        time_track(writer, warp, cancel)?;
     }
     Ok(())
 }

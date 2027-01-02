@@ -19,6 +19,7 @@ mod rack;
 mod roll;
 mod signal;
 mod spectral;
+mod speed;
 mod surface;
 mod transfer;
 pub use input::{Opened, open, project_path};
@@ -61,6 +62,7 @@ pub struct Studio {
     drag: Option<arrange::Drag>,
     roll: roll::Roll,
     spectrum: spectral::Spectrum,
+    speed: speed::Editor,
     pads: pads::Pads,
     audition: Option<Playback>,
 }
@@ -110,6 +112,7 @@ impl Studio {
             drag: None,
             roll: Default::default(),
             spectrum: Default::default(),
+            speed: Default::default(),
             pads: Default::default(),
             audition: None,
         }
@@ -268,6 +271,7 @@ impl Studio {
         if self.view.inspector && rect.width() > 516. {
             rect = self.inspector(ui, rect, ink, palette);
         }
+        rect = self.speed_lane(ui, rect, ink);
         if self.spectrum.open && rect.height() >= 230. {
             self.spectrum_view(ui, rect, ink);
         } else {

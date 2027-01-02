@@ -78,6 +78,47 @@ fn saves_trimmed_stereo_with_shared_blocks_and_labels() {
 }
 
 #[test]
+fn saves_editable_time_track_in_aup3_and_rejects_aup4() {
+    use crate::timewarp::{Display, Interpolation, RatePoint, TimeWarp};
+
+    let mut session = Session::new("Time Track", 44_100);
+    let warp = TimeWarp::new(
+        Interpolation::Linear,
+        &[
+            RatePoint {
+                time: -0.4,
+                rate: 0.8,
+            },
+            RatePoint {
+                time: 1.,
+                rate: 1.3,
+            },
+            RatePoint {
+                time: 1.,
+                rate: 0.9,
+            },
+        ],
+    )
+    .unwrap()
+    .with_display(Display {
+        name: "Speed curve".into(),
+        range_lower: 0.6,
+        range_upper: 1.7,
+        log: true,
+    })
+    .unwrap();
+    session.project.time_warp = Some(warp.clone());
+    let mut db = Connection::open_in_memory().unwrap();
+    let cancel = false.into();
+    assert!(check_copy(&session, 4).unwrap_err().contains("time tracks"));
+    write_copy(&mut db, &session, 3, &cancel).unwrap();
+    let root = audacity::saved(&db, &cancel).unwrap();
+    let round_trip = audacity::index(&root, "Time Track", &cancel).unwrap();
+    assert_eq!(round_trip.project.time_warp, Some(warp));
+    assert!(round_trip.project.warnings.is_empty());
+}
+
+#[test]
 fn rejects_nonempty_destinations_and_rolls_back_cancellation_during_reads() {
     let mut existing = Connection::open_in_memory().unwrap();
     existing

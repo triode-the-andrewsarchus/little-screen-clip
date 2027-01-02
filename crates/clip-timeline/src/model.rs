@@ -321,6 +321,9 @@ pub struct Project {
     pub title: String,
     pub rate: u32,
     pub clock: Clock,
+    /// Project-wide playback rate over arrangement time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_warp: Option<crate::timewarp::TimeWarp>,
     pub tracks: Vec<Track>,
     pub labels: Vec<Label>,
     #[serde(default)]
@@ -343,11 +346,16 @@ fn valid_time(t: f64) -> bool {
 }
 
 impl Project {
+    pub fn playback_warp(&self) -> Option<&crate::timewarp::TimeWarp> {
+        self.time_warp.as_ref().filter(|w| !w.bypassed())
+    }
+
     pub fn new(title: impl Into<String>, rate: u32) -> Self {
         Self {
             title: title.into(),
             rate,
             clock: Clock::default(),
+            time_warp: None,
             tracks: vec![],
             labels: vec![],
             label_tracks: vec![],
@@ -452,6 +460,11 @@ impl Project {
         }
         if !self.master_effects.valid() {
             return Err("Invalid master effect chain".into());
+        }
+        if let Some(warp) = &self.time_warp
+            && warp.points().iter().any(|point| !valid_time(point.time))
+        {
+            return Err("Time-track points exceed timeline limits".into());
         }
         self.validate_renders()?;
         self.validate_tracks()?;
@@ -566,6 +579,43 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn optional_time_warp_survives_project_storage_and_obeys_time_limits() {
+        use crate::timewarp::{Interpolation, RatePoint, TimeWarp};
+
+        let mut project = Project::new("", 48_000);
+        let old = serde_json::to_value(&project).unwrap();
+        assert!(old.get("time_warp").is_none());
+        assert_eq!(
+            serde_json::from_value::<Project>(old).unwrap().time_warp,
+            None
+        );
+        project.time_warp = Some(
+            TimeWarp::new(
+                Interpolation::Log,
+                &[RatePoint {
+                    time: -1.,
+                    rate: 1.4,
+                }],
+            )
+            .unwrap(),
+        );
+        let json = serde_json::to_string(&project).unwrap();
+        assert_eq!(serde_json::from_str::<Project>(&json).unwrap(), project);
+        project.time_warp = Some(
+            TimeWarp::new(
+                Interpolation::Linear,
+                &[RatePoint {
+                    time: MAX_TIME + 1.,
+                    rate: 1.,
+                }],
+            )
+            .unwrap(),
+        );
+        assert!(project.validate().unwrap_err().contains("time"));
+    }
+
     #[test]
     fn auxiliary_routing_must_be_acyclic() {
         let mut p = Project::new("", 48000);

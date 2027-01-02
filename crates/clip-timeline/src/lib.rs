@@ -7,6 +7,7 @@ pub mod effects;
 pub mod equalizer;
 pub mod spectral;
 pub mod stretch;
+pub mod timewarp;
 pub mod wave;
 
 mod ara;

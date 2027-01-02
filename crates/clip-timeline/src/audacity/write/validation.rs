@@ -32,8 +32,11 @@ pub(super) fn prepare<'a>(
         return Err("Unsupported Audacity copy format".into());
     }
     session.validate()?;
-    check_project(session)?;
+    check_project(session, format)?;
     let mut remaining_bytes = crate::audacity::DOCUMENT_LIMIT;
+    if let Some(warp) = &session.project.time_warp {
+        remaining_bytes -= 16 * warp.points().len();
+    }
     let mut remaining_notes = crate::audacity::allegro::MAX_NOTES;
     let mut plans = Vec::with_capacity(session.project.tracks.len());
     for track in &session.project.tracks {
@@ -316,7 +319,23 @@ fn fold_volume(clip: &mut Clip, volume: &Curve, length: f64, format: u8) -> Resu
     Ok(())
 }
 
-fn check_project(session: &Session) -> Result<()> {
+fn check_project(session: &Session, format: u8) -> Result<()> {
+    if session
+        .project
+        .time_warp
+        .as_ref()
+        .is_some_and(|w| w.bypassed())
+    {
+        return Err(
+            "Enable or remove the bypassed time track before making an Audacity copy.".into(),
+        );
+    }
+    if format == 4 && session.project.time_warp.is_some() {
+        return Err(
+            "Audacity 4 removes time tracks on open. Save an Audacity 3 or native timeline copy."
+                .into(),
+        );
+    }
     if !session.project.clock.changes.is_empty() || !session.project.clock.meters.is_empty() {
         return Err("Audacity copies support a single project tempo and meter".into());
     }
