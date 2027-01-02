@@ -47,11 +47,15 @@ impl<'a> Tag<'a> {
         self.get(name)
             .ok_or_else(|| format!("Missing NBT field {name}"))
     }
-    pub fn number(&self) -> Result<i32, String> {
+    fn integer(&self) -> Option<i64> {
         match self.data {
-            Data::Integer(n) => i32::try_from(n).map_err(|e| e.to_string()),
-            _ => Err("Expected integer NBT field".into()),
+            Data::Integer(n) => Some(n),
+            _ => None,
         }
+    }
+    pub fn number(&self) -> Result<i32, String> {
+        i32::try_from(self.integer().ok_or("Expected integer NBT field")?)
+            .map_err(|e| e.to_string())
     }
     pub fn array(&self, kind: u8) -> Result<&'a [u8], String> {
         match self.data {
@@ -254,6 +258,84 @@ pub(super) fn parse<'a>(input: &'a [u8], cancel: &AtomicBool) -> Result<Tag<'a>,
     parse(input, false).or_else(|error| parse(input, true).map_err(|_| error))
 }
 
+fn seed(data: &Tag<'_>) -> Option<i64> {
+    data.get("WorldGenSettings")
+        .and_then(|s| s.get("seed"))
+        .or_else(|| data.get("RandomSeed"))?
+        .integer()
+}
+
+fn mode_name(mode: i32) -> &'static str {
+    match mode {
+        0 => "Survival",
+        1 => "Creative",
+        2 => "Adventure",
+        3 | 6 => "Spectator",
+        5 => "Default",
+        _ => "Other",
+    }
+}
+
+pub(super) fn settings(level: &Tag<'_>, out: &mut super::super::levels::Minecraft) {
+    out.seed = seed(level);
+    if let Some(mode) = level
+        .get("GameType")
+        .and_then(Tag::integer)
+        .and_then(|n| i32::try_from(n).ok())
+    {
+        let name = mode_name(mode);
+        out.mode = if name == "Other" {
+            format!("Mode {mode}")
+        } else {
+            name.into()
+        };
+    }
+    if let Some(dims) = level
+        .get("WorldGenSettings")
+        .and_then(|g| g.get("dimensions"))
+    {
+        let mut names = dims
+            .children()
+            .iter()
+            .map(|dim| dim.name.trim_start_matches("minecraft:"))
+            .take(32)
+            .collect::<Vec<_>>();
+        names.sort_unstable();
+        out.dimensions = names.join(", ");
+        if let Some(generator) = dims
+            .get("minecraft:overworld")
+            .and_then(|d| d.get("generator"))
+        {
+            out.generator = generator
+                .get("settings")
+                .and_then(Tag::text)
+                .or_else(|| generator.get("type")?.text())
+                .unwrap_or_default()
+                .trim_start_matches("minecraft:")
+                .into();
+        }
+    }
+    if out.generator.is_empty() {
+        out.generator = level
+            .get("generatorName")
+            .and_then(Tag::text)
+            .unwrap_or_default()
+            .into();
+    }
+    if out.generator.is_empty()
+        && let Some(kind) = level.get("Generator").and_then(Tag::integer)
+    {
+        out.generator = match kind {
+            0 => "Old",
+            1 => "Infinite",
+            2 => "Flat",
+            5 => "Void",
+            _ => return,
+        }
+        .into();
+    }
+}
+
 pub(super) fn metadata(root: &Tag<'_>) -> String {
     let data = root.get("Data").unwrap_or(root);
     let mut parts = Vec::new();
@@ -261,24 +343,11 @@ pub(super) fn metadata(root: &Tag<'_>) -> String {
         parts.push(name.chars().take(96).collect());
     }
     if let Some(mode) = data.get("GameType").and_then(|t| t.number().ok()) {
-        let title = match mode {
-            0 => "Survival",
-            1 => "Creative",
-            2 => "Adventure",
-            3 => "Spectator",
-            _ => "Other",
-        };
+        let title = mode_name(mode);
         parts.push(format!("{title} ({mode})"));
     }
-    if let Some(seed) = data
-        .get("WorldGenSettings")
-        .and_then(|s| s.get("seed"))
-        .or_else(|| data.get("RandomSeed"))
-    {
-        parts.push(format!(
-            "seed {}",
-            seed.value().chars().take(48).collect::<String>()
-        ));
+    if let Some(n) = seed(data) {
+        parts.push(format!("seed {n}"));
     }
     if let [Some(x), Some(y), Some(z)] =
         ["SpawnX", "SpawnY", "SpawnZ"].map(|name| data.get(name)?.number().ok())

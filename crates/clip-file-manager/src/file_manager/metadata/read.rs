@@ -305,6 +305,42 @@ mod tests {
             .join("../clip-file-formats/tests/fixtures");
         copy_summary(&path, name)
     }
+    #[test]
+    fn minecraft_counts_preserve_block_states_and_bedrock_manifest_versions() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../clip-file-formats/tests/fixtures/voxel");
+        for ext in ["schematic", "schem", "litematic"] {
+            let row = copy_summary(&root, &format!("arch.{ext}"));
+            assert_eq!(row.count(Field::BlockVolume), Some(385), "{ext} {row:?}");
+            assert_eq!(row.count(Field::BlockPalette), Some(5), "{ext}");
+            assert!(row.value(Field::BlockEntities).is_some());
+        }
+        let world = copy_summary(&root, "arch.nbt");
+        assert_eq!(world.cell(Field::Seed), "12345");
+        assert_eq!(world.cell(Field::GameMode), "Creative");
+        for ext in ["mcpack", "mcaddon", "mctemplate"] {
+            let row = copy_summary(&root, &format!("arch.{ext}"));
+            assert_eq!(row.cell(Field::MinEngine), "1.21.0");
+            assert_eq!(row.cell(Field::PackVersion), "1.2.0");
+            assert_eq!(
+                row.cell(Field::PackId),
+                "dfadc000-b75f-4318-9245-000000000004"
+            );
+        }
+    }
+
+    #[test]
+    fn versions_use_numeric_runs_and_signed_seeds_never_round() {
+        let mut first = Summary::default();
+        let mut next = Summary::default();
+        first.text(Field::Version, "1.9");
+        next.text(Field::Version, "1.10");
+        assert!(first.value(Field::Version) < next.value(Field::Version));
+        first.integer(Field::Seed, i64::MIN);
+        next.integer(Field::Seed, i64::MIN + 1);
+        assert!(first.value(Field::Seed) < next.value(Field::Seed));
+    }
+
     fn copy_summary(folder: &std::path::Path, name: &str) -> Summary {
         let path = folder.join(name);
         let dir = tempfile::tempdir().unwrap();

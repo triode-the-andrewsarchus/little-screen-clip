@@ -63,7 +63,7 @@ pub(super) fn inventory(
     let input = bytes(file, 4 << 20)?;
     let data = nbt::decode(&input, 8 << 20, cancel)?;
     if matches!(ext, "litematic" | "schem" | "schematic") {
-        return structure::inventory(&nbt::parse(&data, cancel)?, ext);
+        return structure::inventory(&nbt::parse(&data, cancel)?, ext, cancel);
     }
     out.format = if ext == "nbt" { "NBT" } else { "Java" };
     metadata(&data, &mut out, cancel)?;
@@ -77,6 +77,7 @@ pub(super) fn metadata(
 ) -> Result<(), String> {
     let root = nbt::parse(data, cancel)?;
     let level = root.get("Data").unwrap_or(&root);
+    nbt::settings(level, &mut out.minecraft);
     out.spawn = ["SpawnX", "SpawnZ"].map(|s| level.get(s)?.number().ok());
     if out.format == "NBT" {
         out.resources = Some(root.children().len())

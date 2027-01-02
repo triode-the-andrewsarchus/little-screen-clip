@@ -743,18 +743,18 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
 - [ ] Game Engines, Interactive Fiction, and Game Assets
   - [x] Game ROM console, title, region and publisher code
   - [x] Character card title, creator, greetings and lore entries
-  - [ ] Minecraft Worlds, Regions & Schematics (NBT, MCA, Schematic, Litematic, MCWorld, MCPack)
+  - [x] Minecraft Worlds, Regions & Schematics (NBT, MCA, Schematic, Litematic, MCWorld, MCPack)
     - [x] World / Level name (`levelname.txt`, `level.dat`)
     - [x] Saved version, region count, chunks and spawn coordinates
-    - [ ] Game mode (Survival, Creative, Adventure, Spectator)
-    - [ ] Dimension / Generator type (Overworld, Nether, The End, Flat, Custom)
-    - [ ] World seed
+    - [x] Game mode (Survival, Creative, Adventure, Spectator) Uses the saved [game mode](https://minecraft.wiki/w/Game_mode) code.
+    - [x] Dimension / Generator type (Overworld, Nether, The End, Flat, Custom) Saved Java dimension names, the overworld generator or a [Bedrock world type](https://minecraft.wiki/w/Bedrock_Edition_level_format). Folders also expose the viewer’s terrain dimensions.
+    - [x] World seed Full signed 64-bit seed where saved.
     - [x] Structure dimensions in blocks
-    - [ ] Structure block volume (X × Y × Z)
-    - [ ] Block palette count
-    - [ ] Tile entity / Entity count
-    - [ ] Minimum engine version (for Bedrock packs)
-    - [ ] Pack UUID and pack version
+    - [x] Structure block volume (X × Y × Z) Enclosing volume, including air and gaps between regions.
+    - [x] Block palette count Sponge palette entries, the sum of Litematica region palette sizes or the distinct classic ID and data pairs including air.
+    - [x] Tile entity / Entity count Separate block-entity and other entity counts.
+    - [x] Minimum engine version (for Bedrock packs)
+    - [x] Pack UUID and pack version Reads a root manifest or a single unambiguous nested manifest or pack (up to 4 MiB), without opening external resources.
   - [ ] Valve Source / GoldSrc Assets (VPK, VTF, VMT, VMF, MDL, DEM, BSP)
     - [ ] Map / Level title (BSP, DEM)
     - [ ] Target game / Engine version (Source Engine, GoldSrc)

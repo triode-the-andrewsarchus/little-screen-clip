@@ -136,3 +136,15 @@ fn sponge_v2_multibyte_palette_ids_must_exist() {
     raw[last] = 128;
     assert!(decode(&raw).is_err());
 }
+
+#[test]
+fn world_settings_keep_signed_seeds_and_generator_identity() {
+    let mut level=b"\x0a\0\0\x03\0\x08GameType\0\0\0\x01\x08\0\x0dgeneratorName\0\x04flat\x04\0\x0aRandomSeed".to_vec();
+    level.extend(i64::MIN.to_be_bytes());
+    level.push(0);
+    let mut props = Properties::default();
+    metadata(&level, &mut props, &false.into()).unwrap();
+    assert_eq!(props.minecraft.seed, Some(i64::MIN));
+    assert_eq!(props.minecraft.mode, "Creative");
+    assert_eq!(props.minecraft.generator, "flat");
+}

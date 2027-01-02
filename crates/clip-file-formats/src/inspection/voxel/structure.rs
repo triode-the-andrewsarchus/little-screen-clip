@@ -199,28 +199,54 @@ fn tiles(tag: &Tag<'_>) -> usize {
         .map_or(0, |t| t.children().len())
 }
 
-fn classic(m: &mut Model<'_>, root: &Tag<'_>) -> Result<(), String> {
-    let blocks = root.field("Blocks")?.array(7)?;
-    let data = root.get("Data").map(|t| t.array(7)).transpose()?;
-    let high = root.get("AddBlocks").map(|t| t.array(7)).transpose()?;
-    let size = dimensions(root)?;
-    if size.iter().map(|&n| n as i128).product::<i128>() != blocks.len() as i128
-        || data.is_some_and(|d| d.len() != blocks.len())
-        || high.is_some_and(|h| h.len() != blocks.len().div_ceil(2))
-    {
-        return Err("Mismatched schematic arrays".into());
+/// Shared legacy ID and metadata reader. Twelve ID bits plus four data bits
+/// fit in a fixed 8 KiB set, including air, regardless of schematic volume.
+struct Classic<'a> {
+    blocks: &'a [u8],
+    data: Option<&'a [u8]>,
+    high: Option<&'a [u8]>,
+}
+impl<'a> Classic<'a> {
+    fn parse(root: &Tag<'a>, size: [i32; 3]) -> Result<Self, String> {
+        let blocks = root.field("Blocks")?.array(7)?;
+        let data = root.get("Data").map(|t| t.array(7)).transpose()?;
+        let high = root.get("AddBlocks").map(|t| t.array(7)).transpose()?;
+        if size.iter().any(|n| *n <= 0)
+            || size.iter().map(|&n| i128::from(n)).product::<i128>() != blocks.len() as i128
+            || data.is_some_and(|d| d.len() != blocks.len())
+            || high.is_some_and(|h| h.len() != blocks.len().div_ceil(2))
+        {
+            return Err("Mismatched schematic arrays".into());
+        }
+        Ok(Self { blocks, data, high })
     }
-    let state = |i: usize| {
-        let upper = high.map_or(0, |h| (h[i / 2] >> (4 * (i % 2))) & 15);
-        let id = u16::from(blocks[i]) | u16::from(upper) << 8;
-        (id, data.map_or(0, |d| d[i] & 15))
-    };
+    fn state(&self, i: usize) -> (u16, u8) {
+        let upper = self.high.map_or(0, |h| (h[i / 2] >> (4 * (i % 2))) & 15);
+        let id = u16::from(self.blocks[i]) | u16::from(upper) << 8;
+        (id, self.data.map_or(0, |d| d[i] & 15))
+    }
+    fn palette_size(&self, cancel: &AtomicBool) -> Result<usize, String> {
+        let mut seen = [0u64; 1024];
+        for i in 0..self.blocks.len() {
+            if i.is_multiple_of(4096) {
+                check(cancel)?;
+            }
+            let (id, damage) = self.state(i);
+            let key = usize::from(id) * 16 + usize::from(damage);
+            seen[key / 64] |= 1 << (key % 64);
+        }
+        Ok(seen.into_iter().map(|v| v.count_ones() as usize).sum())
+    }
+}
+fn classic(m: &mut Model<'_>, root: &Tag<'_>) -> Result<(), String> {
+    let size = dimensions(root)?;
+    let source = Classic::parse(root, size)?;
     let mut palette = HashMap::new();
-    for i in 0..blocks.len().min(MAX_CELLS) {
+    for i in 0..source.blocks.len().min(MAX_CELLS) {
         if i.is_multiple_of(4096) {
             check(m.cancel)?;
         }
-        let (id, meta) = state(i);
+        let (id, meta) = source.state(i);
         if id != 0
             && let std::collections::hash_map::Entry::Vacant(item) = palette.entry((id, meta))
         {
@@ -229,7 +255,7 @@ fn classic(m: &mut Model<'_>, root: &Tag<'_>) -> Result<(), String> {
         }
     }
     m.tiles = tiles(root);
-    m.fill([0; 3], size, |i| Ok(palette.get(&state(i)).copied()))
+    m.fill([0; 3], size, |i| Ok(palette.get(&source.state(i)).copied()))
 }
 
 fn is_air(name: &str) -> bool {
@@ -280,7 +306,7 @@ fn xyz(t: &Tag<'_>) -> Result<[i32; 3], String> {
     ])
 }
 
-fn litematic(m: &mut Model<'_>, region: &Tag<'_>) -> Result<(), String> {
+fn region_bounds(region: &Tag<'_>) -> Result<([i32; 3], [i32; 3]), String> {
     let mut origin = xyz(region.field("Position")?)?;
     let mut size = xyz(region.field("Size")?)?;
     for (n, x) in size.iter_mut().zip(&mut origin) {
@@ -289,6 +315,11 @@ fn litematic(m: &mut Model<'_>, region: &Tag<'_>) -> Result<(), String> {
             *n = n.checked_abs().ok_or("Invalid region size")?;
         }
     }
+    Ok((origin, size))
+}
+
+fn litematic(m: &mut Model<'_>, region: &Tag<'_>) -> Result<(), String> {
+    let (origin, size) = region_bounds(region)?;
     let palette = litematic_palette(m, region)?;
     let bits = palette.len().max(2).next_power_of_two().ilog2().max(2) as usize;
     let data = region.field("BlockStates")?.array(12)?;
@@ -409,7 +440,11 @@ fn packed(data: &[u8], bits: usize, i: usize) -> Result<usize, String> {
     Ok(id)
 }
 
-pub(super) fn inventory(root: &Tag<'_>, ext: &str) -> Result<super::Properties, String> {
+pub(super) fn inventory(
+    root: &Tag<'_>,
+    ext: &str,
+    cancel: &AtomicBool,
+) -> Result<super::Properties, String> {
     let data = root.get("Schematic").unwrap_or(root);
     let mut out = super::Properties {
         format: match ext {
@@ -429,23 +464,55 @@ pub(super) fn inventory(root: &Tag<'_>, ext: &str) -> Result<super::Properties, 
             .into();
         out.shape = meta
             .and_then(|m| xyz(m.get("EnclosingSize")?).ok())
-            .or_else(|| xyz(regions.first()?.get("Size")?).ok())
-            .map(|s| s.map(|v| v.unsigned_abs() as usize));
-        out.entities = Some(regions.iter().map(objects).sum());
+            .map(|s| s.map(|v| v.unsigned_abs() as usize))
+            .or_else(|| enclosing_shape(regions));
+        out.entities = Some(regions.iter().map(entities).sum());
+        out.minecraft.block_entities = Some(regions.iter().map(tiles).sum());
+        out.minecraft.palette = regions
+            .iter()
+            .map(|r| Some(r.get("BlockStatePalette")?.children().len()))
+            .sum();
     } else {
         let size = dimensions(data)?;
         if size.iter().all(|n| *n > 0) {
             out.shape = Some(size.map(|n| n as usize))
         }
-        out.entities = Some(objects(data));
+        let group = data
+            .get("Blocks")
+            .filter(|b| b.get("Palette").is_some())
+            .unwrap_or(data);
+        out.entities = Some(entities(data));
+        out.minecraft.block_entities = Some(tiles(group));
+        out.minecraft.palette = if ext == "schematic" {
+            Some(Classic::parse(data, size)?.palette_size(cancel)?)
+        } else {
+            group.get("Palette").map(|p| p.children().len())
+        };
     }
+    out.minecraft.blocks = out
+        .shape
+        .and_then(|[x, y, z]| x.checked_mul(y)?.checked_mul(z))
+        .filter(|n| *n > 0);
     Ok(out)
 }
 
-fn objects(tag: &Tag<'_>) -> usize {
-    tiles(
-        tag.get("Blocks")
-            .filter(|b| b.get("BlockEntities").is_some())
-            .unwrap_or(tag),
-    ) + tag.get("Entities").map_or(0, |t| t.children().len())
+/// EnclosingSize is optional. A region can extend backwards from its origin.
+fn enclosing_shape(regions: &[Tag<'_>]) -> Option<[usize; 3]> {
+    if regions.is_empty() || regions.len() > 1024 {
+        return None;
+    }
+    let mut lo = [i64::MAX; 3];
+    let mut hi = [i64::MIN; 3];
+    for region in regions {
+        let (origin, size) = region_bounds(region).ok()?;
+        for i in 0..3 {
+            lo[i] = lo[i].min(i64::from(origin[i]));
+            hi[i] = hi[i].max(i64::from(origin[i]) + i64::from(size[i]));
+        }
+    }
+    Some(std::array::from_fn(|i| (hi[i] - lo[i]) as usize))
+}
+
+fn entities(tag: &Tag<'_>) -> usize {
+    tag.get("Entities").map_or(0, |t| t.children().len())
 }

@@ -716,6 +716,16 @@ fields! {
     AttentionHeads => "Attention heads" [136.0],
     EmbeddingSize => "Embedding size" [132.0],
     Vocabulary => "Vocabulary",
+    GameMode => "Game mode" [116.0],
+    Generator => "Generator" [154.0],
+    Seed => "World seed" [167.0],
+    WorldDimensions => "Dimensions present" [176.0],
+    BlockVolume => "Block volume" [136.0],
+    BlockPalette => "Palette size" [118.0],
+    BlockEntities => "Block entities" [127.0],
+    MinEngine => "Min engine" [114.0],
+    PackId => "Pack UUID" [164.0],
+    PackVersion => "Pack version" [126.0],
     Filename => "Filename",
 }
 

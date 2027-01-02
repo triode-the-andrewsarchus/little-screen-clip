@@ -19,10 +19,27 @@ struct Cell {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Value {
     Text(String),
+    Version(Version),
     Number(u64),
     Signed(i64),
     Dimensions(Vec<usize>),
     Channels([i64; 3]),
+}
+
+/// Numeric runs in version strings sort the same way as filenames, including
+/// dotted components too large for a machine integer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Version(String);
+
+impl Ord for Version {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        super::sorting::natural_cmp(&self.0, &other.0)
+    }
+}
+impl PartialOrd for Version {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 impl Summary {
@@ -77,8 +94,19 @@ impl Summary {
             .map(|c| if c.is_control() { ' ' } else { c })
             .collect();
         if !text.is_empty() {
-            self.put(field, Value::Text(text.to_lowercase()), text);
+            let key = text.to_lowercase();
+            let value = match field {
+                Field::Version | Field::PackVersion | Field::MinEngine => {
+                    Value::Version(Version(key))
+                }
+                _ => Value::Text(key),
+            };
+            self.put(field, value, text);
         }
+    }
+
+    pub fn integer(&mut self, field: Field, value: i64) {
+        self.put(field, Value::Signed(value), value.to_string());
     }
 
     pub fn number(&mut self, field: Field, value: impl TryInto<u64>) {

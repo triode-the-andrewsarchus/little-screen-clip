@@ -7,6 +7,14 @@ pub(super) fn world(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
     if info.title.is_empty() {
         info.title = world.title
     }
+    if info.minecraft.dimensions.is_empty() {
+        info.minecraft.dimensions = world
+            .dimensions
+            .iter()
+            .map(|d| d.name)
+            .collect::<Vec<_>>()
+            .join(", ");
+    }
     info.regions = Some(world.dimensions.iter().map(|d| d.positions().count()).sum());
     entry.open_world_marker()?;
     let mut out = Summary::default();
@@ -22,6 +30,16 @@ fn publish(info: levels::Properties, out: &mut Summary) {
     out.text(Field::MediaFormat, info.format);
     out.text(Field::Title, info.title);
     out.text(Field::Version, info.version);
+    let mc = info.minecraft;
+    out.text(Field::GameMode, mc.mode);
+    out.text(Field::Generator, mc.generator);
+    out.text(Field::WorldDimensions, mc.dimensions);
+    out.text(Field::MinEngine, mc.min_engine);
+    out.text(Field::PackId, mc.pack_uuid);
+    out.text(Field::PackVersion, mc.pack_version);
+    if let Some(seed) = mc.seed {
+        out.integer(Field::Seed, seed);
+    }
     for (field, value) in [
         (Field::Resources, info.resources),
         (Field::Entities, info.entities),
@@ -30,6 +48,9 @@ fn publish(info: levels::Properties, out: &mut Summary) {
         (Field::Regions, info.regions),
         (Field::Chunks, info.chunks),
         (Field::Maps, info.maps),
+        (Field::BlockPalette, mc.palette),
+        (Field::BlockVolume, mc.blocks),
+        (Field::BlockEntities, mc.block_entities),
     ] {
         if let Some(n) = value {
             out.number(field, n)

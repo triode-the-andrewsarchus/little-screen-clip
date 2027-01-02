@@ -18,6 +18,21 @@ pub struct Properties {
     pub chunks: Option<usize>,
     pub maps: Option<usize>,
     pub unpacked: Option<u64>,
+    pub minecraft: Minecraft,
+}
+
+#[derive(Default)]
+pub struct Minecraft {
+    pub seed: Option<i64>,
+    pub mode: String,
+    pub generator: String,
+    pub dimensions: String,
+    pub blocks: Option<usize>,
+    pub palette: Option<usize>,
+    pub block_entities: Option<usize>,
+    pub pack_uuid: String,
+    pub pack_version: String,
+    pub min_engine: String,
 }
 
 pub fn inventory(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Properties, String> {
@@ -126,21 +141,66 @@ fn bedrock_metadata(zip: &mut zip::ZipArchive<File>, props: &mut Properties, can
     if let Ok(data) = entry(zip, "levelname.txt", 4096) {
         props.title = String::from_utf8_lossy(&data).trim().into();
     }
-    if let Ok(data) = entry(zip, "manifest.json", 256 << 10)
+    if !cancel.load(Ordering::Relaxed)
+        && let Some(data) = single_manifest(zip)
         && let Ok(manifest) = serde_json::from_slice::<serde_json::Value>(&data)
     {
         let header = &manifest["header"];
         if props.title.is_empty() {
-            props.title = header["name"].as_str().unwrap_or_default().into()
+            props.title = header["name"].as_str().unwrap_or_default().into();
         }
-        if let Some(items) = header["version"].as_array() {
-            props.version = items
-                .iter()
-                .take(4)
-                .filter_map(|n| n.as_u64())
-                .map(|n| n.to_string())
-                .collect::<Vec<_>>()
-                .join(".")
+        props.minecraft.pack_uuid = header["uuid"].as_str().unwrap_or_default().into();
+        props.minecraft.pack_version = version(&header["version"]).unwrap_or_default();
+        props.minecraft.min_engine = version(&header["min_engine_version"]).unwrap_or_default();
+        if props.version.is_empty() {
+            props.version.clone_from(&props.minecraft.pack_version);
         }
     }
+}
+
+// A bundle may contain several unrelated packs. Do not attribute one
+// pack's UUID and compatibility requirements to the entire bundle.
+fn single_manifest(zip: &mut zip::ZipArchive<File>) -> Option<Vec<u8>> {
+    use little_clip_core::zip_content::{archive, entry};
+    if zip.index_for_name("manifest.json").is_some() {
+        return entry(zip, "manifest.json", 256 << 10).ok();
+    }
+    let mut candidate = None;
+    for path in zip.file_names() {
+        let path = path.ok()?;
+        if path.to_ascii_lowercase().ends_with(".mcpack") || path.ends_with("/manifest.json") {
+            if candidate.is_some() || path.len() > 512 {
+                return None;
+            }
+            candidate = Some(path.into_owned());
+        }
+    }
+    let name = candidate?;
+    if name.ends_with("/manifest.json") {
+        return entry(zip, &name, 256 << 10).ok();
+    }
+    let index = zip.index_for_name(&name)?;
+    if zip.by_index_raw(index).ok()?.compressed_size() > 4 << 20 {
+        return None;
+    }
+    let data = entry(zip, &name, 4 << 20).ok()?;
+    let mut pack = archive(&data).ok()?;
+    entry(&mut pack, "manifest.json", 256 << 10).ok()
+}
+
+fn version(value: &serde_json::Value) -> Option<String> {
+    if let Some(v) = value.as_str() {
+        return Some(v.to_owned());
+    }
+    let parts = value.as_array()?;
+    if !(1..=4).contains(&parts.len()) {
+        return None;
+    }
+    Some(
+        parts
+            .iter()
+            .map(|n| Some(n.as_u64()?.to_string()))
+            .collect::<Option<Vec<_>>>()?
+            .join("."),
+    )
 }
