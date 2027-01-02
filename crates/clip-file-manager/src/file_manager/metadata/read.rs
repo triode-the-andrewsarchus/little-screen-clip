@@ -358,6 +358,11 @@ mod tests {
         first.text(Field::Version, "1.9");
         next.text(Field::Version, "1.10");
         assert!(first.value(Field::Version) < next.value(Field::Version));
+        for key in [Field::Episode, Field::SeriesIndex, Field::Issue] {
+            first.text(key, "S01E2");
+            next.text(key, "S01E10");
+            assert!(first.value(key) < next.value(key));
+        }
         first.integer(Field::Seed, i64::MIN);
         next.integer(Field::Seed, i64::MIN + 1);
         assert!(first.value(Field::Seed) < next.value(Field::Seed));
@@ -863,12 +868,13 @@ def Shader "Paint" {
         let meta = dir.path().join("sample.sigmf-meta");
         let path = dir.path().join("sample.sigmf-data");
         std::fs::write(&path, [0; 512]).unwrap();
-        let text = r#"{"global":{"core:version":"1.0.0","core:datatype":"ci8","core:sample_rate":8000},"captures":[{"core:sample_start":0,"core:frequency":900000}],"annotations":[]}"#;
+        let text = r#"{"global":{"core:version":"1.0.0","core:datatype":"ci8","core:sample_rate":8000},"captures":[{"core:sample_start":0,"core:frequency":900000}],"annotations":[{"core:sample_start":0,"core:sample_count":4,"core:label":"Test"}]}"#;
         std::fs::write(&meta, text).unwrap();
         let first = entry(&path);
         let token = false.into();
         let out = load(&first, &token).unwrap();
         assert_eq!(out.count(Field::Samples), Some(256));
+        assert_eq!(out.count(Field::Annotations), Some(1));
         assert!(!out.cell(Field::Frequency).is_empty());
         assert!(!out.cell(Field::Duration).is_empty());
         std::fs::write(&meta, text.replace("8000", "16000")).unwrap();
@@ -1696,6 +1702,7 @@ fn should_work() {
             "OBJCTDEC= '-00 30 00'",
             "INSTRUME= 'Sensor A'",
             "TOTEXP  = 600",
+            "NCOMBINE= 48",
             "F-RATIO = 5",
             "CCD-TEMP= -14.6",
             "XBINNING= 2",
@@ -1716,6 +1723,7 @@ fn should_work() {
         .concat();
         let image = record("night.fits", &format!("{header:<2880}{:2880}", " "));
         assert_eq!(image.cell(Field::Telescope), "West / 2");
+        assert_eq!(image.count(Field::StackCount), Some(48));
         assert_eq!(image.cell(Field::RightAscension), "187.500000°");
         assert_eq!(image.cell(Field::Declination), "-0.500000°");
         assert_eq!(image.cell(Field::SensorTemp), "-14.6 °C");
@@ -2209,7 +2217,7 @@ fn should_work() {
         assert!(affinity.value(Field::Revision).is_some());
         assert!(matches!(
             affinity.value(Field::Version),
-            Some(Value::Version(_))
+            Some(Value::Natural(_))
         ));
         assert!(affinity.value(Field::Width).is_none());
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -2255,9 +2263,11 @@ fn should_work() {
     fn color_fields_read_headers_without_grading_pixels() {
         let info = record(
             "Chart.cube",
-            "TITLE \"Dawn\"\nDOMAIN_MIN -1 -1 -1\nLUT_3D_SIZE 33\n0 0 0\n",
+            "# Input color space: Linear\n# Output gamma=Log\nTITLE \"Dawn\"\nDOMAIN_MIN -1 -1 -1\nLUT_3D_SIZE 33\n0 0 0\n",
         );
         assert_eq!(info.cell(Field::Title), "Dawn");
+        assert_eq!(info.cell(Field::LutInput), "Linear");
+        assert_eq!(info.cell(Field::LutOutput), "Log");
         assert_eq!(info.cell(Field::DomainMin), "-1");
         assert_eq!(info.value(Field::Grid), Some(&Value::Number(33)));
         assert_eq!(info.value(Field::Colors), Some(&Value::Number(35937)));

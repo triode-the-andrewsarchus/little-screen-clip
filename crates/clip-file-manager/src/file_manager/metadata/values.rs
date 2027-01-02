@@ -19,24 +19,24 @@ struct Cell {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Value {
     Text(String),
-    Version(Version),
+    Natural(Natural),
     Number(u64),
     Signed(i64),
     Dimensions(Vec<usize>),
     Channels([i64; 3]),
 }
 
-/// Numeric runs in version strings sort the same way as filenames, including
-/// dotted components too large for a machine integer.
+/// Use filename ordering for numeric runs in versions and episode identifiers,
+/// including components too large for a machine integer.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Version(String);
+pub(super) struct Natural(String);
 
-impl Ord for Version {
+impl Ord for Natural {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         super::sorting::natural_cmp(&self.0, &other.0)
     }
 }
-impl PartialOrd for Version {
+impl PartialOrd for Natural {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }
@@ -102,7 +102,11 @@ impl Summary {
                 | Field::EngineVersion
                 | Field::BuildNumber
                 | Field::MinimumOs
-                | Field::HardwareVersion => Value::Version(Version(key)),
+                | Field::HardwareVersion
+                | Field::Episode
+                | Field::SeriesIndex
+                | Field::Issue
+                | Field::ComicVolume => Value::Natural(Natural(key)),
                 _ => Value::Text(key),
             };
             self.put(field, value, text);

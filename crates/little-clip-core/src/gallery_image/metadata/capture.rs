@@ -228,7 +228,7 @@ impl Capture {
                 A::Text(s) => s.to_string(),
                 _ => continue,
             };
-            self.lighting(&k.to_string(), &value)
+            self.property(&k.to_string(), &value)
         }
     }
 
@@ -237,15 +237,13 @@ impl Capture {
             "Rating" | "Label" | "City" | "State" | "Country" | "Copyright" | "Artist"
             | "LensModel" | "Make" | "Model" | "DateTimeOriginal" | "ExposureTime" | "FNumber"
             | "FocalLength" | "WhiteBalance" | "ISO" | "ColorTemperature" | "ColorSpace"
-            | "ProjectionType" | "SourceExposure" | "Luminance" | "Illuminance"
-            | "DynamicRange" | "LightDirection" | "LightAzimuth" | "LightElevation"
+            | "SourceExposure" | "Luminance" | "LightDirection" | "WhiteLuminance"
             | "NormalMapFormat" | "Tileable" | "TextureType" | "ChannelPacking" => {
                 self.store(key, value)
             }
-            "Temperature" => self.store("ColorTemperature", value),
             "ExposureBiasValue" => self.store("ExposureCompensation", value),
             "FocalLengthIn35mmFilm" => self.store("FocalLengthIn35mmFormat", value),
-            _ => {}
+            _ => self.lighting(key, value),
         }
     }
 }
@@ -296,6 +294,51 @@ mod tests {
         assert_eq!(capture.number("SamplesPerPixel"), Some(4.));
         assert_eq!(capture.get("Alpha"), Some("Yes"));
         assert!(capture.get("ChannelNames").unwrap().contains('R'));
+    }
+
+    #[test]
+    fn custom_exr_attributes_share_the_embedded_property_allowlist() {
+        use exr::prelude::*;
+        let mut attrs = LayerAttributes::named("Lighting");
+        for (key, value) in [
+            ("Tileable", "Yes"),
+            ("NormalMapFormat", "OpenGL"),
+            ("State", "Region"),
+            ("Country", "Country"),
+            ("PrivateAttachment", "discard"),
+        ] {
+            attrs
+                .other
+                .insert(Text::from(key), AttributeValue::Text(Text::from(value)));
+        }
+        attrs
+            .other
+            .insert(Text::from("Luminance"), AttributeValue::F32(255.5));
+        attrs
+            .other
+            .insert(Text::from("SunElevation"), AttributeValue::F32(45.));
+        attrs.white_luminance = Some(210.);
+        let layer = Layer::new(
+            (2, 2),
+            attrs,
+            Encoding::SMALL_FAST_LOSSLESS,
+            SpecificChannels::rgb(|_| (0_f32, 0_f32, 0_f32)),
+        );
+        let mut data = Cursor::new(Vec::new());
+        Image::from_layer(layer)
+            .write()
+            .to_buffered(&mut data)
+            .unwrap();
+        let mut capture = Capture::default();
+        capture.embedded(data.get_ref());
+        assert_eq!(capture.get("Tileable"), Some("Yes"));
+        assert_eq!(capture.get("NormalMapFormat"), Some("OpenGL"));
+        assert_eq!(capture.number("Luminance"), Some(255.5));
+        assert_eq!(capture.number("WhiteLuminance"), Some(210.));
+        assert_eq!(capture.number("LightElevation"), Some(45.));
+        assert_eq!(capture.get("State"), Some("Region"));
+        assert_eq!(capture.get("Country"), Some("Country"));
+        assert_eq!(capture.get("PrivateAttachment"), None);
     }
 
     #[test]
