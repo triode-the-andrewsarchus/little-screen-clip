@@ -23,30 +23,39 @@ impl Signal {
         delay: usize,
         remaining: &mut usize,
     ) -> Result<Vec<Self>, String> {
-        if !rack.active || !rack.enabled().any(|d| !d.links.is_empty()) {
+        if !rack.active || rack.sources.is_empty() {
             return Ok(vec![]);
         }
         let length = delay + BLOCK;
+        if !rack.enabled().any(|d| !d.links.is_empty()) {
+            return Ok(vec![]);
+        }
         *remaining = remaining
             .checked_sub(length * rack.sources.len())
             .ok_or("Modulation history exceeds its memory budget")?;
         Ok(rack
             .sources
             .iter()
-            .map(|s| {
-                let smoothing = match s {
-                    Source::Follower(f) => [f.attack_ms, f.release_ms]
-                        .map(|ms| -(-1000. / (rate as f32 * ms)).exp_m1()),
-                    _ => [0.; 2],
-                };
-                Self {
-                    samples: vec![0.; length],
-                    head: 0,
-                    level: 0.,
-                    smoothing,
-                }
-            })
+            .map(|s| Self::new(s, rate, length))
             .collect())
+    }
+
+    pub(super) fn new(source: &Source, rate: u32, length: usize) -> Self {
+        let mut signal = Self {
+            samples: vec![0.; length],
+            head: 0,
+            level: 0.,
+            smoothing: [0.; 2],
+        };
+        signal.tune(source, rate);
+        signal
+    }
+
+    pub(super) fn tune(&mut self, source: &Source, rate: u32) {
+        if let Source::Follower(f) = source {
+            self.smoothing =
+                [f.attack_ms, f.release_ms].map(|ms| -(-1000. / (rate as f32 * ms)).exp_m1());
+        }
     }
 
     pub(super) fn render(

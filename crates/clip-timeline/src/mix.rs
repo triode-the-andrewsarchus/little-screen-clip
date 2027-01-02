@@ -12,7 +12,7 @@ mod routing;
 mod sampler;
 mod strip;
 mod transport;
-pub use strip::{Observation, Observer};
+pub use strip::{Adjustment, Observation, Observer};
 pub use transport::Transport;
 mod voice;
 

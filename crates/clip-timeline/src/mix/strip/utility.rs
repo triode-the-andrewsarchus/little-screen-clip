@@ -5,13 +5,22 @@ use crate::{
     mix::Frame,
 };
 
-pub(super) fn utility(settings: &Utility, v: Values<'_>, data: &mut [Frame]) {
+pub(super) fn values(u: &Utility) -> [f32; 4] {
+    [u.gain_db, u.amplitude, u.pan, u.width]
+}
+
+pub(super) fn utility(
+    settings: &Utility,
+    ramp: &mut super::Ramp<4>,
+    v: Values<'_>,
+    data: &mut [Frame],
+) {
     for (i, frame) in data.iter_mut().enumerate() {
-        let gain = (settings.gain_db + v.at(Gain, i)).clamp(-120., 36.);
-        let level =
-            10_f32.powf(gain / 20.) * (settings.amplitude + v.at(Amplitude, i)).clamp(0., 2.);
-        let pan = (settings.pan + v.at(Pan, i)).clamp(-1., 1.);
-        let width = (settings.width + v.at(Width, i)).clamp(0., 3.);
+        let [db, amplitude, pan, width] = ramp.next();
+        let gain = (db + v.at(Gain, i)).clamp(-120., 36.);
+        let level = 10_f32.powf(gain / 20.) * (amplitude + v.at(Amplitude, i)).clamp(0., 2.);
+        let pan = (pan + v.at(Pan, i)).clamp(-1., 1.);
+        let width = (width + v.at(Width, i)).clamp(0., 3.);
         if settings.swap {
             frame.swap(0, 1);
         }

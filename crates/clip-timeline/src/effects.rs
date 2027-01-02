@@ -186,7 +186,7 @@ impl Insert {
         }
     }
 
-    fn valid(&self, sources: usize) -> bool {
+    pub(crate) fn valid(&self, sources: usize) -> bool {
         self.unit.valid()
             && self.recipe.as_ref().is_none_or(Effect::valid)
             && self.links.len() <= MAX_LINKS

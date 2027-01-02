@@ -63,6 +63,33 @@ impl Selective {
         })
     }
 
+    /// Keep the analysis window, overlap and per-bin gain history when a
+    /// live band is moved. The caller has verified the detector layout.
+    pub(crate) fn retune(&mut self, old: &[Band], new: &[Band], rate: u32) {
+        let Some(stft) = self.stft.as_ref() else {
+            return;
+        };
+        for slot in &mut self.bands {
+            let i = slot.index;
+            if old[i] == new[i] {
+                continue;
+            }
+            let mut next = SpectralBand::new(i, &new[i], rate, stft.window());
+            next.adaptive_threshold = slot.adaptive_threshold;
+            next.meter = slot.meter;
+            let mut before = slot.bins.iter().peekable();
+            for bin in &mut next.bins {
+                while before.peek().is_some_and(|b| b.index < bin.index) {
+                    before.next();
+                }
+                if let Some(prev) = before.next_if(|b| b.index == bin.index) {
+                    bin.gain = prev.gain;
+                }
+            }
+            *slot = next;
+        }
+    }
+
     /// Number of delayed frames. Pre-roll and flush audio as for [Stft].
     /// Detector ballistics can take longer than one window to warm up after a seek.
     pub fn latency(&self) -> usize {

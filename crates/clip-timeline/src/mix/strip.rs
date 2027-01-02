@@ -2,6 +2,9 @@
 //! Serial stages see the project time and key signal of their own input.
 mod equalize;
 mod signals;
+mod update;
+pub use update::Adjustment;
+use update::Ramp;
 mod utility;
 use super::{AudacityEngine, AudacityInsert, BLOCK, Frame, check, routing::Delay};
 use crate::{
@@ -62,7 +65,7 @@ impl<'a> Build<'a> {
         check(self.cancel)?;
         let rate = self.rate;
         match unit {
-            Unit::Utility(_) => Ok(Stage::Utility),
+            Unit::Utility(u) => Ok(Stage::Utility(Ramp::new(utility::values(u)))),
             Unit::Compressor(v) => Ok(Stage::Compressor(Box::new(Compressor::new(*v, rate)))),
             Unit::Equalizer(eq) => {
                 let selective = eq
@@ -111,7 +114,7 @@ struct Slot {
 }
 
 enum Stage {
-    Utility,
+    Utility(Ramp<4>),
     Eq(Box<equalize::Bank>),
     Compressor(Box<Compressor>),
     Worker(AudacityInsert),
@@ -188,7 +191,7 @@ impl Slot {
                 .as_mut()
                 .ok_or("This project requires the Audacity worker")?
                 .process(setup, data, render.cancel)?,
-            (Stage::Utility, Unit::Utility(u)) => utility::utility(u, controls, data),
+            (Stage::Utility(ramp), Unit::Utility(u)) => utility::utility(u, ramp, controls, data),
             (Stage::Eq(bank), Unit::Equalizer(eq)) => bank.process(eq, at, data, key, controls)?,
             (Stage::Compressor(c), Unit::Compressor(s)) => {
                 let key = key.filter(|_| entry.external);

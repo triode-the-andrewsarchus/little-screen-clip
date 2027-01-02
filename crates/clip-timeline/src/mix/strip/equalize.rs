@@ -1,6 +1,6 @@
 //! Linked detection for stereo bands. Each detector hears the input to the
 //! equalizer, not the result of a preceding boost in the same instance.
-use super::signals::Values;
+use super::{Ramp, signals::Values};
 use crate::{
     effects::modulation::Target::*,
     equalizer::{
@@ -16,7 +16,7 @@ pub(super) struct Bank {
     voices: Vec<Voice>,
     linear: Option<Linear>,
     selective: Selective,
-    trim: f32,
+    trim: Ramp<1>,
 }
 
 struct Voice {
@@ -139,10 +139,15 @@ impl Voice {
         band.q = (band.q * v.at(Resonance(slot), i).exp2()).clamp(0.025, band.shape.max_q());
         let db = self.detector.as_ref().map_or(0., |d| d.db);
         band.gain_db = (band.gain_db + v.at(BandGain(slot), i) + db).clamp(-48., 48.);
+        self.tune(band, rate);
+    }
+    fn tune(&mut self, band: Band, rate: u32) {
         if self.current == band {
             return;
         }
-        if (self.current.hz != band.hz || self.current.q != band.q)
+        if (self.current.hz != band.hz
+            || self.current.q != band.q
+            || self.current.shape != band.shape)
             && let Some(d) = &mut self.detector
         {
             let design = key_design(&band, rate);
@@ -171,6 +176,14 @@ impl Voice {
     }
 }
 
+fn compatible(a: &Band, b: &Band) -> bool {
+    let spectral = |band: &Band| band.dynamic() && band.dynamics.spectral;
+    a.enabled == b.enabled
+        && a.dynamic() == b.dynamic()
+        && spectral(a) == spectral(b)
+        && (!spectral(a) || a.dynamics.external == b.dynamics.external)
+}
+
 impl Bank {
     pub(super) fn new(eq: &Equalizer, rate: u32, cancel: &AtomicBool) -> Result<Self, String> {
         let mut voices = vec![];
@@ -192,9 +205,39 @@ impl Bank {
             voices,
             linear,
             selective: Selective::new(&eq.bands, rate)?,
-            trim: eq.compensation(rate) + eq.trim_db,
+            trim: Ramp::new([eq.compensation(rate) + eq.trim_db]),
         })
     }
+    pub(super) fn retune(&mut self, old: &Equalizer, new: &Equalizer) -> bool {
+        if old.phase != new.phase || old.bands.len() != new.bands.len() {
+            return false;
+        }
+        if old.bands != new.bands {
+            if self.linear.is_some()
+                || old
+                    .bands
+                    .iter()
+                    .zip(&new.bands)
+                    .any(|(a, b)| !compatible(a, b))
+            {
+                return false;
+            }
+            for v in &mut self.voices {
+                let band = new.bands[v.index];
+                if let Some(d) = &mut v.detector {
+                    let response = |ms: f32| -(-1000. / (self.rate as f32 * ms)).exp_m1();
+                    d.attack = response(band.dynamics.attack_ms);
+                    d.release = response(band.dynamics.release_ms);
+                }
+                v.tune(band, self.rate);
+            }
+            self.selective.retune(&old.bands, &new.bands, self.rate);
+        }
+        self.trim
+            .set([new.compensation(self.rate) + new.trim_db], self.rate);
+        true
+    }
+
     pub(super) fn latency(&self) -> usize {
         self.selective.latency() + self.linear.as_ref().map_or(0, Linear::latency)
     }
@@ -224,9 +267,10 @@ impl Bank {
             back: v.back + self.latency(),
             ..v
         };
-        if self.trim != 0. || !v.links.is_empty() {
+        if !self.trim.silent() || !v.links.is_empty() {
             for (i, f) in data.iter_mut().enumerate() {
-                let gain = 10_f32.powf((self.trim + v.at(Gain, i)).clamp(-96., 48.) / 20.);
+                let gain =
+                    10_f32.powf((self.trim.next()[0] + v.at(Gain, i)).clamp(-96., 48.) / 20.);
                 *f = f.map(|s| s * gain);
             }
         }

@@ -168,3 +168,115 @@ fn a_single_oscillator_can_control_two_insert_types_and_bypass_is_exact() {
     s.project.tracks[0].effects.active = false;
     assert_eq!(dry, render(s, 4800, 197));
 }
+
+#[test]
+fn live_master_gain_ramps_without_resetting_the_transport() {
+    let mut s = tone_session();
+    let gain = |db| {
+        Insert::new(Unit::Utility(Utility {
+            gain_db: db,
+            ..Default::default()
+        }))
+    };
+    s.project.master_effects.entries.push(gain(0.));
+    let mut r = Renderer::new(s, 48000, 0.).unwrap();
+    let change = |item| Adjustment {
+        track: 0,
+        slot: 0,
+        item,
+        source: None,
+    };
+    let mut out = [[0.; 2]; 512];
+    r.read(&mut out, &false.into()).unwrap();
+    assert!(!r.adjust(change(gain(f32::NAN))));
+    assert!(!r.adjust(change(flat_delay())));
+    assert!(r.adjust(change(gain(-12.))));
+    assert_eq!(r.frame(), 512);
+    r.read(&mut out, &false.into()).unwrap();
+    assert!(out[8][0] > 0.45);
+    assert!(out[104][0] < 0.25 && out[104][0] > 0.2);
+    assert!((out[328][0] - 0.5 * 10f32.powf(-0.6)).abs() < 0.0001);
+}
+
+#[test]
+fn a_first_live_mapping_and_removal_return_to_the_unmodulated_base() {
+    let mut s = tone_session();
+    let row = &mut s.project.tracks[0];
+    let track = row.id;
+    let plain = Insert::new(Unit::Utility(Utility::default()));
+    row.effects.entries.push(plain.clone());
+    row.effects
+        .sources
+        .push(Source::Envelope(Default::default()));
+    let mut r = Renderer::new(s, 48000, 0.).unwrap();
+    let mut mapped = plain.clone();
+    mapped.map(0, Target::Amplitude, -1.);
+    let mut env = crate::Curve::default();
+    env.set(Point::new(0., 1.));
+    let mut command = Adjustment {
+        track,
+        slot: 0,
+        item: mapped,
+        source: Some((0, Source::Envelope(env))),
+    };
+    assert!(r.adjust(command.clone()));
+    let mut out = [[0.; 2]; 512];
+    r.read(&mut out, &false.into()).unwrap();
+    assert_eq!(out, [[0.; 2]; 512]);
+    command.item = plain;
+    command.source = None;
+    assert!(r.adjust(command));
+    r.read(&mut out, &false.into()).unwrap();
+    assert!((out[8][0] - 0.5).abs() < 1e-5);
+}
+
+#[test]
+fn continuous_eq_drag_keeps_overlap_and_rejects_topology_changes_atomically() {
+    for spectral in [false, true] {
+        let mut s = tone_session();
+        let row = &mut s.project.tracks[0];
+        let track = row.id;
+        let mut band = Band::new(Shape::Bell, 1500., 0.);
+        band.dynamics.spectral = spectral;
+        band.dynamics.auto = false;
+        band.dynamics.threshold_db = -50.;
+        band.dynamics.range_db = -6.;
+        band.dynamics.attack_ms = 0.5;
+        let change = |b| Adjustment {
+            track,
+            slot: 0,
+            item: Insert::new(Unit::eq([b])),
+            source: None,
+        };
+        row.effects.entries.push(change(band).item);
+        let mut r = Renderer::new(s, 48000, 0.).unwrap();
+        let mut out = [[0.; 2]; 512];
+        for n in 0..36 {
+            if n == 10 {
+                let mut bad = band;
+                bad.dynamics.spectral = !spectral;
+                assert!(!r.adjust(change(bad)));
+                assert_eq!(
+                    r.session.project.tracks[0].effects.entries[0],
+                    change(band).item
+                );
+            }
+            if n >= 12 {
+                band.hz += 0.5;
+                band.gain_db = -6.;
+                assert!(r.adjust(change(band)));
+            }
+            r.read(&mut out, &false.into()).unwrap();
+            if n > 9 {
+                let peak = out.iter().map(|x| x[0].abs()).fold(0., f32::max);
+                assert!(
+                    peak > 0.09 && peak < 0.31,
+                    "block {n} with spectral {spectral}: {peak}"
+                );
+                if n > 24 {
+                    assert!(peak < 0.17);
+                }
+            }
+        }
+    }
+}
