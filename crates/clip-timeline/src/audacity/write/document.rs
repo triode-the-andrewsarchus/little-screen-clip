@@ -71,13 +71,18 @@ fn project_attributes(writer: &mut Document, project: &Project, format: u8) -> R
     if format == 4 {
         writer.attrs([("viewstate_zoom", Number(zoom))])?;
     }
-    if !project.title.is_empty() {
-        // Audacity derives the window title from the filename. Keep the
-        // project title available in the document as standard title metadata.
+    if !project.title.is_empty() || !project.tags.is_empty() {
+        let mut tags = project.tags.clone();
+        if !project.title.is_empty() {
+            tags.insert("TITLE".into(), project.title.clone());
+        }
         writer.element("tags", |writer| {
-            writer.element("tag", |writer| {
-                writer.attrs([("name", Text("TITLE")), ("value", Text(&project.title))])
-            })
+            for (key, value) in &tags {
+                writer.element("tag", |writer| {
+                    writer.attrs([("name", Text(key)), ("value", Text(value))])
+                })?;
+            }
+            Ok(())
         })?;
     }
     Ok(())

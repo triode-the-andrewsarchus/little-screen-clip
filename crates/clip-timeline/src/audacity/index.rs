@@ -358,6 +358,37 @@ fn check_pair(left: &Element, right: &Element, rate: u32) -> Result<()> {
     Ok(())
 }
 
+fn metadata(root: &Element, project: &mut Project) {
+    for tag in root.named("tags").flat_map(|tags| tags.named("tag")) {
+        if let (Some(key), Some(value)) = (tag.attr("name"), tag.attr("value")) {
+            project.tags.insert(key.to_owned(), value.to_owned());
+        }
+    }
+    if let Some(name) = project.tags.get("TITLE").filter(|s| !s.is_empty()) {
+        project.title.clone_from(name);
+    }
+    for parent in std::iter::once(root).chain(root.children()) {
+        let lane = parent.attr("name").unwrap_or("Master");
+        for effect in parent.effects().take(256) {
+            if project.offline_effects.len() >= 1024 {
+                break;
+            }
+            let id = effect
+                .attr("id")
+                .or_else(|| effect.attr("name"))
+                .unwrap_or("Effect");
+            project
+                .offline_effects
+                .push(format!("{:.100} · {:.160}", lane, id));
+        }
+    }
+    if !project.offline_effects.is_empty() {
+        project.warn(
+            "Audacity real-time effects are bypassed. The source project keeps their settings.",
+        );
+    }
+}
+
 /// Build a shared-media arrangement without fetching any actual audio.
 pub fn index(root: &Element, title: &str, cancel: &AtomicBool) -> Result<Index> {
     let mut project = Project::new(title, root.rate(44100)?);
@@ -366,14 +397,7 @@ pub fn index(root: &Element, title: &str, cancel: &AtomicBool) -> Result<Index> 
         root.number("time_signature_upper", 4.)? as u8,
         root.number("time_signature_lower", 4.)? as u8,
     ];
-    if std::iter::once(root)
-        .chain(root.children())
-        .any(|n| n.effects().next().is_some())
-    {
-        project.warn(
-            "Audacity real-time effects are bypassed. The source project keeps their settings.",
-        );
-    }
+    metadata(root, &mut project);
     let v4 = root.attr("version").is_some_and(|s| s.starts_with("2."))
         || root
             .attr("audacityversion")

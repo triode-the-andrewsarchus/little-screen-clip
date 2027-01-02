@@ -534,7 +534,9 @@ fn decode_report(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Insp
         "fcstd" | "mscz" => packages::read(file, ext, &mut image)?,
         "parquet" | "arrow" | "feather" | "ddb" | "duckdb" => tables::read(file, ext, cancel)?,
         "fits" | "xisf" => astronomy::read(file, ext, &mut image, cancel)?,
-        "als" | "rpp" | "dawproject" | "bwproject" => projects::read(file, ext, cancel)?,
+        "als" | "rpp" | "dawproject" | "bwproject" | "aup" | "aup3" | "aup4" | "lscdaw" => {
+            projects::read(file, ext, cancel)?
+        }
         _ => decode_text(file, ext, cancel)?,
     };
     Ok(Inspection { report, image })

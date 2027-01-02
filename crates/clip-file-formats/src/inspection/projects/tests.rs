@@ -13,8 +13,8 @@ fn entry(report: &Report, name: &str) -> (usize, f64, f64) {
     let span = report
         .rows
         .iter()
-        .find(|row| row.name == name)
-        .and_then(|row| row.span)
+        .filter(|row| row.name == name)
+        .find_map(|row| row.span)
         .unwrap();
     (span.lane, span.start, span.end)
 }
@@ -307,4 +307,44 @@ fn sample_checks_distinguish_missing_and_outside_references_only_when_requested(
         detail.contains("Unavailable or outside project · ../escape.wav"),
         "{detail}"
     );
+}
+
+#[test]
+fn audacity_preview_needs_no_sidecars_or_recordings() {
+    let xml=br#"<project time_signature_tempo="95" rate="48000"><tags><tag name="ARTIST" value="Test"/></tags><wavetrack name="Spoken" rate="44100">
+    <waveclip name="Line" offset="2.5"><sequence numsamples="44100"><waveblock start="0"><simpleblockfile filename="e0001bad.au"/></waveblock></sequence></waveclip>
+    </wavetrack><labeltrack name="Edits"><label t="3" title="Here"/></labeltrack></project>"#;
+    let mut file = source(xml);
+    let tags = inventory(&mut file, "aup", &false.into()).unwrap();
+    assert_eq!(tags.creator, "Test");
+    assert_eq!(tags.rate, Some(48000));
+    assert_eq!(tags.bpm, Some(95.));
+    assert_eq!(tags.arrangement.unwrap().markers, 1);
+    let report = read(&mut file, "aup", &false.into()).unwrap();
+    assert_eq!(entry(&report, "Line"), (0, 2.5, 3.5));
+    assert_eq!(entry(&report, "Here"), (1, 3., 3.));
+}
+
+#[test]
+#[ignore = "requires bubblewrap and clip-design-worker"]
+fn large_audacity_strip_reads_index_from_read_only_mount() {
+    use clip_timeline::{Audio, Session, audacity::write::write_copy};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("edit.aup4");
+    let mut project = Session::new("Original", 48000);
+    let audio = Audio::planar(48000, vec![vec![0.01; 48000 * 90]]).unwrap();
+    project.append(audio, "Spoken", 2.5, None);
+    let mut db = rusqlite::Connection::open(&path).unwrap();
+    write_copy(&mut db, &project, 4, &false.into()).unwrap();
+    drop(db);
+    let mut file = File::open(path).unwrap();
+    let before = file.metadata().unwrap();
+    assert!(before.len() > 16 << 20);
+    let report = read(&mut file, "aup4", &false.into()).unwrap();
+    assert_eq!(entry(&report, "Spoken"), (0, 2.5, 92.5));
+    assert_eq!(
+        file.metadata().unwrap().modified().unwrap(),
+        before.modified().unwrap()
+    );
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 }

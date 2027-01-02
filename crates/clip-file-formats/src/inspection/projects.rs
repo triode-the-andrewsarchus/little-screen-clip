@@ -5,6 +5,7 @@ mod exchange;
 mod reaper;
 #[cfg(test)]
 mod tests;
+mod timeline;
 
 use super::{Report, Visual, bytes};
 use flate2::read::GzDecoder;
@@ -58,6 +59,7 @@ pub fn inventory(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inve
         "dawproject" => exchange::inventory(file, cancel),
         "als" => ableton::inventory(&live_set(file, INDEX_LIMIT, cancel)?),
         "bwproject" => bitwig::inventory(file, cancel),
+        "aup" | "aup3" | "aup4" | "lscdaw" => timeline::inventory(file, ext, cancel),
         _ => Err("Unknown project format".into()),
     }
 }
@@ -83,6 +85,7 @@ pub(super) fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Re
         "dawproject" => exchange::read(file, cancel),
         "als" => ableton::read(&live_set(file, PROJECT_BYTES, cancel)?, cancel),
         "bwproject" => bitwig::read(file, cancel),
+        "aup" | "aup3" | "aup4" | "lscdaw" => timeline::read(file, ext, cancel),
         _ => Err("Unknown project format".into()),
     }?;
     separate_overlaps(&mut report);

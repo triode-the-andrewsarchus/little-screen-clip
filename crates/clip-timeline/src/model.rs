@@ -245,6 +245,10 @@ pub struct Project {
     pub labels: Vec<Label>,
     pub master: f32,
     pub warnings: Vec<String>,
+    #[serde(default)]
+    pub tags: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub offline_effects: Vec<String>,
     next: Id,
 }
 
@@ -262,6 +266,8 @@ impl Project {
             labels: vec![],
             master: 1.,
             warnings: vec![],
+            tags: Default::default(),
+            offline_effects: vec![],
             next: 1,
         }
     }

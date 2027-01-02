@@ -205,6 +205,9 @@ fn run() -> Result<ExitCode> {
     if mode.as_deref() == Some(std::ffi::OsStr::new("--inventory")) {
         let ext = std::env::args().nth(2).ok_or("Missing inventory format")?;
         serde_json::to_writer(io::stdout().lock(), &inventory::read(input, &ext)?)?;
+    } else if mode.as_deref() == Some(std::ffi::OsStr::new("--audacity")) {
+        let index = clip_file_formats::audacity::inspect_mounted(&input, "", &false.into())?;
+        serde_json::to_writer(io::stdout().lock(), &index.project)?;
     } else if mode.is_some_and(|v| v == "--outlook-rtf") {
         rich_text(input)?;
     } else if let Some(drawing) = read(input)? {
