@@ -757,6 +757,14 @@ fields! {
     PatternHeight => "Pattern height" [134.0],
     ThreadLength => "Sewn length" [128.0],
     Stops => "Stops",
+    Allocated => "On disk" [113.0],
+    Allocation => "Allocation" [148.0],
+    HardwareVersion => "Hardware rev." [141.0],
+    Snapshots => "Snapshots" [113.0],
+    Bootable => "Boot flag" [102.0],
+    ElTorito => "El Torito",
+    PartitionTable => "Partition table" [148.0],
+    EfiPartition => "EFI partition" [132.0],
     Filename => "Filename",
 }
 

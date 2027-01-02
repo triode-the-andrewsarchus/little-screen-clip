@@ -209,6 +209,8 @@ pub(super) fn inventory(root: Element<'_>) -> Result<Machine, String> {
         systems: 1,
         name: attr(vm, "name").into(),
         guest: attr(vm, "OSType").into(),
+        hardware: attr(hardware, "version").into(),
+        snapshots: Some(vm.descendants().filter(|n| named(*n, "Snapshot")).count()),
         cpus: cpu.parse().ok(),
         ram: ram.parse::<u64>().ok().and_then(|n| n.checked_mul(1 << 20)),
     })

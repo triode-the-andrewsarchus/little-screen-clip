@@ -94,6 +94,77 @@ pub(super) fn iso(file: &File, package: &mut Package) -> Result<(), String> {
     Err("No ISO 9660 primary volume".into())
 }
 
+// The primary descriptor may also belong to a hybrid USB image. Check
+// its partition flags separately from the optical boot record at LBA 17.
+pub(super) fn boot(file: &File, size: u64, image: &mut super::super::super::storage::Geometry) {
+    let mut prefix = vec![0; size.min(64 << 10) as usize];
+    if file.read_exact_at(&mut prefix, 0).is_err() {
+        return;
+    }
+    super::super::super::virtual_disk::partitions(&prefix, size, image);
+    let Some(record) = prefix.get(17 * 2048..18 * 2048) else {
+        return;
+    };
+    if &record[1..7] != b"CD001\x01" {
+        return;
+    }
+    let active = if record.starts_with(b"\x00CD001\x01EL TORITO SPECIFICATION") {
+        let lba = u32::from_le_bytes(record[71..75].try_into().unwrap());
+        let Ok(catalog) = block::<2048>(file, u64::from(lba) * 2048) else {
+            return;
+        };
+        let Some(active) = catalog_bootable(&catalog, size) else {
+            return;
+        };
+        image.el_torito = Some(true);
+        active
+    } else {
+        image.el_torito = Some(false);
+        false
+    };
+    image.bootable = Some(active || image.bootable.unwrap_or_default());
+}
+
+// Read only catalog entries, never the boot image itself. An invalid or
+// incomplete catalog can't establish an absence of boot records.
+fn catalog_bootable(data: &[u8; 2048], size: u64) -> Option<bool> {
+    let (entries, _) = data.as_chunks::<32>();
+    let check = &entries[0];
+    let sum = check
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .fold(0u16, |n, v| n.wrapping_add(u16::from_le_bytes(*v)));
+    if check[0] != 1 || check[30..] != [0x55, 0xaa] || sum != 0 {
+        return None;
+    }
+    let bootable = |e: &[u8; 32]| {
+        let lba = u64::from(u32::from_le_bytes(e[8..12].try_into().unwrap()));
+        e[0] == 0x88 && lba > 0 && lba * 2048 < size
+    };
+    if bootable(&entries[1]) {
+        return Some(true);
+    }
+    let mut i = 2;
+    loop {
+        let header = entries.get(i)?;
+        match header[0] {
+            0 => return Some(false),
+            0x90 | 0x91 => (),
+            _ => return None,
+        }
+        let n = usize::from(u16::from_le_bytes([header[2], header[3]]));
+        i += 1;
+        if entries.get(i..i + n)?.iter().any(bootable) {
+            return Some(true);
+        }
+        if header[0] == 0x91 {
+            return Some(false);
+        }
+        i += n;
+    }
+}
+
 pub(super) fn squash(file: &File, package: &mut Package) -> Result<(), String> {
     let data = block::<96>(file, 0)?;
     let short = |at: usize| u16::from_le_bytes(data[at..at + 2].try_into().unwrap());

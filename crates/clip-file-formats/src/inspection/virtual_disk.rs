@@ -8,7 +8,7 @@ mod vmdk;
 #[cfg(test)]
 mod tests;
 
-use super::{AtomicBool, File, Inspection, Ordering, Report};
+use super::{AtomicBool, File, Inspection, Ordering, Report, storage::Geometry};
 use little_clip_core::file_inventory::format_size;
 use std::os::unix::fs::FileExt;
 
@@ -24,28 +24,34 @@ pub(super) fn geometry(
     cancel: &AtomicBool,
 ) -> Result<super::storage::Geometry> {
     let mut disk = Disk::open(file, cancel)?;
-    let (format, capacity, unit) = match ext {
+    let info = match ext {
         "vdi" => vdi::geometry(&mut disk)?,
         "qcow2" => qcow2::geometry(&mut disk)?,
         _ => vmdk::geometry(&mut disk)?,
     };
-    if capacity == 0 {
+    if info.capacity == 0 {
         return Err("Invalid disk capacity".into());
     }
-    Ok(super::storage::Geometry {
-        format,
-        capacity,
-        unit: Some(unit).filter(|n| *n > 0),
-        ..Default::default()
-    })
+    Ok(info)
 }
 
 /// Reuse the same validated MBR/GPT entries as the interactive disk map.
-pub(super) fn partitions(prefix: &[u8], size: u64) -> Vec<super::storage::Region> {
+pub(super) fn partitions(
+    prefix: &[u8],
+    size: u64,
+    info: &mut Geometry,
+) -> Vec<super::storage::Region> {
     let mut report = Report::default();
     report.map_size(size, "bytes");
-    partitions::inspect(prefix, size, &mut report);
-    report.storage.map.map_or_else(Vec::new, |m| m.ranges)
+    let flags = partitions::inspect(prefix, size, &mut report);
+    let ranges = report.storage.map.map_or_else(Vec::new, |m| m.ranges);
+    if !ranges.is_empty() {
+        info.partitions = Some(ranges.len());
+        info.partition_table = flags.table;
+        info.bootable = Some(flags.active || flags.efi);
+        info.efi_partition = Some(flags.efi);
+    }
+    ranges
 }
 
 pub(super) fn read(file: &File, ext: &str, cancel: &AtomicBool) -> Result<Inspection> {

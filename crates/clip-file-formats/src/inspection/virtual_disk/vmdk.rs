@@ -8,14 +8,24 @@ const MAX_DESCRIPTOR: u64 = 1 << 20;
 // viewer follows the grain directory or reads any guest sectors.
 struct Header {
     format: &'static str,
+    version: u32,
+    allocation: String,
+    hardware: String,
     map: Allocation,
     directory: Option<(Sparse, u64)>,
 }
 
-pub(super) fn geometry(disk: &mut Disk<'_>) -> Result<(String, u64, u64)> {
+pub(super) fn geometry(disk: &mut Disk<'_>) -> Result<Geometry> {
     let header = open(disk, &mut Report::default())?;
-    let grain = header.directory.map_or(0, |(sparse, _)| sparse.grain);
-    Ok((header.format.into(), header.map.size, grain))
+    Ok(Geometry {
+        format: header.format.into(),
+        version: header.version.to_string(),
+        capacity: header.map.size,
+        unit: header.directory.map(|(sparse, _)| sparse.grain),
+        allocation: header.allocation,
+        hardware: header.hardware,
+        ..Default::default()
+    })
 }
 
 pub(super) fn read(disk: &mut Disk<'_>, report: &mut Report) -> Result<Allocation> {
@@ -50,6 +60,9 @@ fn open(disk: &mut Disk<'_>, report: &mut Report) -> Result<Header> {
     let sparse = Sparse::parse(&header, &descriptor, report)?;
     Ok(Header {
         format: "VMDK sparse",
+        version: le32(&header, 4),
+        allocation: "Sparse".into(),
+        hardware: descriptor.hardware,
         map,
         directory: Some((sparse, sectors(le64(&header, 56))?)),
     })
@@ -83,6 +96,9 @@ fn vmfs(report: &mut Report, h: &[u8]) -> Result<Header> {
     };
     Ok(Header {
         format: "VMFS sparse",
+        version: le32(h, 4),
+        allocation: "Sparse".into(),
+        hardware: String::new(),
         map,
         directory: Some((sparse, sectors(u64::from(le32(h, 20)))?)),
     })
@@ -125,7 +141,9 @@ fn embedded_descriptor(disk: &mut Disk<'_>, report: &mut Report, h: &[u8]) -> Re
 
 #[derive(Default)]
 struct Descriptor {
-    version: bool,
+    version: u32,
+    allocation: String,
+    hardware: String,
     parent: bool,
     capacity: u64,
     runs: Vec<Run>,
@@ -147,14 +165,7 @@ impl Descriptor {
             } else if let Some((key, value)) = line.split_once('=') {
                 let key = key.trim();
                 let value = value.trim().trim_matches('"');
-                match key {
-                    "version" => descriptor.version = matches!(value, "1" | "2" | "3"),
-                    "parentCID" if !value.eq_ignore_ascii_case("ffffffff") => {
-                        descriptor.parent = true
-                    }
-                    "parentFileNameHint" if !value.is_empty() => descriptor.parent = true,
-                    _ => {}
-                }
+                descriptor.property(key, value);
                 if report.rows.len() < 512 {
                     report.row(key, value, "VMDK descriptor · references are not opened");
                 } else {
@@ -163,6 +174,24 @@ impl Descriptor {
             }
         }
         Ok(descriptor)
+    }
+
+    fn property(&mut self, key: &str, value: &str) {
+        match key {
+            "version" => {
+                self.version = match value {
+                    "1" => 1,
+                    "2" => 2,
+                    "3" => 3,
+                    _ => 0,
+                }
+            }
+            "parentCID" if !value.eq_ignore_ascii_case("ffffffff") => self.parent = true,
+            "parentFileNameHint" if !value.is_empty() => self.parent = true,
+            "createType" if value.len() <= 128 => self.allocation = value.into(),
+            "ddb.virtualHWVersion" if value.len() <= 128 => self.hardware = value.into(),
+            _ => {}
+        }
     }
 
     fn extent(&mut self, line: &str, report: &mut Report) -> Result<()> {
@@ -202,7 +231,7 @@ impl Descriptor {
     }
 
     fn extents(self) -> Result<Header> {
-        if !self.version {
+        if self.version == 0 {
             return Err("Missing VMDK descriptor version".into());
         }
         let mut map = Allocation::new(self.capacity)?;
@@ -210,6 +239,9 @@ impl Descriptor {
         map.cursor = map.size;
         Ok(Header {
             format: "VMDK descriptor",
+            version: self.version,
+            allocation: self.allocation,
+            hardware: self.hardware,
             map,
             directory: None,
         })

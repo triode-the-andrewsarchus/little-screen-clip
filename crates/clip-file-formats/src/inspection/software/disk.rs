@@ -100,6 +100,9 @@ pub(super) fn geometry(
     file.read_exact_at(&mut prefix_data, 0)
         .map_err(|e| e.to_string())?;
     if let Some(fs) = volume_format(&prefix_data) {
+        if fs == "Iso" {
+            return filesystem::geometry(file, "iso", size);
+        }
         return Ok(Geometry {
             format: "Raw".into(),
             capacity: size,
@@ -108,7 +111,11 @@ pub(super) fn geometry(
             ..Default::default()
         });
     }
-    let ranges = virtual_disk::partitions(&prefix_data, size);
+    let mut info = Geometry {
+        capacity: size,
+        ..Default::default()
+    };
+    let ranges = virtual_disk::partitions(&prefix_data, size, &mut info);
     if ranges.is_empty() {
         return Err("No recognized volume".into());
     }
@@ -118,16 +125,9 @@ pub(super) fn geometry(
             filesystems.insert(fs);
         }
     }
-    let gpt = [512, 4096]
-        .iter()
-        .any(|&i| prefix_data.get(i..i + 8) == Some(b"EFI PART"));
-    Ok(Geometry {
-        format: if gpt { "GPT" } else { "MBR" }.into(),
-        capacity: size,
-        filesystem: filesystems.into_iter().collect::<Vec<_>>().join(", "),
-        partitions: Some(ranges.len()),
-        ..Default::default()
-    })
+    info.format = info.partition_table.into();
+    info.filesystem = filesystems.into_iter().collect::<Vec<_>>().join(", ");
+    Ok(info)
 }
 
 fn trailer(file: &File, size: u64, package: &mut Package) -> Result<u64> {

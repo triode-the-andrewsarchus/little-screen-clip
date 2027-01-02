@@ -48,6 +48,8 @@ pub struct Machine {
     pub systems: usize,
     pub name: String,
     pub guest: String,
+    pub hardware: String,
+    pub snapshots: Option<usize>,
     pub cpus: Option<u32>,
     pub ram: Option<u64>,
 }

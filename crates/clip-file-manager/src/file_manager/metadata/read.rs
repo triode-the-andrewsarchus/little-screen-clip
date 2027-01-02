@@ -719,7 +719,7 @@ def Shader "Paint" {
         }
     }
 
-    fn record(name: &str, content: &str) -> Summary {
+    fn record(name: &str, content: &(impl AsRef<[u8]> + ?Sized)) -> Summary {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(name);
         std::fs::write(&path, content).unwrap();
@@ -2415,6 +2415,76 @@ enabled=PackedStringArray("res://addons/one/plugin.cfg", "res://addons/two/plugi
         assert_eq!(row.count(Field::Styles), Some(2));
         assert_eq!(row.count(Field::Frames), Some(1));
         assert_eq!(row.count(Field::Spreads), Some(1));
+    }
+
+    #[test]
+    fn boot_hints_require_valid_partition_entries_or_an_optical_catalog() {
+        let mut data = vec![0u8; 4096];
+        data[510..512].copy_from_slice(&[0x55, 0xaa]);
+        data[446] = 0x80;
+        data[450] = 0x83;
+        data[454] = 1;
+        data[458] = 2;
+        let img = record("mbr.img", &data);
+        assert_eq!(img.cell(Field::PartitionTable), "MBR");
+        assert_eq!(img.cell(Field::Bootable), "Yes");
+        assert_eq!(img.cell(Field::EfiPartition), "No");
+        assert!(img.value(Field::ElTorito).is_none());
+
+        let mut iso = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../clip-file-formats/tests/fixtures/harbor.iso"),
+        )
+        .unwrap();
+        let marker = b"\0CD001\x01EL TORITO SPECIFICATION";
+        let descriptor = &mut iso[17 * 2048..18 * 2048];
+        descriptor.fill(0);
+        descriptor[..marker.len()].copy_from_slice(marker);
+        descriptor[71] = 20;
+        let catalog = 20 * 2048;
+        let c = &mut iso[catalog..catalog + 2048];
+        c.fill(0);
+        c[0] = 1;
+        c[30..32].copy_from_slice(&[0x55, 0xaa]);
+        c[28..30].copy_from_slice(&0x55aau16.to_le_bytes());
+        c[64] = 0x91;
+        c[65] = 0xef;
+        c[66] = 1;
+        c[96] = 0x88;
+        c[104] = 22;
+        let boot = record("live.iso", &iso);
+        assert_eq!(boot.cell(Field::Bootable), "Yes");
+        assert_eq!(boot.cell(Field::ElTorito), "Yes");
+        iso[catalog + 28] ^= 1;
+        assert!(record("damaged.iso", &iso).value(Field::ElTorito).is_none());
+    }
+
+    #[test]
+    fn virtual_disk_allocation_and_hardware_come_from_the_current_file() {
+        let disk = record(
+            "part.vmdk",
+            r#"version=2
+createType="monolithicFlat"
+ddb.virtualHWVersion = "19"
+RW 4096 FLAT "no-such-file" 0"#,
+        );
+        assert_eq!(disk.cell(Field::Version), "2");
+        assert_eq!(disk.cell(Field::Allocation), "monolithicFlat");
+        assert_eq!(disk.cell(Field::HardwareVersion), "19");
+        assert_eq!(disk.count(Field::Capacity), Some(2 << 20));
+        assert!(disk.count(Field::Allocated).is_some());
+        let vm = record(
+            "test.vbox",
+            r#"<VirtualBox version="1.19"><Machine name="Demo"><Hardware version="2"/><Snapshot><Hardware version="1"/><Snapshot/></Snapshot></Machine></VirtualBox>"#,
+        );
+        assert_eq!(vm.count(Field::Snapshots), Some(2));
+        assert_eq!(vm.cell(Field::HardwareVersion), "2");
+        let ovf = record(
+            "test.ovf",
+            r#"<Envelope><VirtualSystem id="a"><VirtualHardwareSection><System><VirtualSystemType>vmx-13</VirtualSystemType></System></VirtualHardwareSection></VirtualSystem></Envelope>"#,
+        );
+        assert_eq!(ovf.cell(Field::HardwareVersion), "vmx-13");
+        assert!(ovf.count(Field::Snapshots).is_none());
     }
 
     #[test]

@@ -10,7 +10,17 @@ pub struct Geometry {
     pub capacity: u64,
     pub unit: Option<u64>,
     pub partitions: Option<usize>,
+    pub partition_table: &'static str,
+    /// Boot hints from checked partition entries or an optical boot catalog.
+    /// No attempt to execute or verify a boot loader.
+    pub bootable: Option<bool>,
+    pub efi_partition: Option<bool>,
+    pub el_torito: Option<bool>,
     pub volume: String,
+    pub allocation: String,
+    pub version: String,
+    pub hardware: String,
+    pub snapshots: Option<u32>,
 }
 
 pub fn geometry(

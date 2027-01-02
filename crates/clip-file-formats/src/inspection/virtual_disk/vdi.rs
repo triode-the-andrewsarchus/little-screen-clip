@@ -84,14 +84,21 @@ impl BlockTable {
     }
 }
 
-pub(super) fn geometry(disk: &mut Disk<'_>) -> Result<(String, u64, u64)> {
+pub(super) fn geometry(disk: &mut Disk<'_>) -> Result<Geometry> {
     let h = disk.fetch(0, SECTOR)?;
     let mut report = Report::default();
-    describe(&h, &mut report)?;
-    Ok((report.title, le64(&h, 368), u64::from(le32(&h, 376))))
+    let kind = describe(&h, &mut report)?;
+    Ok(Geometry {
+        format: report.title,
+        capacity: le64(&h, 368),
+        unit: Some(u64::from(le32(&h, 376))).filter(|n| *n > 0),
+        version: "1.1".into(),
+        allocation: kind.into(),
+        ..Default::default()
+    })
 }
 
-fn describe(h: &[u8], report: &mut Report) -> Result<()> {
+fn describe(h: &[u8], report: &mut Report) -> Result<&'static str> {
     if le32(h, 64) != 0xbeda_107f || le32(h, 68) != 0x0001_0001 || le32(h, 72) < 384 {
         return Err("Expected a VirtualBox VDI 1.1 header".into());
     }
@@ -111,7 +118,7 @@ fn describe(h: &[u8], report: &mut Report) -> Result<()> {
     if !description.is_empty() {
         report.row("Description", description, "");
     }
-    Ok(())
+    Ok(kind)
 }
 
 fn uuid(b: &[u8]) -> String {

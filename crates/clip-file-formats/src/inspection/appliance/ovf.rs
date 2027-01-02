@@ -389,6 +389,12 @@ pub(super) fn inventory(root: Element<'_>) -> Result<Machine, String> {
         systems: count,
         name: first(&[text(vm, "Name"), attr(vm, "id")]).into(),
         guest: guest(vm).into(),
+        hardware: children(vm, "VirtualHardwareSection")
+            .flat_map(|h| children(h, "System"))
+            .map(|s| text(s, "VirtualSystemType"))
+            .find(|name| !name.is_empty())
+            .unwrap_or_default()
+            .into(),
         ..Default::default()
     };
     for item in children(vm, "VirtualHardwareSection")

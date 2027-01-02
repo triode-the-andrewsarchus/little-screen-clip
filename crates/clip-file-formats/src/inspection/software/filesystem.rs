@@ -36,14 +36,19 @@ pub(super) fn geometry(
     };
     let unit = field("Block bytes").and_then(|v| v.parse::<u64>().ok());
     let declared = field("Logical blocks").and_then(|n| n.parse::<u64>().ok()?.checked_mul(unit?));
-    Ok(super::super::storage::Geometry {
+    let mut image = super::super::storage::Geometry {
         capacity: declared.unwrap_or(capacity),
         format: kind.into(),
         filesystem: if kind == "Iso" { "ISO 9660" } else { kind }.into(),
         unit,
         volume: field("Name").unwrap_or_default().into(),
         partitions: Some(0),
-    })
+        ..Default::default()
+    };
+    if kind == "Iso" {
+        headers::boot(file, capacity, &mut image);
+    }
+    Ok(image)
 }
 
 fn command(file: &File, deadline: Instant) -> Result<CommandRequest, String> {

@@ -50,6 +50,12 @@ fn vdi_distinguishes_parent_blocks_zeroes_and_local_mbr() {
     data[1024 + 450] = 0x83;
     data[1024 + 454] = 1;
     data[1024 + 458] = 2;
+    let file = tempfile::tempfile().unwrap();
+    file.write_all_at(&data, 0).unwrap();
+    let header = geometry(&file, "vdi", &false.into()).unwrap();
+    assert_eq!(header.allocation, "Differencing");
+    assert_eq!(header.version, "1.1");
+    assert!(header.snapshots.is_none());
     let report = inspect("vdi", &data).unwrap();
     assert_eq!(
         ranges(&report),
@@ -161,6 +167,11 @@ fn qcow_active_map_with_snapshot_and_missing_parent() {
     data[2048 + 13] = 1;
     data[2048 + 15] = 5;
     data[2088..2094].copy_from_slice(b"7Entry");
+    let file = tempfile::tempfile().unwrap();
+    file.write_all_at(&data, 0).unwrap();
+    let header = geometry(&file, "qcow2", &false.into()).unwrap();
+    assert_eq!(header.snapshots, Some(1));
+    assert_eq!(header.version, "3");
     data[1039] = 1;
     let report = inspect("qcow2", &data).unwrap();
     assert!(
@@ -315,7 +326,10 @@ fn sparse_gpt_requires_valid_header_and_partition_checksums() {
     guest[512 + 72] = 2;
     guest[512 + 80] = 32; // The zero tail of this table extends into the next hole.
     guest[512 + 84] = 128;
-    guest[1024] = 1;
+    guest[1024..1040].copy_from_slice(&[
+        0x28, 0x73, 0x2a, 0xc1, 0x1f, 0xf8, 0xd2, 0x11, 0xba, 0x4b, 0x00, 0xa0, 0xc9, 0x3e, 0xc9,
+        0x3b,
+    ]);
     guest[1024 + 32] = 12;
     guest[1024 + 40] = 21;
     guest[1024 + 56] = b'Z';
@@ -323,6 +337,10 @@ fn sparse_gpt_requires_valid_header_and_partition_checksums() {
     guest[512 + 88..512 + 92].copy_from_slice(&checksum.to_le_bytes());
     let header = crc32fast::hash(&guest[512..512 + 92]);
     guest[512 + 16..512 + 20].copy_from_slice(&header.to_le_bytes());
+    let mut shape = Geometry::default();
+    partitions(guest, 8 << 12, &mut shape);
+    assert_eq!(shape.partition_table, "GPT");
+    assert_eq!(shape.efi_partition, Some(true));
     let report = inspect("qcow2", &data).unwrap();
     let part = &report.storage.map.as_ref().unwrap().ranges[0];
     assert_eq!(

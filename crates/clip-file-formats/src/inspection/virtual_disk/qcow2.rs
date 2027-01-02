@@ -23,9 +23,19 @@ fn geometry_fields(h: &[u8]) -> Result<(u32, u64, u64)> {
     Ok((version, be64(h, 24), 1 << bits))
 }
 
-pub(super) fn geometry(disk: &mut Disk<'_>) -> Result<(String, u64, u64)> {
-    let (version, size, cluster) = geometry_fields(&disk.fetch(0, SECTOR)?)?;
-    Ok((format!("QCOW2 v{version}"), size, cluster))
+pub(super) fn geometry(disk: &mut Disk<'_>) -> Result<Geometry> {
+    let header = disk.fetch(0, SECTOR)?;
+    let (version, capacity, cluster) = geometry_fields(&header)?;
+    Ok(Geometry {
+        format: format!("QCOW2 v{version}"),
+        version: version.to_string(),
+        capacity,
+        unit: Some(cluster),
+        snapshots: Some(be32(&header, 60)),
+        // A preallocated QCOW2 can have the same header as a sparse one.
+        allocation: "Copy-on-write".into(),
+        ..Default::default()
+    })
 }
 
 pub(super) fn read(disk: &mut Disk<'_>, report: &mut Report) -> Result<Allocation> {

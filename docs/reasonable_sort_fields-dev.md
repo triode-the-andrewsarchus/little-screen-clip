@@ -814,23 +814,23 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [ ] Short summary / Package description
     - [ ] Direct dependency count
     - [ ] Minimum OS / SDK version required (e.g. min Android SDK)
-  - [ ] Disk Images & Optical Media (ISO, DMG, IMG)
+  - [x] Disk Images & Optical Media (ISO, DMG, IMG)
     - [x] Volume label / Disc title
     - [x] Detected filesystem
-    - [ ] Bootable flag (is bootable installer image)
+    - [x] Bootable flag (is bootable installer image) A saved boot hint from an active partition, an EFI system partition or a bootable optical catalog entry. No code runs.
     - [x] Partition count
-    - [ ] Partition table scheme (GPT or MBR)
-    - [ ] El Torito boot specification / EFI boot partition presence
+    - [x] Partition table scheme (GPT or MBR) Only valid entries in the bounded prefix. GPT header and array checksums must match.
+    - [x] El Torito boot specification / EFI boot partition presence [El Torito](https://github.com/tianocore/edk2/blob/master/MdePkg/Include/IndustryStandard/ElTorito.h) uses the first catalog sector. [EFI system partition](https://github.com/tianocore/edk2/blob/master/MdePkg/Include/Guid/Gpt.h) uses the partition type.
     - [x] Block size in bytes
-  - [ ] Virtual Machine Disks & Appliances (VDI, VMDK, VHD, OVA, OVF)
+  - [x] Virtual Machine Disks & Appliances (VDI, VMDK, VHD, OVA, OVF)
     - [x] Virtual disk capacity / Maximum provisioned size
-    - [ ] Actual allocated file size
-    - [ ] Allocation type (Dynamic / Thin provisioned vs Fixed / Pre-allocated)
-    - [ ] Virtual disk format version
+    - [x] Actual allocated file size On disk counts host filesystem blocks for this file only. Never follows references to external extents or parent images.
+    - [x] Allocation type (Dynamic / Thin provisioned vs Fixed / Pre-allocated) VDI kind, VMDK extent type or descriptor createType. QCOW2 indicates copy-on-write without inferring preallocation.
+    - [x] Virtual disk format version
     - [x] Guest operating system identifier
     - [x] Virtual CPU count, memory and number of systems
-    - [ ] Virtual hardware revision
-    - [ ] Snapshot count / Parent snapshot chain depth
+    - [x] Virtual hardware revision Current VirtualBox Hardware version, first OVF hardware family or saved VMware revision.
+    - [x] Snapshot count / Parent snapshot chain depth Internal QCOW2 snapshots and VirtualBox snapshot records only.
   - [ ] BitTorrent Metainfo Files (Torrent)
     - [ ] Content name
     - [x] Total payload size (cumulative size of all torrent files)
