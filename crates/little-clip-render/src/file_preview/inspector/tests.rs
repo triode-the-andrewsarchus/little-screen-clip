@@ -240,3 +240,34 @@ fn volume_rendering_does_not_route_dicom_pixels_to_the_device() {
         Some(Preview::Page(_))
     ));
 }
+
+#[test]
+fn audacity_card_prioritizes_the_clip_and_label() {
+    let renderer = crate::ScreenRenderer::fallback(Default::default());
+    let item = ClipItem::from_files(vec![fixture("workshop.aup")]);
+    let preview = renderer.file_preview(&item).unwrap();
+    let Preview::Summary(card) = &*preview else {
+        panic!("Expected a project summary")
+    };
+    assert!(card.title.contains("Audacity"));
+    assert!(card.rows.iter().any(|(name, _)| name == "Room tone"));
+    assert!(card.rows.iter().any(|(name, _)| name == "Splice"));
+}
+
+#[test]
+#[ignore = "Set LITTLE_CLIP_TEST_AUDACITY to a folder with rich-3.aup3, rich-4.aup4 and edit.lscdaw"]
+fn saved_timelines_reach_the_little_screen() {
+    let folder = PathBuf::from(std::env::var_os("LITTLE_CLIP_TEST_AUDACITY").unwrap());
+    let renderer = crate::ScreenRenderer::fallback(Default::default());
+    for name in ["rich-3.aup3", "rich-4.aup4", "edit.lscdaw"] {
+        let item = ClipItem::from_files(vec![folder.join(name)]);
+        let preview = renderer.file_preview(&item).unwrap();
+        let Preview::Summary(card) = &*preview else {
+            panic!("Expected a project summary for {name}")
+        };
+        assert!(
+            card.subtitle.contains("tracks") && !card.rows.is_empty(),
+            "{name}"
+        );
+    }
+}

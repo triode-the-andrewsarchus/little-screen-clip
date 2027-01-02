@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://audacity.sourceforge.net/xml/" rate="48000" version="1.3.0">
+  <wavetrack name="Workshop" rate="48000">
+    <waveclip offset="0.25" name="Room tone">
+      <sequence numsamples="48000">
+        <waveblock start="0"><silentblockfile len="48000"/></waveblock>
+      </sequence>
+    </waveclip>
+  </wavetrack>
+  <labeltrack name="Markers">
+    <label t="0.5" t1="0.7" title="Splice"/>
+  </labeltrack>
+</project>

@@ -480,6 +480,21 @@ fn structured_records_reach_strips_readers_and_inline_canvas_controls() {
 }
 
 #[test]
+fn audacity_timeline_reaches_the_strip_and_the_canvas_without_opening_an_editor() {
+    check_fixtures(&["workshop.aup"]);
+}
+
+#[test]
+#[ignore = "Set LITTLE_CLIP_TEST_AUDACITY to a folder with rich-3.aup3, rich-4.aup4 and edit.lscdaw"]
+fn saved_timelines_reach_the_strip_and_canvas() {
+    let folder = PathBuf::from(std::env::var_os("LITTLE_CLIP_TEST_AUDACITY").unwrap());
+    let root = Arc::new(DocumentResources::in_directory(&folder).unwrap());
+    for name in ["rich-3.aup3", "rich-4.aup4", "edit.lscdaw"] {
+        check_inspection_route(&folder.join(name), name, root.clone(), &false.into());
+    }
+}
+
+#[test]
 fn visual_records_reach_the_file_and_canvas_readers() {
     check_fixtures(&[
         "harbor.xmp",
