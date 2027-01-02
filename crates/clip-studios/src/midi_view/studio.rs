@@ -2,6 +2,15 @@ use super::*;
 
 type CopyAction<'a> = dyn FnMut(&mut MidiViewerState, f64) + 'a;
 
+enum HeaderAction {
+    Timeline,
+    Play,
+    Pause,
+    Stop,
+    Copy,
+    ClearSelection,
+}
+
 impl MidiViewerState {
     fn open_timeline(&mut self) {
         use crate::arrangement::handoff::{Position, Source};
@@ -124,6 +133,29 @@ impl MidiViewerState {
         false
     }
 
+    fn handle_header(
+        &mut self,
+        action: HeaderAction,
+        now: f64,
+        copy_dispatch: &mut Option<&mut CopyAction<'_>>,
+    ) {
+        match action {
+            HeaderAction::Timeline => self.open_timeline(),
+            HeaderAction::Play => self.play_selection(),
+            HeaderAction::Pause => self.pause(),
+            HeaderAction::Stop => self.stop(),
+            HeaderAction::Copy => {
+                if let Some(copy) = copy_dispatch {
+                    copy(self, now);
+                }
+            }
+            HeaderAction::ClearSelection => {
+                self.selected_region = None;
+                self.play_stop_time = None;
+            }
+        }
+    }
+
     fn score_summary(&self) -> String {
         let data = &self.data;
         let note = if data.total_notes == 1 {
@@ -223,11 +255,7 @@ impl MidiViewerState {
                 let is_playing = self.is_playing;
                 let zoom_pct = ((duration_sec / self.view_duration_sec.max(0.01)) * 100.0).round() as u32;
 
-                let mut play_clicked = false;
-                let mut pause_clicked = false;
-                let mut stop_clicked = false;
-                let mut copy_clicked = false;
-                let mut clear_sel_clicked = false;
+                let mut header=None;
                 let mut clear_solo_clicked = false;
                 let mut toggled_solo_track = None;
                 let mut zoom_action = None;
@@ -248,12 +276,10 @@ impl MidiViewerState {
                 }
                 let editable = copy_dispatch.is_some() && self.original.is_some();
                 let zoom_in_header = ui.available_width() >= if editable { 850.0 } else { 760.0 };
-                let mut timeline = false;
                 let clicked_hatch = shell.render_header(ui, |ui| {
-                    if editable {
-                        timeline = ui.add_enabled(!self.export_pending(), egui::Button::new("Timeline"))
+                    if editable && ui.add_enabled(!self.export_pending(), egui::Button::new("Timeline"))
                             .on_hover_text("Edit notes, expression and timing in a multitrack timeline")
-                            .clicked();
+                            .clicked() { header=Some(HeaderAction::Timeline);
                     }
                     if zoom_in_header {
                         zoom_action = ui_ext::zoom_control_bar(ui, zoom_pct, palette);
@@ -296,7 +322,7 @@ impl MidiViewerState {
                                         crate::ui_ext::CONTROL_HEIGHT,
                                     ));
                                 if ui.add(pause_btn).clicked() {
-                                    pause_clicked = true;
+                                    header=Some(HeaderAction::Pause);
                                 }
                             } else {
                                 let play_btn = clip_ui::buttons::ButtonRole::Primary
@@ -309,14 +335,14 @@ Some(Icon::Play), "Play [Space]",
                                         crate::ui_ext::CONTROL_HEIGHT,
                                     ));
 if ui.add_enabled(!self.is_synthesizing,play_btn).clicked() {
-                                    play_clicked = true;
+                                    header=Some(HeaderAction::Play);
                                 }
                             }
 
                             let stop_btn = clip_ui::buttons::ButtonRole::Secondary
                                 .button_with_icon(Some(Icon::Stop), "Stop", palette);
                             if ui.add(stop_btn).clicked() {
-                                stop_clicked = true;
+                                header=Some(HeaderAction::Stop);
                             }
 
                             ui.add_space(crate::ui_ext::SPACE_SM);
@@ -352,13 +378,13 @@ if ui.add_enabled(!self.is_synthesizing,play_btn).clicked() {
                                 Some((s, e)) => (e - s).abs() > 0.05,
                                 None => false,
                             };
-                            copy_clicked = copy_dispatch.is_some() && self.copy_button(ui, palette, has_sel);
+                            if copy_dispatch.is_some() && self.copy_button(ui, palette, has_sel) { header=Some(HeaderAction::Copy); }
 
                             ui.add_space(crate::ui_ext::SPACE_XS);
                                     let x_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(Some(Icon::Close), "", palette)
                                         .min_size(egui::Vec2::splat(crate::ui_ext::CONTROL_HEIGHT));
 if ui.add_enabled(has_sel, x_btn).on_hover_text("Clear selection [Esc]").clicked() {
-                                        clear_sel_clicked = true;
+                                        header=Some(HeaderAction::ClearSelection);
                                     }
 
                             if !zoom_in_header {
@@ -376,25 +402,10 @@ if ui.add_enabled(has_sel, x_btn).on_hover_text("Clear selection [Esc]").clicked
                 if shell.is_closed() {
                     self.stop();
                 }
-                if timeline {
-                    self.open_timeline();
-                    return;
-                }
-                if play_clicked {
-                    self.play_selection();
-                }
-                if pause_clicked {
-                    self.pause();
-                }
-                if stop_clicked {
-                    self.stop();
-                }
-                if copy_clicked && let Some(copy_dispatch) = &mut copy_dispatch {
-                    copy_dispatch(self, now);
-                }
-                if clear_sel_clicked {
-                    self.selected_region = None;
-                    self.play_stop_time = None;
+                if let Some(action)=header {
+                    let leave=matches!(action,HeaderAction::Timeline);
+                    self.handle_header(action,now,&mut copy_dispatch);
+                    if leave {return;}
                 }
                 if let Some(action) = zoom_action {
                     match action {

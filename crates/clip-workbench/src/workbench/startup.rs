@@ -12,21 +12,11 @@ impl WorkbenchApp {
         self.status_msg.clear();
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Startup arguments mirror independent CLI launch modes shared by the desktop host"
-    )]
     pub(crate) fn new(
         ctx: egui::Context,
         start_with_diff: bool,
         start_with_binary_diff: bool,
-        initial_audio: Option<PathBuf>,
-        initial_image: Option<PathBuf>,
-        initial_pdf: Option<PathBuf>,
-        initial_midi: Option<PathBuf>,
-        initial_scene: Option<PathBuf>,
-        initial_sheet: Option<PathBuf>,
-        initial_text: Option<PathBuf>,
+        files: StartupFiles,
         open_component_gallery: bool,
         start_node_machine: bool,
         start_auto_actions: bool,
@@ -41,7 +31,7 @@ impl WorkbenchApp {
         let canvas_state = NodeCanvasState::new();
         let recipes = load_all_recipes();
 
-        let audio_preview = initial_audio.map(|p| {
+        let audio_preview = files.audio.map(|p| {
             let title = p
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
@@ -54,23 +44,24 @@ impl WorkbenchApp {
         if let Some(audio) = audio_preview {
             startup_viewers.push_back(ViewerSession::Shared(Studio::Audio(Box::new(audio))));
         }
-        if let Some(path) = initial_image {
+        if let Some(path) = files.image {
             startup_viewers.push_back(ViewerSession::ImageLoading(ImageLoadJob::new(
                 ImageLoadSource::File(path),
             )));
         }
-        if let Some(path) = initial_pdf {
+        if let Some(path) = files.pdf {
             startup_viewers.push_back(ViewerSession::Shared(Studio::Pdf(
                 PdfEditorState::new(path).into(),
             )));
         }
-        if let Some(path) = initial_scene {
+        if let Some(path) = files.scene {
             startup_viewers.push_back(scene_file_viewer(path, &config));
         }
         let startup_file_loads = [
-            initial_sheet.map(StartupFileLoad::Sheet),
-            initial_text.map(StartupFileLoad::Text),
-            initial_midi.map(StartupFileLoad::Midi),
+            files.sheet.map(StartupFileLoad::Sheet),
+            files.text.map(StartupFileLoad::Text),
+            files.midi.map(StartupFileLoad::Midi),
+            files.timeline,
         ]
         .into_iter()
         .flatten()

@@ -1263,11 +1263,54 @@ fn release_vectors(
     }
 }
 
+#[derive(Default)]
+struct StartupFiles {
+    audio: Option<PathBuf>,
+    image: Option<PathBuf>,
+    pdf: Option<PathBuf>,
+    midi: Option<PathBuf>,
+    scene: Option<PathBuf>,
+    sheet: Option<PathBuf>,
+    text: Option<PathBuf>,
+    timeline: Option<StartupFileLoad>,
+}
+
+impl StartupFiles {
+    fn parse(args: &[std::ffi::OsString]) -> Self {
+        let path = |flags: &[&str]| {
+            args.windows(2)
+                .find(|pair| pair[0].to_str().is_some_and(|arg| flags.contains(&arg)))
+                .map(|pair| PathBuf::from(&pair[1]))
+        };
+        let timeline = args.iter().position(|a| a == "--timeline").map(|at| {
+            StartupFileLoad::Timeline(
+                args.get(at + 1)
+                    .filter(|s| !s.as_encoded_bytes().starts_with(b"-"))
+                    .map(PathBuf::from),
+            )
+        });
+        Self {
+            audio: path(&["--audio", "-a"]),
+            image: path(&["--image", "-i"]),
+            pdf: path(&["--pdf"]),
+            midi: path(&["--midi"]),
+            scene: path(&["--scene"]),
+            sheet: path(&["--sheet", "--spreadsheet"]),
+            text: path(&["--text", "-t"]),
+            timeline,
+        }
+    }
+}
+
 pub fn run_workbench() -> Result<(), eframe::Error> {
     if worker_cli::run() {
         return Ok(());
     }
-    let args: Vec<String> = std::env::args().collect();
+    let raw: Vec<_> = std::env::args_os().collect();
+    let args: Vec<_> = raw
+        .iter()
+        .map(|v| v.to_string_lossy().into_owned())
+        .collect();
     match args.get(1).map(String::as_str) {
         #[cfg(feature = "docs")]
         Some("--internal-doc-screen") => {
@@ -1311,24 +1354,8 @@ pub fn run_workbench() -> Result<(), eframe::Error> {
     let is_binary_diff = args
         .iter()
         .any(|a| a == "--binary-diff" || a == "--binary" || a == "-b");
-    let input_path = |flags: &[&str]| {
-        args.windows(2)
-            .find(|pair| flags.contains(&pair[0].as_str()))
-            .map(|pair| PathBuf::from(&pair[1]))
-    };
-    let initial_audio = input_path(&["--audio", "-a"]);
-    let initial_image = input_path(&["--image", "-i"]);
-    let initial_pdf = input_path(&["--pdf"]);
-    let initial_midi = input_path(&["--midi"]);
-    let timeline = args.iter().position(|a| a == "--timeline").map(|at| {
-        args.get(at + 1)
-            .filter(|s| !s.starts_with('-'))
-            .map(PathBuf::from)
-    });
+    let files = StartupFiles::parse(&raw);
     let open_component_gallery = args.iter().any(|a| a == "--component-gallery");
-    let initial_scene = input_path(&["--scene"]);
-    let initial_sheet = input_path(&["--sheet", "--spreadsheet"]);
-    let initial_text = input_path(&["--text", "-t"]);
     let start_node_machine = args.iter().any(|a| a == "--nodes" || a == "--node-machine");
     let start_auto_actions = args
         .iter()
@@ -1386,25 +1413,12 @@ pub fn run_workbench() -> Result<(), eframe::Error> {
                 cc.egui_ctx.clone(),
                 is_diff,
                 is_binary_diff,
-                initial_audio,
-                initial_image,
-                initial_pdf,
-                initial_midi,
-                initial_scene,
-                initial_sheet,
-                initial_text,
+                files,
                 open_component_gallery,
                 start_node_machine,
                 start_auto_actions,
             );
             app.tools.attach(cc);
-            if let Some(project) = timeline {
-                app.startup_file_loads
-                    .push_back(StartupFileLoad::Timeline(project));
-                if app.startup_comparison.is_none() && !app.modal_active() {
-                    app.advance_startup();
-                }
-            }
             app.vector_runtime = vector_runtime;
             Ok(Box::new(app))
         }),

@@ -260,18 +260,38 @@ impl WorkbenchApp {
             return true;
         }
 
+        self.preview_feedback(ctx, loading, show_loading);
+        if close {
+            self.link_back = None;
+            self.cancel_preview_loads();
+            if !self.retain_current_image_session() {
+                self.pending_image_close = true;
+                ctx.request_repaint_after(Duration::from_millis(16));
+                return true;
+            }
+            self.pending_image_close = false;
+            self.active_image_key = None;
+            self.advance_startup();
+            self.dirty_mirror |= pdf_dirty;
+            ctx.request_repaint();
+        }
+        true
+    }
+
+    fn preview_feedback(&mut self, ctx: &egui::Context, loading: Option<&str>, show_loading: bool) {
+        const ERRORS: [&str; 7] = [
+            "Image preview failed:",
+            "Text preview failed:",
+            "Spreadsheet:",
+            "Spreadsheet load failed:",
+            "MIDI load failed:",
+            "Timeline load failed:",
+            "Document preview",
+        ];
         let failed = self
             .status_msg
             .message(ui_ext::feedback_time())
-            .is_some_and(|message| {
-                message.starts_with("Image preview failed:")
-                    || message.starts_with("Text preview failed:")
-                    || message.starts_with("Spreadsheet:")
-                    || message.starts_with("Spreadsheet load failed:")
-                    || message.starts_with("MIDI load failed:")
-                    || message.starts_with("Timeline load failed:")
-                    || message.starts_with("Document preview")
-            });
+            .is_some_and(|message| ERRORS.iter().any(|prefix| message.starts_with(prefix)));
         if show_loading || (loading.is_none() && failed) {
             egui::Area::new(egui::Id::unique("image_load_status"))
                 .order(egui::Order::Foreground)
@@ -307,21 +327,6 @@ impl WorkbenchApp {
                 ctx.request_repaint_after(Duration::from_millis(40));
             }
         }
-        if close {
-            self.link_back = None;
-            self.cancel_preview_loads();
-            if !self.retain_current_image_session() {
-                self.pending_image_close = true;
-                ctx.request_repaint_after(Duration::from_millis(16));
-                return true;
-            }
-            self.pending_image_close = false;
-            self.active_image_key = None;
-            self.advance_startup();
-            self.dirty_mirror |= pdf_dirty;
-            ctx.request_repaint();
-        }
-        true
     }
 
     pub(crate) fn render_prompt_modal(&mut self, ctx: &egui::Context) -> bool {

@@ -730,13 +730,10 @@ fn startup_initial_text_file_opens_text_viewer() {
         egui::Context::default(),
         false,
         false,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        Some(text_path),
+        StartupFiles {
+            text: Some(text_path),
+            ..Default::default()
+        },
         false,
         false,
         false,
@@ -766,13 +763,11 @@ fn startup_sheet_and_text_load_in_order_without_blocking_construction() {
         egui::Context::default(),
         false,
         false,
-        None,
-        None,
-        None,
-        None,
-        None,
-        Some(sheet_path),
-        Some(text_path),
+        StartupFiles {
+            sheet: Some(sheet_path),
+            text: Some(text_path),
+            ..Default::default()
+        },
         false,
         false,
         false,
@@ -823,13 +818,7 @@ fn startup_view_options_select_node_machine_and_auto_actions() {
         egui::Context::default(),
         false,
         false,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
+        Default::default(),
         false,
         true,
         false,
@@ -840,13 +829,7 @@ fn startup_view_options_select_node_machine_and_auto_actions() {
         egui::Context::default(),
         false,
         false,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
+        Default::default(),
         false,
         false,
         true,
@@ -957,4 +940,19 @@ fn wayland_respects_compositor_sizing_without_reapplying_the_x11_default() {
     let x11 = workbench_viewport(SessionKind::X11);
     assert_eq!(x11.inner_size, Some(egui::vec2(960.0, 540.0)));
     assert_eq!(x11.resizable, Some(true));
+}
+
+#[test]
+fn timeline_startup_keeps_unix_paths_and_can_open_an_empty_session() {
+    use std::os::unix::ffi::OsStringExt;
+    let path = std::ffi::OsString::from_vec(b"take-\xff.aup4".to_vec());
+    let inputs = StartupFiles::parse(&["--timeline".into(), path.clone()]);
+    assert!(matches!(inputs.timeline, Some(StartupFileLoad::Timeline(Some(p))) if p == path));
+    let args = StartupFiles::parse(&["--timeline".into(), "--midi".into(), "a.mid".into()]);
+    assert!(matches!(
+        args.timeline,
+        Some(StartupFileLoad::Timeline(None))
+    ));
+    assert_eq!(args.midi.as_deref(), Some(std::path::Path::new("a.mid")));
+    assert!(StartupFiles::parse(&[]).timeline.is_none());
 }
