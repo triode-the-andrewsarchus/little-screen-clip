@@ -1,0 +1,156 @@
+//! Sounding pitch shared by the roll, interval inspector and sample player.
+//! Pitch includes the tuning table, individual gestures and channel bends.
+use crate::{Curve, Note, Point, Sequence, Shape};
+
+#[derive(Clone, Copy)]
+struct Bend {
+    rpn: [u8; 2],
+    range: f32,
+    value: f32,
+}
+impl Default for Bend {
+    fn default() -> Self {
+        Self {
+            rpn: [127; 2],
+            range: 2.,
+            value: 0.,
+        }
+    }
+}
+impl Bend {
+    fn update(&mut self, status: u8, a: u8, b: u8) -> bool {
+        match (status, a) {
+            (0xb0, 101) => self.rpn[0] = b,
+            (0xb0, 100) => self.rpn[1] = b,
+            (0xb0, 6) if self.rpn == [0, 0] => self.range = b as f32,
+            (0xb0, 38) if self.rpn == [0, 0] => self.range = self.range.floor() + b as f32 / 100.,
+            (0xb0, 121) => self.value = 0.,
+            (0xe0, _) => self.value = (f32::from(a) + 128. * f32::from(b) - 8192.) / 8192.,
+            _ => return false,
+        }
+        true
+    }
+}
+
+/// A step curve per original MIDI channel. Tracks with native MPE note
+/// gestures also inherit master-channel pitch adjustments.
+pub struct Bends([Curve; 16]);
+
+impl Bends {
+    pub fn new(s: &Sequence) -> Self {
+        let mut tracks = Self(std::array::from_fn(|_| Curve {
+            shape: Shape::Hold,
+            points: vec![],
+        }));
+        let mut state = [Bend::default(); 16];
+        let mut ordered: Vec<_> = s.events.iter().filter(|e| e.data.len() == 3).collect();
+        ordered.sort_by(|a, b| a.beat.total_cmp(&b.beat));
+        for event in ordered {
+            let [cmd, a, b] = event.data[..] else {
+                continue;
+            };
+            let ch = (cmd & 15) as usize;
+            let bend = &mut state[ch];
+            if bend.update(cmd & 0xf0, a, b) {
+                tracks.0[ch]
+                    .points
+                    .push(Point::new(event.beat, bend.value * bend.range * 100.));
+            }
+        }
+        tracks
+    }
+    fn value(&self, channel: u8, beat: f64) -> f64 {
+        let curve = &self.0[usize::from(channel & 15)];
+        if curve.points.first().is_none_or(|p| p.time > beat) {
+            return 0.;
+        }
+        f64::from(curve.at(beat, 0.))
+    }
+    pub fn pitch(&self, s: &Sequence, n: &Note, beat: f64) -> f64 {
+        let t = beat.clamp(n.beat, n.end());
+        let master = if s.mpe && n.channel != 0 {
+            self.value(0, t)
+        } else {
+            0.
+        };
+        s.tuning.pitch(n.key) + (n.detune(t) + master + self.value(n.channel, t)) / 100.
+    }
+    pub fn breakpoints(&self, channel: u8) -> &[Point] {
+        &self.0[usize::from(channel & 15)].points
+    }
+}
+
+/// Signed, continuous interval. Tension is an editing aid, not a judgment of
+/// harmony: an interpolation between twelve interval classes, with some
+/// extra emphasis on close detuning away from stable partials.
+#[derive(Clone, Copy, Debug)]
+pub struct Interval {
+    pub semitones: f64,
+    pub class: usize,
+    pub cents: f32,
+    pub tension: f32,
+}
+impl Interval {
+    pub fn new(from: f64, to: f64) -> Self {
+        let semitones = to - from;
+        let distance = semitones.abs();
+        const WEIGHT: [f32; 13] = [
+            0., 1., 0.66, 0.34, 0.27, 0.18, 0.90, 0.10, 0.32, 0.29, 0.70, 0.94, 0.,
+        ];
+        let x = distance % 12.;
+        let i = x.floor() as usize;
+        let t = x.fract() as f32;
+        let smooth = t * t * (3. - 2. * t);
+        let base = WEIGHT[i] + (WEIGHT[i + 1] - WEIGHT[i]) * smooth;
+        Self {
+            semitones,
+            class: distance.round() as usize % 12,
+            cents: ((distance - distance.round()) * 100.) as f32,
+            tension: (base + 0.18 * 4. * t * (1. - t)).min(1.),
+        }
+    }
+    pub fn label(&self) -> String {
+        let octaves = self.semitones.abs().round() as u32 / 12;
+        let mut label = [
+            "unison", "m2", "M2", "m3", "M3", "P4", "tritone", "P5", "m6", "M6", "m7", "M7",
+        ][self.class]
+            .to_owned();
+        if octaves > 0 {
+            label = if self.class == 0 {
+                format!("{octaves} oct")
+            } else {
+                format!("{octaves} oct + {label}")
+            };
+        }
+        if self.cents.abs() >= 0.05 {
+            label.push_str(&format!(" {:+.1}¢", self.cents));
+        }
+        if self.semitones.abs() > 0.0005 {
+            label.insert_str(0, if self.semitones > 0. { "↑ " } else { "↓ " });
+        }
+        label
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reference_and_target_bend_independently() {
+        let mut seq = Sequence::default();
+        let mut a = Note::new(1, 0., 1., 0, 1.);
+        let mut b = Note::new(2, 0., 1., 7, 1.);
+        b.channel = 1;
+        a.pitch.set(Point::new(0., 0.));
+        a.pitch.set(Point::new(1., 50.));
+        seq.events.push(crate::Event {
+            beat: 0.5,
+            data: vec![0xe1, 0, 48],
+        });
+        let bends = Bends::new(&seq);
+        let at = |t| Interval::new(bends.pitch(&seq, &a, t), bends.pitch(&seq, &b, t));
+        assert_eq!(at(0.).label(), "↑ P5");
+        assert_eq!(at(0.5).label(), "↑ tritone +25.0¢");
+        assert!(at(1.).tension > at(0.).tension);
+    }
+}

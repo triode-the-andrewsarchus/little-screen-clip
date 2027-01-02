@@ -6,10 +6,13 @@ pub mod stretch;
 
 mod automation;
 mod edit;
+pub mod performance;
+pub mod pitch;
 pub mod rhythm;
 mod sequence;
 pub use sequence::*;
 mod media;
+pub mod midi;
 mod model;
 pub use media::{Audio, Bank, Page, PageCache, Peak, STRIDE, Session};
 mod time;
