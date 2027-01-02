@@ -192,12 +192,17 @@ impl Studio {
             }
             if !available{ui.weak("Add another instrument to stack rolls.");}
             ui.separator();
+            let mut shape = !h.uniform_notes;
+            if ui.checkbox(&mut shape, "Shape notes by tension")
+                .on_hover_text("Higher tension narrows both edges. The center follows pitch.").changed() {
+                h.uniform_notes = !shape;
+            }
             ui.small("Hue follows interval. Saturation estimates tension. Lightness marks scale membership.");
             ui.horizontal_wrapped(|ui|{
                 for i in 0..12{
                     let step=Interval::new(60.,60.+i as f64);
                     let name=step.label();
-                    let color=crate::ui_ext::trace_ink(ui.visuals().window_fill(),harmony::interval_color(step,ink.dark,true));
+                    let color=crate::ui_ext::trace_ink(ui.visuals().window_fill(),harmony::interval_color(step,ink.dark,1.));
                     ui.colored_label(color,name.trim_start_matches("↑ "));
                 }
             });

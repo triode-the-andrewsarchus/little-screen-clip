@@ -64,7 +64,11 @@ impl Studio {
                         c: &c,
                         layer,
                         ink,
-                        ghost: true,
+                        ghost: Some(if c.reference == harmony::Reference::Track(id) {
+                            ink.focus.gamma_multiply(0.40)
+                        } else {
+                            ink.soft.gamma_multiply(0.30)
+                        }),
                     },
                 );
             }
@@ -74,7 +78,7 @@ impl Studio {
             c: &c,
             layer: c.own,
             ink,
-            ghost: false,
+            ghost: None,
         };
         self.ribbons(&plane, &score);
         if let Some(note) = proposal
@@ -91,7 +95,7 @@ impl Studio {
                     c: &c,
                     layer,
                     ink,
-                    ghost: false,
+                    ghost: None,
                 },
             );
         }
@@ -124,7 +128,7 @@ impl Studio {
             if n.end() <= lo {
                 continue;
             }
-            let selected = !score.ghost && self.roll.selected.contains(&n.id);
+            let selected = score.ghost.is_none() && self.roll.selected.contains(&n.id);
             score.note(
                 ui,
                 n,
@@ -158,7 +162,7 @@ impl Row<'_> {
         let seq = self.guide.own.seq;
         let steps = seq.tuning.cents.len() - 1;
         let root = self.guide.show_scale && seq.scale.degree(self.key.into(), steps) == 0;
-        (root, self.guide.in_scale(self.key as f64))
+        (root, self.guide.scale_weight(self.key as f64) > 0.)
     }
     fn key(&self, ui: &Ui, picked: bool, over: bool) {
         let s = self.guide.own.seq;
@@ -198,7 +202,8 @@ impl Row<'_> {
         let mut label = r.shrink2(vec2(7., 0.));
         let pitch = self.guide.own.entry(self.key, self.time);
         if let Some(iv) = self.guide.interval(None, self.time, pitch) {
-            let tint = self.guide.color(self.ink, None, self.key, pitch, self.time);
+            let row = self.guide.projection.row(pitch, self.key);
+            let tint = self.guide.color(self.ink, Some(iv), row);
             let end = label.max.x;
             label.max.x = label.max.x.min((label.min.x + 38.).max(end - 98.));
             let guide = Rect::from_x_y_ranges(label.right() + 2.0..=end, label.y_range());
@@ -233,7 +238,11 @@ impl Row<'_> {
         if self.hover {
             let pitch = self.guide.own.entry(self.key, self.time);
             fill = fill.lerp_to_gamma(
-                self.guide.color(self.ink, None, self.key, pitch, self.time),
+                self.guide.color(
+                    self.ink,
+                    self.guide.interval(None, self.time, pitch),
+                    self.guide.projection.row(pitch, self.key),
+                ),
                 0.23,
             );
         }
@@ -277,7 +286,7 @@ struct Score<'a> {
     c: &'a Context<'a>,
     layer: Layer<'a>,
     ink: Ink,
-    ghost: bool,
+    ghost: Option<egui::Color32>,
 }
 impl Score<'_> {
     fn y(&self, n: &Note, time: f64) -> f32 {
@@ -319,7 +328,7 @@ impl Score<'_> {
             .map(|i| lo + (hi - lo) * i as f64 / count as f64)
             .collect();
         knots(&mut times, self.layer, n, lo, hi);
-        if !self.ghost
+        if self.ghost.is_none()
             && let Some(other) = self.c.other
         {
             let mut at = lo;
@@ -332,7 +341,7 @@ impl Score<'_> {
                 }
                 at = stop;
             }
-        } else if !self.ghost
+        } else if self.ghost.is_none()
             && let Some((layer, note)) = self.c.anchor(Some(n), lo)
         {
             knots(&mut times, layer, note, lo, hi);
@@ -349,7 +358,7 @@ impl Score<'_> {
         let d = self.b.row
             * match style {
                 Style::Pedal => 0.11,
-                _ if self.ghost => 0.26,
+                _ if self.ghost.is_some() => 0.26,
                 _ => 0.39,
             };
         let outline = matches!(style, Style::Proposal | Style::Selected);
@@ -359,13 +368,17 @@ impl Score<'_> {
             let pitch = self.layer.pitch(n, beat);
             let row = self.c.projection.row(pitch, n.key);
             let center = pos2(self.b.x(beat), self.b.y(row));
-            let color = if self.ghost {
-                self.ink.soft.gamma_multiply(0.30)
+            let (color, half) = if let Some(ghost) = self.ghost {
+                (ghost, d)
             } else {
-                self.c.color(self.ink, Some(n), n.key, pitch, beat)
+                let interval = self.c.interval(Some(n), beat, pitch);
+                (
+                    self.c.color(self.ink, interval, row),
+                    d - self.c.inset(interval, d),
+                )
             };
-            let a = center - vec2(0., d);
-            let b = center + vec2(0., d);
+            let a = center - vec2(0., half);
+            let b = center + vec2(0., half);
             path.colored_vertex(a, color);
             path.colored_vertex(b, color);
             let k = 2 * i as u32;
@@ -387,8 +400,9 @@ impl Score<'_> {
             }
         }
         let onset = path.vertices[0].color;
+        let first_half = line[0].y - path.vertices[0].pos.y;
         ui.painter().add(Shape::mesh(path));
-        if self.ghost || style == Style::Pedal {
+        if self.ghost.is_some() || style == Style::Pedal {
             return;
         }
         if outline {
@@ -403,7 +417,7 @@ impl Score<'_> {
             ui.painter()
                 .add(Shape::closed_line(top, Stroke::new(1.4, self.ink.text)));
         }
-        self.detail(ui, n, line, d, onset);
+        self.detail(ui, n, line, first_half, onset);
     }
     fn detail(&self, ui: &Ui, n: &Note, line: Vec<egui::Pos2>, half: f32, onset: egui::Color32) {
         let p = ui.painter();

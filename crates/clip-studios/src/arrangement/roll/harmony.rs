@@ -57,6 +57,7 @@ pub(super) struct Harmony {
     pub reference: Reference,
     pub ghosts: BTreeSet<Id>,
     pub hide_scale: bool,
+    pub uniform_notes: bool,
     revision: u64,
     indexes: BTreeMap<Id, Guide>,
 }
@@ -107,6 +108,7 @@ impl Harmony {
             recording: take.map(|(seq, guide)| Layer { seq, guide }),
             reference: self.reference,
             show_scale: !self.hide_scale,
+            shape_tension: !self.uniform_notes,
             projection: Projection::new(&own.seq.tuning),
         })
     }
@@ -171,6 +173,7 @@ pub(super) struct Context<'a> {
     pub recording: Option<Layer<'a>>,
     pub reference: Reference,
     pub show_scale: bool,
+    pub shape_tension: bool,
     pub projection: Projection,
 }
 impl<'a> Context<'a> {
@@ -209,31 +212,38 @@ impl<'a> Context<'a> {
         let (layer, n) = self.anchor(current, beat)?;
         Some(Interval::new(layer.pitch(n, beat), pitch))
     }
-    pub fn in_scale(&self, row: f64) -> bool {
+    /// A fractional note crosses the boundary gradually. Distance is
+    /// measured in local scale steps, including for uneven Scala tunings.
+    pub fn scale_weight(&self, row: f64) -> f32 {
         let s = self.own.seq;
-        !self.show_scale
-            || s.scale.degrees.is_empty()
-            || (s
-                .scale
-                .contains(row.round() as i32, s.tuning.cents.len() - 1)
-                && (row - row.round()).abs() <= 0.34)
+        if !self.show_scale || s.scale.degrees.is_empty() {
+            return 1.;
+        }
+        let key = row.round();
+        if !s.scale.contains(key as i32, s.tuning.cents.len() - 1) {
+            return 0.;
+        }
+        let u = ((0.5 - (row - key).abs()) / 0.32).clamp(0., 1.) as f32;
+        u * u * (3. - 2. * u)
     }
-    pub fn color(&self, ink: Ink, note: Option<&Note>, key: u8, pitch: f64, beat: f64) -> Color32 {
-        let in_scale = self.in_scale(self.projection.row(pitch, key));
-        self.interval(note, beat, pitch).map_or_else(
-            || {
-                if in_scale {
-                    ink.focus
-                } else {
-                    ink.focus.lerp_to_gamma(ink.panel, 0.35)
-                }
-            },
-            |i| interval_color(i, ink.dark, in_scale),
+    pub fn color(&self, ink: Ink, interval: Option<Interval>, row: f64) -> Color32 {
+        let weight = self.scale_weight(row);
+        interval.map_or_else(
+            || ink.focus.lerp_to_gamma(ink.panel, (1. - weight) * 0.35),
+            |i| interval_color(i, ink.dark, weight),
         )
+    }
+    /// Inset both edges by the same amount, keeping the sounding pitch
+    /// and the edit target fixed. Leave room inside for the note name.
+    pub fn inset(&self, interval: Option<Interval>, half: f32) -> f32 {
+        if !self.shape_tension {
+            return 0.;
+        }
+        (half - 5.5).clamp(0., 2.) * interval.map_or(0., |i| i.tension)
     }
 }
 
-pub(super) fn interval_color(interval: Interval, dark: bool, in_scale: bool) -> Color32 {
+pub(super) fn interval_color(interval: Interval, dark: bool, scale_weight: f32) -> Color32 {
     // Unison and fourth/fifth in cool colors, thirds/sixths green, seconds
     // and sevenths warm, tritone violet. Interpolate around the shorter arc.
     const HUES: [f32; 13] = [
@@ -245,11 +255,10 @@ pub(super) fn interval_color(interval: Interval, dark: bool, in_scale: bool) -> 
     let delta = (HUES[i + 1] - HUES[i] + 180.).rem_euclid(360.) - 180.;
     let h = (HUES[i] + delta * u * u * (3. - 2. * u)).rem_euclid(360.) / 360.;
     let s = 0.43 + 0.49 * interval.tension;
-    let l = match (dark, in_scale) {
-        (true, true) => 0.715f32,
-        (true, false) => 0.53,
-        (false, true) => 0.355,
-        (false, false) => 0.505,
+    let l = if dark {
+        0.53 + 0.185 * scale_weight
+    } else {
+        0.505 - 0.15 * scale_weight
     };
     let v = l + s * l.min(1. - l);
     // These are display HSL choices. Applying the gamma curve again to the
@@ -271,7 +280,9 @@ mod tests {
         };
         for step in 0..=120 {
             let i = Interval::new(61., 61. + step as f64 / 10.);
-            let light = |dark: bool, in_scale| lightness(interval_color(i, dark, in_scale));
+            let light = |dark: bool, in_scale: bool| {
+                lightness(interval_color(i, dark, f32::from(in_scale)))
+            };
             assert!(light(true, true) - light(true, false) > 0.17);
             assert!(light(false, false) - light(false, true) > 0.14);
         }
@@ -294,12 +305,37 @@ mod tests {
         h.refresh(&p, a, 1);
         let g = h.guide(&p, a, None).unwrap();
         let ink = Ink::new(&Default::default());
-        assert_ne!(
-            g.color(ink, None, 67, 67., 0.),
-            g.color(ink, None, 67, 67., 0.9)
-        );
+        let start = g.interval(None, 0., 67.);
+        let bent = g.interval(None, 0.9, 67.);
+        assert_ne!(g.color(ink, start, 67.), g.color(ink, bent, 67.));
+        assert!(g.inset(start, 7.) < g.inset(bent, 7.));
+        assert_eq!(g.inset(bent, 3.), 0.);
+        assert_eq!(g.inset(None, 7.), 0.);
         assert_eq!(g.interval(None, 0., 67.).unwrap().label(), "↑ P5");
         assert_eq!(g.interval(None, 0.5, 67.).unwrap().label(), "↑ P5 -50.0¢");
+    }
+    #[test]
+    fn scale_weight_crosses_unequal_degrees_smoothly_and_shape_can_be_disabled() {
+        let mut p = Project::new("test", 48000);
+        let id = p.add_track(Kind::Instrument, "one");
+        let s = &mut p.track_mut(id).unwrap().sequence;
+        s.tuning = Tuning::equal(19);
+        s.tuning.cents[1] = 47.;
+        s.scale.root = s.tuning.root;
+        s.scale.degrees = vec![0, 2];
+        let key = s.tuning.root;
+        let pitch = s.tuning.pitch(key);
+        let mut h = Harmony {
+            uniform_notes: true,
+            ..Default::default()
+        };
+        h.refresh(&p, id, 1);
+        let g = h.guide(&p, id, None).unwrap();
+        let weight = |bend| g.scale_weight(g.projection.row(pitch + bend, key));
+        assert_eq!(weight(0.), 1.);
+        assert!((weight(0.34 * 0.47) - 0.5).abs() < 1e-4);
+        assert_eq!(weight(0.47), 0.);
+        assert_eq!(g.inset(Some(Interval::new(60., 61.)), 9.), 0.);
     }
     #[test]
     fn microtonal_bends_map_to_fractional_rows() {

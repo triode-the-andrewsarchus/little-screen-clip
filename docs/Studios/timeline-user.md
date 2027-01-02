@@ -31,7 +31,7 @@ Open the scale menu to highlight a root and mode. Right-click a piano key to cha
 
 Open **↔** to choose a comparison. **Last placed** follows entry order even when you work backwards. **Previous in time** follows the earlier onset. Check other tracks to see their notes faintly behind yours. Choose **Reference** on one to compare with its sounding pitch.
 
-Hue identifies the interval, stronger saturation suggests more tension, and lightness distinguishes scale notes. The tension estimate describes the interval. How it feels also depends on the surrounding music. Hover to read the direction, exact cents and reference pitch. A pitch bend moves the note ribbon. The color can change on a straight note when the reference bends underneath it.
+Hue identifies the interval, stronger saturation suggests more tension, and lightness distinguishes scale notes. The tension estimate describes the interval. How it feels also depends on the surrounding music. Hover to read the direction, exact cents and reference pitch. A pitch bend moves the note ribbon. The color can change on a straight note when the reference bends underneath it. With **Shape notes by tension** enabled in **↔**, the two edges also draw closer together as tension rises. The center stays on pitch. The reference roll uses the accent color so you can pick it out among the other tracks.
 
 In the lower lane, **Velocity** shapes the attack and **Lift** sets note-off velocity. Select a note to draw **Pitch bend**, **Pressure** or **Timbre**. Hold **Shift** to snap bends to semitones. Right-click a point to remove it. Set the MPE bend range to match the receiving instrument.
 
