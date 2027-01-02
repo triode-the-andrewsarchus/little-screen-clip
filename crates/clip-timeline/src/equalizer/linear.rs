@@ -13,12 +13,16 @@ type Spectrum = [Complex64; BINS];
 
 // Each column is the response to one input channel. Apply the bands in
 // sequence since L/R gains need not commute with mid/side gains.
-fn matrix(bands: &[(Design, Channel)], hz: f64) -> Matrix {
-    let mut m = [[1., 0.], [0., 1.]];
+pub(super) fn matrix(bands: &[(Design, Channel)], hz: f64, linear: bool) -> [[Complex64; 2]; 2] {
+    let mut m = [[1., 0.], [0., 1.]].map(|row| row.map(Complex64::from));
     for (design, channel) in bands {
         let (re, im) = design.response(hz);
-        let gain = re.hypot(im);
-        if (gain - 1.).abs() < 1e-14 {
+        let gain = if linear {
+            Complex64::from(re.hypot(im))
+        } else {
+            Complex64::new(re, im)
+        };
+        if (gain - 1.).norm_sqr() < 1e-28 {
             continue;
         }
         match channel {
@@ -140,7 +144,7 @@ impl Linear {
                 return Err("Linear-phase EQ setup cancelled".into());
             }
             let hz = bin as f64 * f64::from(rate) / (2 * taps) as f64;
-            let response = matrix(bands, hz);
+            let response = matrix(bands, hz, true).map(|row| row.map(|z| z.re));
             if response.iter().flatten().any(|v| !(*v as f32).is_finite()) {
                 return Err("Linear-phase EQ response exceeds the audio range".into());
             }

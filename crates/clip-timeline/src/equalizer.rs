@@ -30,6 +30,17 @@ pub enum Phase {
 }
 
 impl Phase {
+    /// Stereo mean-square gain for decorrelated inputs. The order of the
+    /// matrices matters when mixing left/right with mid/side processing.
+    pub fn power(self, bands: &[(Design, Channel)], hz: f64) -> f64 {
+        linear::matrix(bands, hz, self != Self::Minimum)
+            .iter()
+            .flatten()
+            .map(|z| z.norm_sqr())
+            .sum::<f64>()
+            * 0.5
+    }
+
     pub fn taps(self) -> Option<usize> {
         match self {
             Self::Minimum => None,
@@ -201,21 +212,57 @@ impl Equalizer {
         let power = (0..120)
             .map(|i| {
                 let hz = 30. * (octaves * (i as f64 + 0.5) / 120.).exp2();
-                bands
-                    .iter()
-                    .map(|(design, channel)| {
-                        let (re, im) = design.response(hz);
-                        let energy = re * re + im * im;
-                        if *channel == Channel::Stereo {
-                            energy
-                        } else {
-                            (1. + energy) * 0.5
-                        }
-                    })
-                    .product::<f64>()
+                self.phase.power(&bands, hz)
             })
             .sum::<f64>()
             / 120.;
         (-10. * power.max(1e-9).log10()).clamp(-18., 12.) as f32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn left_right_and_mid_side_corrections_share_the_display_and_trim_response() {
+        for phase in [Phase::Minimum, Phase::Linear] {
+            for channels in [
+                [Channel::Left, Channel::Right],
+                [Channel::Mid, Channel::Side],
+            ] {
+                let bands = channels.map(|channel| Band {
+                    channel,
+                    ..Band::new(Shape::Bell, 1000., 12.)
+                });
+                let eq = Equalizer {
+                    bands: bands.into(),
+                    phase,
+                    auto_gain: true,
+                    ..Default::default()
+                };
+                let stereo = Equalizer {
+                    bands: vec![Band::new(Shape::Bell, 1000., 12.)],
+                    ..eq.clone()
+                };
+                assert!((phase.power(&eq.designs(48000), 1000.).log10() * 10. - 12.).abs() < 0.001);
+                assert!((eq.compensation(48000) - stereo.compensation(48000)).abs() < 0.0001);
+            }
+        }
+    }
+
+    #[test]
+    fn opposite_gains_on_one_side_cancel_before_auto_gain() {
+        let eq = Equalizer {
+            bands: [12., -12.]
+                .map(|db| Band {
+                    channel: Channel::Left,
+                    ..Band::new(Shape::Bell, 700., db)
+                })
+                .into(),
+            auto_gain: true,
+            ..Default::default()
+        };
+        assert!(eq.compensation(48000).abs() < 0.001);
     }
 }
