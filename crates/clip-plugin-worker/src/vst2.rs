@@ -1,0 +1,106 @@
+use crate::{BLOCK, PARAM_LIMIT, Parameter, Reply, audio::Stream, label};
+use anyhow::{Context, Result, ensure};
+use effekt::{
+    core::{
+        AudioBuffer, Event, EventBody, EventList, MidiData, Plugin, PluginCore, PluginScanner,
+        ProcessContext, ProcessStatus, TransportInfo, buffer::BusRange, info::ParameterFlags,
+    },
+    vst2::Vst2Scanner,
+};
+
+pub fn process(stream: &mut Stream<'_>) -> Result<()> {
+    let req = stream.req;
+    let scanner = Vst2Scanner::new();
+    let list = scanner.scan_path(&req.path)?;
+    let mut plugin = scanner.load(list.first().context("No VST2 plug-in found")?)?;
+    let layout = plugin
+        .supported_layouts()
+        .first()
+        .context("No VST2 audio layout")?
+        .clone();
+    let mut parameters = Vec::new();
+    for index in 0..plugin.parameter_count().min(PARAM_LIMIT) {
+        let p = plugin.parameter_info(index)?;
+        if !p
+            .flags
+            .intersects(ParameterFlags::READ_ONLY | ParameterFlags::HIDDEN)
+        {
+            parameters.push(Parameter {
+                id: index as u32,
+                name: label(&p.name),
+                min: p.min,
+                max: p.max,
+                default: p.default,
+            });
+        }
+    }
+    let inputs = layout.total_input_channels() as usize;
+    let outputs = layout.total_output_channels() as usize;
+    let mut reply = Reply {
+        name: label(&plugin.info().name),
+        midi: plugin.info().accepts_midi,
+        ara: false,
+        inputs,
+        outputs,
+        parameters,
+        frames: req.frames,
+        latency: 0,
+    };
+    reply.configure(req, |id, v| Ok(plugin.set_parameter(id as usize, v)?))?;
+    plugin.activate(layout, req.rate.into(), BLOCK)?;
+    let result = stream.render(reply, |block, start, messages, locks| {
+        for &(_, id, value) in locks {
+            plugin.set_parameter(id as usize, value)?;
+        }
+        // Effekt VST2 0.1.0 has a fixed 64-entry MIDI buffer.
+        ensure!(messages.len() <= 64, "Too many VST2 events in block");
+        let mut events = EventList::new();
+        for &(pos, status, a, b) in messages {
+            let len = if (0xc0..0xe0).contains(&status) { 2 } else { 3 };
+            events.push(Event {
+                sample_offset: pos - start,
+                body: EventBody::Midi(MidiData::Raw {
+                    len,
+                    data: [status, a, b, 0, 0, 0, 0, 0],
+                }),
+            });
+        }
+        let n = block.num_frames();
+        let (left, right) = block.channel_pair_mut(0, 1);
+        let mut l = [0.; BLOCK];
+        let mut r = [0.; BLOCK];
+        let ins = [&left[..], &right[..]];
+        let mut outs = [&mut l[..n], &mut r[..n]];
+        let ib = [BusRange::new(0, inputs)];
+        let ob = [BusRange::new(0, outputs)];
+        let mut buffer = AudioBuffer::new(
+            &ins[..inputs],
+            &mut outs[..outputs],
+            n,
+            &ib[..usize::from(inputs != 0)],
+            &ob,
+        );
+        let (position, beats) = req.transport(start);
+        let mut context = ProcessContext {
+            sample_rate: req.rate.into(),
+            max_block_size: BLOCK,
+            transport: Some(TransportInfo {
+                song_position_samples: Some(position),
+                song_position_beats: beats,
+                tempo_bpm: req.tempo,
+                playing: req.frames != 0,
+                ..Default::default()
+            }),
+            output_events: &mut EventList::new(),
+        };
+        ensure!(
+            plugin.process(&mut buffer, &events, &mut context)? != ProcessStatus::Error,
+            "VST2 processing error"
+        );
+        left.copy_from_slice(&l[..n]);
+        right.copy_from_slice(&r[..n]);
+        Ok(plugin.latency_samples())
+    });
+    plugin.deactivate();
+    result
+}

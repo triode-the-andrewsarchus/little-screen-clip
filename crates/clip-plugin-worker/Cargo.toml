@@ -1,0 +1,23 @@
+[package]
+name = "clip-plugin-worker"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow = "1"
+# Keep native module loaders out of the desktop applications. Only legacy
+# VST2 uses Effekt. The other formats share one bus and MIDI adapter.
+effekt = { version = "=0.1.0", default-features = false, features = ["vst2"] }
+manguebyte-core = "0.2"
+manguebyte-dsp = "0.2"
+manguebyte-host = { version = "=0.2.0", default-features = false, features = ["clap", "vst3", "lv2"] }
+manguebyte-midi = "0.2"
+rustix = { workspace = true, features = ["stdio"] }
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
