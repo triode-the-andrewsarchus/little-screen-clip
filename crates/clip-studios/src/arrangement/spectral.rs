@@ -237,7 +237,6 @@ impl Studio {
         self.spectrum
             .cache
             .draw(ui, plane.axis, plane.scale, source, ink);
-        plane.grid(ui, ink);
         self.mask_gestures(ui, plane, t, ink);
         for (i, &edit) in t.spectral.edits.iter().enumerate() {
             plane.draw(ui, edit, self.spectrum.selected == Some(i), false, ink);
@@ -248,6 +247,7 @@ impl Studio {
         let time = self.audition.as_ref().map_or(self.cursor, Playback::cursor);
         ui.painter_at(plot)
             .vline(plane.axis.x(time), plot.y_range(), (1.4, ink.warm));
+        plane.grid(ui, ink);
         if self.spectrum.cache.busy() {
             surface::text(
                 ui,

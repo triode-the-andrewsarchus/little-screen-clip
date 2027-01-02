@@ -88,8 +88,8 @@ impl Studio {
             axis: plot,
             display: w.display(),
         };
-        graph.paint(&p, &w, tint, ink);
         p.vline(plot.x(self.cursor), plot.rect.y_range(), (1.5, ink.text));
+        graph.paint(&p, &w, tint, ink);
         let mut next = w.clone();
         tools.add_enabled_ui(!self.live.recording(), |ui| {
             self.speed_tools(ui, &mut next, ink)
@@ -104,7 +104,9 @@ impl Studio {
     }
 
     fn speed_tools(&mut self, ui: &mut Ui, w: &mut TimeWarp, ink: Ink) {
-        ui.spacing_mut().item_spacing.x = 4.;
+        ui.spacing_mut().item_spacing = egui::vec2(4., 3.);
+        ui.spacing_mut().button_padding = egui::vec2(5., 2.);
+        ui.spacing_mut().interact_size.y = 21.;
         ui.horizontal(|ui| {
             ui.add(
                 egui::Label::new(
@@ -137,26 +139,30 @@ impl Studio {
             return;
         };
         let mut point = w.points()[i];
-        let time = ui
-            .add(
-                DragValue::new(&mut point.time)
-                    .speed(0.001)
-                    .min_decimals(3)
-                    .suffix(" s"),
-            )
-            .changed();
-        let rate = ui
-            .add(
-                DragValue::new(&mut point.rate)
-                    .range(MIN_RATE..=MAX_RATE)
-                    .speed(0.001)
-                    .min_decimals(3)
-                    .suffix("×"),
-            )
-            .changed();
-        if time || rate {
-            self.rate_point(w, Some(i), Some(point));
-        }
+        ui.horizontal_wrapped(|ui| {
+            let time = ui
+                .add(
+                    DragValue::new(&mut point.time)
+                        .speed(0.001)
+                        .min_decimals(3)
+                        .suffix(" s"),
+                )
+                .on_hover_text("Point time")
+                .changed();
+            let rate = ui
+                .add(
+                    DragValue::new(&mut point.rate)
+                        .range(MIN_RATE..=MAX_RATE)
+                        .speed(0.001)
+                        .min_decimals(3)
+                        .suffix("×"),
+                )
+                .on_hover_text("Playback speed")
+                .changed();
+            if time || rate {
+                self.rate_point(w, Some(i), Some(point));
+            }
+        });
     }
 
     fn speed_drag(&mut self, r: &egui::Response, g: Graph<'_>, w: &mut TimeWarp, ink: Ink) {
@@ -327,11 +333,16 @@ impl Graph<'_> {
     }
     fn paint(self, p: &egui::Painter, w: &TimeWarp, tint: egui::Color32, ink: Ink) {
         let r = self.axis.rect;
+        let mut prev = r.bottom() + 16.;
         for rate in [0.1, 0.25, 0.5, 1., 1.5, 2., 3., 4., 6., 8.] {
             if rate < self.display.range_lower || rate > self.display.range_upper {
                 continue;
             }
             let y = self.position(RatePoint { time: 0., rate }).y;
+            if prev - y < 14. {
+                continue;
+            }
+            prev = y;
             p.hline(
                 r.x_range(),
                 y,
@@ -341,13 +352,7 @@ impl Graph<'_> {
                     Stroke::new(0.75, ink.line)
                 },
             );
-            p.text(
-                pos2(r.left() + 4., y),
-                Align2::LEFT_CENTER,
-                format!("{rate}×"),
-                FontId::monospace(10.),
-                ink.dim,
-            );
+            surface::scale_label(p, r, y, format!("{rate}×"), ink);
         }
         let count = (r.width().ceil() as usize).clamp(2, 2048);
         let line = (0..=count)

@@ -59,13 +59,7 @@ impl Plane {
             } else {
                 hz.to_string()
             };
-            painter.text(
-                pos2(r.left() + 6., y - 2.),
-                Align2::LEFT_BOTTOM,
-                label,
-                FontId::monospace(10.),
-                ink.soft,
-            );
+            super::surface::scale_label(&painter, r, y, label, ink);
         }
     }
     pub fn draw(self, ui: &Ui, edit: Edit, active: bool, draft: bool, ink: Ink) {

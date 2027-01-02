@@ -107,6 +107,24 @@ pub(super) fn timecode(seconds: f64) -> String {
     )
 }
 
+pub(super) fn scale_label(p: &egui::Painter, rect: Rect, y: f32, label: String, ink: Ink) {
+    if rect.height() < 16. {
+        return;
+    }
+    let pos = egui::pos2(
+        rect.right() - 4.,
+        y.clamp(rect.top() + 7., rect.bottom() - 7.),
+    );
+    let galley = p.layout_no_wrap(label, FontId::monospace(10.), ink.soft);
+    let rect = Align2::RIGHT_CENTER.anchor_size(pos, galley.size());
+    p.rect_filled(
+        rect.expand2(vec2(2., 0.5)),
+        2,
+        ink.canvas.gamma_multiply(0.85),
+    );
+    p.galley(rect.min, galley, ink.soft);
+}
+
 pub(super) struct View {
     pub left: f64,
     pub zoom: f64,
