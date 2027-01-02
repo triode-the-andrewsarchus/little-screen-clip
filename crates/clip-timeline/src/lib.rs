@@ -8,6 +8,8 @@ pub mod wave;
 mod ara;
 pub use ara::RegionRender;
 mod automation;
+mod cuts;
+pub use cuts::CutLine;
 mod device;
 mod edit;
 pub use device::{Device, Parameter, Slot};

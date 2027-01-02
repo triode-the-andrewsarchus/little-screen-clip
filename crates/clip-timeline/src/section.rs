@@ -109,7 +109,7 @@ impl Section {
                     continue;
                 };
                 cut.start += shift;
-                cut.source = dest.restore_take(&self.source, c.source, &mut sources)?;
+                dest.restore_clip(&self.source, &mut cut, &mut sources)?;
                 let row = if self.only.is_some() {
                     track.unwrap_or(t.id)
                 } else {
@@ -130,6 +130,17 @@ impl Section {
             return None;
         }
         let mut cut = c.clone();
+        let a = if self.time.start > c.start {
+            self.time.start
+        } else {
+            f64::NEG_INFINITY
+        };
+        let b = if self.time.end < c.end() {
+            self.time.end
+        } else {
+            f64::INFINITY
+        };
+        cut.retain_cuts(a..b);
         cut.trim(
             c.start.max(self.time.start),
             c.end().min(self.time.end),
@@ -212,6 +223,7 @@ impl Section {
                 }
                 if c.start < a {
                     let mut left = c.clone();
+                    left.retain_cuts(..a);
                     left.trim(c.start, a, c.source_end());
                     rest.push(left);
                 }
@@ -220,6 +232,7 @@ impl Section {
                     if right.start < a {
                         right.id = p.allocate();
                     }
+                    right.retain_cuts(b..);
                     right.trim(b, right.end(), right.source_end());
                     rest.push(right);
                 }
@@ -275,6 +288,20 @@ fn reset_lanes(track: &mut Track, time: &Range<f64>) {
 }
 
 impl Paste {
+    fn restore_clip(
+        &mut self,
+        from: &Session,
+        clip: &mut Clip,
+        ids: &mut BTreeMap<Id, Id>,
+    ) -> Result<(), String> {
+        clip.source = self.restore_take(from, clip.source, ids)?;
+        if !clip.cuts.is_empty() {
+            for cut in Arc::make_mut(&mut clip.cuts) {
+                self.restore_clip(from, &mut cut.region, ids)?;
+            }
+        }
+        Ok(())
+    }
     fn restore_take(
         &mut self,
         from: &Session,

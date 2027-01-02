@@ -63,17 +63,7 @@ fn audio_track(
         writer.element("wavetrack", |writer| {
             track_attributes(writer, track, channel)?;
             for clip in &track.clips {
-                check_cancel(cancel)?;
-                let audio = source(session, clip.source)?;
-                clip_element(
-                    writer,
-                    clip,
-                    audio,
-                    blocks.channel(clip.source, audio, channel)?,
-                    session.project.clock.bpm,
-                    format,
-                    cancel,
-                )?;
+                clip_element(writer, clip, session, blocks, channel, format, cancel)?;
             }
             Ok(())
         })?;
@@ -160,11 +150,44 @@ fn track_attributes(writer: &mut Document, plan: &AudioPlan<'_>, channel: usize)
 fn clip_element(
     writer: &mut Document,
     clip: &Clip,
-    audio: &Audio,
-    blocks: &[BlockRef],
-    bpm: f64,
+    session: &Session,
+    blocks: &mut SampleBlocks<'_>,
+    channel: usize,
     format: u8,
     cancel: &AtomicBool,
+) -> Result<()> {
+    check_cancel(cancel)?;
+    let audio = source(session, clip.source)?;
+    writer.element("waveclip", |writer| {
+        clip_attributes(writer, clip, audio, session.project.clock.bpm, format)?;
+        sequence(
+            writer,
+            audio,
+            blocks.channel(clip.source, audio, channel)?,
+            cancel,
+        )?;
+        envelope(writer, clip, cancel)?;
+        for cut in &*clip.cuts {
+            clip_element(
+                writer,
+                &cut.nested(clip)?,
+                session,
+                blocks,
+                channel,
+                format,
+                cancel,
+            )?;
+        }
+        Ok(())
+    })
+}
+
+fn clip_attributes(
+    writer: &mut Document,
+    clip: &Clip,
+    audio: &Audio,
+    bpm: f64,
+    format: u8,
 ) -> Result<()> {
     let mut timing = clip.tempo;
     if format == 3 {
@@ -178,37 +201,33 @@ fn clip_element(
     let trim_left = clip.offset * clip.stretch;
     let full_duration = audio.frames() as f64 / f64::from(audio.rate) * clip.stretch;
     let trim_right = (full_duration - trim_left - clip.duration).max(0.);
-    writer.element("waveclip", |writer| {
+    writer.attrs([
+        ("name", Text(&clip.name)),
+        ("offset", Number(clip.start - trim_left)),
+        ("trimLeft", Number(trim_left)),
+        ("trimRight", Number(trim_right)),
+        ("centShift", Int(clip.cents as i32)),
+        ("pitchAndSpeedPreset", Long(0)),
+        ("clipStretchRatio", Number(manual)),
+    ])?;
+    if let Some(raw) = timing.source {
+        writer.attrs([("rawAudioTempo", Number(raw))])?;
+    } else if format == 3 {
+        writer.attrs([("rawAudioTempo", Number(0.))])?;
+    }
+    if format == 4 {
+        if let Some(playback) = timing.playback {
+            writer.attrs([("clipTempo", Number(playback))])?;
+        }
         writer.attrs([
-            ("name", Text(&clip.name)),
-            ("offset", Number(clip.start - trim_left)),
-            ("trimLeft", Number(trim_left)),
-            ("trimRight", Number(trim_right)),
-            ("centShift", Int(clip.cents as i32)),
-            ("pitchAndSpeedPreset", Long(0)),
-            ("clipStretchRatio", Number(manual)),
+            (
+                "clipStretchToMatchTempo",
+                Bool(timing.anchor == crate::Anchor::Stretch),
+            ),
+            ("groupId", Long(clip.group.map_or(-1, |id| id as i32))),
         ])?;
-        if let Some(raw) = timing.source {
-            writer.attrs([("rawAudioTempo", Number(raw))])?;
-        } else if format == 3 {
-            writer.attrs([("rawAudioTempo", Number(0.))])?;
-        }
-        if format == 4 {
-            if let Some(playback) = timing.playback {
-                writer.attrs([("clipTempo", Number(playback))])?;
-            }
-            writer.attrs([
-                (
-                    "clipStretchToMatchTempo",
-                    Bool(timing.anchor == crate::Anchor::Stretch),
-                ),
-                ("groupId", Long(clip.group.map_or(-1, |id| id as i32))),
-            ])?;
-        }
-        writer.color(clip.color)?;
-        sequence(writer, audio, blocks, cancel)?;
-        envelope(writer, clip, cancel)
-    })
+    }
+    writer.color(clip.color)
 }
 
 fn sequence(

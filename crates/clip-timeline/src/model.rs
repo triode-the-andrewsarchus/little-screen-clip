@@ -194,6 +194,9 @@ pub struct Clip {
     pub color: Option<[u8; 3]>,
     pub link: Option<Id>,
     pub group: Option<Id>,
+    /// Recoverable edits live with the parent and never enter playback on their own.
+    #[serde(default, skip_serializing_if = "<[crate::CutLine]>::is_empty")]
+    pub cuts: std::sync::Arc<[crate::CutLine]>,
 }
 impl Clip {
     pub fn new(id: Id, source: Id, name: impl Into<String>, start: f64, duration: f64) -> Self {
@@ -217,6 +220,7 @@ impl Clip {
             color: None,
             link: None,
             group: None,
+            cuts: Default::default(),
         }
     }
     pub fn end(&self) -> f64 {
@@ -257,7 +261,7 @@ impl Clip {
     pub fn transformed(&self) -> bool {
         (self.stretch - 1.).abs() > 1e-10 || self.cents.abs() > 1e-8
     }
-    fn validate(&self) -> Result<(), String> {
+    pub(crate) fn validate(&self) -> Result<(), String> {
         if !valid_time(self.start)
             || !valid_time(self.end())
             || self.duration <= 0.
@@ -439,6 +443,7 @@ impl Project {
 
     fn validate_tracks(&self) -> Result<(), String> {
         let mut ids = self.label_ids()?;
+        let mut remaining_cuts = 200_000;
         let mut claim = |id| {
             if self.allocated(id) && ids.insert(id) && ids.len() <= 200_000 {
                 Ok(())
@@ -464,10 +469,7 @@ impl Project {
             }
             for clip in &track.clips {
                 claim(clip.id)?;
-                if !self.allocated(clip.source) {
-                    return Err("Invalid media reference".into());
-                }
-                clip.validate()?;
+                clip.validate_tree(self, 0, &mut remaining_cuts)?;
             }
         }
         Ok(())

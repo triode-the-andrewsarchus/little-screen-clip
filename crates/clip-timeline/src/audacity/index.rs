@@ -200,6 +200,7 @@ impl Source {
         let (frames, parts) = sequence(node, rate)?;
         let mut channels = vec![parts];
         if let Some(r) = right {
+            check_pair(node, r, rate)?;
             let (n, parts) = sequence(r, rate)?;
             if n != frames {
                 return Err("Audacity stereo channels have unequal lengths".into());
@@ -262,12 +263,14 @@ impl Reader<'_> {
         right: Option<&Element>,
         rate: u32,
         name: &str,
+        depth: usize,
     ) -> Result<Option<Clip>> {
         check(self.cancel)?;
         let audio = Source::audio(node, right, rate)?;
         let project = &mut self.index.project;
         let (tempo, ratio) = stretch(node, project.clock.bpm, self.v4)?;
         let (start, duration, offset) = audio.timing(node, ratio)?;
+        let source_end = (audio.frames + 1) as f64 / rate as f64;
         if duration <= 0. {
             return Ok(None);
         }
@@ -300,10 +303,41 @@ impl Reader<'_> {
                 );
             }
         }
-        if node.named("waveclip").next().is_some() {
-            project.warn("Hidden Audacity cut lines stay in the original project.");
-        }
+        clip.cuts = self
+            .read_cuts(node, right, rate, &clip, depth, source_end)?
+            .into();
         Ok(Some(clip))
+    }
+
+    fn read_cuts(
+        &mut self,
+        node: &Element,
+        right: Option<&Element>,
+        rate: u32,
+        parent: &Clip,
+        depth: usize,
+        source_end: f64,
+    ) -> Result<Vec<crate::CutLine>> {
+        let left = node.children_of("waveclip");
+        let other = right.map(|r| r.children_of("waveclip")).unwrap_or_default();
+        if right.is_some() && left.len() != other.len() {
+            return Err("Audacity stereo channels have different hidden edits".into());
+        }
+        if depth >= crate::cuts::MAX_DEPTH && !left.is_empty() {
+            return Err("Too many nested Audacity cuts".into());
+        }
+        let mut cuts = Vec::with_capacity(left.len());
+        for (i, child) in left.into_iter().enumerate() {
+            let at = child.number("offset", 0.)? / parent.stretch;
+            if !(0.0..=source_end).contains(&at) {
+                return Err("Cut outside the parent recording".into());
+            }
+            let region = self.clip(child, other.get(i).copied(), rate, &parent.name, depth + 1)?;
+            if let Some(region) = region {
+                cuts.push(crate::CutLine::new(at, parent.stretch, region));
+            }
+        }
+        Ok(cuts)
     }
 
     fn audio(&mut self, node: &Element, partner: Option<&Element>) -> Result<()> {
@@ -324,12 +358,14 @@ impl Reader<'_> {
         }
         for (i, left) in regions.into_iter().enumerate() {
             let r = right.get(i).copied();
-            if let Some(r) = r {
-                check_pair(left, r, rate)?;
-            }
-            if let Some(clip) = self.clip(left, r, rate, &track.name)? {
+            if let Some(clip) = self.clip(left, r, rate, &track.name, 0)? {
                 track.clips.push(clip);
             }
+        }
+        if partner.is_some() && track.clips.iter().any(|c| !c.cuts.is_empty()) {
+            // WaveClip::MakeStereo clears cut lines while combining the channels,
+            // even on a project that Audacity itself saved.
+            self.index.project.warn("Audacity may discard stereo cut lines on open. Keep a .lscdaw copy or extract the cuts to muted tracks before exporting.");
         }
         self.index.project.tracks.push(track);
         Ok(())
@@ -483,7 +519,7 @@ mod tests {
         <wavetrack rate="44100" gain="0.8" pan="-0.3" mute="1">
         <waveclip offset="-0.5" trimLeft="0.25" trimRight="0.5" rawAudioTempo="100" clipTempo="50" centShift="-31">
         <sequence numsamples="44100"><waveblock start="0" blockid="17"/></sequence>
-        <waveclip offset="1"><sequence numsamples="88200"/></waveclip>
+        <waveclip offset="1"><sequence numsamples="88200"><waveblock start="0" blockid="18"/></sequence></waveclip>
         <envelope><controlpoint t="0.6" val="0.25"/><controlpoint t="1.2" val="1"/></envelope>
         </waveclip></wavetrack>
         <labeltrack name="Verse"><label t="0.4" t1="0.7" title="Mark"/></labeltrack>
@@ -502,7 +538,12 @@ mod tests {
         assert_eq!(p.lane_name(&p.labels[0].lane), "Verse");
         assert_eq!(p.labels[0].end, 0.7);
         assert_eq!(i.sources.keys().next().unwrap().rate, 44100);
-        assert_eq!(p.warnings.len(), 1);
+        assert!(p.warnings.is_empty());
+        assert_eq!(i.sources.len(), 2);
+        assert_eq!(c.cuts.len(), 1);
+        assert_eq!(c.cuts[0].at, 0.5);
+        assert_eq!(c.timeline_time(c.cuts[0].at), 0.5);
+        assert_eq!(c.cuts[0].duration(c), 2.);
     }
 
     #[test]

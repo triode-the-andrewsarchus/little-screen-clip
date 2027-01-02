@@ -31,7 +31,7 @@ pub(super) fn prepare<'a>(
     if !matches!(format, 3 | 4) {
         return Err("Unsupported Audacity copy format".into());
     }
-    session.project.validate()?;
+    session.validate()?;
     if !session.project.clock.changes.is_empty() || !session.project.clock.meters.is_empty() {
         return Err("Audacity copies support a single project tempo and meter".into());
     }
@@ -46,6 +46,7 @@ pub(super) fn prepare<'a>(
             let points = audio
                 .clips
                 .iter()
+                .flat_map(|c| c.family())
                 .map(|c| c.envelope.points.len())
                 .sum::<usize>();
             remaining_bytes = remaining_bytes
@@ -135,7 +136,7 @@ fn prepare_audio<'a>(
                 "clips on one track have different sample rates or channel counts",
             ));
         }
-        check_clip(clip, audio, format)?;
+        check_clip_tree(clip, session, format, cancel)?;
         if let Some(volume) = volume {
             fold_volume(clip.to_mut(), volume, audio.duration(), format)?;
         }
@@ -198,6 +199,15 @@ fn track_envelope(track: &Track) -> std::result::Result<Option<&Curve>, &'static
         return Err("its level automation needs a clip and dB or stepped interpolation");
     }
     Ok(Some(volume))
+}
+
+fn check_clip_tree(clip: &Clip, session: &Session, format: u8, cancel: &AtomicBool) -> Result<()> {
+    check_cancel(cancel)?;
+    check_clip(clip, source(session, clip.source)?, format)?;
+    for cut in &*clip.cuts {
+        check_clip_tree(&cut.nested(clip)?, session, format, cancel)?;
+    }
+    Ok(())
 }
 
 fn check_clip(clip: &Clip, audio: &Audio, format: u8) -> Result<()> {

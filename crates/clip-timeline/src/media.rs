@@ -53,12 +53,28 @@ impl Session {
                 return Err(format!("Missing sample for {}", layer.name));
             }
         }
-        for c in self.project.tracks.iter().flat_map(|t| &t.clips) {
+        for c in self
+            .project
+            .tracks
+            .iter()
+            .flat_map(|t| &t.clips)
+            .flat_map(Clip::family)
+        {
             let a = self
                 .media
                 .get(&c.source)
                 .ok_or_else(|| format!("Missing audio for {}", c.name))?;
-            if c.source_end() > a.duration() + 1. / a.rate as f64 {
+            let end = a.duration() + 1. / a.rate as f64;
+            for cut in &*c.cuts {
+                let hidden = self
+                    .media
+                    .get(&cut.region.source)
+                    .ok_or("Missing cut line audio")?;
+                if cut.at > end || a.rate != hidden.rate || a.channels() != hidden.channels() {
+                    return Err(format!("Cut line does not match its source in {}", c.name));
+                }
+            }
+            if c.source_end() > end {
                 return Err(format!("Trim outside audio in {}", c.name));
             }
         }

@@ -59,6 +59,8 @@ impl Project {
         left.separate();
         right.trim(at, right.end(), right.source_end());
         right.separate();
+        left.retain_cuts(..at);
+        right.retain_cuts(at..);
         right.id = new;
         self.tracks[track].clips.insert(pos + 1, right);
         Some(new)

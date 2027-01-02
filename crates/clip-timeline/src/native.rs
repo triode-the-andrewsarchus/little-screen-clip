@@ -41,6 +41,7 @@ impl Project {
             .flat_map(|t| {
                 t.clips
                     .iter()
+                    .flat_map(crate::Clip::family)
                     .map(|c| c.source)
                     .chain(t.sequence.layers.iter().map(|l| l.source))
             })
