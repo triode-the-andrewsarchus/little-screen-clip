@@ -79,7 +79,7 @@ impl Capture {
         Ok(())
     }
 
-    /// A small, read-only pitch layer for the live roll. Display identities
+    /// A small, read-only expression layer for the live roll. Display identities
     /// sort after authored notes. Keep long takes and SysEx out of the frame
     /// loop. The complete event stream is still available to `place`.
     pub fn preview(&self, now: f64, track: &Sequence) -> Sequence {
@@ -91,11 +91,12 @@ impl Capture {
             ..Sequence::default()
         };
         let end = self.last.map_or(now, |last| last.max(now));
-        let mut points = 4096_usize;
+        let mut remaining = [4096_usize, 2048, 2048];
         for (i, n) in seq.notes.iter().rev().take(256).enumerate() {
             let id = Id::MAX - 1 - i as u64;
             let mut note = Note::new(id, n.beat, n.length, n.key, n.velocity);
             note.channel = n.channel;
+            note.release = n.release;
             // The upper-zone master/member swap is its own inverse.
             let input = self.part.sequence_channel(n.channel);
             let index = seq.notes.len() - 1 - i;
@@ -108,11 +109,20 @@ impl Capture {
             {
                 note.length = end - n.beat;
             }
-            let curve = &n.pitch.points;
-            let start = curve.len().saturating_sub(points);
-            note.pitch.shape = n.pitch.shape;
-            note.pitch.points.extend_from_slice(&curve[start..]);
-            points -= note.pitch.points.len();
+            // A dense pressure or timbre stream must not evict pitch bends.
+            for ((input, preview), budget) in [
+                (&n.pitch, &mut note.pitch),
+                (&n.pressure, &mut note.pressure),
+                (&n.timbre, &mut note.timbre),
+            ]
+            .into_iter()
+            .zip(&mut remaining)
+            {
+                let start = input.points.len().saturating_sub(*budget);
+                preview.shape = input.shape;
+                preview.points.extend_from_slice(&input.points[start..]);
+                *budget -= preview.points.len();
+            }
             super::normalize_gate(&mut note, 1. / 9600.);
             layer.notes.push(note);
         }
@@ -214,7 +224,8 @@ mod tests {
             take.push(1.5, &[0xe0 | ch, 0, 96]).unwrap();
             take.push(1.75, &[0xb0 | ch, 74, 88]).unwrap();
             take.push(2., &[0xd0 | ch, 120]).unwrap();
-            take.push(2.25, &[0x80 | ch, 45, 0]).unwrap();
+            take.push(2.25, &[0x80 | ch, 45, 93]).unwrap();
+            let displayed = take.preview(2.5, &project.tracks[0].sequence);
             let ids = take.place(&mut project, id, 3.).unwrap();
             project.validate().unwrap();
             let seq = &project.track(id).unwrap().sequence;
@@ -223,6 +234,11 @@ mod tests {
             assert_eq!(seq.bend_range, 12);
             let n = &seq.notes[0];
             assert_eq!(ids, [n.id]);
+            let live = &displayed.notes[0];
+            assert_eq!(live.pitch, n.pitch);
+            assert_eq!(live.pressure, n.pressure);
+            assert_eq!(live.timbre, n.timbre);
+            assert_eq!(live.release, 93);
             assert_eq!((n.beat, n.length), (1.25, 1.));
             assert!((n.detune(1.55) - 600.).abs() < 1.);
             assert!((n.timbre.at(0.6, 0.) - 88. / 127.).abs() < 1e-5);

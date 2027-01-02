@@ -69,6 +69,11 @@ impl Bends {
         }
         f64::from(curve.at(beat, 0.))
     }
+    /// The pitch a new key press would have at this point on the timeline.
+    /// Newly drawn notes use channel zero, also the master for MPE.
+    pub fn entry_pitch(&self, s: &Sequence, key: u8, beat: f64) -> f64 {
+        s.tuning.pitch(key) + self.value(0, beat) / 100.
+    }
     pub fn pitch(&self, s: &Sequence, n: &Note, beat: f64) -> f64 {
         let t = beat.clamp(n.beat, n.end());
         // Channel messages at note-off (often a wheel reset, or the next
@@ -176,6 +181,25 @@ mod tests {
         assert_eq!(bends.pitch(&seq, &before, 1.), 61.75);
         assert_eq!(bends.pitch(&seq, &before, 2.), 61.75);
         assert_eq!(bends.pitch(&seq, &after, 1.), 59.);
+    }
+
+    #[test]
+    fn drawing_uses_the_master_bend_and_the_tracks_tuning() {
+        let mut seq = Sequence {
+            mpe: true,
+            ..Default::default()
+        };
+        seq.tuning.cents[1] = 80.;
+        seq.events.push(crate::Event {
+            beat: 1.,
+            data: vec![0xe0, 0, 96],
+        });
+        let bends = Bends::new(&seq);
+        let n = Note::new(9, 0., 3., 70, 0.5);
+        for (beat, pitch) in [(0., 69.8), (1., 70.8), (2., 70.8)] {
+            assert_eq!(bends.entry_pitch(&seq, n.key, beat), pitch);
+            assert_eq!(bends.pitch(&seq, &n, beat), pitch);
+        }
     }
 
     #[test]
