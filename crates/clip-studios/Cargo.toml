@@ -6,15 +6,19 @@ authors.workspace = true
 license.workspace = true
 
 [features]
-obsidian-bases = ["dep:clip-file-formats"]
-license-summary = ["dep:clip-file-formats"]
+obsidian-bases = []
+license-summary = []
 # Explicit fixtures for hosts' session-lifetime contract tests; absent in normal builds.
 test-support = ["little-clip-core/test-support"]
 
 docs = ["dep:clip-docs"]
 
 [dependencies]
-clip-file-formats = { path = "../clip-file-formats", optional = true }
+clip-file-formats = { path = "../clip-file-formats" }
+clip-timeline = { path = "../clip-timeline" }
+base64.workspace = true
+rusqlite.workspace = true
+rtrb = "0.3.6"
 clip-geography = { path = "../clip-geography" }
 clip-docs = { path = "../clip-docs", optional = true }
 clip-search = { path = "../clip-search" }

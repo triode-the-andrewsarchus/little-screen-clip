@@ -1,0 +1,342 @@
+//! The display, render and device clocks are independent. Only the consumer
+//! moves the playhead. A late worker yields silence, never a blocking wait.
+use clip_timeline::{
+    Id, Session,
+    mix::{BLOCK, Frame, Renderer},
+};
+use little_clip_core::{BackgroundJobs, jobs::task::Task};
+use rtrb::{Consumer, Producer, RingBuffer};
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, LazyLock, Mutex,
+        atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering},
+    },
+    time::Duration,
+};
+
+static MIX: LazyLock<BackgroundJobs> =
+    LazyLock::new(|| BackgroundJobs::new_named(4, 8, "timeline-mix"));
+
+pub(super) struct Plan {
+    pub session: Arc<Session>,
+    pub range: (f64, f64),
+    pub repeat: bool,
+}
+impl Plan {
+    fn frames(&self, rate: u32) -> Result<(i64, i64), String> {
+        let start = (self.range.0 * rate as f64).round() as i64;
+        let end = (self.range.1 * rate as f64).round() as i64;
+        if start >= end {
+            return Err("Empty playback range".into());
+        }
+        Ok((start, end))
+    }
+    fn renderer(&self, rate: u32, start: i64, cancel: &AtomicBool) -> Result<Renderer, String> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Playback stopped".into());
+        }
+        Renderer::new((*self.session).clone(), rate, start as f64 / rate as f64)
+    }
+}
+
+struct Meter {
+    frame: AtomicI64,
+    active: AtomicBool,
+    underflows: AtomicU32,
+    master: AtomicU32,
+    rows: HashMap<Id, AtomicU32>,
+    update: Mutex<Option<Plan>>,
+}
+impl Meter {
+    fn new(session: &Session, first: i64) -> Self {
+        Self {
+            frame: AtomicI64::new(first),
+            active: AtomicBool::new(true),
+            underflows: AtomicU32::default(),
+            master: AtomicU32::default(),
+            rows: session
+                .project
+                .tracks
+                .iter()
+                .map(|t| (t.id, AtomicU32::default()))
+                .collect(),
+            update: Mutex::new(None),
+        }
+    }
+    fn measure(&self, renderer: &Renderer) {
+        for (id, [a, b]) in renderer.peaks() {
+            if let Some(row) = self.rows.get(&id) {
+                row.fetch_max(a.max(b).to_bits(), Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+struct Block {
+    data: [Frame; BLOCK],
+    start: i64,
+    count: usize,
+}
+impl Default for Block {
+    fn default() -> Self {
+        Self {
+            data: [[0.; 2]; BLOCK],
+            start: 0,
+            count: 0,
+        }
+    }
+}
+
+struct Reader {
+    clock: Arc<Meter>,
+    stream: Consumer<Block>,
+    rate: rodio::SampleRate,
+    block: Block,
+    at: usize,
+    starved: bool,
+}
+
+impl Reader {
+    fn next_block(&mut self) -> bool {
+        if let Ok(block) = self.stream.pop() {
+            self.block = block;
+            self.at = 0;
+            self.starved = false;
+        } else if self.stream.is_abandoned() {
+            self.clock.active.store(false, Ordering::Release);
+            return false;
+        } else {
+            if !self.starved {
+                self.clock.underflows.fetch_add(1, Ordering::Relaxed);
+            }
+            self.starved = true;
+            self.at = 0;
+            self.block.count = 1;
+            self.block.data[0] = [0.; 2];
+        }
+        true
+    }
+}
+
+impl Iterator for Reader {
+    type Item = f32;
+    fn next(&mut self) -> Option<f32> {
+        if !self.clock.active.load(Ordering::Relaxed) {
+            return None;
+        }
+        if self.at == self.block.count * 2 && !self.next_block() {
+            return None;
+        }
+        let i = self.at / 2;
+        let channel = self.at % 2;
+        let value = self.block.data[i][channel];
+        self.at += 1;
+        if channel == 1 && !self.starved {
+            self.clock
+                .frame
+                .store(self.block.start + i as i64 + 1, Ordering::Relaxed);
+        }
+        Some(value.clamp(-1., 1.))
+    }
+}
+
+impl rodio::Source for Reader {
+    fn channels(&self) -> rodio::ChannelCount {
+        rodio::ChannelCount::new(2).unwrap()
+    }
+    fn sample_rate(&self) -> rodio::SampleRate {
+        self.rate
+    }
+    fn total_duration(&self) -> Option<Duration> {
+        None
+    }
+    fn current_span_len(&self) -> Option<usize> {
+        None
+    }
+}
+
+pub(super) struct Playback {
+    clock: Arc<Meter>,
+    rate: u32,
+    job: Option<Task<Result<(), String>>>,
+}
+
+impl Playback {
+    pub fn play(plan: Plan, start: f64) -> Self {
+        let rate = plan.session.project.rate.clamp(8000, 192000);
+        let frame = (start * rate as f64).round() as i64;
+        let clock = Arc::new(Meter::new(&plan.session, frame));
+        let status = clock.clone();
+        let job = Task::start_unbounded(&MIX, move |cancel| {
+            produce(plan, status, rate, frame, cancel)
+        });
+        Self {
+            clock,
+            rate,
+            job: Some(job),
+        }
+    }
+    pub fn cursor(&self) -> f64 {
+        self.clock.frame.load(Ordering::Relaxed) as f64 / self.rate as f64
+    }
+    pub fn underflows(&self) -> u32 {
+        self.clock.underflows.load(Ordering::Relaxed)
+    }
+    pub fn peak(&self, track: Option<Id>) -> f32 {
+        let meter = match track {
+            None => Some(&self.clock.master),
+            Some(id) => self.clock.rows.get(&id),
+        };
+        meter.map_or(0., |m| f32::from_bits(m.swap(0, Ordering::Relaxed)))
+    }
+    pub fn refresh(&self, plan: Plan) {
+        if let Ok(mut slot) = self.clock.update.lock() {
+            *slot = Some(plan);
+        }
+    }
+    pub fn playing(&mut self) -> Result<bool, String> {
+        if let Some(result) = self.job.as_ref().and_then(Task::poll) {
+            self.job = None;
+            result.map_err(|e| e.to_string())??;
+        }
+        Ok(self.clock.active.load(Ordering::Acquire))
+    }
+}
+impl Drop for Playback {
+    fn drop(&mut self) {
+        self.clock.active.store(false, Ordering::Release);
+    }
+}
+
+fn audio_queue(rate: u32, status: Arc<Meter>) -> (Producer<Block>, Reader) {
+    let (tx, stream) = RingBuffer::new(6);
+    (
+        tx,
+        Reader {
+            clock: status,
+            stream,
+            rate: rodio::SampleRate::new(rate).unwrap(),
+            block: Default::default(),
+            at: 0,
+            starved: false,
+        },
+    )
+}
+
+fn render_block(
+    renderer: &mut Renderer,
+    pos: i64,
+    end: i64,
+    status: &Meter,
+    cancel: &AtomicBool,
+) -> Result<Block, String> {
+    let mut block = Block {
+        count: BLOCK.min((end - pos) as usize),
+        start: pos,
+        ..Default::default()
+    };
+    let data = &mut block.data[..block.count];
+    renderer.read(data, cancel)?;
+    status.measure(renderer);
+    let peak = data.iter().flatten().fold(0f32, |m, x| m.max(x.abs()));
+    status.master.fetch_max(peak.to_bits(), Ordering::Relaxed);
+    Ok(block)
+}
+
+struct ClockedRender {
+    plan: Plan,
+    renderer: Renderer,
+    pos: i64,
+    rate: u32,
+}
+
+impl ClockedRender {
+    fn next(
+        &mut self,
+        status: &Meter,
+        cancel: &AtomicBool,
+    ) -> Result<Option<(Block, bool)>, String> {
+        let update = status
+            .update
+            .lock()
+            .map_err(|_| "Playback command failed")?
+            .take();
+        let mut restart = update.is_some();
+        if let Some(revised) = update {
+            self.plan = revised;
+        }
+        let (start, end) = self.plan.frames(self.rate)?;
+        if self.pos >= end {
+            if !self.plan.repeat {
+                return Ok(None);
+            }
+            self.pos = start;
+            restart = true;
+        }
+        if restart {
+            self.renderer = self.plan.renderer(self.rate, self.pos, cancel)?;
+        }
+        let block = render_block(&mut self.renderer, self.pos, end, status, cancel)?;
+        self.pos += block.count as i64;
+        Ok(Some((block, self.pos == end)))
+    }
+}
+
+fn produce(
+    plan: Plan,
+    status: Arc<Meter>,
+    rate: u32,
+    pos: i64,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    let (mut tx, reader) = audio_queue(rate, status.clone());
+    let mut attach = Some(reader);
+    let mut playback = ClockedRender {
+        renderer: plan.renderer(rate, pos, cancel)?,
+        plan,
+        rate,
+        pos,
+    };
+    while !cancel.load(Ordering::Relaxed) && !tx.is_abandoned() {
+        if tx.slots() == 0 {
+            std::thread::sleep(Duration::from_millis(1));
+            continue;
+        }
+        let Some((block, boundary)) = playback.next(&status, cancel)? else {
+            break;
+        };
+        tx.push(block).map_err(|_| "Playback buffer overflow")?;
+        if (tx.slots() <= 3 || boundary)
+            && let Some(source) = attach.take()
+        {
+            crate::ui_ext::connect_shared_audio_source(source)
+                .ok_or("No audio output device available")?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn device_starvation_preserves_time_and_packet_channel_order() {
+        let meter = Arc::new(Meter::new(&Session::new("", 48000), 7));
+        let (mut tx, mut source) = audio_queue(48000, meter.clone());
+        assert_eq!(source.by_ref().take(12).sum::<f32>(), 0.);
+        assert_eq!(meter.frame.load(Ordering::Relaxed), 7);
+        assert_eq!(meter.underflows.load(Ordering::Relaxed), 1);
+        let mut block = Block {
+            count: 1,
+            start: 7,
+            ..Default::default()
+        };
+        block.data[0] = [-0.5, 0.25];
+        assert!(tx.push(block).is_ok());
+        drop(tx);
+        assert_eq!(source.collect::<Vec<_>>(), [-0.5, 0.25]);
+        assert_eq!(meter.frame.load(Ordering::Relaxed), 8);
+        assert!(!meter.active.load(Ordering::Acquire));
+    }
+}

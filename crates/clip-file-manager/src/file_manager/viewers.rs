@@ -30,6 +30,7 @@ mod video;
 pub(super) mod video_audio;
 
 enum Loaded {
+    Timeline(Box<clip_studios::arrangement::Opened>),
     Comparison([little_clip_ops::diff::DiffTarget; 2]),
     EngineeringComparison(Box<super::engineering_compare::Viewer>),
     Archive(Box<super::container_preview::archive::Viewer>),
@@ -260,6 +261,7 @@ impl Viewers {
             self.session,
             Some(
                 ViewerSession::Shared(Studio::Audio(_))
+                    | ViewerSession::Shared(Studio::Timeline(_))
                     | ViewerSession::Shared(Studio::Midi(_))
                     | ViewerSession::Video(_)
                     | ViewerSession::Multisample(_)
@@ -267,7 +269,11 @@ impl Viewers {
         ) || self.loading.as_ref().is_some_and(|l| {
             matches!(
                 kind(&l.path),
-                Kind::Audio | Kind::Midi | Kind::Video | Kind::Document(Format::Multisample)
+                Kind::Audio
+                    | Kind::Timeline
+                    | Kind::Midi
+                    | Kind::Video
+                    | Kind::Document(Format::Multisample)
             )
         })
     }
@@ -692,6 +698,11 @@ impl Viewers {
             }
             ViewerSession::CharacterCard(state) if self.gallery.is_some() => {
                 state.keep_source_on_save_as();
+            }
+            ViewerSession::Shared(Studio::Timeline(state)) => {
+                if let Some(directory) = export {
+                    state.require_save_as(directory.to_owned());
+                }
             }
             ViewerSession::Shared(Studio::Audio(state)) => {
                 if let Some(directory) = export {
@@ -1306,6 +1317,7 @@ enum Kind {
     Document(Format),
     Image { max_bytes: usize },
     Audio,
+    Timeline,
     Pdf,
     OfficeDoc,
     Midi,
@@ -1328,7 +1340,9 @@ fn image_kind(path: &Path) -> Option<Kind> {
 }
 
 fn kind(path: &Path) -> Kind {
-    if let Some(media) = super::optical_view::media(path) {
+    if clip_studios::arrangement::project_path(path) {
+        Kind::Timeline
+    } else if let Some(media) = super::optical_view::media(path) {
         Kind::Optical(media)
     } else if super::container_preview::inventory::archive(path) {
         Kind::Archive
@@ -1672,6 +1686,18 @@ fn load_scoped(
             super::font_strip::viewer::Viewer::load(path, cancelled).map(Loaded::Font)
         }
         Kind::Image { max_bytes } => load_image(path, max_bytes, cancelled),
+        Kind::Timeline => {
+            if scope == little_clip_core::eda::CompanionScope::SourceOnly
+                && path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("aup"))
+            {
+                return Err("Extract the legacy project and its data directory before opening the timeline.".into());
+            }
+            clip_studios::arrangement::open(path, &Default::default(), cancelled)
+                .map(Box::new)
+                .map(Loaded::Timeline)
+        }
         Kind::Audio => {
             let source = FileSource::capture(path)?;
             let metadata =
@@ -1961,6 +1987,9 @@ fn session(
                     .with_protected_outputs(),
             )))
         }
+        Loaded::Timeline(project) => ViewerSession::Shared(Studio::Timeline(Box::new(
+            clip_studios::arrangement::Studio::opened(*project),
+        ))),
         Loaded::Audio(metadata, source) => ViewerSession::Shared(Studio::Audio(Box::new(
             AudioPreviewState::new_with_metadata_checked(
                 path.clone(),
@@ -2047,6 +2076,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn timeline_projects_reach_the_editor() {
+        for ext in ["AUP", "aup3", "aup4", "lscdaw"] {
+            assert_eq!(
+                kind(&std::path::PathBuf::from("edit").with_extension(ext)),
+                Kind::Timeline
+            );
+        }
+    }
     #[test]
     fn blender_projects_open_in_the_model_studio() {
         assert!(matches!(kind(Path::new("kettle.BLEND")), Kind::Model));

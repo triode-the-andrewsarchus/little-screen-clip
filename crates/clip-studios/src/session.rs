@@ -12,6 +12,7 @@ use little_clip_core::palette::AppPalette;
 pub enum StudioSession {
     Comparison(Box<DiffViewerState>),
     Audio(Box<AudioPreviewState>),
+    Timeline(Box<crate::arrangement::Studio>),
     Image(Box<ImagePreviewState>),
     Sheet(SpreadsheetViewerState),
     Pdf(Box<PdfEditorState>),
@@ -26,6 +27,7 @@ impl StudioSession {
         match self {
             Self::Comparison(state) => state.tick(ctx),
             Self::Audio(state) => state.tick(ctx),
+            Self::Timeline(state) => state.tick(ctx),
             Self::Image(state) => state.tick(ctx),
             Self::Pdf(state) => state.tick(ctx),
             Self::Midi(state) => state.tick(ctx),
@@ -41,6 +43,7 @@ impl StudioSession {
         match self {
             Self::Comparison(state) => state.render_ui(ui, &ctx, palette, close),
             Self::Audio(state) => state.render_ui(ui, &ctx, palette, close),
+            Self::Timeline(state) => state.render(ui, palette, close),
             Self::Image(state) => state.render_ui(ui, &ctx, palette, close),
             Self::Sheet(state) => state.render_ui(ui, &ctx, palette, close),
             Self::Pdf(state) => state.render_ui(ui, &ctx, palette, close),
@@ -57,6 +60,7 @@ impl StudioSession {
             Self::Comparison(state) => state.copy_pending(),
             Self::Image(state) => state.file_write_pending(),
             Self::Audio(state) => state.file_write_pending(),
+            Self::Timeline(state) => state.writes_pending(),
             Self::Text(state) => state.busy(),
             Self::Pdf(state) => state.file_write_pending(),
             Self::Midi(state) => state.export_pending(),
@@ -67,6 +71,7 @@ impl StudioSession {
     pub fn stop_playback(&mut self) {
         match self {
             Self::Audio(state) => state.stop(),
+            Self::Timeline(state) => state.stop(),
             Self::Midi(state) => state.stop(),
             _ => {}
         }

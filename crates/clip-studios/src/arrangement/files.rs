@@ -1,0 +1,375 @@
+use super::{
+    Studio,
+    input::{Import, Target},
+    output::{Destination, Format, Pending},
+};
+use crate::file_source::FileSource;
+use clip_timeline::{mix::Renderer, native};
+use clip_ui::buttons::ButtonRole;
+use egui::{ComboBox, Ui};
+use little_clip_core::{
+    BackgroundJobs, CommandRequest,
+    jobs::task::{AsyncSlot, Task},
+    palette::AppPalette,
+};
+use std::{
+    os::unix::ffi::OsStringExt,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+pub(super) struct Files {
+    pub folder: PathBuf,
+    pub source: Option<FileSource>,
+    pub replace: Option<FileSource>,
+    pub pending: Option<Pending>,
+    pub dialog: Option<Dialog>,
+    import: Option<AsyncSlot<Target, Result<Import, String>>>,
+}
+#[derive(Clone, Copy)]
+pub(super) enum Purpose {
+    Save(Format),
+    Import(Target),
+}
+pub(super) struct Dialog {
+    purpose: Purpose,
+    path: PathBuf,
+    text: String,
+    rate: u32,
+    selected: bool,
+    picker: Option<Task<Result<Option<PathBuf>, String>>>,
+    error: Option<String>,
+}
+
+impl Files {
+    pub fn new(source: Option<FileSource>, directory: Option<PathBuf>) -> Self {
+        let folder = directory
+            .or_else(|| source.as_ref()?.path().parent().map(Path::to_owned))
+            .unwrap_or_else(|| PathBuf::from("."));
+        let replace = source.clone().filter(|s| {
+            s.path()
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case(native::EXT))
+        });
+        Self {
+            source,
+            folder,
+            replace,
+            pending: None,
+            dialog: None,
+            import: None,
+        }
+    }
+    pub fn busy(&self) -> bool {
+        self.pending.is_some()
+            || self.import.is_some()
+            || self.dialog.as_ref().is_some_and(|d| d.picker.is_some())
+    }
+}
+
+impl Studio {
+    pub(super) fn open_dialog(&mut self, purpose: Purpose) {
+        let p = self.doc.project();
+        let mut path = self.files.folder.clone();
+        if let Purpose::Save(format) = purpose {
+            let name = self
+                .files
+                .replace
+                .as_ref()
+                .or(self.files.source.as_ref())
+                .and_then(|s| s.path().file_stem())
+                .unwrap_or_else(|| std::ffi::OsStr::new("Untitled"));
+            let mut file = name.to_owned();
+            file.push(" - edit.");
+            file.push(format.ext());
+            path.push(file);
+        }
+        self.files.dialog = Some(Dialog {
+            purpose,
+            text: path.to_string_lossy().into_owned(),
+            path,
+            rate: p.rate,
+            selected: false,
+            picker: None,
+            error: None,
+        });
+    }
+    pub(super) fn save(&mut self) {
+        if self.writes_pending() {
+            return;
+        }
+        if let Some(source) = self.files.replace.clone() {
+            self.begin_save(Destination {
+                path: source.path().to_owned(),
+                format: Format::Project,
+                replace: Some(source),
+                range: None,
+                rate: self.doc.project().rate,
+            })
+        } else {
+            self.open_dialog(Purpose::Save(Format::Project))
+        }
+    }
+    fn begin_save(&mut self, dest: Destination) {
+        if self.writes_pending() {
+            return;
+        }
+        if let Err(e) = self.doc.finish() {
+            self.warning = Some(e);
+            return;
+        }
+        self.files.pending = Some(
+            dest.start(self.doc.snapshot(), self.doc.id(), |s, r, t, _| {
+                Renderer::new(s, r, t)
+            }),
+        );
+        self.status = "Saving…".into();
+        self.warning = None;
+    }
+    pub(super) fn import(&mut self, path: PathBuf, target: Target) {
+        self.status = format!("Reading {}…", path.display());
+        self.files.import = Some(AsyncSlot::new(
+            target,
+            Task::start_unbounded(BackgroundJobs::global(), move |cancel| {
+                Import::read(&path, cancel)
+            }),
+        ));
+    }
+
+    pub(super) fn poll_files(&mut self) {
+        if let Some((target, result)) = AsyncSlot::take_ready(&mut self.files.import) {
+            let imported = result
+                .map_err(|e| e.to_string())
+                .and_then(|v| v)
+                .and_then(|input| input.install(self.doc.edit(), target));
+            match imported {
+                Ok(id) => {
+                    self.select_track(id);
+                    if matches!(target, Target::Tracks { .. }) {
+                        self.view.fit = true;
+                    }
+                    self.status = "Imported".into();
+                    self.warning = None;
+                }
+                Err(e) => {
+                    self.warning = Some(e);
+                    self.status.clear();
+                }
+            }
+        }
+        if let Some(result) = self.files.pending.as_ref().and_then(|p| p.job.poll()) {
+            let pending = self.files.pending.take().unwrap();
+            match result.map_err(|e| e.to_string()).and_then(|v| v) {
+                Ok(saved) => {
+                    self.status = saved.status;
+                    if let Some(saved_id) = pending.project_revision {
+                        self.doc.saved = saved_id;
+                        self.files.folder = saved
+                            .source
+                            .path()
+                            .parent()
+                            .unwrap_or(Path::new("."))
+                            .to_owned();
+                        if self
+                            .files
+                            .source
+                            .as_ref()
+                            .is_some_and(|f| f.path() == saved.source.path())
+                        {
+                            self.files.source = Some(saved.source.clone());
+                        }
+                        self.files.replace = Some(saved.source);
+                    }
+                }
+                Err(e) => {
+                    self.status.clear();
+                    self.warning = Some(e);
+                }
+            }
+        }
+    }
+    pub(super) fn file_dialog(&mut self, ui: &mut Ui, palette: &AppPalette) {
+        let Some(mut dialog) = self.files.dialog.take() else {
+            return;
+        };
+        let ctx = ui.ctx().clone();
+        let response = egui::Modal::new(ui.make_persistent_id("timeline_file")).show(&ctx, |ui| {
+            ui.set_width((ctx.content_rect().width() - 70.).clamp(200., 490.));
+            dialog.draw(ui, palette, self.selection.is_some())
+        });
+        if response.inner {
+            match dialog.purpose {
+                Purpose::Save(format) => self.begin_save(Destination {
+                    path: dialog.path,
+                    format,
+                    replace: None,
+                    rate: dialog.rate,
+                    range: if dialog.selected {
+                        self.selection
+                    } else {
+                        None
+                    },
+                }),
+                Purpose::Import(target) => self.import(dialog.path, target),
+            }
+        } else if !response.should_close() {
+            self.files.dialog = Some(dialog);
+        }
+    }
+}
+
+impl Dialog {
+    fn draw(&mut self, ui: &mut Ui, palette: &AppPalette, selection: bool) -> bool {
+        self.poll();
+        let saving = matches!(self.purpose, Purpose::Save(_));
+        ui.heading(if saving {
+            "Save a new file"
+        } else {
+            "Import into timeline"
+        });
+        ui.add_space(8.);
+        if let Purpose::Save(format) = &mut self.purpose {
+            let before = *format;
+            ComboBox::from_label("Format")
+                .selected_text(format.name())
+                .show_ui(ui, |ui| {
+                    for f in Format::CHOICES {
+                        ui.selectable_value(format, f, f.name());
+                    }
+                });
+            if before != *format {
+                self.path.set_extension(format.ext());
+                self.text = self.path.to_string_lossy().into_owned();
+            }
+            output_settings(ui, *format, &mut self.rate, &mut self.selected, selection);
+        } else {
+            ui.label("Choose an audio or MIDI file. The source stays unchanged.");
+        }
+        ui.add_space(8.);
+        ui.horizontal(|ui| {
+            if ui
+                .add(
+                    egui::TextEdit::singleline(&mut self.text)
+                        .desired_width((ui.available_width() - 102.).max(110.)),
+                )
+                .changed()
+            {
+                self.path = PathBuf::from(&self.text);
+            }
+            if ui
+                .add_enabled(
+                    self.picker.is_none(),
+                    ButtonRole::Secondary.button("Browse…", palette),
+                )
+                .clicked()
+            {
+                self.picker = Some(picker(self.path.clone(), saving));
+            }
+        });
+        if let Some(error) = &self.error {
+            ui.colored_label(ui.visuals().warn_fg_color, error);
+        }
+        ui.add_space(10.);
+        ui.horizontal(|ui| {
+            let enabled = self.picker.is_none() && !self.text.is_empty();
+            let run = ui
+                .add_enabled(
+                    enabled,
+                    ButtonRole::Primary
+                        .button(if saving { "Save copy" } else { "Import" }, palette),
+                )
+                .clicked();
+            if ui
+                .add(ButtonRole::Secondary.button("Cancel", palette))
+                .clicked()
+            {
+                ui.close();
+            }
+            run
+        })
+        .inner
+    }
+    fn poll(&mut self) {
+        if let Some(result) = self.picker.as_ref().and_then(Task::poll) {
+            self.picker = None;
+            match result.map_err(|e| e.to_string()).and_then(|v| v) {
+                Ok(Some(path)) => {
+                    self.text = path.to_string_lossy().into_owned();
+                    self.path = path;
+                    self.error = None;
+                }
+                Ok(None) => (),
+                Err(e) => self.error = Some(e),
+            }
+        }
+    }
+}
+fn output_settings(
+    ui: &mut Ui,
+    format: Format,
+    rate: &mut u32,
+    selected: &mut bool,
+    selection: bool,
+) {
+    match format {
+        Format::Project => {
+            ui.label("Portable project with audio, notes, automation and device settings. Plug-ins start offline when reopened.");
+        }
+        Format::Audacity(_) => {
+            ui.label("Editable Audacity copy. If edits can’t be represented, the export stops and explains why.");
+        }
+        Format::Midi => {
+            ui.label("Tempo, markers and note performance. Audio, effects and routing stay in the project.");
+        }
+        Format::Wav(depth) => {
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::DragValue::new(rate)
+                        .range(8000..=384000)
+                        .suffix(" Hz"),
+                );
+                if selection {
+                    ui.checkbox(selected, "Only time selection");
+                }
+            });
+            ui.label(if depth == clip_timeline::wave::Depth::Float32 {
+                "Stereo mix. Float preserves values above full scale."
+            } else {
+                "Stereo mix. Dither is applied once at integer conversion."
+            });
+        }
+    }
+}
+
+fn picker(start: PathBuf, save: bool) -> Task<Result<Option<PathBuf>, String>> {
+    Task::start_unbounded(BackgroundJobs::global(), move |cancel| {
+        let mut arg = std::ffi::OsString::from("--filename=");
+        arg.push(&start);
+        if !save && start.is_dir() {
+            arg.push("/");
+        }
+        let mut req = CommandRequest::new("zenity")
+            .arg("--file-selection")
+            .arg(arg)
+            .timeout(Duration::from_secs(900))
+            .own_process_group()
+            .max_output_bytes(32768);
+        if save {
+            req = req.arg("--save");
+        }
+        let mut out = req
+            .run_cancellable(cancel)
+            .map_err(|e| format!("Enter a path or install Zenity to browse. {e}"))?;
+        if out.status.code() == Some(1) {
+            return Ok(None);
+        }
+        if !out.status.success() || out.stdout_truncated {
+            return Err("File picker failed. Enter the path directly.".into());
+        }
+        if out.stdout.last() == Some(&b'\n') {
+            out.stdout.pop();
+        }
+        Ok((!out.stdout.is_empty())
+            .then(|| PathBuf::from(std::ffi::OsString::from_vec(out.stdout))))
+    })
+}

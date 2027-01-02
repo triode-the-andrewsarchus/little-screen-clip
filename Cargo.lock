@@ -2410,6 +2410,7 @@ dependencies = [
 name = "clip-studios"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "bytemuck",
  "chrono",
  "clip-diagrams",
@@ -2419,6 +2420,7 @@ dependencies = [
  "clip-harness",
  "clip-inference",
  "clip-search",
+ "clip-timeline",
  "clip-ui",
  "csv",
  "egui",
@@ -2443,6 +2445,8 @@ dependencies = [
  "regex",
  "rodio",
  "roxmltree 0.21.2",
+ "rtrb",
+ "rusqlite",
  "rustix 1.1.6",
  "rxing",
  "serde",

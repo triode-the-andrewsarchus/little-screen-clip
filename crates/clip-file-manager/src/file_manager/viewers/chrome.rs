@@ -60,6 +60,7 @@ impl Viewers {
             Some(ViewerSession::Shared(Studio::Audio(state))) => {
                 self.pad_audio || state.has_session_edits()
             }
+            Some(ViewerSession::Shared(Studio::Timeline(state))) => state.has_unsaved_changes(),
             Some(ViewerSession::Shared(Studio::Text(state))) => state.dirty(),
             Some(ViewerSession::Signals(state)) => state.session_dirty(),
             Some(ViewerSession::Tags(state)) => state.dirty(),
@@ -71,6 +72,7 @@ impl Viewers {
             Some(ViewerSession::Archive(state)) => Some(state.file_source()),
             Some(ViewerSession::Shared(Studio::Image(state))) => state.file_source(),
             Some(ViewerSession::Shared(Studio::Audio(state))) => state.file_source(),
+            Some(ViewerSession::Shared(Studio::Timeline(state))) => state.source(),
             Some(ViewerSession::Shared(Studio::Text(state))) => state.file_source(),
             Some(ViewerSession::Video(state)) => Some(state.file_source()),
             _ => None,
@@ -279,6 +281,7 @@ enum RenameTarget<'a> {
     Pdf(&'a mut PdfEditorState),
     Image(&'a mut ImagePreviewState),
     Audio(&'a mut AudioPreviewState),
+    Timeline(&'a mut clip_studios::arrangement::Studio),
     Text(&'a mut super::super::text_editor::TextSession),
     Video(&'a mut video::Video),
     Scene(&'a mut SplatViewerState),
@@ -316,6 +319,16 @@ fn rename_target(viewer: &mut ViewerSession) -> Option<RenameTarget<'_>> {
         Shared(Studio::Pdf(s)) => RenameTarget::Pdf(s),
         Shared(Studio::Image(s)) => RenameTarget::Image(s),
         Shared(Studio::Audio(s)) => RenameTarget::Audio(s),
+        Shared(Studio::Timeline(s)) => {
+            if s.source()?
+                .path()
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("aup"))
+            {
+                return None;
+            }
+            RenameTarget::Timeline(s)
+        }
         Shared(Studio::Text(s)) => RenameTarget::Text(s),
         Video(s) => RenameTarget::Video(s),
         Shared(Studio::Scene(s)) => RenameTarget::Scene(s),
@@ -336,6 +349,7 @@ impl RenameTarget<'_> {
         };
         match self {
             Self::Header | Self::ReloadEda => {}
+            Self::Timeline(s) => s.relocate(source),
             Self::Title(title) => {
                 *title = super::super::display_path(Path::new(path.file_name().unwrap_or_default()))
             }
