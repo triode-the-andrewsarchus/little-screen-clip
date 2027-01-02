@@ -385,11 +385,18 @@ impl Studio {
             self.duplicate(ui.input(|i| i.modifiers.shift));
         }
         if ui
-            .selectable_label(self.automation, "Volume")
-            .on_hover_text("Draw track volume automation  ·  A")
+            .selectable_label(
+                self.automation,
+                if self.rack.lane.is_some() {
+                    "Parameter"
+                } else {
+                    "Volume"
+                },
+            )
+            .on_hover_text("Draw track automation  ·  A. Click to return to volume.")
             .clicked()
         {
-            self.automation = !self.automation;
+            self.automation = self.rack.lane.take().is_some() || !self.automation;
         }
         if ink
             .icon(ui, Icon::ZoomFit, "Fit all  ·  F", false, true)

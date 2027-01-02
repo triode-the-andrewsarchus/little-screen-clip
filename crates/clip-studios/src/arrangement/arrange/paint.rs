@@ -47,23 +47,27 @@ impl Studio {
             waveform(ui, lane, c, audio, color);
         }
         if self.automation || !t.volume.points.is_empty() {
-            self.volume_curve(ui, lane, t, ink);
+            self.draw_envelope(ui, lane, t, ink);
         }
     }
-    fn volume_curve(&self, ui: &Ui, lane: Axis, t: &Track, ink: Ink) {
+    fn draw_envelope(&self, ui: &Ui, lane: Axis, t: &Track, ink: Ink) {
         let p = ui.painter();
+        let control = self.envelope(t);
         let bright = self.automation && self.track == Some(t.id);
         let color = ink
             .warm
             .gamma_multiply(if self.automation { 1. } else { 0.45 });
         if self.automation {
-            let y = gain_y(lane.rect, 1.);
+            let y = control.mapping.y(lane.rect, control.base);
             p.hline(lane.rect.x_range(), y, (1., ink.text.gamma_multiply(0.28)));
             text(
                 ui,
-                Rect::from_min_size(pos2(lane.rect.left() + 4., y - 16.), vec2(64., 16.)),
+                Rect::from_min_size(
+                    pos2(lane.rect.left() + 4., y - 16.),
+                    vec2(lane.rect.width() - 8., 16.),
+                ),
                 Align2::LEFT_CENTER,
-                "0 dB",
+                control.label,
                 11.,
                 ink.soft,
             );
@@ -72,7 +76,12 @@ impl Studio {
             .step_by(2)
             .map(|i| {
                 let x = lane.rect.left() + i as f32;
-                pos2(x, gain_y(lane.rect, t.volume.at(lane.time(x), 1.)))
+                pos2(
+                    x,
+                    control
+                        .mapping
+                        .y(lane.rect, control.curve.at(lane.time(x), control.base)),
+                )
             })
             .collect();
         p.add(Shape::line(
@@ -80,26 +89,20 @@ impl Studio {
             Stroke::new(if bright { 2. } else { 1.25 }, color),
         ));
         if self.automation {
-            for point in t
-                .volume
+            for point in control
+                .curve
                 .points
                 .iter()
                 .filter(|p| p.time >= lane.left && p.time <= lane.right())
             {
-                let pos = pos2(lane.x(point.time), gain_y(lane.rect, point.value));
+                let pos = pos2(
+                    lane.x(point.time),
+                    control.mapping.y(lane.rect, point.value),
+                );
                 p.circle(pos, 4., color, Stroke::new(1., ink.panel));
             }
         }
     }
-}
-
-pub(super) fn gain_y(rect: Rect, gain: f32) -> f32 {
-    rect.bottom() - 5. - (rect.height() - 10.) * (gain.max(0.) / 2.).sqrt().min(1.)
-}
-pub(super) fn y_gain(rect: Rect, y: f32) -> f32 {
-    let a = ((rect.bottom() - 5. - y) / (rect.height() - 10.)).clamp(0., 1.);
-    let g = 2. * a * a;
-    if (g - 1.).abs() < 0.035 { 1. } else { g }
 }
 
 fn region(ui: &Ui, lane: Axis, c: &Clip, picked: bool, color: Color32, ink: Ink) {

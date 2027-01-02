@@ -80,6 +80,7 @@ impl Studio {
         let track = self.track.and_then(|id| snapshot.project.track(id));
         if let Some(t) = track {
             self.track_properties(&mut panel, t, ink);
+            self.rack_bar(&mut panel, t, ink);
         }
         ScrollArea::vertical()
             .id_salt(("chain", self.track))
@@ -93,6 +94,7 @@ impl Studio {
                     if t.kind == Kind::Instrument {
                         self.sample_rack(ui, t, ink);
                     }
+                    self.rack_devices(ui, t, ink);
                     self.channel_eq(ui, t, ink);
                     self.fader(ui, t, ink);
                     self.routing(ui, t, ink);

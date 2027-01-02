@@ -1,12 +1,11 @@
 //! Never update an Audacity database in place. Build an independent database
 //! in a private staging directory, then install it like any other new export.
+use super::signal::{Mode, Runtime};
 use crate::file_source::{self, FileSource};
 use clip_timeline::{
     Session,
     audacity::write,
-    midi,
-    mix::Renderer,
-    native,
+    midi, native,
     wave::{self, Depth},
 };
 use little_clip_core::{jobs::task::AcceptedWrite, kernel_interface::pin_content_directory};
@@ -79,17 +78,12 @@ pub(super) struct Pending {
 }
 
 impl Destination {
-    pub fn start(
-        self,
-        session: Arc<Session>,
-        revision: u64,
-        make: impl FnOnce(Session, u32, f64, &AtomicBool) -> Result<Renderer, String> + Send + 'static,
-    ) -> Pending {
+    pub fn start(self, session: Arc<Session>, revision: u64, runtime: Runtime) -> Pending {
         let project_revision = (self.format == Format::Project).then_some(revision);
         let progress = Arc::new(AtomicU64::default());
         let worker = progress.clone();
         let job = AcceptedWrite::start(crate::desktop_ipc::mutation_jobs(), move || {
-            self.save(&session, &worker, make)
+            self.save(&session, &worker, &runtime)
         });
         Pending {
             job,
@@ -130,7 +124,7 @@ impl Destination {
         &self,
         session: &Session,
         progress: &AtomicU64,
-        make: impl FnOnce(Session, u32, f64, &AtomicBool) -> Result<Renderer, String>,
+        runtime: &Runtime,
     ) -> Result<Saved, String> {
         let (path, held) = self.destination()?;
         let cancel = AtomicBool::new(false);
@@ -142,25 +136,7 @@ impl Destination {
                 .map_err(io_error),
             Format::Audacity(version) => database(file, session, version, &cancel),
             Format::Wav(depth) => {
-                let a = self.range.map_or_else(|| session.project.start(), |r| r.0);
-                let mut mix = make(session.clone(), self.rate, a, &cancel)?;
-                let end = self.range.map_or_else(
-                    || mix.end_frame(),
-                    |(_, b)| (b * self.rate as f64).round() as i64,
-                );
-                let frames = end.saturating_sub(mix.frame()).max(0) as u64;
-                if frames == 0 {
-                    return Err("Select a nonempty range or add audio or notes".into());
-                }
-                let levels = wave::export(&mut mix, frames, depth, file, &cancel, |done| {
-                    progress.store(done * 100 / frames, Ordering::Relaxed)
-                })?;
-                mix.finish(&cancel)?;
-                let peak = 20. * levels.peak.max(1e-6).log10();
-                detail = format!(
-                    " · {peak:.1} dBFS peak · {} samples over full scale",
-                    levels.over
-                );
+                detail = self.bounce(session, runtime, depth, file, progress)?;
                 Ok(())
             }
         };
@@ -177,6 +153,41 @@ impl Destination {
             status: format!("Saved {}{detail}", source.path().display()),
             source,
         })
+    }
+    fn bounce(
+        &self,
+        session: &Session,
+        runtime: &Runtime,
+        depth: Depth,
+        file: &mut File,
+        progress: &AtomicU64,
+    ) -> Result<String, String> {
+        let cancel = AtomicBool::new(false);
+        let a = self.range.map_or_else(|| session.project.start(), |r| r.0);
+        let mut mix = runtime.renderer(
+            session.clone(),
+            self.rate,
+            a,
+            Mode::Bounce,
+            Default::default(),
+        )?;
+        let end = self.range.map_or_else(
+            || mix.end_frame(),
+            |(_, b)| (b * self.rate as f64).round() as i64,
+        );
+        let frames = end.saturating_sub(mix.frame()).max(0) as u64;
+        if frames == 0 {
+            return Err("Select a nonempty range or add audio or notes".into());
+        }
+        let levels = wave::export(&mut mix, frames, depth, file, &cancel, |done| {
+            progress.store(done * 100 / frames, Ordering::Relaxed)
+        })?;
+        mix.finish(&cancel)?;
+        let peak = 20. * levels.peak.max(1e-6).log10();
+        Ok(format!(
+            " · {peak:.1} dBFS peak · {} samples over full scale",
+            levels.over
+        ))
     }
 }
 
@@ -226,7 +237,7 @@ mod tests {
                 rate: 48000,
                 range: None,
             };
-            let save = || dest.save(&s, &progress, |s, r, t, _| Renderer::new(s, r, t));
+            let save = || dest.save(&s, &progress, &Runtime::default());
             let original = save().unwrap().source;
             assert!(save().is_err());
             original.check().unwrap();

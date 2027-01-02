@@ -72,6 +72,12 @@ impl Authorized {
     pub fn fingerprint(&self) -> &str {
         &self.module.fingerprint
     }
+    pub fn bytes(&self) -> u64 {
+        self.module.bytes
+    }
+    pub fn windows(&self) -> bool {
+        self.module.windows
+    }
     pub fn slot(&self, id: Id) -> Slot {
         Slot::new(
             id,

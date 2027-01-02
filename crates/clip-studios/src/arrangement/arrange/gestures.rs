@@ -1,7 +1,4 @@
-use super::{
-    Rows, Studio,
-    paint::{gain_y, y_gain},
-};
+use super::{Rows, Studio, envelope::Mapping};
 use crate::arrangement::input::Target;
 use clip_timeline::{Clip, Id, Kind, Point, Track};
 use egui::{CursorIcon, PointerButton, Pos2, Response, Ui};
@@ -14,7 +11,8 @@ pub(in crate::arrangement) enum Drag {
         mode: Handle,
         from: f64,
     },
-    Volume {
+    Envelope {
+        mapping: Mapping,
         track: Id,
         index: usize,
     },
@@ -129,7 +127,7 @@ impl Studio {
         let instrument = track.kind == Kind::Instrument;
         self.select_track(id);
         if self.automation {
-            self.volume_edit(ui, pos, rows, index, r.secondary_clicked());
+            self.envelope_edit(ui, pos, rows, index, r.secondary_clicked());
             self.drag = None;
             return;
         }
@@ -163,7 +161,7 @@ impl Studio {
         if let (Some(index), Some(_)) = (row, id)
             && self.automation
         {
-            self.volume_edit(ui, pos, rows, index, false);
+            self.envelope_edit(ui, pos, rows, index, false);
             return;
         }
         let picked = id.and_then(|id| clip_at(self.doc.project().track(id)?, at).cloned());
@@ -187,25 +185,37 @@ impl Studio {
         }
     }
 
-    fn volume_edit(&mut self, ui: &Ui, pos: Pos2, rows: Rows, index: usize, remove: bool) {
+    fn envelope_edit(&mut self, ui: &Ui, pos: Pos2, rows: Rows, index: usize, remove: bool) {
         let lane = rows.lane(index);
         let at = self.snap(ui, lane.time(pos.x));
         let t = &self.doc.project().tracks[index];
         let track = t.id;
-        let near = t.volume.points.iter().position(|p| {
-            (lane.x(p.time) - pos.x).abs() < 8. && (gain_y(lane.rect, p.value) - pos.y).abs() < 8.
+        let control = self.envelope(t);
+        let mapping = control.mapping;
+        let near = control.curve.points.iter().position(|p| {
+            (lane.x(p.time) - pos.x).abs() < 8.
+                && (mapping.y(lane.rect, p.value) - pos.y).abs() < 8.
         });
-        let volume = &mut self.doc.edit().project.tracks[index].volume;
+        if remove && near.is_none() {
+            return;
+        }
+        let Some(volume) = mapping.edit(&mut self.doc.edit().project.tracks[index]) else {
+            return;
+        };
         if remove {
             if let Some(i) = near {
                 volume.points.remove(i);
             }
         } else {
             let index = near.unwrap_or_else(|| {
-                volume.set(Point::new(at, y_gain(lane.rect, pos.y)));
+                volume.set(Point::new(at, mapping.value(lane.rect, pos.y)));
                 volume.points.partition_point(|p| p.time < at)
             });
-            self.drag = Some(Drag::Volume { track, index });
+            self.drag = Some(Drag::Envelope {
+                track,
+                index,
+                mapping,
+            });
         }
     }
     fn change_edit(&mut self, ui: &Ui, pos: Pos2, rows: Rows) {
@@ -232,7 +242,11 @@ impl Studio {
                     .map_or(*row, |t| t.id);
                 self.move_clip(ui, original, *mode, target, at - *from);
             }
-            Drag::Volume { track, index } => {
+            Drag::Envelope {
+                track,
+                index,
+                mapping,
+            } => {
                 if let Some(row) = self
                     .doc
                     .project()
@@ -241,13 +255,17 @@ impl Studio {
                     .position(|t| t.id == *track)
                 {
                     let lane = rows.lane(row);
-                    let points = &mut self.doc.edit().project.tracks[row].volume.points;
+                    let Some(curve) = mapping.edit(&mut self.doc.edit().project.tracks[row]) else {
+                        return;
+                    };
+                    let points = &mut curve.points;
                     if *index < points.len() {
                         let a = index
                             .checked_sub(1)
                             .map_or(f64::NEG_INFINITY, |k| points[k].time);
                         let b = points.get(*index + 1).map_or(f64::INFINITY, |p| p.time);
-                        points[*index] = Point::new(time.clamp(a, b), y_gain(lane.rect, pos.y));
+                        points[*index] =
+                            Point::new(time.clamp(a, b), mapping.value(lane.rect, pos.y));
                     }
                 }
             }

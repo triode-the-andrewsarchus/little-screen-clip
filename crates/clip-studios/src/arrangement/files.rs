@@ -2,6 +2,7 @@ use super::{
     Studio,
     input::{Import, Target},
     output::{Destination, Format, Pending},
+    rack::Choose,
 };
 use crate::file_source::FileSource;
 use clip_timeline::native;
@@ -30,6 +31,7 @@ pub(super) struct Files {
 pub(super) enum Purpose {
     Save(Format),
     Import(Target),
+    Device(Choose),
 }
 pub(super) struct Dialog {
     purpose: Purpose,
@@ -84,6 +86,9 @@ impl Studio {
             file.push(format.ext());
             path.push(file);
         }
+        if let Purpose::Device(device) = purpose {
+            path = device.start_path();
+        }
         self.files.dialog = Some(Dialog {
             purpose,
             text: path.to_string_lossy().into_owned(),
@@ -118,13 +123,8 @@ impl Studio {
             self.warning = Some(e);
             return;
         }
-        let runtime = self.runtime.clone();
         self.files.pending =
-            Some(
-                dest.start(self.doc.snapshot(), self.doc.id(), move |s, r, t, _| {
-                    runtime.renderer(s, r, t, super::signal::Mode::Bounce, Default::default())
-                }),
-            );
+            Some(dest.start(self.doc.snapshot(), self.doc.id(), self.runtime.clone()));
         self.status = "Saving…".into();
         self.warning = None;
     }
@@ -224,6 +224,7 @@ impl Studio {
                     },
                 }),
                 Purpose::Import(target) => self.import(dialog.path, target),
+                Purpose::Device(target) => self.probe_plugin(dialog.path, target),
             }
         } else if !response.should_close() {
             self.files.dialog = Some(dialog);
@@ -235,33 +236,7 @@ impl Dialog {
     fn draw(&mut self, ui: &mut Ui, palette: &AppPalette, selection: bool) -> bool {
         self.poll();
         let saving = matches!(self.purpose, Purpose::Save(_));
-        ui.heading(if saving {
-            "Save a new file"
-        } else {
-            "Import into timeline"
-        });
-        ui.add_space(8.);
-        if let Purpose::Save(format) = &mut self.purpose {
-            let before = *format;
-            ComboBox::from_label("Format")
-                .selected_text(format.name())
-                .show_ui(ui, |ui| {
-                    for f in Format::CHOICES {
-                        ui.selectable_value(format, f, f.name());
-                    }
-                });
-            if before != *format {
-                self.path.set_extension(format.ext());
-                self.text = self.path.to_string_lossy().into_owned();
-            }
-            output_settings(ui, *format, &mut self.rate, &mut self.selected, selection);
-        } else if let Purpose::Import(Target::Pad { key, .. }) = self.purpose {
-            ui.label(format!(
-                "Choose audio to layer on key {key}. Existing samples stay in place."
-            ));
-        } else {
-            ui.label("Choose audio, MIDI or a Scala tuning (.scl). The source stays unchanged.");
-        }
+        self.options(ui, selection);
         ui.add_space(8.);
         ui.horizontal(|ui| {
             if ui
@@ -280,9 +255,19 @@ impl Dialog {
                 )
                 .clicked()
             {
-                self.picker = Some(picker(self.path.clone(), saving));
+                self.picker = Some(picker(self.path.clone(), saving, false));
             }
         });
+        if matches!(self.purpose, Purpose::Device(_))
+            && ui
+                .add_enabled(
+                    self.picker.is_none(),
+                    egui::Button::new("Browse for a bundle folder…"),
+                )
+                .clicked()
+        {
+            self.picker = Some(picker(self.path.clone(), false, true));
+        }
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().warn_fg_color, error);
         }
@@ -292,8 +277,14 @@ impl Dialog {
             let run = ui
                 .add_enabled(
                     enabled,
-                    ButtonRole::Primary
-                        .button(if saving { "Save copy" } else { "Import" }, palette),
+                    ButtonRole::Primary.button(
+                        match self.purpose {
+                            Purpose::Device(_) => "Load plug-in",
+                            Purpose::Save(_) => "Save copy",
+                            Purpose::Import(_) => "Import",
+                        },
+                        palette,
+                    ),
                 )
                 .clicked();
             if ui
@@ -305,6 +296,39 @@ impl Dialog {
             run
         })
         .inner
+    }
+    fn options(&mut self, ui: &mut Ui, selection: bool) {
+        ui.heading(match self.purpose {
+            Purpose::Save(_) => "Save a new file",
+            Purpose::Import(_) => "Import into timeline",
+            Purpose::Device(d) if d.windows => "Windows plug-in · yabridge",
+            Purpose::Device(_) => "Linux plug-in",
+        });
+        ui.add_space(8.);
+        if let Purpose::Save(format) = &mut self.purpose {
+            let before = *format;
+            ComboBox::from_label("Format")
+                .selected_text(format.name())
+                .show_ui(ui, |ui| {
+                    for f in Format::CHOICES {
+                        ui.selectable_value(format, f, f.name());
+                    }
+                });
+            if before != *format {
+                self.path.set_extension(format.ext());
+                self.text = self.path.to_string_lossy().into_owned();
+            }
+            output_settings(ui, *format, &mut self.rate, &mut self.selected, selection);
+        } else if let Purpose::Device(device) = self.purpose {
+            ui.label(device.help());
+            ui.small("Runs the selected code in isolated workers. Reconnect it explicitly after reopening the project.");
+        } else if let Purpose::Import(Target::Pad { key, .. }) = self.purpose {
+            ui.label(format!(
+                "Choose audio to layer on key {key}. Existing samples stay in place."
+            ));
+        } else {
+            ui.label("Choose audio, MIDI or a Scala tuning (.scl). The source stays unchanged.");
+        }
     }
     fn poll(&mut self) {
         if let Some(result) = self.picker.as_ref().and_then(Task::poll) {
@@ -358,7 +382,7 @@ fn output_settings(
     }
 }
 
-fn picker(start: PathBuf, save: bool) -> Task<Result<Option<PathBuf>, String>> {
+fn picker(start: PathBuf, save: bool, folder: bool) -> Task<Result<Option<PathBuf>, String>> {
     Task::start_unbounded(BackgroundJobs::global(), move |cancel| {
         let mut arg = std::ffi::OsString::from("--filename=");
         arg.push(&start);
@@ -373,6 +397,8 @@ fn picker(start: PathBuf, save: bool) -> Task<Result<Option<PathBuf>, String>> {
             .max_output_bytes(32768);
         if save {
             req = req.arg("--save");
+        } else if folder {
+            req = req.arg("--directory");
         }
         let mut out = req
             .run_cancellable(cancel)

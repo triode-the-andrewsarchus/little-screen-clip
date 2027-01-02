@@ -9,6 +9,7 @@ mod inspector;
 mod output;
 mod pads;
 mod playback;
+mod rack;
 mod roll;
 mod signal;
 mod surface;
@@ -27,6 +28,7 @@ use surface::{Ink, View};
 pub struct Studio {
     doc: Document,
     runtime: signal::Runtime,
+    rack: rack::Rack,
     files: Files,
     view: View,
     status: String,
@@ -69,6 +71,7 @@ impl Studio {
         Self {
             doc: Document::new(session),
             runtime: Default::default(),
+            rack: Default::default(),
             files: Files::new(source, directory),
             view: View::default(),
             status: String::new(),
@@ -185,6 +188,7 @@ impl Studio {
     }
     pub fn tick(&mut self, ctx: &Context) {
         self.poll_files();
+        self.tick_rack(ctx);
         self.tick_player();
         self.tick_audition();
         if self.player.is_some() || self.audition.is_some() || self.files.busy() {

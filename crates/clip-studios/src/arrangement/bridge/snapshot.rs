@@ -18,6 +18,7 @@ pub(super) struct Module {
     pub windows: bool,
     pub format: &'static str,
     pub fingerprint: String,
+    pub bytes: u64,
     files: Vec<(PathBuf, File)>,
 }
 
@@ -117,6 +118,7 @@ impl Snapshot {
             path,
             format,
             windows,
+            bytes: (512 << 20) - self.remaining,
             fingerprint: format!("{:x}", self.digest.finalize()),
             files: self.files,
         }
