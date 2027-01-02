@@ -7,6 +7,7 @@ mod files;
 mod input;
 mod inspector;
 mod output;
+mod pads;
 mod playback;
 mod roll;
 mod surface;
@@ -41,6 +42,7 @@ pub struct Studio {
     peaks: std::collections::HashMap<Id, f32>,
     drag: Option<arrange::Drag>,
     roll: roll::Roll,
+    pads: pads::Pads,
     audition: Option<Playback>,
 }
 
@@ -81,6 +83,7 @@ impl Studio {
             peaks: Default::default(),
             drag: None,
             roll: Default::default(),
+            pads: Default::default(),
             audition: None,
         }
     }

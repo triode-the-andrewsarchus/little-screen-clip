@@ -145,7 +145,17 @@ impl Studio {
             match imported {
                 Ok(id) => {
                     self.select_track(id);
-                    if matches!(target, Target::Tracks { .. }) {
+                    if let Target::Pad { key, .. } = target {
+                        self.open_roll(id);
+                        self.roll.focus_key(key);
+                        self.pads.reveal(key);
+                        self.pads.focused = self
+                            .doc
+                            .project()
+                            .track(id)
+                            .and_then(|t| t.sequence.layers.last())
+                            .map(|l| l.id);
+                    } else {
                         self.view.fit = true;
                         self.open_roll(id);
                     }
@@ -243,6 +253,10 @@ impl Dialog {
                 self.text = self.path.to_string_lossy().into_owned();
             }
             output_settings(ui, *format, &mut self.rate, &mut self.selected, selection);
+        } else if let Purpose::Import(Target::Pad { key, .. }) = self.purpose {
+            ui.label(format!(
+                "Choose audio to layer on key {key}. Existing samples stay in place."
+            ));
         } else {
             ui.label("Choose audio, MIDI or a Scala tuning (.scl). The source stays unchanged.");
         }

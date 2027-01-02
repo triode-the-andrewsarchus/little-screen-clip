@@ -25,7 +25,7 @@ pub(super) const MODES: &[(&str, &[u16])] = &[
     ("Minor pentatonic", &[0, 3, 5, 7, 10]),
     ("Whole tone", &[0, 2, 4, 6, 8, 10]),
 ];
-pub(super) fn name(t: &Tuning, key: u8) -> String {
+pub(in crate::arrangement) fn name(t: &Tuning, key: u8) -> String {
     if t.cents.len() == 13 {
         return format!("{}{}", KEYS[key as usize % 12], i32::from(key) / 12 - 1);
     }

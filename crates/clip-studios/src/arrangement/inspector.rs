@@ -90,6 +90,9 @@ impl Studio {
                     if let Some(c) = self.clip.and_then(|id| t.clips.iter().find(|c| c.id == id)) {
                         self.region_controls(ui, c, ink);
                     }
+                    if t.kind == Kind::Instrument {
+                        self.sample_rack(ui, t, ink);
+                    }
                     self.channel_eq(ui, t, ink);
                     self.fader(ui, t, ink);
                     self.routing(ui, t, ink);

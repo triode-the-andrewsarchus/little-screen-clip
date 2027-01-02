@@ -6,6 +6,7 @@ mod edit;
 mod expression;
 mod harmony;
 mod nesting;
+pub(super) use harmony::name as key_name;
 
 use super::{
     Ink, Studio,
@@ -68,6 +69,14 @@ impl Default for Roll {
 }
 
 impl Roll {
+    pub fn focus_key(&mut self, key: u8) {
+        if self.key != key {
+            self.primary = None;
+            self.selected.clear();
+            self.key = key;
+        }
+        self.center = (key as f32 + 1.).min(127.);
+    }
     pub fn active(&self) -> Option<Id> {
         self.active
     }

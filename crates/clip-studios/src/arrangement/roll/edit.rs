@@ -412,7 +412,7 @@ impl Studio {
         }
     }
 
-    pub(super) fn audition_key(&mut self, id: Id, key: u8, velocity: f32) {
+    pub(in crate::arrangement) fn audition_key(&mut self, id: Id, key: u8, velocity: f32) {
         if !self.roll.listen {
             return;
         }
