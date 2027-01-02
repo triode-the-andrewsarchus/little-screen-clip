@@ -2,6 +2,7 @@
 //! instrument and Standard MIDI File messages. Nothing here opens a port.
 mod control;
 mod live;
+mod remap;
 mod schedule;
 pub(crate) mod sustain;
 use crate::{Curve, Event, Note, Track, Tuning};
@@ -51,13 +52,18 @@ impl Stream {
         self.push(n.beat, &[0x90 | ch, key, velocity])?;
         self.push(n.end(), &[0x80 | ch, key, n.release])
     }
-    fn expression(&mut self, n: &Note, member: &Member) -> Result<(), String> {
+    fn expression(
+        &mut self,
+        n: &Note,
+        member: &Member,
+        controls: &remap::Channel,
+        remaining: &mut usize,
+    ) -> Result<(), String> {
         let mut last = None;
         // Include every authored breakpoint and sample long ramps, with
         // identical quantized controller values suppressed.
-        for phase in phases(n)? {
-            let sample = member.sample(n, phase)?;
-            let beat = n.beat + phase * n.length;
+        for (beat, phase) in controls.samples(n, remaining)? {
+            let sample = controls.sample(member, n, beat, phase)?;
             let ch = member.channel;
             if last.is_none_or(|v: State| v.bend != sample.bend) {
                 self.push(
@@ -79,28 +85,6 @@ impl Stream {
         }
         Ok(())
     }
-}
-
-fn phases(note: &Note) -> Result<Vec<f64>, String> {
-    let mut points = vec![0.];
-    for curve in [&note.pitch, &note.pressure, &note.timbre] {
-        if curve.points.is_empty() {
-            continue;
-        }
-        points.extend(curve.points.iter().map(|p| p.time));
-        let steps = (note.length * 96.).ceil().min(8192.) as usize;
-        if curve.points.len() > 1 {
-            points.extend((1..steps).map(|i| i as f64 / steps as f64));
-        }
-    }
-    if points.len() > 65_536 {
-        return Err("Excessive MIDI expression points on a note".into());
-    }
-    points.sort_by(f64::total_cmp);
-    points.dedup();
-    // An endpoint on the note-off must not retune a new note reusing the channel.
-    points.retain(|p| *p < 1.);
-    Ok(points)
 }
 
 #[derive(Clone, Copy)]
@@ -134,15 +118,6 @@ impl Member {
         Ok(((1. + pitch / self.range) * 8192.)
             .round()
             .clamp(0., 16383.) as u16)
-    }
-    fn sample(&self, n: &Note, t: f64) -> Result<State, String> {
-        let adjustment = f64::from(n.cents + n.pitch.at(t, 0.)) / 100.;
-        let u7 = |c: &Curve, default| (127. * c.at(t, default)).round().clamp(0., 127.) as u8;
-        Ok(State {
-            bend: self.bend(adjustment)?,
-            pressure: u7(&n.pressure, 0.),
-            timbre: u7(&n.timbre, 0.5),
-        })
     }
 }
 
@@ -184,27 +159,19 @@ fn members(
 ) -> Result<(), String> {
     stream.zone(s.start(), 0, s.bend_range)?;
     let releases = sustain::ends(s);
-    stream.0.extend(s.events.iter().cloned());
-    // Bound work even when long, constant gestures collapse to a few bytes.
-    let mut samples = 0usize;
+    let controls = remap::route(s, stream);
+    let mut remaining = 4 * MAX_EVENTS;
     let mut until = [f64::NEG_INFINITY; 15];
     for (i, n) in notes {
-        samples += ((n.length * 96.).ceil().min(8192.) as usize)
-            * [&n.pitch, &n.pressure, &n.timbre]
-                .iter()
-                .filter(|c| c.points.len() > 1)
-                .count();
-        if samples > 4 * MAX_EVENTS {
-            return Err("MPE automation exceeds the MIDI render budget".into());
-        }
         let slot = until
             .iter()
             .position(|&end| end <= n.beat + 1e-10)
             .ok_or(POLY_LIMIT)?;
         until[slot] = releases[i];
         let member = Member::new(slot as u8 + 1, n.key, &s.tuning, s.bend_range);
-        stream.expression(n, &member)?;
-        stream.keys(n, member.channel, member.key)?;
+        let ctrl = &controls[usize::from(n.channel)];
+        stream.expression(n, &member, ctrl, &mut remaining)?;
+        ctrl.keys(stream, n, &member, releases[i])?;
     }
     Ok(())
 }

@@ -6,32 +6,43 @@ pub use guide::Guide;
 use crate::{Curve, Note, Point, Sequence, Shape};
 
 #[derive(Clone, Copy)]
-struct Bend {
+pub(crate) struct Bend {
     rpn: [u8; 2],
-    range: f32,
+    range: [u8; 2],
     value: f32,
 }
 impl Default for Bend {
     fn default() -> Self {
         Self {
             rpn: [127; 2],
-            range: 2.,
+            range: [2, 0],
             value: 0.,
         }
     }
 }
 impl Bend {
-    fn update(&mut self, status: u8, a: u8, b: u8) -> bool {
+    /// Return the current offset in cents only when a message actually
+    /// affects wheel interpretation. RPN selection by itself does not.
+    pub(crate) fn update(&mut self, status: u8, a: u8, b: u8) -> Option<f32> {
         match (status, a) {
-            (0xb0, 101) => self.rpn[0] = b,
-            (0xb0, 100) => self.rpn[1] = b,
-            (0xb0, 6) if self.rpn == [0, 0] => self.range = b as f32,
-            (0xb0, 38) if self.rpn == [0, 0] => self.range = self.range.floor() + b as f32 / 100.,
-            (0xb0, 121) => self.value = 0.,
+            (0xb0, 101 | 100) => {
+                self.rpn[usize::from(101 - a)] = b;
+                return None;
+            }
+            (0xb0, 99 | 98) => {
+                self.rpn = [127; 2];
+                return None;
+            }
+            (0xb0, 6) if self.rpn == [0, 0] => self.range[0] = b,
+            (0xb0, 38) if self.rpn == [0, 0] => self.range[1] = b,
+            (0xb0, 121) => {
+                self.value = 0.;
+                self.rpn = [127; 2];
+            }
             (0xe0, _) => self.value = (f32::from(a) + 128. * f32::from(b) - 8192.) / 8192.,
-            _ => return false,
+            _ => return None,
         }
-        true
+        Some(self.value * (100. * f32::from(self.range[0]) + f32::from(self.range[1])))
     }
 }
 
@@ -54,10 +65,8 @@ impl Bends {
             };
             let ch = (cmd & 15) as usize;
             let bend = &mut state[ch];
-            if bend.update(cmd & 0xf0, a, b) {
-                tracks.0[ch]
-                    .points
-                    .push(Point::new(event.beat, bend.value * bend.range * 100.));
+            if let Some(cents) = bend.update(cmd & 0xf0, a, b) {
+                tracks.0[ch].points.push(Point::new(event.beat, cents));
             }
         }
         tracks
