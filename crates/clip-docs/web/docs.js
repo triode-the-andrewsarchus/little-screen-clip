@@ -97,6 +97,19 @@ function activate(node) {
   if (active.size > 4) active.delete(active.values().next().value);
 }
 
+// A frame has one modifier state. Submit clicks before keyboard commands
+// so a quick click followed by S splits at the newly selected position.
+function takeFrame(queue) {
+  const modifiers = queue[0]?.[3] ?? 0;
+  let count = 0;
+  while (count < 64 && queue[count]?.[3] === modifiers) {
+    const kind = queue[count++][0];
+    if (kind === 'edit' || kind.endsWith('up') || kind.endsWith('down')) break;
+  }
+  const events = queue.splice(0, count).map(([kind, x, y]) => [kind, x, y]);
+  return {modifiers, events};
+}
+
 async function mount(node, signal) {
   const canvas = node.querySelector('canvas');
   const status = node.querySelector('.status');
@@ -141,17 +154,9 @@ async function mount(node, signal) {
       busy = true;
       const requested = screen ? 1200 : Math.max(340, Math.min(3840, Math.round(canvas.clientWidth)));
       try {
-        // A frame has one modifier state. Preserve gesture boundaries while
-        // the previous frame is in flight, including rapid repeated shortcuts.
-        const modifiers = queue[0]?.[3] ?? 0;
-        let count = 0;
-        while (count < 64 && queue[count]?.[3] === modifiers) {
-          if (queue[count++][0] === 'edit') break;
-        }
-        const events = queue.splice(0, count).map(([kind, x, y]) => [kind, x, y]);
         const response = await fetch('strip/' + key, {
           method: 'POST', headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({session, width: requested, scale, events, modifiers}),
+          body: JSON.stringify({session, width: requested, scale, ...takeFrame(queue)}),
           signal,
         });
         if (!response.ok) throw Error('Preview stopped responding');

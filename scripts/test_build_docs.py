@@ -10,7 +10,7 @@ from urllib.parse import unquote, urlsplit
 
 from build_docs import DOCS, INDEX, destination, screen_keys, slug, write_pages
 from doc_fixtures import samples, screen_inputs
-from serve_docs import ARTWORK_READERS, Server, screen_command
+from serve_docs import ARTWORK_READERS, Server, frame_inputs, screen_command
 
 
 class Page(HTMLParser):
@@ -154,6 +154,15 @@ class UserGuideTests(unittest.TestCase):
                 self.assertTrue(headings.isdisjoint(index.ids))
                 if page.examples:
                     self.assertIn('#' + self.entries[page.examples[0]].anchor, page.links)
+
+    def test_frame_inputs_keep_text_and_keys_distinct(self):
+        request = dict(events=[['char', ord('♯'), 0]])
+        self.assertEqual(frame_inputs('screen-tool-finder', request), (request['events'], 0))
+        for event in (['char', 0, 0], ['char', 0xD800, 0], ['char', 97.5, 0], ['up', 0, float('nan')]):
+            with self.subTest(event=event), self.assertRaises(ValueError):
+                frame_inputs('screen-viewer-timeline', dict(events=[event]))
+        with self.assertRaises(ValueError):
+            frame_inputs('timeline', request)
 
     def test_only_timeline_accepts_editing_shortcuts(self):
         directory = tempfile.TemporaryDirectory()

@@ -179,6 +179,42 @@ class Renderer:
         self.child.stdout.close()
 
 
+POINTER = frozenset(('down', 'move', 'up', 'leave'))
+SCREEN = POINTER.union(('wheel', 'right-down', 'right-up', 'middle-down', 'middle-up', 'char',
+                        'Backspace', 'Enter', 'Delete', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'))
+TIMELINE = SCREEN.union(('edit',))
+
+
+def validate_event(event, allowed, modifiers):
+    kind, x, y = event
+    if kind not in allowed:
+        raise ValueError('Event unavailable for this example')
+    if kind == 'edit':
+        letters = 'bdzy' if modifiers & 2 else 'abdfglqs23456789'
+        if modifiers & 4 or type(x) is not int or not 0 <= x < 128 or chr(x).lower() not in letters:
+            raise ValueError('Invalid editing key')
+    if kind == 'char':
+        if type(x) is not int or not 0 <= x < 65536 or not chr(x).isprintable() or y != 0:
+            raise ValueError('Invalid character')
+        return
+    if not (abs(x) < 10000 and abs(y) < 10000):
+        raise ValueError('Invalid pointer event')
+
+
+def frame_inputs(key, request):
+    events = request['events']
+    if not isinstance(events, list) or len(events) > 64:
+        raise ValueError('Invalid event batch')
+    timeline = key == 'screen-viewer-timeline'
+    modifiers = request.get('modifiers', 0)
+    if type(modifiers) is not int or not 0 <= modifiers <= (7 if timeline else 0):
+        raise ValueError('Invalid modifiers')
+    allowed = TIMELINE if timeline else SCREEN if key.startswith('screen-') else POINTER
+    for event in events:
+        validate_event(event, allowed, modifiers)
+    return events, modifiers
+
+
 class Server(ThreadingHTTPServer):
     def __init__(self, target, port):
         super().__init__(('127.0.0.1', port), Handler)
@@ -206,26 +242,7 @@ class Server(ThreadingHTTPServer):
 
     def frame(self, key, request):
         token = request.get('session')
-        events = request['events']
-        if not isinstance(events, list) or len(events) > 64:
-            raise ValueError('Invalid event batch')
-        allowed = {'down', 'move', 'up', 'leave'}
-        if key.startswith('screen-'):
-            allowed.update(('wheel', 'right-down', 'right-up', 'middle-down', 'middle-up', 'char',
-                            'Backspace', 'Enter', 'Delete', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'))
-        modifiers = request.get('modifiers', 0)
-        timeline = key == 'screen-viewer-timeline'
-        if type(modifiers) is not int or not 0 <= modifiers <= (7 if timeline else 0):
-            raise ValueError('Invalid modifiers')
-        if timeline:
-            allowed.add('edit')
-        for kind, x, y in events:
-            if kind == 'edit':
-                letters = 'bdzy' if modifiers & 2 else 'abdfglqs23456789'
-                if modifiers & 4 or type(x) is not int or not 0 <= x < 128 or chr(x).lower() not in letters:
-                    raise ValueError('Invalid editing key')
-            if kind not in allowed or not (abs(x) < (65536 if kind == 'char' else 10000) and abs(y) < 10000):
-                raise ValueError('Invalid pointer event')
+        events, modifiers = frame_inputs(key, request)
         width, scale = int(request['width']), float(request['scale'])
         if not math.isfinite(scale):
             raise ValueError('Invalid display scale')
