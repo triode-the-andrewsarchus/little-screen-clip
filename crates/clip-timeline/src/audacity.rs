@@ -29,7 +29,9 @@ impl Element {
     pub fn attr(&self, key: &str) -> Option<&str> {
         self.attrs
             .iter()
-            .find(|(k, _)| k.as_ref() == key)
+            // Wave tracks can emit spectrogram gain before mixer gain in AUP4.
+            // The last setter wins in Audacity's streaming XML reader.
+            .rfind(|(k, _)| k.as_ref() == key)
             .map(|(_, value)| value.as_str())
     }
 

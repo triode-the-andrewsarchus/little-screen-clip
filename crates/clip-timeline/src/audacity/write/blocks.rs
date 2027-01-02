@@ -1,4 +1,4 @@
-use crate::{Audio, Id};
+use crate::{Audio, Id, PageCache};
 use rusqlite::{Connection, Statement, params};
 use std::collections::{HashMap, hash_map::Entry};
 use std::sync::atomic::AtomicBool;
@@ -45,13 +45,14 @@ impl<'a> SampleBlocks<'a> {
             Entry::Vacant(entry) => entry,
         };
         let mut samples = vec![0.; BLOCK_FRAMES];
+        let mut cache = PageCache::default();
         let mut blocks = Vec::new();
         let mut start = 0;
         while start < audio.frames() {
             check_cancel(self.cancel)?;
             let count = (audio.frames() - start).min(BLOCK_FRAMES as u64) as usize;
             let samples = &mut samples[..count];
-            audio.read(channel, start, samples)?;
+            audio.read_cached(channel, start, samples, &mut cache)?;
             if !samples.iter().all(|sample| sample.is_finite()) {
                 return Err("Cannot store nonfinite Audacity audio samples".into());
             }

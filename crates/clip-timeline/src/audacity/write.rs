@@ -36,12 +36,26 @@ const HISTORY_SCHEMA: &str = "
         doc BLOB
     );";
 
-/// Check whether the timeline can be saved without rendering it to audio stems.
+/// Checks whether an Audacity copy can preserve the editable timeline.
+///
+/// # Errors
+///
+/// Returns an error for an invalid timeline or for features that the
+/// requested format cannot store. The caller can render those cases.
 pub fn check_copy(session: &Session, format: u8) -> std::result::Result<(), String> {
     validation::prepare(session, format, &AtomicBool::new(false)).map(drop)
 }
 
-/// Write one new project. A nonempty main database is rejected without changes.
+/// Writes a new Audacity project to an empty staged database.
+///
+/// Use format `3` for a 3.7-compatible project and format `4` for a
+/// 4.0-compatible project. The caller owns staging and installation.
+///
+/// # Errors
+///
+/// Returns an error on an occupied destination, unsupported timeline
+/// features, cancellation, or a database or media read failure.
+/// Errors roll back the staged database transaction.
 pub fn write_copy(
     db: &mut Connection,
     session: &Session,

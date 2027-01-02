@@ -238,6 +238,19 @@ mod tests {
         }
     }
     #[test]
+    fn later_mixer_value_replaces_display_attribute() {
+        let mut doc = b"\x01\0\0\x04\x01\0".to_vec();
+        doc.extend(20i32.to_le_bytes());
+        doc.extend(b"\x0a\x01\0");
+        doc.extend(1f64.to_le_bytes());
+        doc.extend([8, 0, 0, 0, 2, 0, 0]);
+        assert_eq!(
+            read(DICT, &doc, &false.into()).unwrap().attr("rate"),
+            Some("1")
+        );
+    }
+
+    #[test]
     fn wide_text_and_invalid_lengths() {
         let s = "Δ 𝄢";
         let utf16 = s
