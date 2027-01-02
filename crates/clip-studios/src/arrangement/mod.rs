@@ -292,6 +292,7 @@ impl Studio {
             if let Err(e) = self.doc.finish() {
                 self.warning = Some(e);
             }
+            self.finish_effects();
             self.reconcile();
         }
         if *close {

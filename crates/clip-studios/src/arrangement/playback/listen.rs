@@ -33,8 +33,11 @@ impl Playback {
             let (tx, reader) = audio_queue(rate, status.clone(), capacity);
             let mut renderer = input_renderer(&plan, arm, rate, None, cancel)?;
             pump(tx, reader, 0, cancel, || {
-                if let Some(update) = status.revision()? {
-                    renderer = input_renderer(&update, arm, rate, Some(&mut renderer), cancel)?;
+                if let Some(update) = status.revision() {
+                    let accepted = update.change.is_some_and(|c| renderer.adjust(c));
+                    if !accepted && let Some(plan) = update.plan {
+                        renderer = input_renderer(&plan, arm, rate, Some(&mut renderer), cancel)?;
+                    }
                 }
                 if !tap.drain(|bytes| renderer.push_input(arm.track, bytes))? {
                     return Ok(None);

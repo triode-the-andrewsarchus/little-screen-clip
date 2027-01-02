@@ -69,6 +69,26 @@ impl Live {
     pub fn monitoring(&self) -> Option<&Playback> {
         self.monitor.as_ref().map(|m| &m.player)
     }
+    pub fn monitor_at(&self, revision: u64) -> Option<&Playback> {
+        self.monitor
+            .as_ref()
+            .filter(|m| m.revision == revision)
+            .map(|m| &m.player)
+    }
+
+    pub fn commit_insert(
+        &mut self,
+        old: u64,
+        revision: u64,
+        plan: Plan,
+        change: clip_timeline::mix::Adjustment,
+    ) {
+        if let Some(m) = self.monitor.as_mut().filter(|m| m.revision == old) {
+            m.player.adjust(Some(plan), change);
+            m.revision = revision;
+        }
+    }
+
     fn listen(&mut self, plan: impl FnOnce() -> Plan, doc: &Document) -> Result<(), String> {
         let track = self.armed.filter(|&id| {
             self.hear

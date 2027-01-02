@@ -4,6 +4,7 @@ mod catalog;
 mod controls;
 mod devices;
 mod eq;
+mod gesture;
 pub(super) mod monitor;
 mod patch;
 #[cfg(test)]
@@ -28,6 +29,7 @@ pub(super) struct Editor {
     patch: patch::Patch,
     eq: eq::Graph,
     view: AnalyzerView,
+    drag: Option<gesture::Live>,
 }
 
 #[derive(Clone, Copy)]
@@ -314,7 +316,7 @@ impl Studio {
             ink,
         };
         if let Some(edit) = self.fx.window(ctx, scene) {
-            self.apply_fx((owner, slot), edit);
+            self.edit_live((owner, slot), edit);
         }
     }
 

@@ -6,7 +6,7 @@ use super::ports::OutputLease;
 use super::signal::{Mode, Runtime};
 use clip_timeline::{
     Id, Session,
-    mix::{BLOCK, Frame, Racks, Renderer},
+    mix::{Adjustment, BLOCK, Frame, Racks, Renderer},
 };
 use little_clip_core::{BackgroundJobs, jobs::task::Task};
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -69,6 +69,13 @@ impl Plan {
     }
 }
 
+/// A preview can replace an older preview. A committed plan can never
+/// be lost to another gesture, even when the producer is still starting.
+struct Revision {
+    plan: Option<Plan>,
+    change: Option<Adjustment>,
+}
+
 struct Meter {
     frame: AtomicI64,
     epoch: Instant,
@@ -77,7 +84,7 @@ struct Meter {
     underflows: AtomicU32,
     master: AtomicU32,
     rows: HashMap<Id, AtomicU32>,
-    update: Mutex<Option<Plan>>,
+    update: Mutex<Option<Revision>>,
 }
 impl Meter {
     fn new(session: &Session, first: i64) -> Self {
@@ -103,11 +110,24 @@ impl Meter {
             .checked_sub(1)
             .map(|ns| self.epoch + Duration::from_nanos(ns))
     }
-    fn revision(&self) -> Result<Option<Plan>, String> {
-        self.update
-            .lock()
-            .map_err(|_| "Playback command failed".to_string())
-            .map(|mut update| update.take())
+    fn publish(&self, plan: Option<Plan>, mut change: Option<Adjustment>) {
+        if let Ok(mut pending) = self.update.lock() {
+            if pending.as_ref().is_some_and(|r| r.plan.is_some()) {
+                if plan.is_none() {
+                    return;
+                }
+                // The latest document includes both gestures. A single
+                // incremental command would skip the earlier one.
+                change = None;
+            }
+            let old = pending.replace(Revision { plan, change });
+            drop(pending);
+            drop(old);
+        }
+    }
+
+    fn revision(&self) -> Option<Revision> {
+        self.update.try_lock().ok()?.take()
     }
     fn measure(&self, renderer: &Renderer) {
         for (id, [a, b]) in renderer.peaks() {
@@ -281,9 +301,10 @@ impl Playback {
         meter.map_or(0., |m| f32::from_bits(m.swap(0, Ordering::Relaxed)))
     }
     pub fn refresh(&self, plan: Plan) {
-        if let Ok(mut slot) = self.clock.update.lock() {
-            *slot = Some(plan);
-        }
+        self.clock.publish(Some(plan), None);
+    }
+    pub fn adjust(&self, plan: Option<Plan>, change: Adjustment) {
+        self.clock.publish(plan, Some(change));
     }
     pub fn playing(&mut self) -> Result<bool, String> {
         if let Some(result) = self.job.as_ref().and_then(Task::poll) {
@@ -354,6 +375,7 @@ struct ClockedRender {
     plan: Plan,
     renderer: Renderer,
     transport: clip_timeline::mix::Transport,
+    draft: Option<Adjustment>,
     rate: u32,
 }
 
@@ -366,6 +388,7 @@ impl ClockedRender {
             plan,
             renderer,
             transport,
+            draft: None,
             rate,
         })
     }
@@ -375,6 +398,26 @@ impl ClockedRender {
             .renderer(self.rate, pos, self.renderer.take_racks(), cancel)?;
         let (_, end) = self.plan.frames(self.rate, self.renderer.end_frame())?;
         self.transport = self.renderer.transport(end.max(pos))?;
+        if let Some(v) = &self.draft {
+            self.renderer.adjust(v.clone());
+        }
+        Ok(())
+    }
+    fn apply(&mut self, update: Revision, cancel: &AtomicBool) -> Result<(), String> {
+        if let Some(plan) = update.plan {
+            self.draft = None;
+            let same_span = self.plan.range == plan.range
+                && self.plan.repeat == plan.repeat
+                && self.plan.recording == plan.recording;
+            self.plan = plan;
+            if !same_span || !update.change.is_some_and(|v| self.renderer.adjust(v)) {
+                self.restart(self.transport.frame(), cancel)?;
+            }
+        } else if let Some(change) = update.change
+            && self.renderer.adjust(change.clone())
+        {
+            self.draft = Some(change);
+        }
         Ok(())
     }
     fn next(
@@ -382,9 +425,8 @@ impl ClockedRender {
         status: &Meter,
         cancel: &AtomicBool,
     ) -> Result<Option<(Block, bool)>, String> {
-        if let Some(revised) = status.revision()? {
-            self.plan = revised;
-            self.restart(self.transport.frame(), cancel)?;
+        if let Some(update) = status.revision() {
+            self.apply(update, cancel)?;
         }
         if self.transport.remaining() == 0 {
             if !self.plan.repeat {
@@ -464,6 +506,79 @@ fn pump(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn level_change(db: f32) -> Adjustment {
+        use clip_timeline::effects::{Insert, Unit, Utility};
+        Adjustment {
+            track: 0,
+            slot: 0,
+            item: Insert::new(Unit::Utility(Utility {
+                gain_db: db,
+                ..Default::default()
+            })),
+            source: None,
+        }
+    }
+    fn gain_plan(db: f32) -> Plan {
+        let mut s = Session::new("Loop", 48_000);
+        let mono = clip_timeline::Audio::planar(48_000, vec![vec![0.5; 4096]]).unwrap();
+        s.append(mono, "Test", 0., None);
+        s.project.master_effects.entries.push(level_change(db).item);
+        Plan {
+            session: s.into(),
+            runtime: Default::default(),
+            range: (0., 1024. / 48_000.),
+            repeat: true,
+            include_tails: false,
+            recording: false,
+        }
+    }
+
+    #[test]
+    fn queued_control_previews_never_replace_committed_state() {
+        let status = Meter::new(&Session::new("", 48000), 0);
+        status.publish(None, Some(level_change(-6.)));
+        status.publish(None, Some(level_change(-3.)));
+        assert_eq!(
+            status.revision().unwrap().change.unwrap().item,
+            level_change(-3.).item
+        );
+        status.publish(Some(gain_plan(-9.)), Some(level_change(-9.)));
+        status.publish(None, Some(level_change(-3.)));
+        let saved = status.revision().unwrap();
+        assert!(saved.plan.is_some());
+        assert_eq!(saved.change.unwrap().item, level_change(-9.).item);
+        status.publish(Some(gain_plan(0.)), None);
+        status.publish(Some(gain_plan(-8.)), Some(level_change(-8.)));
+        let update = status.revision().unwrap();
+        assert!(update.plan.is_some() && update.change.is_none());
+    }
+
+    #[test]
+    fn preview_follows_the_loop_and_cancellation_restores_the_saved_graph() {
+        let plan = gain_plan(0.);
+        let status = Meter::new(&plan.session, 0);
+        let cancel = false.into();
+        let mut clock = ClockedRender::new(plan, 48000, 0, &cancel).unwrap();
+        let mut read = || {
+            let (block, _) = clock.next(&status, &cancel).unwrap().unwrap();
+            (block.start, block.data[450][0])
+        };
+        let (_, base) = read();
+        assert!(base > 0.1);
+        status.publish(None, Some(level_change(-12.)));
+        for pos in [512, 0, 512] {
+            let (frame, peak) = read();
+            assert_eq!(frame, pos);
+            assert!((peak / base - 10f32.powf(-0.6)).abs() < 1e-4);
+        }
+        status.publish(Some(gain_plan(0.)), None);
+        assert_eq!(read(), (0, base));
+        status.publish(Some(gain_plan(-6.)), Some(level_change(-6.)));
+        for _ in 0..3 {
+            assert!((read().1 / base - 10f32.powf(-0.3)).abs() < 1e-4);
+        }
+    }
+
     #[test]
     fn looping_warped_audio_restarts_the_filter_and_external_clock_together() {
         use clip_timeline::{
