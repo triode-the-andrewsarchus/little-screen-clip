@@ -40,10 +40,13 @@ impl Studio {
             return;
         }
         let mut shown = true;
+        let r = ctx.content_rect();
         egui::Window::new("Recording & routing")
             .id(egui::Id::unique("timeline_io"))
             .open(&mut shown)
             .default_width(416.)
+            .default_height(550.)
+            .default_pos(egui::pos2((r.right() - 443.).max(r.left()), r.top() + 42.))
             .resizable(true)
             .collapsible(false)
             .vscroll(true)
@@ -257,11 +260,7 @@ fn channels(ui: &mut Ui, mapping: &mut Channels, max: usize) {
     ui.add_enabled_ui(limit >= 2, |ui| {
         ui.selectable_value(&mut count, 2, "Stereo");
     });
-    ui.add(
-        DragValue::new(&mut count)
-            .range(1..=limit)
-            .suffix(" channels"),
-    );
+    ui.add(DragValue::new(&mut count).range(1..=limit).suffix(" ch"));
     *mapping = match count {
         1 => Channels::Mono(first - 1),
         2 => Channels::Stereo(first - 1, first),
