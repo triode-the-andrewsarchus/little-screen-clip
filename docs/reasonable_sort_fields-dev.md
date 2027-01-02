@@ -773,12 +773,12 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] NavMesh / Navigation surface area Source maps paired with a same-stem, same-directory `.nav` from the same listing. Supports the [base v15–16 layout](https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/game/server/nav_file.cpp) up to 4 MiB with a matching BSP size. Sums two triangles per navigation patch in squared Hammer units. Skips custom layouts, incomplete files and symlinks.
     - [x] Physics collision hull count [GoldSrc](https://github.com/ValveSoftware/halflife/blob/master/utils/common/bspfile.h) collision roots per model and [Source](https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/public/bspfile.h) physics solids have distinct columns. Skips compressed physics data.
   - [ ] Game Engine Projects & Scene Packages (Godot, Unity, Unreal Engine, Roblox)
-    - [ ] Target engine version (Unreal 5.x, Godot 4.x, Unity 202x)
-    - [ ] Scene node / GameObject count
-    - [ ] Root node / Prefab name
-    - [ ] External resource / Asset dependency count
-    - [ ] Target platforms / Build targets
-    - [ ] Enabled plugin count
+    - [x] Target engine version (Unreal 5.x, Godot 4.x, Unity 202x) Godot’s [declared engine feature version](https://github.com/godotengine/godot-demo-projects/blob/master/2d/dodge_the_creeps/project.godot), separate from the project or resource format version.
+    - [x] Scene node / GameObject count Godot scene nodes use the level entity column.
+    - [x] Root node / Prefab name
+    - [x] External resource / Asset dependency count External resource declarations for `.tscn` and `.tres`, distinct project resource paths for `.godot`.
+    - [x] Target platforms / Build targets For `project.godot`, unique [platforms in export_presets.cfg](https://github.com/godotengine/godot/blob/master/editor/export/editor_export.cpp) from the same listing. No export options or credentials are displayed.
+    - [x] Enabled plugin count Explicit Godot editor plugins.
     - [ ] Package chunk count / Compression method (IoStore, Pak)
   - [ ] id Tech and Retro FPS Mod Packages (WAD, PK3, PK4)
     - [x] Wad / Package type (IWAD vs PWAD)

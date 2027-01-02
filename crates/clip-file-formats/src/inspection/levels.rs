@@ -16,7 +16,7 @@ use super::{AtomicBool, File, ImageThumbnail, Inspection, Ordering, Report, Visu
 use std::sync::atomic::AtomicU64;
 
 mod inventory;
-pub use inventory::{MapDetails, Minecraft, Properties, inventory};
+pub use inventory::{MapDetails, Minecraft, Properties, export_platforms, inventory};
 
 pub struct Levels {
     pub generation: u64,

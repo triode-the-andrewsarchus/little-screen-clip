@@ -1,10 +1,20 @@
 use super::*;
 use regex::Regex;
+use std::sync::LazyLock;
+
+pub(in crate::inspection) fn attributes(head: &str) -> HashMap<&str, &str> {
+    static FIELD: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(\w+)\s*=\s*"((?:\\.|[^"\\])*)""#).expect("Godot header pattern")
+    });
+    FIELD
+        .captures_iter(head)
+        .map(|c| (c.get(1).unwrap().as_str(), c.get(2).unwrap().as_str()))
+        .collect()
+}
 
 pub(super) fn read(text: &str, ext: &str) -> Result<Report, String> {
     let mut d = Diagram::new("Godot");
     d.sheet(if ext == "tscn" { "Scene" } else { "Resources" })?;
-    let field = Regex::new(r#"(\w+)="((?:\\.|[^"\\])*)""#).map_err(|e| e.to_string())?;
     let mut sections = text.split("\n[").map(str::trim);
     let Some(first) = sections.next() else {
         return Err("Missing document".into());
@@ -18,10 +28,7 @@ pub(super) fn read(text: &str, ext: &str) -> Result<Report, String> {
             continue;
         };
         let kind = head.split_ascii_whitespace().next().unwrap_or("");
-        let attrs: HashMap<_, _> = field
-            .captures_iter(head)
-            .map(|c| (c.get(1).unwrap().as_str(), c.get(2).unwrap().as_str()))
-            .collect();
+        let attrs = attributes(head);
         let attr = |k| attrs.get(k).copied();
         let name = match (ext, kind) {
             ("godot", "application") => project_name(body),

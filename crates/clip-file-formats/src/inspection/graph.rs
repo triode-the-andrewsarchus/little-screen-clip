@@ -1,6 +1,6 @@
 //! Passive graph readers. Coordinates come from saved patches or an outline layout.
 mod flows;
-mod godot;
+pub(super) mod godot;
 mod max;
 mod mind;
 mod patch;

@@ -2190,6 +2190,39 @@ fn should_work() {
     }
 
     #[test]
+    fn godot_exports_only_describe_the_declared_presets() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("project.godot");
+        std::fs::write(
+            &path,
+            r#"config_version=5
+[application]
+config/name="Wings"
+config/features=PackedStringArray("4.4", "GL Compatibility")
+run/main_scene="res://main.tscn"
+[editor_plugins]
+enabled=PackedStringArray("res://addons/one/plugin.cfg", "res://addons/two/plugin.cfg")
+"#,
+        )
+        .unwrap();
+        let presets = dir.path().join("export_presets.cfg");
+        std::fs::write(&presets,"[preset.0]\nplatform=\"Web\"\n[preset.0.options]\nplatform=\"ignored\"\n[preset.1]\nplatform=\"Android\"\n").unwrap();
+        let before = entry(&path);
+        let row = load(&before, &false.into()).unwrap();
+        assert_eq!(row.cell(Field::EngineVersion), "4.4");
+        assert_eq!(row.count(Field::Dependencies), Some(3));
+        assert_eq!(row.count(Field::Plugins), Some(2));
+        assert_eq!(row.cell(Field::Platforms), "Android, Web");
+        std::fs::write(presets, "[preset.0]\nplatform=\"Linux\"\n").unwrap();
+        let after = entry(&path);
+        assert_ne!(super::super::key(&before), super::super::key(&after));
+        assert_eq!(
+            load(&after, &false.into()).unwrap().cell(Field::Platforms),
+            "Linux"
+        );
+    }
+
+    #[test]
     fn godot_projects_count_resource_references_and_scenes_count_nodes() {
         let project = record(
             "project.godot",
@@ -2203,6 +2236,17 @@ fn should_work() {
             "[gd_scene format=3]\n[node name=\"Main\"]\n[node name=\"Child\" parent=\".\"]\n",
         );
         assert_eq!(scene.value(Field::Entities), Some(&Value::Number(2)));
+        assert_eq!(scene.cell(Field::RootNode), "Main");
+        assert_eq!(scene.cell(Field::Version), "3");
+        let resource = record(
+            "shape.tres",
+            r#"[gd_resource type="Shape2D" format=3]
+[ext_resource type="Texture2D" path="res://map.png" id="1"]
+[sub_resource type="Shape2D" id="2"]
+[resource]"#,
+        );
+        assert_eq!(resource.count(Field::Dependencies), Some(1));
+        assert_eq!(resource.count(Field::Resources), Some(3));
     }
 
     #[test]

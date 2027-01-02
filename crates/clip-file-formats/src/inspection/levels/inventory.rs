@@ -1,7 +1,9 @@
 //! Level headers and resource directories, independent of texture decoding,
 //! terrain rasterization and plan generation.
+mod godot;
 use super::*;
 use crate::inspection::{bytes, voxel};
+pub use godot::export_platforms;
 
 #[derive(Default)]
 pub struct Properties {
@@ -20,6 +22,10 @@ pub struct Properties {
     pub unpacked: Option<u64>,
     pub minecraft: Minecraft,
     pub engine: String,
+    pub engine_version: String,
+    pub root_node: String,
+    pub dependencies: Option<usize>,
+    pub plugins: Option<usize>,
     pub map: MapDetails,
 }
 
@@ -62,46 +68,9 @@ pub fn inventory(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Prop
         "vmf" | "bsp" | "vmt" => valve::inventory(file, ext, cancel),
         "wad" => wad::inventory(file, cancel),
         "vpk" => vpk::inventory(file, cancel),
-        "tscn" | "tres" | "godot" => godot(&bytes(file, 4 << 20)?, ext),
+        "tscn" | "tres" | "godot" => godot::inventory(&bytes(file, 4 << 20)?, ext, cancel),
         _ => Err("Unknown game file".into()),
     }
-}
-
-fn godot(data: &[u8], ext: &str) -> Result<Properties, String> {
-    let text = std::str::from_utf8(data).map_err(|e| e.to_string())?;
-    let mut props = Properties {
-        format: "Godot",
-        ..Default::default()
-    };
-    let mut resources = 0;
-    let mut nodes = 0;
-    for line in text.lines().map(str::trim) {
-        if let Some(key) = line
-            .strip_prefix('[')
-            .and_then(|s| s.split([' ', ']']).next())
-        {
-            if key == "node" {
-                nodes += 1
-            }
-            if matches!(key, "sub_resource" | "ext_resource" | "resource") {
-                resources += 1
-            }
-        }
-        if ext == "godot" {
-            if let Some(version) = line.strip_prefix("config_version=") {
-                props.version = version.trim().to_string();
-            }
-            if let Some((_, value)) = line.split_once('=') {
-                resources += value.matches("\"res://").count();
-            }
-        }
-        if let Some(name) = line.strip_prefix("config/name=") {
-            props.title = name.trim_matches('"').to_string()
-        }
-    }
-    props.entities = (ext == "tscn").then_some(nodes);
-    props.resources = Some(resources);
-    Ok(props)
 }
 
 fn package(file: &File, ext: &str, cancel: &AtomicBool) -> Result<Properties, String> {

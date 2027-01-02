@@ -96,7 +96,7 @@ impl Summary {
         if !text.is_empty() {
             let key = text.to_lowercase();
             let value = match field {
-                Field::Version | Field::PackVersion | Field::MinEngine => {
+                Field::Version | Field::PackVersion | Field::MinEngine | Field::EngineVersion => {
                     Value::Version(Version(key))
                 }
                 _ => Value::Text(key),

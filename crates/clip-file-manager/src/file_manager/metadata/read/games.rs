@@ -31,6 +31,12 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
         out.number(Field::NavAreas, regions);
         out.measurement(Field::NavSurface, area, format!("≈{area:.1} u²"));
     }
+    if input.ext == "godot"
+        && let Some(bytes) = input.entry.game_companion_bytes()
+        && let Some(platforms) = levels::export_platforms(&bytes)
+    {
+        out.text(Field::Platforms, platforms);
+    }
     publish(info, out);
     Ok(())
 }
@@ -39,6 +45,8 @@ fn publish(info: levels::Properties, out: &mut Summary) {
     out.text(Field::Title, info.title);
     out.text(Field::Version, info.version);
     out.text(Field::GameEngine, info.engine);
+    out.text(Field::EngineVersion, info.engine_version);
+    out.text(Field::RootNode, info.root_node);
     let map = info.map;
     out.text(Field::ShaderName, map.shader);
     out.text(Field::SurfaceProp, map.surface);
@@ -60,6 +68,8 @@ fn publish(info: levels::Properties, out: &mut Summary) {
     }
     for (field, value) in [
         (Field::Resources, info.resources),
+        (Field::Dependencies, info.dependencies),
+        (Field::Plugins, info.plugins),
         (Field::Entities, info.entities),
         (Field::Vertices, info.vertices),
         (Field::Faces, info.faces),

@@ -735,6 +735,11 @@ fields! {
     PhysicsSolids => "Physics solids" [132.0],
     NavAreas => "Nav regions" [118.0],
     NavSurface => "Nav surface" [130.0],
+    EngineVersion => "Engine version" [134.0],
+    RootNode => "Root node" [130.0],
+    Dependencies => "Dependencies" [135.0],
+    Platforms => "Platforms" [144.0],
+    Plugins => "Plugins" [104.0],
     Filename => "Filename",
 }
 
