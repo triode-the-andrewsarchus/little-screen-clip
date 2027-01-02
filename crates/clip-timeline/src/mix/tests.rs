@@ -249,3 +249,60 @@ fn seeking_the_pedalled_part_of_a_pitch_bend_matches_playing_through_the_gate() 
         assert!((a[0] - b[0]).abs() < 5e-5, "{a:?} vs {b:?}");
     }
 }
+
+#[test]
+fn resampling_a_gap_and_a_trim_matches_a_single_native_rate_recording() {
+    let input_rate = 48000;
+    let output_rate = 44100;
+    let pcm = |v| Audio::planar(input_rate, vec![v]).unwrap();
+    let mut whole = Session::new("", output_rate);
+    let mut source = vec![0.; 6400];
+    // A boundary impulse inside the anti-aliasing filter footprint makes
+    // resetting the filter or rounding a clip to the output grid audible.
+    source[512] = 0.5;
+    source[990] = -0.7;
+    source[6347] = 0.4;
+    whole.append(pcm(source.clone()), "Whole", 0., None);
+    let mut cut = Session::new("", output_rate);
+    cut.append(
+        pcm(source[512..1100].to_vec()),
+        "First",
+        512. / 48000.,
+        None,
+    );
+    let track = cut.project.tracks[0].id;
+    cut.append(
+        pcm(source[6347..].to_vec()),
+        "Second",
+        6347. / 48000.,
+        Some(track),
+    );
+    let render = |session, chunk| {
+        let mut render = Renderer::new(session, output_rate, 0.).unwrap();
+        let mut out = vec![[0.; 2]; 6100];
+        for buf in out.chunks_mut(chunk) {
+            render.read(buf, &false.into()).unwrap();
+        }
+        out
+    };
+    let expected = render(whole, 512);
+    assert!(expected[470][0] > 0.1);
+    assert_eq!(render(cut, 19), expected);
+}
+
+#[test]
+fn logarithmic_gain_rounds_once_and_jumps_on_the_correct_frame() {
+    let mut s = input();
+    let c = &mut s.project.tracks[0].clips[0];
+    c.envelope.points = vec![
+        Point::new(0., 0.86296296),
+        Point::new(3. / 48000. + 1e-16, 0.65925926),
+        Point::new(3. / 48000. + 1e-16, 1.),
+    ];
+    let a = f64::from(c.envelope.points[0].value);
+    let b = f64::from(c.envelope.points[1].value);
+    let samples = mix(s);
+    assert_eq!(samples[1][0], (0.25 * a * (b / a).powf(1. / 3.)) as f32);
+    assert_eq!(samples[2][0], (-a * (b / a).powf(2. / 3.)) as f32);
+    assert_eq!(samples[3], [0.5; 2]);
+}

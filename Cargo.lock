@@ -2512,6 +2512,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "soxr",
 ]
 
 [[package]]
@@ -8260,6 +8261,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "libsoxr-sys"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7cffdc8b3b64759d2e95e3236fa6bf85fef226bf57023fa9273ec60edea8fbce"
+dependencies = [
+ "pkg-config",
+]
+
+[[package]]
 name = "libsqlite3-sys"
 version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13990,6 +14000,17 @@ checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "soxr"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d3ca6bc65602daad89c3217255ff89c4abbe489b9dd3e56c66aa16d1addac979"
+dependencies = [
+ "bitflags 2.13.2",
+ "bytemuck",
+ "libsoxr-sys",
 ]
 
 [[package]]

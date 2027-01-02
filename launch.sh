@@ -129,6 +129,7 @@ UBUNTU_DEPS=(
     "libswscale-dev"
     "libheif-dev"
     "libasound2-dev"
+    "libsoxr-dev"
     "libgstreamer1.0-dev"
     "libgstreamer-plugins-base1.0-dev"
     "gstreamer1.0-plugins-base"

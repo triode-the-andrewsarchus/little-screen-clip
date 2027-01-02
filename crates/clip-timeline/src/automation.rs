@@ -44,18 +44,37 @@ impl Curve {
     }
 
     fn interpolate(&self, hi: usize, time: f64, default: f32) -> f32 {
+        self.precise(hi, time, default) as f32
+    }
+
+    /// Keep the interpolated amplitude in double precision until the sample
+    /// has been scaled. A jump on a frame takes the right-hand value even if
+    /// the stored decimal time rounded slightly above that frame's time.
+    pub(crate) fn amplitude(&self, time: f64, period: f64) -> f64 {
+        let hi = self.points.partition_point(|p| p.time <= time);
+        if let Some(p) = self.points.get(hi)
+            && p.time - time < period * 0.5
+            && self.points.get(hi + 1).is_some_and(|q| p.time == q.time)
+        {
+            return self.at(p.time, 1.) as f64;
+        }
+        self.precise(hi, time, 1.)
+    }
+
+    fn precise(&self, hi: usize, time: f64, default: f32) -> f64 {
         let Some(lo) = hi.checked_sub(1) else {
-            return self.points.first().map_or(default, |p| p.value);
+            return self.points.first().map_or(default, |p| p.value) as f64;
         };
         let a = self.points[lo];
         let Some(b) = self.points.get(hi) else {
-            return a.value;
+            return a.value as f64;
         };
-        let t = ((time - a.time) / (b.time - a.time)) as f32;
+        let t = (time - a.time) / (b.time - a.time);
+        let (x, y) = (f64::from(a.value), f64::from(b.value));
         match self.shape {
-            Shape::Hold => a.value,
-            Shape::Log if a.value > 0. && b.value > 0. => a.value * (b.value / a.value).powf(t),
-            _ => a.value + (b.value - a.value) * t,
+            Shape::Hold => x,
+            Shape::Log if x > 0. && y > 0. => x * (y / x).powf(t),
+            _ => x + (y - x) * t,
         }
     }
 

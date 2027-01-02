@@ -79,10 +79,11 @@ impl AudioReader {
         for k in i..j {
             let at = clip.start + (w.at + k as i64 - first) as f64 / w.rate;
             let src = positions[k - i] / rate / clip.stretch;
-            let level = clip.gain * clip.envelope.at(src, 1.) * clip.fades(at);
+            let level = f64::from(clip.gain * clip.fades(at))
+                * clip.envelope.amplitude(src, 1. / (w.rate * clip.stretch));
             let [a, b] = scratch[k - i];
-            out[k][0] += a * level;
-            out[k][1] += b * level;
+            out[k][0] += (f64::from(a) * level) as f32;
+            out[k][1] += (f64::from(b) * level) as f32;
         }
         Ok(())
     }

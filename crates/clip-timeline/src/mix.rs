@@ -5,6 +5,7 @@ mod audio;
 mod chain;
 mod listen;
 pub use chain::Chain;
+mod regions;
 mod routing;
 mod sampler;
 mod voice;
@@ -77,8 +78,7 @@ struct Row {
     rack: Option<Box<dyn Processor>>,
     incoming: usize,
     peak: Frame,
-    clips: Vec<usize>,
-    playing: Vec<usize>,
+    regions: regions::Regions,
 }
 impl Row {
     fn new(
@@ -97,8 +97,6 @@ impl Row {
                 .clips
                 .iter()
                 .all(|c| s.media[&c.source].channels() == 1);
-        let mut clips: Vec<_> = (0..track.clips.len()).collect();
-        clips.sort_by(|&a, &b| track.clips[b].start.total_cmp(&track.clips[a].start));
         let incoming = delay - rack.as_ref().map_or(0, |p| p.latency());
         Ok(Self {
             live: None,
@@ -108,8 +106,7 @@ impl Row {
             rack,
             incoming,
             peak: [0.; 2],
-            clips,
-            playing: vec![],
+            regions: regions::Regions::new(track, &s.media, rate)?,
         })
     }
 
@@ -122,20 +119,7 @@ impl Row {
         out: &mut [Frame],
         cancel: &AtomicBool,
     ) -> Result<(), String> {
-        let end = w.at + w.n as i64;
-        while self
-            .clips
-            .last()
-            .is_some_and(|&i| w.frame(track.clips[i].start) < end)
-        {
-            self.playing.push(self.clips.pop().unwrap());
-        }
-        self.playing
-            .retain(|&i| w.frame(track.clips[i].end()) > w.at);
-        for &i in &self.playing {
-            check(cancel)?;
-            reader.add(&track.clips[i], &s.media, w, out, cancel)?;
-        }
+        self.regions.add(track, &s.media, reader, w, out, cancel)?;
         self.voices.add(
             &track.sequence,
             &s.project.clock,

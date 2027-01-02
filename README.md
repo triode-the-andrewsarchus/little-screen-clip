@@ -12,7 +12,7 @@ Use a current stable Rust toolchain, Go 1.25+ and a JDK with `javac` 11+.
 ```sh
 sudo pacman -Syu --needed base-devel git python cmake pkgconf clang rust go jdk-openjdk \
   openssl libusb systemd-libs wayland libxkbcommon libx11 fontconfig freetype2 lcms2 \
-  libheif alsa-lib libpipewire pipewire ffmpeg gstreamer gst-plugins-base \
+  libheif alsa-lib libsoxr libpipewire pipewire ffmpeg gstreamer gst-plugins-base \
   gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav \
   fuse3 e2fsprogs util-linux udisks2 btrfs-progs patch \
   poppler qpdf ghostscript wl-clipboard wtype xclip
@@ -30,7 +30,7 @@ sudo apt update
 sudo apt install build-essential git python3 cmake pkg-config clang libclang-dev \
   rustup golang-go default-jdk libssl-dev libusb-1.0-0-dev libudev-dev \
   libwayland-dev libxkbcommon-dev libx11-dev libfontconfig1-dev libfreetype-dev \
-  liblcms2-dev libbz2-dev liblzma-dev zlib1g-dev libpipewire-0.3-dev pipewire-bin \
+  liblcms2-dev libsoxr-dev libbz2-dev liblzma-dev zlib1g-dev libpipewire-0.3-dev pipewire-bin \
   ffmpeg poppler-utils qpdf ghostscript wl-clipboard wtype xclip
 rustup default stable
 ./launch.sh deps
