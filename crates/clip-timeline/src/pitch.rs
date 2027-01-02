@@ -1,5 +1,8 @@
 //! Sounding pitch shared by the roll, interval inspector and sample player.
 //! Pitch includes the tuning table, individual gestures and channel bends.
+mod guide;
+pub use guide::Guide;
+
 use crate::{Curve, Note, Point, Sequence, Shape};
 
 #[derive(Clone, Copy)]
