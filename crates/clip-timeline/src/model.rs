@@ -48,6 +48,7 @@ pub struct Track {
     pub gain: f32,
     pub pan: f32,
     pub pan_law: PanLaw,
+    pub eq: [f32; 3],
     pub mute: bool,
     pub solo: bool,
     /// Absolute timeline seconds. Multiplies the track fader.
@@ -69,6 +70,7 @@ impl Track {
             gain: 1.,
             pan: 0.,
             pan_law: PanLaw::EqualPower,
+            eq: [0.; 3],
             mute: false,
             solo: false,
             volume: Curve::default(),
@@ -90,6 +92,9 @@ impl Track {
     }
 
     fn validate(&self) -> Result<(), String> {
+        if !self.eq.iter().all(|db| (-24.0..=24.).contains(db)) {
+            return Err("Invalid EQ band".into());
+        }
         if !self.sequence.valid() || (self.kind != Kind::Instrument && !self.sequence.is_empty()) {
             return Err("Invalid MIDI events, layers or tuning on this row".into());
         }

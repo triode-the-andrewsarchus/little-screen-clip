@@ -1,0 +1,140 @@
+use super::*;
+use crate::{Audio, PanLaw, Point, Send};
+
+fn input() -> Session {
+    let mut s = Session::new("", 48000);
+    let source = Audio::planar(48000, vec![vec![1., 0.25, -1., 0.5]]).unwrap();
+    s.append(source, "Audio", 0., None);
+    s.project.tracks[0].pan_law = PanLaw::Balance;
+    s
+}
+fn mix(s: Session) -> [Frame; 4] {
+    let mut frames = [[0.; 2]; 4];
+    Renderer::new(s, 48000, 0.)
+        .unwrap()
+        .read(&mut frames, &false.into())
+        .unwrap();
+    frames
+}
+#[test]
+fn direct_mapping_faders_reverse_and_non_destructive_split() {
+    let mut s = input();
+    let id = s.project.tracks[0].clips[0].id;
+    s.project.clip_mut(id).unwrap().reverse = true;
+    let original = mix(s.clone());
+    assert_eq!(original, [[0.5; 2], [-1.; 2], [0.25; 2], [1.; 2]]);
+    s.project.split(id, 2. / 48000.).unwrap();
+    assert_eq!(mix(s.clone()), original);
+    let row = &mut s.project.tracks[0];
+    row.pan = 1.;
+    row.volume.set(Point::new(0., 0.));
+    row.volume.set(Point::new(2. / 48000., 1.));
+    assert_eq!(mix(s), [[0.; 2], [0., -0.5], [0., 0.25], [0., 1.]]);
+}
+#[test]
+fn auxiliary_sends_pre_and_post_fader_and_bus_solo() {
+    let mut s = input();
+    let bus = s.project.add_track(Kind::Bus, "bus");
+    let t = &mut s.project.tracks[0];
+    t.gain = 0.;
+    t.sends.push(Send {
+        bus,
+        gain: 0.5,
+        pre_fader: true,
+    });
+    s.project.tracks[1].solo = true;
+    assert_eq!(mix(s.clone())[0], [0.5; 2]);
+    s.project.tracks[0].sends[0].pre_fader = false;
+    assert_eq!(mix(s.clone())[0], [0.; 2]);
+    s.project.tracks[0].mute = true;
+    s.project.tracks[0].sends[0].pre_fader = true;
+    assert_eq!(mix(s)[0], [0.; 2]);
+}
+struct Delay(Frame);
+impl Processor for Delay {
+    fn latency(&self) -> usize {
+        1
+    }
+    fn process(&mut self, _: i64, frames: &mut [Frame], _: &AtomicBool) -> Result<(), String> {
+        for f in frames {
+            std::mem::swap(f, &mut self.0);
+        }
+        Ok(())
+    }
+}
+#[test]
+fn latency_aligned_parallel_paths_add_in_phase() {
+    let mut s = input();
+    let bus = s.project.add_track(Kind::Bus, "delayed");
+    s.project.tracks[0].sends.push(Send {
+        bus,
+        gain: 1.,
+        pre_fader: false,
+    });
+    let mut racks = Racks::new();
+    racks.insert(bus, Box::new(Delay([0.; 2])));
+    let mut r = Renderer::with_racks(s, 48000, 0., racks).unwrap();
+    let mut data = [[0.; 2]; 4];
+    r.read(&mut data, &false.into()).unwrap();
+    assert_eq!(r.latency(), 1);
+    assert_eq!(r.frame(), 4);
+    assert_eq!(data, [[2.; 2], [0.5; 2], [-2.; 2], [1.; 2]]);
+}
+
+#[test]
+fn rate_conversion_is_independent_of_chunk_boundaries() {
+    let mut s = input();
+    let wave = (0..9000).map(|i| ((i as f32) * 0.1).sin()).collect();
+    s.append(
+        Audio::planar(44100, vec![wave]).unwrap(),
+        "Other",
+        1. / 48000.,
+        None,
+    );
+    let mut whole = Renderer::new(s.clone(), 48000, 0.).unwrap();
+    let mut split = Renderer::new(s, 48000, 0.).unwrap();
+    let mut expected = vec![[0.; 2]; 9600];
+    whole.read(&mut expected, &false.into()).unwrap();
+    let mut actual = vec![[0.; 2]; 9600];
+    for chunk in actual.chunks_mut(211) {
+        split.read(chunk, &false.into()).unwrap();
+    }
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn choke_and_velocity_ranges_follow_the_performed_notes() {
+    use crate::{Layer, Note};
+    let mut s = input();
+    let a = *s.media.keys().next().unwrap();
+    let p = &mut s.project;
+    p.tracks.clear();
+    p.add_track(Kind::Instrument, "Rack");
+    let mut open = Layer::pad(p.allocate(), a, "Open".into(), 0);
+    open.choke = 1;
+    let mut shut = Layer::pad(p.allocate(), a, "Closed".into(), 1);
+    shut.choke = 1;
+    shut.velocity = [1, 64];
+    let mut loud = shut.clone();
+    loud.id = p.allocate();
+    loud.velocity = [65, 127];
+    loud.gain = 0.;
+    let notes = vec![
+        Note::new(p.allocate(), 0., 0.2, 0, 1.),
+        Note::new(p.allocate(), 2. / 24000., 0.2, 1, 0.5),
+    ];
+    let part = &mut p.tracks[0].sequence;
+    part.notes = notes;
+    part.layers = vec![open, shut, loud];
+    assert_eq!(mix(s), [[1.; 2], [0.25; 2], [0.5; 2], [0.125; 2]]);
+}
+#[test]
+fn equal_power_and_balance_are_distinct_at_center() {
+    let mut s = input();
+    assert_eq!(mix(s.clone())[0], [1.; 2]);
+    s.project.tracks[0].pan_law = PanLaw::EqualPower;
+    let [l, r] = mix(s.clone())[0];
+    assert!((l * l + r * r - 1.).abs() < 1e-6);
+    s.project.tracks[0].pan = -1.;
+    assert_eq!(mix(s)[0], [1., 0.]);
+}

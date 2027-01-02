@@ -74,7 +74,7 @@ fn prepare_track<'a>(
         check_clip(clip, audio, format)?;
     }
     let (gain, pan) = mixer(track, channels, session.project.master)
-        .ok_or_else(|| unsupported("its level automation or gain requires rendering"))?;
+        .ok_or_else(|| unsupported("its EQ, level automation or gain requires rendering"))?;
     Ok(TrackPlan {
         track,
         clips,
@@ -91,14 +91,13 @@ fn prepare_track<'a>(
 fn mixer(track: &Track, channels: usize, master: f32) -> Option<(f64, f64)> {
     let points = &track.volume.points;
     let volume = points.first().map_or(1., |point| point.value);
-    if points.iter().any(|point| point.value != volume) {
+    if track.eq != [0.; 3] || points.iter().any(|point| point.value != volume) {
         return None;
     }
     let mut gain = f64::from(track.gain) * f64::from(master) * f64::from(volume);
     let mut pan = f64::from(track.pan);
     if track.pan_law == PanLaw::EqualPower && channels == 1 {
-        let angle = (pan + 1.) * std::f64::consts::FRAC_PI_4;
-        let (right, left) = angle.sin_cos();
+        let [left, right] = crate::mix::pan(track, true).map(f64::from);
         gain *= left.max(right);
         pan = if left >= right {
             right / left - 1.

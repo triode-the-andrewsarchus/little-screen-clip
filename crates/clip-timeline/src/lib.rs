@@ -13,6 +13,7 @@ mod sequence;
 pub use sequence::*;
 mod media;
 pub mod midi;
+pub mod mix;
 mod model;
 pub use media::{Audio, Bank, Page, PageCache, Peak, STRIDE, Session};
 mod time;
