@@ -114,21 +114,14 @@ impl Studio {
         let (lo, hi) = score.b.beats();
         let mut budget = 160_000usize;
         for n in &score.layer.seq.notes {
-            if n.end() <= lo || n.beat >= hi || budget == 0 {
+            let release = score.layer.guide.bends.release(n);
+            if release <= lo || n.beat >= hi || budget == 0 || score.offscreen(n, lo) {
                 continue;
             }
-            let first = score.y(n, n.beat.max(lo));
-            if n.pitch.points.is_empty()
-                && score.layer.guide.bends.breakpoints(n.channel).is_empty()
-                && score.layer.guide.bends.breakpoints(0).is_empty()
-                && !score
-                    .b
-                    .axis
-                    .rect
-                    .expand(score.b.row)
-                    .y_range()
-                    .contains(first)
-            {
+            if release > n.end() && n.end() < hi {
+                score.note(ui, n, Style::Pedal, &mut budget);
+            }
+            if n.end() <= lo {
                 continue;
             }
             let selected = !score.ghost && self.roll.selected.contains(&n.id);
@@ -276,6 +269,7 @@ enum Style {
     Normal,
     Selected,
     Proposal,
+    Pedal,
 }
 
 struct Score<'a> {
@@ -291,13 +285,33 @@ impl Score<'_> {
         self.b.y(self.c.projection.row(pitch, n.key))
     }
 
+    fn offscreen(&self, n: &Note, lo: f64) -> bool {
+        n.pitch.points.is_empty()
+            && n.sustained.is_empty()
+            && self.layer.guide.bends.breakpoints(n.channel).is_empty()
+            && self.layer.guide.bends.breakpoints(0).is_empty()
+            && !self
+                .b
+                .axis
+                .rect
+                .expand(self.b.row)
+                .y_range()
+                .contains(self.y(n, n.beat.max(lo)))
+    }
+
     /// Sample both bends in physical pitch, with explicit stops at curve
     /// knots, note changes and channel events. Two sides of a step may have
     /// different colors even at the same horizontal position.
-    fn times(&self, n: &Note, limit: usize) -> Vec<f64> {
+    fn times(&self, n: &Note, limit: usize, style: Style) -> Vec<f64> {
         let (a, b) = self.b.beats();
-        let lo = n.beat.max(a);
-        let hi = n.end().min(b);
+        let (lo, hi) = if style == Style::Pedal {
+            (
+                n.end().next_down().max(a),
+                self.layer.guide.bends.release(n).min(b),
+            )
+        } else {
+            (n.beat.max(a), n.end().min(b))
+        };
         let count = (((self.b.x(hi) - self.b.x(lo)) / 4.).ceil() as usize)
             .clamp(1, 4096)
             .min(limit.max(1));
@@ -332,8 +346,14 @@ impl Score<'_> {
         let mut top = vec![];
         let mut bottom = vec![];
         let mut line = vec![];
-        let d = self.b.row * if self.ghost { 0.26 } else { 0.39 };
-        let times = self.times(n, *budget);
+        let d = self.b.row
+            * match style {
+                Style::Pedal => 0.11,
+                _ if self.ghost => 0.26,
+                _ => 0.39,
+            };
+        let outline = matches!(style, Style::Proposal | Style::Selected);
+        let times = self.times(n, *budget, style);
         *budget = budget.saturating_sub(times.len());
         for (i, &beat) in times.iter().enumerate() {
             let pitch = self.layer.pitch(n, beat);
@@ -353,24 +373,25 @@ impl Score<'_> {
                 path.add_triangle(k - 2, k - 1, k);
                 path.add_triangle(k - 1, k, k + 1);
             }
-            if style != Style::Normal {
+            if outline {
                 top.push(a);
                 bottom.push(b);
             }
             line.push(center);
         }
         connect_bends(&mut path, &line, d);
-        if style == Style::Proposal {
+        if matches!(style, Style::Proposal | Style::Pedal) {
+            let opacity = if style == Style::Pedal { 0.67 } else { 0.48 };
             for v in &mut path.vertices {
-                v.color = v.color.gamma_multiply(0.48);
+                v.color = v.color.gamma_multiply(opacity);
             }
         }
         let onset = path.vertices[0].color;
         ui.painter().add(Shape::mesh(path));
-        if self.ghost {
+        if self.ghost || style == Style::Pedal {
             return;
         }
-        if style != Style::Normal {
+        if outline {
             top.extend(bottom.into_iter().rev());
             if style == Style::Proposal {
                 ui.painter().add(Shape::closed_line(
@@ -453,6 +474,20 @@ pub(super) fn knots(out: &mut Vec<f64>, layer: Layer<'_>, note: &Note, lo: f64, 
         }
         if out.len() > 8192 {
             break;
+        }
+    }
+    if !note.sustained.is_empty() && hi >= note.end() {
+        let from = note
+            .sustained
+            .partition_point(|p| note.end() + p.after <= lo);
+        let end = hi.min(layer.guide.bends.release(note));
+        for p in note.sustained[from..]
+            .iter()
+            .take_while(|p| note.end() + p.after < end)
+            .take(2048)
+        {
+            let at = note.end() + p.after;
+            out.extend([at.next_down(), at]);
         }
     }
     for channel in [

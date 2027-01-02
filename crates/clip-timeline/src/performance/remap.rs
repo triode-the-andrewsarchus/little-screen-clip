@@ -68,9 +68,13 @@ impl Channel {
     }
     pub fn sample(&self, m: &Member, n: &Note, beat: f64, t: f64) -> Result<State, String> {
         let channel = held(&self.wheel, beat, 0.);
-        let offset = f64::from(channel + n.cents + n.pitch.at(t, 0.)) / 100.;
-        let level = |curve: &Curve, controls: &[(f64, u8)], default| {
-            if curve.points.is_empty() {
+        let held_note = n.sustained_at(beat);
+        let pitch = held_note.map_or_else(|| n.pitch.at(t, 0.), |v| v.cents);
+        let offset = f64::from(channel + n.cents + pitch) / 100.;
+        let level = |sustained: Option<f32>, curve: &Curve, controls: &[(f64, u8)], default| {
+            if let Some(v) = sustained {
+                (127. * v).round().clamp(0., 127.) as u8
+            } else if curve.points.is_empty() {
                 held(controls, beat, default)
             } else {
                 (127. * curve.at(t, 0.)).round().clamp(0., 127.) as u8
@@ -78,8 +82,18 @@ impl Channel {
         };
         Ok(State {
             bend: m.bend(offset)?,
-            pressure: level(&n.pressure, &self.pressure, 0),
-            timbre: level(&n.timbre, &self.timbre, 64),
+            pressure: level(
+                held_note.and_then(|v| v.pressure),
+                &n.pressure,
+                &self.pressure,
+                0,
+            ),
+            timbre: level(
+                held_note.and_then(|v| v.timbre),
+                &n.timbre,
+                &self.timbre,
+                64,
+            ),
         })
     }
 
@@ -108,6 +122,12 @@ impl Channel {
                 times.push((n.beat + phase * n.length, phase));
             }
         }
+        times.extend(
+            n.sustained
+                .iter()
+                .map(|p| (n.end() + p.after, 1.))
+                .take_while(|p| p.0 < release),
+        );
         steps(&mut times, n, release, &self.wheel);
         if n.pressure.points.is_empty() {
             steps(&mut times, n, release, &self.pressure);

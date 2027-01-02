@@ -123,6 +123,9 @@ impl Capture {
                 preview.points.extend_from_slice(&input.points[start..]);
                 *budget -= preview.points.len();
             }
+            let start = n.sustained.len().saturating_sub(remaining[0]);
+            note.sustained.extend_from_slice(&n.sustained[start..]);
+            remaining[0] -= note.sustained.len();
             super::normalize_gate(&mut note, 1. / 9600.);
             layer.notes.push(note);
         }
@@ -135,12 +138,13 @@ impl Capture {
                 .filter(|e| {
                     matches!(
                         e.data.as_slice(),
-                        [0xe0..=0xef, _, _] | [0xb0..=0xbf, 6 | 38 | 100 | 101 | 121, _]
+                        [0xe0..=0xef, _, _] | [0xb0..=0xbf, 6 | 38 | 64 | 98..=101 | 121, _]
                     )
                 })
                 .cloned(),
         );
         layer.events.reverse();
+        crate::performance::sustain::close_pass(&mut layer.events, end);
         layer
     }
 
@@ -152,6 +156,7 @@ impl Capture {
         }
         let end = self.last.map_or(end, |last| last.max(end));
         let mut take = self.part.finish(&mut self.staging, end, 1. / 9600.);
+        crate::performance::sustain::close_pass(&mut take.events, end);
         if take.notes.is_empty() && take.events.is_empty() {
             return Ok(vec![]);
         }
@@ -210,6 +215,61 @@ mod tests {
         let saved = &project.tracks[0].sequence;
         assert_eq!(saved.notes[0].pitch, note.pitch);
         assert_eq!(saved.notes[0].release, 73);
+    }
+
+    #[test]
+    fn holding_the_pedal_through_stop_gives_live_and_saved_notes_the_same_release() {
+        let mut take = Capture::new(InputMode::Lower, 2);
+        take.push(0., &[0x91, 60, 127]).unwrap();
+        take.push(0.1, &[0xb0, 64, 127]).unwrap();
+        take.push(0.5, &[0x81, 60, 100]).unwrap();
+        take.push(0.75, &[0xe1, 0, 96]).unwrap();
+        let mut p = Project::new("Pedal", 48_000);
+        let id = p.add_track(Kind::Instrument, "Take");
+        let layer = take.preview(2., &p.tracks[0].sequence);
+        take.place(&mut p, id, 2.).unwrap();
+        for seq in [&layer, &p.tracks[0].sequence] {
+            let n = &seq.notes[0];
+            let bends = crate::pitch::Bends::new(seq);
+            assert_eq!(n.end(), 0.5);
+            assert_eq!(bends.release(n), 2.);
+            assert_eq!(bends.pitch(seq, n, 1.25), 61.);
+        }
+    }
+
+    #[test]
+    fn captured_member_expression_after_lift_round_trips_without_moving_either_edge() {
+        let mut take = Capture::new(InputMode::Upper, 2);
+        for (time, data) in [
+            (0., [0xbf, 64, 127]),
+            (0., [0x91, 60, 100]),
+            (1., [0x81, 60, 74]),
+            (1.25, [0xe1, 0, 96]),
+            (1.25, [0xb1, 74, 100]),
+            (1.75, [0xef, 0, 80]),
+            (2., [0xbf, 64, 0]),
+            (2., [0xe1, 0, 64]),
+        ] {
+            take.push(time, &data).unwrap();
+        }
+        let mut p = Project::new("Pedal", 48_000);
+        let id = p.add_track(Kind::Instrument, "Part");
+        let layer = take.preview(3., &p.tracks[0].sequence);
+        take.place(&mut p, id, 3.).unwrap();
+        let data = crate::midi::export(&p, &false.into()).unwrap();
+        let imported = crate::midi::import(&data, "Check", &false.into()).unwrap();
+        for seq in [&layer, &p.tracks[0].sequence, &imported.tracks[0].sequence] {
+            let n = &seq.notes[0];
+            assert_eq!(n.end(), 1.);
+            assert_eq!(n.release, 74);
+            assert_eq!(n.sustained.len(), 1);
+            assert_eq!(n.sustained[0].timbre, Some(100. / 127.));
+            let path = crate::pitch::Bends::new(seq);
+            assert_eq!(path.release(n), 2.);
+            for (at, expected) in [(1.2, 60.), (1.4, 61.), (1.9, 61.5), (3., 61.5)] {
+                assert!((path.pitch(seq, n, at) - expected).abs() < 0.004);
+            }
+        }
     }
 
     #[test]

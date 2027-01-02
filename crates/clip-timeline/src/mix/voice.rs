@@ -152,6 +152,7 @@ impl Voice {
         let mut values = [[0.; 2]; BLOCK];
         let mut levels = [0.; BLOCK];
         let mut speed = 0f64;
+        let release = ctx.bends.release(note).next_down();
         for i in a..b {
             let frame = w.at + i as i64;
             let beat = ctx.clock.beat(frame as f64 / w.rate);
@@ -162,6 +163,7 @@ impl Voice {
             speed = speed.max(step);
             phase[i] = pos;
             pos += step;
+            let sustained = note.sustained_at(beat.min(release));
             if layer.is_none() {
                 values[i] = [reference(
                     phase[i],
@@ -169,10 +171,15 @@ impl Voice {
                     frame - self.start,
                     self.stop - frame,
                     w.rate,
-                    note.timbre.at(note.phase(beat), 0.),
+                    sustained
+                        .and_then(|v| v.timbre)
+                        .unwrap_or_else(|| note.timbre.at(note.phase(beat), 0.)),
                 ); 2];
             }
-            levels[i] = voice_level(note.velocity, note.pressure.at(note.phase(beat), 1.));
+            let pressure = sustained
+                .and_then(|v| v.pressure)
+                .unwrap_or_else(|| note.pressure.at(note.phase(beat), 1.));
+            levels[i] = voice_level(note.velocity, pressure);
         }
         self.position = Some(pos);
         if let Some(audio) = source {

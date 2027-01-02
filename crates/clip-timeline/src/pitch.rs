@@ -124,7 +124,10 @@ impl Bends {
         } else {
             0.
         };
-        s.tuning.pitch(n.key) + (n.detune(t) + master + self.value(n.channel, channel_time)) / 100.
+        let detune = n
+            .sustained_at(channel_time)
+            .map_or_else(|| n.detune(t), |v| f64::from(n.cents + v.cents));
+        s.tuning.pitch(n.key) + (detune + master + self.value(n.channel, channel_time)) / 100.
     }
     pub fn breakpoints(&self, channel: u8) -> &[Point] {
         &self.channels[usize::from(channel & 15)].points

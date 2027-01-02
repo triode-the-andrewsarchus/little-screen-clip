@@ -135,6 +135,8 @@ struct Member {
     // repeatedly even when no further wheel messages arrive.
     values: [Option<f32>; 3],
     note: Option<usize>,
+    held: Option<usize>,
+    pedal: bool,
 }
 
 impl Default for Member {
@@ -145,6 +147,8 @@ impl Default for Member {
             fine_range: 0,
             values: [None; 3],
             note: None,
+            held: None,
+            pedal: false,
         }
     }
 }
@@ -162,6 +166,19 @@ impl Member {
     fn emit(&self, lane: usize, beat: f64, notes: &mut [Note]) {
         if let (Some(index), Some(value)) = (self.note, self.value(lane)) {
             add_point(&mut notes[index], lane, beat, value);
+        } else if let Some(index) = self.held {
+            let n = &mut notes[index];
+            let point = crate::SustainPoint {
+                after: (beat - n.end()).max(0.),
+                cents: self.value(0).unwrap_or(0.),
+                pressure: self.value(1),
+                timbre: self.value(2),
+            };
+            if let Some(p) = n.sustained.last_mut().filter(|p| p.after == point.after) {
+                *p = point;
+            } else {
+                n.sustained.push(point);
+            }
         }
     }
 
@@ -202,6 +219,7 @@ impl Expression {
         if self.zone.member(note.channel) {
             let member = &mut self.channels[usize::from(note.channel)];
             member.note = Some(index);
+            member.held = None;
             for index in 0..member.values.len() {
                 if let Some(value) = member.value(index) {
                     add_point(note, index, note.beat, value);
@@ -219,7 +237,23 @@ impl Expression {
     }
 
     pub fn note_off(&mut self, channel: u8) {
-        self.channels[usize::from(channel)].note = None;
+        let global = self.channels[usize::from(self.zone.master)].pedal;
+        let m = &mut self.channels[usize::from(channel)];
+        let note = m.note.take();
+        if global || m.pedal {
+            m.held = note;
+        }
+    }
+
+    fn pedal(&mut self, channel: usize, down: bool) {
+        self.channels[channel].pedal = down;
+        if !self.channels[usize::from(self.zone.master)].pedal {
+            for member in &mut self.channels {
+                if !member.pedal {
+                    member.held = None;
+                }
+            }
+        }
     }
 
     pub fn event(
@@ -232,6 +266,11 @@ impl Expression {
     ) -> bool {
         let index = usize::from(channel);
         if let MidiMessage::Controller { controller, value } = message {
+            match controller.as_int() {
+                64 => self.pedal(index, value.as_int() >= 64),
+                121 => self.pedal(index, false),
+                _ => {}
+            }
             let previous = self.channels[index].value(0);
             if self.rpn_event(channel, controller.as_int(), value.as_int(), events) {
                 let member = &self.channels[index];

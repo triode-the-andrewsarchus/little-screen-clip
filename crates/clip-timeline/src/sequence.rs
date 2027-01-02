@@ -20,7 +20,30 @@ pub struct Note {
     pub pressure: Curve,
     pub timbre: Curve,
     pub locks: Vec<Lock>,
+    /// MPE controller changes made with the key up and the pedal down.
+    /// Offsets follow the end of the gate rather than stretching the note.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sustained: Vec<SustainPoint>,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SustainPoint {
+    pub after: f64,
+    pub cents: f32,
+    pub pressure: Option<f32>,
+    pub timbre: Option<f32>,
+}
+
+impl SustainPoint {
+    fn valid(&self) -> bool {
+        (0.0..=MAX_TIME * 68.).contains(&self.after)
+            && (-9600.0..=9600.).contains(&self.cents)
+            && [self.pressure, self.timbre]
+                .into_iter()
+                .flatten()
+                .all(|v| (0.0..=1.).contains(&v))
+    }
+}
+
 impl Note {
     pub fn new(id: Id, beat: f64, length: f64, key: u8, velocity: f32) -> Self {
         Self {
@@ -36,6 +59,7 @@ impl Note {
             pressure: Curve::default(),
             timbre: Curve::default(),
             locks: vec![],
+            sustained: vec![],
         }
     }
     pub fn end(&self) -> f64 {
@@ -43,6 +67,12 @@ impl Note {
     }
     pub fn phase(&self, beat: f64) -> f64 {
         ((beat - self.beat) / self.length).clamp(0., 1.)
+    }
+    pub fn sustained_at(&self, beat: f64) -> Option<&SustainPoint> {
+        self.sustained
+            .partition_point(|p| self.end() + p.after <= beat)
+            .checked_sub(1)
+            .map(|i| &self.sustained[i])
     }
     pub fn detune(&self, beat: f64) -> f64 {
         f64::from(self.cents + self.pitch.at(self.phase(beat), 0.))
@@ -70,11 +100,17 @@ impl Note {
             pressure: crop(&self.pressure),
             timbre: crop(&self.timbre),
             locks: self.locks.clone(),
+            sustained: if end == self.end() {
+                self.sustained.clone()
+            } else {
+                vec![]
+            },
             ..*self
         })
     }
     pub fn expressive(&self) -> bool {
         self.cents != 0.
+            || !self.sustained.is_empty()
             || [&self.pitch, &self.pressure, &self.timbre]
                 .iter()
                 .any(|c| !c.points.is_empty())
@@ -93,7 +129,10 @@ impl Note {
             && self.locks.iter().all(|l| l.value.is_finite())
     }
     fn valid_expression(&self) -> bool {
-        self.pitch.valid(-9600.0..=9600.)
+        self.sustained.len() <= 200_000
+            && self.sustained.iter().all(SustainPoint::valid)
+            && self.sustained.is_sorted_by(|a, b| a.after <= b.after)
+            && self.pitch.valid(-9600.0..=9600.)
             && self.pressure.valid(0.0..=1.)
             && self.timbre.valid(0.0..=1.)
             && [&self.pitch, &self.pressure, &self.timbre]

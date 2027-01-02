@@ -44,6 +44,9 @@ impl Voice {
                 split(p.time);
             }
         }
+        for p in &n.sustained {
+            split(n.end() + p.after);
+        }
         for p in &n.pitch.points {
             split(n.beat + n.length * p.time);
         }
@@ -71,7 +74,11 @@ impl Voice {
         } else {
             &[]
         };
-        if n.pitch.points.len() < 2 && changes.is_empty() && master.is_empty() {
+        if n.pitch.points.len() < 2
+            && n.sustained.is_empty()
+            && changes.is_empty()
+            && master.is_empty()
+        {
             let v = step(self.start);
             return sum_steps(v, v, at - self.start);
         }

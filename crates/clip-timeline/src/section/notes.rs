@@ -73,6 +73,10 @@ impl BeatMap {
         for c in [&mut n.pitch, &mut n.timbre, &mut n.pressure] {
             self.curve(c, span.clone(), target.clone());
         }
+        n.sustained.retain(|p| span.end + p.after < self.source.end);
+        for point in &mut n.sustained {
+            point.after = (self.map(span.end + point.after) - target.end).max(0.);
+        }
         n.beat = target.start;
         n.length = target.end - target.start;
         Some(n)
@@ -127,7 +131,10 @@ impl BeatMap {
             let Some(mut n) = self.note(n) else {
                 continue;
             };
-            points += n.pitch.points.len() + n.timbre.points.len() + n.pressure.points.len();
+            points += n.sustained.len()
+                + n.pitch.points.len()
+                + n.timbre.points.len()
+                + n.pressure.points.len();
             if points > 2_000_000 {
                 return Err("The pasted expression lanes would be too dense".into());
             }

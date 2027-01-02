@@ -23,6 +23,22 @@ fn change(event: &Event) -> Option<(f64, u8, bool)> {
     Some((event.beat, cmd & 15, cc == 64 && v >= 64))
 }
 
+/// At the end of a live pass, close pedals still down so the last held
+/// note reaches the recorder's clock without leaking into the next take.
+/// The capture queue is already ordered by beat.
+pub(crate) fn close_pass(events: &mut Vec<Event>, beat: f64) {
+    let mut down = [false; 16];
+    for (_, channel, state) in events.iter().filter_map(change) {
+        down[usize::from(channel)] = state;
+    }
+    for (channel, _) in down.iter().enumerate().filter(|(_, v)| **v) {
+        events.push(Event {
+            beat,
+            data: vec![0xb0 | channel as u8, 64, 0],
+        });
+    }
+}
+
 /// One sweep of controller events and key releases. Processing all controllers
 /// at a beat first matches the order used for emitting the device stream.
 pub(crate) fn ends(s: &Sequence) -> Vec<f64> {
