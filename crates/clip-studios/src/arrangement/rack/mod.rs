@@ -1,7 +1,10 @@
 //! One vertical chain per track. Navigation scrolls to a stable slot id.
 //! Reordering is a separate operation and cannot cross the instrument sum.
 mod controls;
+mod editor;
+mod input;
 mod load;
+mod windows;
 use super::{Ink, Studio, files::Purpose};
 use crate::icons::Icon;
 use clip_timeline::{Id, Slot, Track};
@@ -21,6 +24,7 @@ pub(super) struct Rack {
 #[derive(Default)]
 struct Tile {
     folded: bool,
+    window: windows::Window,
     controls: controls::Controls,
 }
 
@@ -72,6 +76,7 @@ impl Rack {
 impl Studio {
     pub(super) fn tick_rack(&mut self, ctx: &Context) {
         self.poll_probe();
+        self.poll_editors(ctx);
         if self.rack.probe.is_some() {
             ctx.request_repaint_after(Duration::from_millis(25));
         }
@@ -229,7 +234,7 @@ impl Studio {
         } else if self.runtime.skip(s, self.doc.project().rate) {
             ui.colored_label(ink.warm, "Skipped during low-latency monitoring");
         }
-        self.plugin_controls(ui, t, s, &mut tile.controls, ink);
+        self.device_panel(ui, t, s, tile, ink);
     }
     fn change_slot(&mut self, track: Id, id: Id, edit: impl FnOnce(&mut Slot)) {
         self.modify_track(track, |t| {

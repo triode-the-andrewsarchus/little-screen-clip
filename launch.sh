@@ -245,6 +245,7 @@ function build_if_needed() {
     ensure_preview_worker "$WORKBENCH_BIN" clip-preview-exec clip-preview-exec
     ensure_preview_worker "$WORKBENCH_BIN" clip-scad-worker clip-scad-worker
     ensure_file_preview_workers "$DAEMON_BIN"
+    ensure_preview_worker "$WORKBENCH_BIN" clip-plugin-worker clip-plugin-worker
     ensure_preview_worker "$WORKBENCH_BIN" clip-notebook-worker little-clip-core
     ensure_preview_worker "$WORKBENCH_BIN" clip-scene-worker little-clip-scene
     ensure_drive_helper "$DAEMON_BIN"
@@ -445,6 +446,7 @@ function run_file_manager() {
     fi
     ensure_drive_helper "$file_manager_bin"
     ensure_file_preview_workers "$file_manager_bin"
+    ensure_preview_worker "$file_manager_bin" clip-plugin-worker clip-plugin-worker
     ensure_media_worker "$file_manager_bin"
     ensure_sigrok_decoder "$(dirname "$file_manager_bin")"
     "$file_manager_bin" "$@"

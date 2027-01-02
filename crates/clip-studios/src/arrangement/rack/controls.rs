@@ -48,6 +48,12 @@ impl Studio {
         c: &mut Controls,
         ink: Ink,
     ) {
+        self.device_mix(ui, t, s);
+        if let Some(p) = c.choose(ui, s) {
+            self.parameter(ui, t, s, p, ink);
+        }
+    }
+    pub(super) fn device_mix(&mut self, ui: &mut Ui, t: &Track, s: &Slot) {
         let mut wet = s.wet * 100.;
         ui.horizontal_wrapped(|ui| {
             ui.label(if s.instrument() { "Layer" } else { "Wet" });
@@ -66,9 +72,6 @@ impl Studio {
                 self.zone(ui, t, s);
             }
         });
-        if let Some(p) = c.choose(ui, s) {
-            self.parameter(ui, t, s, p, ink);
-        }
     }
     fn zone(&mut self, ui: &mut Ui, t: &Track, s: &Slot) {
         let mut keys = s.keys;

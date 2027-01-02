@@ -94,10 +94,10 @@ impl Studio {
         }
     }
     pub fn has_unsaved_changes(&self) -> bool {
-        self.doc.dirty()
+        self.doc.dirty() || self.rack.pending()
     }
     pub fn writes_pending(&self) -> bool {
-        self.files.pending.is_some()
+        self.files.pending.is_some() || self.files.waiting.is_some() || self.rack.pending()
     }
     pub fn source(&self) -> Option<FileSource> {
         self.files.source.clone()
@@ -212,6 +212,7 @@ impl Studio {
         }
         self.arrange_and_roll(ui, rect, ink);
         self.footer(ui, ink);
+        self.device_windows(&ctx, ink);
         self.file_dialog(ui, palette);
         if !ui.input(|i| i.pointer.any_down()) {
             self.drag = None;

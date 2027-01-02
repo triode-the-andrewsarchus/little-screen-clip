@@ -24,6 +24,7 @@ pub(super) struct Files {
     pub source: Option<FileSource>,
     pub replace: Option<FileSource>,
     pub pending: Option<Pending>,
+    pub waiting: Option<Destination>,
     pub dialog: Option<Dialog>,
     import: Option<AsyncSlot<Target, Result<Import, String>>>,
 }
@@ -58,6 +59,7 @@ impl Files {
             folder,
             replace,
             pending: None,
+            waiting: None,
             dialog: None,
             import: None,
         }
@@ -100,7 +102,7 @@ impl Studio {
         });
     }
     pub(super) fn save(&mut self) {
-        if self.writes_pending() {
+        if self.files.pending.is_some() || self.files.waiting.is_some() {
             return;
         }
         if let Some(source) = self.files.replace.clone() {
@@ -116,7 +118,12 @@ impl Studio {
         }
     }
     fn begin_save(&mut self, dest: Destination) {
-        if self.writes_pending() {
+        if self.files.pending.is_some() || self.files.waiting.is_some() {
+            return;
+        }
+        if self.rack.pending() {
+            self.files.waiting = Some(dest);
+            self.status = "Finishing plug-in edit…".into();
             return;
         }
         if let Err(e) = self.doc.finish() {
@@ -139,6 +146,11 @@ impl Studio {
     }
 
     pub(super) fn poll_files(&mut self) {
+        if !self.rack.pending()
+            && let Some(dest) = self.files.waiting.take()
+        {
+            self.begin_save(dest);
+        }
         if let Some((target, result)) = AsyncSlot::take_ready(&mut self.files.import) {
             let imported = result
                 .map_err(|e| e.to_string())
