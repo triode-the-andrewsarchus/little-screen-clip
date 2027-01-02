@@ -12,7 +12,11 @@ Click a heading within a group to sort just that group. Try **Greetings** or **L
 
 Open **Columns** on the group heading to choose which fields to show. Files remembers that choice for the same group in other folders. By default, a column disappears after the group finishes loading if none of the files has a value for it. Clear **Hide empty columns** to keep those headings, or choose **Reset columns** to restore the defaults. Hiding the active sort field clears its sort.
 
-In **Find a column**, search by heading or common term. For example, `permissions` finds **Mode** and `tempo` finds **BPM**. The **File attributes** section adds dates, permissions, ownership, links and filesystem details to any group. **Read-only** means the file has no write bits. The optional **SHA-256** column reads each ordinary file up to 256 MiB in the background. It skips symbolic links and special files. Image **Resolution** sorts by pixel count. **Aspect ratio** sorts by width divided by height.
+In **Find a column**, search by heading or common term. For example, `permissions` finds **Mode** and `tempo` finds **BPM**. Use **Sort** beside a checked result to go straight to that heading and order the group. **Reverse** switches direction. **Empty** means no file in this group supplied a value.
+
+The **File attributes** section adds dates, permissions, ownership, links and filesystem details to any group. **Read-only** means the file has no write bits. The optional **SHA-256** column reads each ordinary file up to 256 MiB in the background. It skips symbolic links and special files. Image **Resolution** sorts by pixel count. **Aspect ratio** sorts by width divided by height. **XMP sidecar** checks for a neighboring file such as `photo.xmp` or `photo.jpg.xmp` without opening it.
+
+Some columns require extra work. Hover over an optional field to see what Files will read. For example, **Text layer** checks up to 32 PDF or DjVu pages for selectable text. A blank sample in a longer document leaves the answer unknown. **Solid volume** can measure closed OBJ and STL meshes and small STEP, IGES or BREP solids. For 3D printing, **Material volume** uses the slicer’s value when available. A leading ≈ marks an estimate from filament length and diameter.
 
 For audio and video, select an analysis column to sample up to the first 30 seconds. The **Sample LUFS**, **Sample LRA** and **Sample dBTP** estimates describe that audio excerpt. Saved loudness tags have their own columns. **Attack time** measures the rise from 10% to 90% of the peak in the first quarter-second after sound starts. **Fundamental** and **Periodicity** describe a pitched sound near the start. For video, shot length, cuts, motion and black bars use small frames sampled four times a second. **Speech share** estimates the proportion of the audio sample with a voice.
 
@@ -20,7 +24,9 @@ When the headings don’t all fit, use the arrows beside **Columns**. For exampl
 
 DICOM files show scanner information when available. In a folder of scans, Files uses the first slice of the same series shown in the preview. Patient ID, age, sex, study date and time, study and series descriptions, body part and contrast are off by default. Enabling one of these columns shows that field in **every folder**. It may identify someone. Turn it off before sharing your screen.
 
-For files with multiple datasets, **Datasets** counts them and **Dimensions**, **Elements** and **Data type** describe the first one listed. Weather columns use the first forecast field. In **Medical imaging**, **Voxel spacing** shows the three distances in millimeters and sorts by the volume of one voxel. Spreadsheet row, column and formula counts refer to the first visible sheet. Missing values can mean the file lacks that information or that reading it would require a larger scan.
+For files with multiple datasets, **Datasets** counts them and **Dimensions**, **Elements** and **Data type** describe the first one listed. Weather columns use the first forecast field. In **Medical imaging**, **Voxel spacing** shows the three distances in millimeters and sorts by the volume of one voxel. Spreadsheet row, column and formula counts refer to the first visible sheet. Select **Workbook cells** for a total that includes hidden sheets when available.
+
+A dash can mean the file lacks that information or that reading it would require a larger scan. For example, **Frames read** on a large network capture counts just the part Files inspected. A listing can hold summaries for up to 8,192 entries. If Files reaches that limit, filter the list to narrow the comparison.
 
 ![List showing a timetable, text file and photograph](screen:files-list)
 

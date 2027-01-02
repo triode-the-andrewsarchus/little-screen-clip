@@ -1269,9 +1269,13 @@ fn group_title(
         title.right_bottom(),
     );
     let mut end = menu.left();
+    use super::super::metadata::ColumnAction;
     let mut action = metadata
         .column_menu(ui, menu, family)
-        .map(|edit| GroupSort::Columns(family, edit));
+        .map(|action| match action {
+            ColumnAction::Edit(edit) => GroupSort::Columns(family, edit),
+            ColumnAction::Sort(field) => GroupSort::Metadata(family, field),
+        });
     if let Some(page) = columns.metadata.filter(|m| m.first > 0 || m.end < m.total) {
         let pager = Rect::from_min_max(
             pos2(end - 140.0, title.top()),
@@ -1864,6 +1868,42 @@ mod tests {
         assert_eq!(
             ui.state().metadata.sort(family),
             Some((Field::Artboards, true))
+        );
+        assert!(
+            ui.state()
+                .metadata
+                .visible_fields(family)
+                .eq(family.fields().iter().copied())
+        );
+    }
+
+    #[test]
+    fn filtered_columns_can_sort_another_page_without_hiding_anything() {
+        use egui_kittest::kittest::Queryable;
+        let family = Category::VectorDesign;
+        let (_root, mut ui) = group_harness("design.eps", family);
+        assert!(ui.query_by_label("Page width").is_none());
+        ui.get_by_label("Columns").click();
+        ui.run();
+        ui.get_by_role(egui::Role::TextInput).click();
+        ui.run();
+        ui.get_by_role(egui::Role::TextInput)
+            .type_text("page width");
+        ui.run();
+        ui.get_by_label("Sort").click();
+        ui.run();
+        assert_eq!(
+            ui.state().metadata.sort(family),
+            Some((Field::PaperWidth, false))
+        );
+        assert!(ui.query_by_label("Page width").is_some());
+        ui.get_by_label("Columns").click();
+        ui.run();
+        ui.get_by_label("Reverse").click();
+        ui.run();
+        assert_eq!(
+            ui.state().metadata.sort(family),
+            Some((Field::PaperWidth, true))
         );
         assert!(
             ui.state()

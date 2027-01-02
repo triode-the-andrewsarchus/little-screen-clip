@@ -14,7 +14,7 @@ use std::{
 
 mod attributes;
 mod columns;
-pub(super) use columns::{Choices, ColumnEdit};
+pub(super) use columns::{Choices, ColumnAction, ColumnEdit};
 mod identify;
 mod instruments;
 #[cfg(test)]

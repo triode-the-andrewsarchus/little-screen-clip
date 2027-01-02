@@ -10,6 +10,12 @@ pub(in crate::file_manager) enum ColumnEdit {
     Reset,
 }
 
+// A sort belongs to the current listing. Only visibility changes are saved.
+pub(in crate::file_manager) enum ColumnAction {
+    Edit(ColumnEdit),
+    Sort(Field),
+}
+
 // Stable names keep order changes from remapping user choices. Retain unknown
 // names from other versions when changing one column.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -81,6 +87,61 @@ impl Choices {
     }
 }
 
+fn analysis_hint(family: Category, field: Field) -> &'static str {
+    match family {
+        Category::Medical => {
+            "Off by default. Shows the selected DICOM field in all folders. It may contain \
+            identifying information."
+        }
+        Category::IqCapture => {
+            "Estimates power in the strongest narrow tone relative to the rest of the spectrum \
+            over the first 8,192 I/Q pairs. Includes interference in the noise."
+        }
+        Category::Audio | Category::Video => {
+            "Optional estimate from up to the first 30 seconds. Decodes a small sample on a \
+            background worker."
+        }
+        Category::Book => {
+            "Checks the first 32 PDF or DjVu pages for extractable text without OCR. A longer \
+            file stays unknown if the sample is blank."
+        }
+        Category::Text if field == Field::SchemaCheck => {
+            "Checks JSON Schema documents against built-in drafts offline. Other schemas stay \
+            unvalidated."
+        }
+        Category::Text => {
+            "Optional syntax-based counts for files up to 256 KiB. Declaration, documentation \
+            and decision estimates cover Rust and Python. No code runs."
+        }
+        Category::Cad => {
+            "Runs an isolated Open CASCADE measurement for STEP, IGES and BREP up to 16 MiB and \
+            5 seconds. Uses millimetres for STEP and IGES, model units for BREP. Centroids and \
+            principal moments assume unit density."
+        }
+        Category::Scene if Field::SURVEY_STATS.contains(&field) => {
+            "LAS and LAZ. Samples up to 32,000 points. GPS times use the file's time basis. \
+            Return percentages exclude invalid return numbers."
+        }
+        Category::Scene if Field::SPLAT_STATS.contains(&field) => {
+            "Decodes Gaussian splats in an isolated scene worker without rendering. Skips files \
+            over 32 MiB or 5 seconds."
+        }
+        Category::Scene if matches!(field, Field::ViewportLevels | Field::RenderLevels) => {
+            "Maximum subdivision level across Blend modifiers. Skips files over 8 MiB \
+            compressed or expanded."
+        }
+        Category::Scene => {
+            "On demand for OBJ and STL up to 8 MiB and 120,000 triangles. Uses model units. \
+            Crossing faces compares non-adjacent triangles within a separate work limit."
+        }
+        Category::Spreadsheet => {
+            "Includes hidden sheets when readable. Excel totals scan up to 64 sheets and 4 MiB \
+            of worksheet XML."
+        }
+        _ => "This column is read only when selected.",
+    }
+}
+
 impl Metadata {
     pub fn set_choices(&mut self, choices: &Choices) -> bool {
         for &family in Category::ALL {
@@ -112,15 +173,17 @@ impl Metadata {
         !self.reload.is_empty() || self.sorts.len() < before
     }
 
+    fn settled(&self, family: Category) -> bool {
+        self.progress
+            .get(&family)
+            .is_some_and(|(done, total)| done == total)
+    }
+
     // Don't move headings every time a tag arrives. Collapse empty columns
     // together once the family settles. Always keep the active sort visible.
     pub fn visible_fields(&self, family: Category) -> impl Iterator<Item = Field> + '_ {
         let selection = self.choices.0.get(family.label());
-        let settled = self
-            .progress
-            .get(&family)
-            .is_some_and(|(done, total)| done == total);
-        let hide_empty = settled && !selection.is_some_and(|s| s.show_empty);
+        let hide_empty = self.settled(family) && !selection.is_some_and(|s| s.show_empty);
         let sort = self.sort(family).map(|s| s.0);
         family
             .fields()
@@ -135,7 +198,52 @@ impl Metadata {
             })
     }
 
-    fn column_list(&self, ui: &mut egui::Ui, family: Category, search: &str) -> Option<ColumnEdit> {
+    fn column_row(
+        &self,
+        ui: &mut egui::Ui,
+        family: Category,
+        field: Field,
+        filtered: bool,
+    ) -> Option<ColumnAction> {
+        let mut enabled = self.choices.enabled(family, field);
+        let response = ui.checkbox(&mut enabled, field.label());
+        if response.changed() {
+            return Some(ColumnAction::Edit(ColumnEdit::Show(field, enabled)));
+        }
+        if field.optional_analysis() {
+            response.on_hover_text(analysis_hint(family, field));
+        } else if field == Field::Sha256 {
+            response.on_hover_text(
+                "Reads the whole file on a background worker. Skips links and files over 256 MiB.",
+            );
+        }
+
+        if !filtered || !enabled {
+            return None;
+        }
+        if self.settled(family) && !self.present.contains(&(family, field)) {
+            ui.weak("Empty");
+            return None;
+        }
+        let reverse = self.sort(family).is_some_and(|(key, _)| key == field);
+        let label = if reverse { "Reverse" } else { "Sort" };
+        if ui
+            .small_button(label)
+            .on_hover_text(format!("{label} by {}", field.label()))
+            .clicked()
+        {
+            ui.close();
+            return Some(ColumnAction::Sort(field));
+        }
+        None
+    }
+
+    fn column_list(
+        &self,
+        ui: &mut egui::Ui,
+        family: Category,
+        search: &str,
+    ) -> Option<ColumnAction> {
         let mut action = None;
         let mut found = false;
         for fields in [family.fields(), Field::UNIVERSAL] {
@@ -145,30 +253,9 @@ impl Metadata {
                     ui.separator();
                     ui.strong("File attributes");
                 }
-                let mut visible = self.choices.enabled(family, field);
-                let response = ui.checkbox(&mut visible, field.label());
-                if response.changed() {
-                    action = Some(ColumnEdit::Show(field, visible));
-                }
-                if field.optional_analysis() {
-                    response.on_hover_text(match family{
-                        Category::Medical=>"Off by default. Shows the selected DICOM field in all folders. It may contain identifying information.",
-                        Category::IqCapture=>"Estimates power in the strongest narrow tone relative to the rest of the spectrum over the first 8,192 I/Q pairs. Includes interference in the noise.",
-                        Category::Audio|Category::Video=>"Optional estimate from up to the first 30 seconds. Decodes a small sample on a background worker.",
-                        Category::Book=>"Checks the first 32 PDF or DjVu pages for extractable text without OCR. A longer file stays unknown if the sample is blank.",
-                        Category::Text if field==Field::SchemaCheck=>"Checks JSON Schema documents against built-in drafts offline. Other schemas stay unvalidated.",
-                        Category::Text=>"Optional syntax-based counts for files up to 256 KiB. Declaration, documentation and decision estimates cover Rust and Python. No code runs.",
-                        Category::Cad=>"Runs an isolated Open CASCADE measurement for STEP, IGES and BREP up to 16 MiB and 5 seconds. Uses millimetres for STEP and IGES, model units for BREP. Centroids and principal moments assume unit density.",
-                        Category::Scene if Field::SURVEY_STATS.contains(&field)=>"LAS and LAZ. Samples up to 32,000 points. GPS times use the file's time basis. Return percentages exclude invalid return numbers.",
-                        Category::Scene if Field::SPLAT_STATS.contains(&field)=>"Decodes Gaussian splats in an isolated scene worker without rendering. Skips files over 32 MiB or 5 seconds.",
-                        Category::Scene if matches!(field,Field::ViewportLevels|Field::RenderLevels)=>"Maximum subdivision level across Blend modifiers. Skips files over 8 MiB compressed or expanded.",
-                        Category::Scene=>"On demand for OBJ and STL up to 8 MiB and 120,000 triangles. Uses model units. Crossing faces compares non-adjacent triangles within a separate work limit.",
-                        Category::Spreadsheet=>"Includes hidden sheets when readable. Excel totals scan up to 64 sheets and 4 MiB of worksheet XML.",
-                        _=>"This column is read only when selected.",
-                    });
-                } else if field == Field::Sha256 {
-                    response.on_hover_text("Reads the whole file on a background worker. Skips links and files over 256 MiB.");
-                }
+                let row =
+                    ui.horizontal(|ui| self.column_row(ui, family, field, !search.is_empty()));
+                action = row.inner.or(action);
             }
         }
         if !found {
@@ -182,7 +269,7 @@ impl Metadata {
         ui: &mut egui::Ui,
         rect: egui::Rect,
         family: Category,
-    ) -> Option<ColumnEdit> {
+    ) -> Option<ColumnAction> {
         let response = ui
             .place(rect, egui::Button::new("Columns").small())
             .on_hover_text(format!(
@@ -215,10 +302,10 @@ impl Metadata {
                     .get(family.label())
                     .is_some_and(|s| s.show_empty);
                 if ui.checkbox(&mut hide, "Hide empty columns").changed() {
-                    action = Some(ColumnEdit::ShowEmpty(!hide));
+                    action = Some(ColumnAction::Edit(ColumnEdit::ShowEmpty(!hide)));
                 }
                 if ui.button("Reset columns").clicked() {
-                    action = Some(ColumnEdit::Reset);
+                    action = Some(ColumnAction::Edit(ColumnEdit::Reset));
                     ui.close();
                 }
                 action
