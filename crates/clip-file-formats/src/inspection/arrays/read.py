@@ -184,6 +184,15 @@ def chunk_keys(array, key):
     return [array.metadata.encode_chunk_key(index) for index in itertools.product(*selections)]
 
 
+def zarr_compression(meta):
+    # V2 has a single compressor. V3 also lists transforms and checksums.
+    compressor = meta.get("compressor")
+    if compressor:
+        return compressor.get("id")
+    codecs = (c.get("name") for c in meta.get("codecs", []))
+    return ", ".join(c for c in codecs if c and c not in ("transpose", "bytes", "crc32c")) or "None"
+
+
 def zarr_store():
     import zarr
     store = zarr.storage.ZipStore(PATH, mode="r")
@@ -197,11 +206,8 @@ def zarr_store():
         codecs = meta.get("codecs") or meta.get("compressor") or "none"
         detail = f"Chunks · {var.chunks}\nCodecs · {clean(codecs, 512)}\n{attributes(var.attrs.items())}"
         axes = meta.get("dimension_names") or var.attrs.get("_ARRAY_DIMENSIONS", [])
-        names = [c.get("name") for c in (meta.get("codecs") or [])]
-        names = [n for n in names if n and n not in ("transpose", "bytes", "crc32c")]
-        codec = (meta.get("compressor") or {}).get("id") or ", ".join(names) or "None"
         register(name or "/", var.shape, var.dtype, var if numeric(var.dtype) else None,
-                 compression=codec, bounds=bounds | coverage(var.attrs),
+                 compression=zarr_compression(meta), bounds=bounds | coverage(var.attrs),
                  axes=axes, detail=detail, units=var.attrs.get("units", ""))
     return f"Zarr v{db.metadata.zarr_format}", attributes(db.attrs.items())
 

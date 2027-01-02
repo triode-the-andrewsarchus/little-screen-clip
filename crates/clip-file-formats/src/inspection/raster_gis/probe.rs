@@ -66,7 +66,9 @@ impl Directory {
         let mut bytes = vec![0; count * 2];
         file.read_exact_at(&mut bytes, position).ok()?;
         let keys = bytes
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|b| integer(b, little) as u16)
             .collect::<Vec<_>>();
         super::tiff::epsg(&keys)
