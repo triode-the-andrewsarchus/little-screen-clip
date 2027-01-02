@@ -1,6 +1,9 @@
 //! Translate the same timeline gestures used by the piano roll into device,
 //! instrument and Standard MIDI File messages. Nothing here opens a port.
+mod control;
+mod schedule;
 use crate::{Curve, Event, Note, Track, Tuning};
+pub use schedule::{Change, Message, Schedule};
 
 const MAX_EVENTS: usize = 1_000_000;
 const POLY_LIMIT: &str =
@@ -139,11 +142,18 @@ impl Member {
 /// Emit a lower MPE zone on demand. Never steal a held note or send two
 /// different bends to one voice. A plain MIDI part retains its input channels.
 pub fn messages(track: &Track) -> Result<Vec<Event>, String> {
+    filtered(track, |_| true)
+}
+fn filtered(track: &Track, accepts: impl Fn(&Note) -> bool) -> Result<Vec<Event>, String> {
     let s = &track.sequence;
     if !s.valid() {
         return Err("Invalid MIDI sequence".into());
     }
-    let mut notes: Vec<_> = s.notes.iter().filter(|n| n.velocity > 0.).collect();
+    let mut notes: Vec<_> = s
+        .notes
+        .iter()
+        .filter(|n| n.velocity > 0. && accepts(n))
+        .collect();
     notes.sort_by(|a, b| a.beat.total_cmp(&b.beat));
     let expressive = s.mpe || !s.tuning.standard() || notes.iter().any(|n| n.expressive());
     let mut stream = Stream::default();

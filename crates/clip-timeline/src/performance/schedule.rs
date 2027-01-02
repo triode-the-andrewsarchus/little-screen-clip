@@ -1,0 +1,248 @@
+//! Prepare worker packets independently of the audio callback. Event times
+//! are absolute output frames until the final conversion to block offsets.
+pub use super::control::Change;
+use super::{control::Controls, filtered};
+use crate::{Clock, Note, Slot, Track};
+use std::collections::BTreeMap;
+
+pub type Message = (u32, u8, u8, u8);
+type Timed = (i64, [u8; 3]);
+#[derive(Default)]
+struct Chase {
+    keys: BTreeMap<(u8, u8), (u8, bool)>,
+    held: [bool; 16],
+    settings: BTreeMap<(u8, u8), [u8; 3]>,
+    rpn: Vec<[u8; 3]>,
+}
+impl Chase {
+    fn event(&mut self, msg: [u8; 3]) {
+        let [status, a, b] = msg;
+        let ch = status & 15;
+        let held = &mut self.held[ch as usize];
+        match (status & 0xf0, a, b) {
+            (0x80, _, _) | (0x90, _, 0) => {
+                if *held {
+                    if let Some(note) = self.keys.get_mut(&(ch, a)) {
+                        note.1 = true;
+                    }
+                } else {
+                    self.keys.remove(&(ch, a));
+                }
+            }
+            (0x90, _, _) => {
+                self.keys.insert((ch, a), (b, false));
+            }
+            (0xb0, 120 | 123, _) => self.keys.retain(|&(c, _), _| c != ch),
+            (0xb0, 64, _) => {
+                *held = b >= 64;
+                if !*held {
+                    self.keys.retain(|&(c, _), k| c != ch || !k.1);
+                }
+                self.settings.insert((status, a), msg);
+            }
+            (0xb0, 101 | 100 | 99 | 98 | 6 | 38 | 96 | 97, _) => self.rpn.push(msg),
+            (0xa0 | 0xb0, _, _) => {
+                self.settings.insert((status, a), msg);
+            }
+            _ => {
+                self.settings.insert((status, 0), msg);
+            }
+        }
+    }
+    fn prepare(out: &mut Vec<Message>, events: &[Timed], jump: bool) -> Result<(), String> {
+        let mut c = Self::default();
+        if jump {
+            for ch in 0..16 {
+                out.push((0, 0xb0 | ch, 64, 0));
+                out.push((0, 0xb0 | ch, 123, 0));
+            }
+        }
+        for &(_, msg) in events {
+            c.event(msg);
+            if c.rpn.len() > 8192 {
+                return Err("Too many MIDI setup events to chase".into());
+            }
+        }
+        for [status, a, b] in c.settings.into_values().chain(c.rpn) {
+            out.push((0, status, a, b));
+        }
+        for ((ch, key), (velocity, off)) in c.keys {
+            out.push((0, 0x90 | ch, key, velocity));
+            if off {
+                out.push((0, 0x80 | ch, key, 0));
+            }
+        }
+        Ok(())
+    }
+}
+
+pub struct Schedule {
+    rate: f64,
+    notes: Vec<Timed>,
+    params: Controls,
+    next: Option<i64>,
+    pub midi: Vec<Message>,
+    pub changes: Vec<Change>,
+}
+impl Schedule {
+    pub fn new(t: &Track, s: &Slot, clock: &Clock, rate: u32) -> Result<Self, String> {
+        if rate == 0 || !s.valid() || !clock.valid() {
+            return Err("Invalid plug-in schedule".into());
+        }
+        let accept = |n: &Note| {
+            let vel = (127. * n.velocity).round().clamp(1., 127.) as u8;
+            n.velocity > 0.
+                && (s.keys[0]..=s.keys[1]).contains(&n.key)
+                && (s.velocity[0]..=s.velocity[1]).contains(&vel)
+        };
+        let rate = rate as f64;
+        let mut notes = Vec::new();
+        if s.device.midi {
+            for event in filtered(t, accept)? {
+                let [status, a, ref rest @ ..] = event.data[..] else {
+                    continue;
+                };
+                // The synth adapter takes channel messages only. SysEx stays
+                // on the track for explicit MIDI file or hardware output.
+                if status >= 0xf0 {
+                    continue;
+                }
+                let frame = (clock.seconds(event.beat) * rate).round() as i64;
+                notes.push((frame, [status, a, rest.first().copied().unwrap_or(0)]));
+            }
+        }
+        let params = Controls::new(
+            s,
+            t.sequence.notes.iter().filter(|n| accept(n)),
+            clock,
+            rate,
+        )?;
+        Ok(Self {
+            rate,
+            notes,
+            params,
+            next: None,
+            midi: vec![],
+            changes: vec![],
+        })
+    }
+    /// Force a new stream (or loop) to restore controllers and held notes.
+    pub fn reset(&mut self) {
+        self.next = Some(i64::MIN);
+    }
+    pub fn prepare(&mut self, start: i64, frames: usize) -> Result<(), String> {
+        if !(1..=crate::mix::BLOCK).contains(&frames)
+            || start.unsigned_abs() > (crate::MAX_TIME * self.rate * 2.) as u64
+        {
+            return Err("Invalid event block".into());
+        }
+        let end = start + frames as i64;
+        let reset = self.next != Some(start);
+        self.midi.clear();
+        let idx = self.notes.partition_point(|e| e.0 < start);
+        if reset && !self.notes.is_empty() {
+            Chase::prepare(&mut self.midi, &self.notes[..idx], self.next.is_some())?;
+        }
+        for &(at, [status, a, b]) in self.notes[idx..].iter().take_while(|e| e.0 < end) {
+            self.midi.push(((at - start) as u32, status, a, b));
+        }
+        if self.midi.len() > 16384 {
+            return Err("Too many MIDI changes in one plug-in block".into());
+        }
+        self.params
+            .changes(&mut self.changes, start, end, self.rate, reset)?;
+        self.next = Some(end);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Device, Event, Kind, Lock, Parameter, Point};
+    fn slot() -> Slot {
+        Slot::new(
+            5,
+            Device {
+                name: "test".into(),
+                inputs: 0,
+                outputs: 2,
+                midi: true,
+                ara: false,
+                latency: 0,
+                parameters: vec![Parameter {
+                    id: 3,
+                    name: "test".into(),
+                    default: 0.8,
+                    min: 0.,
+                    max: 1.,
+                }],
+            },
+            "CLAP".into(),
+            "".into(),
+        )
+    }
+    #[test]
+    fn locked_controls_return_to_held_values_then_to_the_curve_at_exact_offsets() {
+        let mut row = Track::new(1, Kind::Instrument, "");
+        let mut slot = slot();
+        let curve = slot.automation.entry(3).or_default();
+        curve.set(Point::new(0., 0.));
+        curve.set(Point::new(1., 1.));
+        for (id, start, end, value) in [(2, 20., 100., 0.7), (3, 30., 40., 0.9)] {
+            let mut n = Note::new(id, start / 500., (end - start) / 500., 60, 0.4);
+            n.locks.push(Lock {
+                slot: 5,
+                parameter: 3,
+                value,
+            });
+            row.sequence.notes.push(n);
+        }
+        let mut s = Schedule::new(&row, &slot, &Clock::default(), 1000).unwrap();
+        s.prepare(0, 128).unwrap();
+        let all = s.changes.clone();
+        assert_eq!(
+            all[..4],
+            [(0, 3, 0.), (20, 3, 0.7), (30, 3, 0.9), (40, 3, 0.7)]
+        );
+        assert_eq!(all[4].0, 100);
+        assert!((all[4].2 - 0.1).abs() < 1e-6);
+        let mut split = Vec::new();
+        for (a, n) in [(0, 33), (33, 72), (105, 23)] {
+            s.prepare(a, n).unwrap();
+            split.extend(s.changes.iter().map(|&(at, p, v)| (a as u32 + at, p, v)));
+        }
+        assert_eq!(all, split);
+        s.prepare(38, 5).unwrap();
+        assert_eq!(s.changes, [(0, 3, 0.9), (2, 3, 0.7)]);
+    }
+    #[test]
+    fn seek_recovers_held_notes_program_and_sustain_after_zone_filtering() {
+        let mut row = Track::new(1, Kind::Instrument, "");
+        row.sequence.notes = vec![Note::new(2, 0., 0.1, 60, 1.), Note::new(3, 0., 1., 90, 1.)];
+        row.sequence.events = vec![
+            Event {
+                beat: 0.,
+                data: vec![0xc0, 8],
+            },
+            Event {
+                beat: 0.01,
+                data: vec![0xb0, 64, 127],
+            },
+            Event {
+                beat: 0.2,
+                data: vec![0xb0, 64, 0],
+            },
+        ];
+        let mut slot = slot();
+        slot.keys = [54, 72];
+        let mut s = Schedule::new(&row, &slot, &Clock::default(), 1000).unwrap();
+        s.prepare(75, 35).unwrap();
+        assert!(s.midi.contains(&(0, 0xc0, 8, 0)));
+        assert!(s.midi.contains(&(0, 0x90, 60, 127)) && s.midi.contains(&(0, 0x80, 60, 0)));
+        assert!(s.midi.contains(&(25, 0xb0, 64, 0)));
+        assert!(!s.midi.iter().any(|e| e.2 == 90));
+        s.prepare(150, 50).unwrap();
+        assert!(!s.midi.iter().any(|e| e.1 == 0x90));
+    }
+}
