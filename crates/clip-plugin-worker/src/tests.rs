@@ -245,3 +245,36 @@ fn streaming_failure_emits_no_partial_audio_or_json() {
         assert!(out.is_empty());
     }
 }
+
+#[test]
+fn packets_follow_a_loop_jump_and_meter_change_without_resetting_the_instance() {
+    let mut req = read(json!({"tempo":120.0})).unwrap();
+    req.mode = Mode::Stream;
+    let mut input = vec![];
+    for (frame, beat, bar) in [(144_000, 6., 2), (72_000, 3., 1)] {
+        let line = json!({"frames":2,"tempo":90.0,"location":{
+            "frame":frame,"beat":beat,"bar":bar,"downbeat":beat,"meter":[6,8],"cycle":[3.,7.],"recording":false
+        }});
+        writeln!(input, "{line}").unwrap();
+        input.extend([0u8; 16]);
+    }
+    let mut positions = vec![];
+    Stream {
+        req: &req,
+        input: &mut input.as_slice(),
+        out: &mut Vec::new(),
+        started: &mut true,
+    }
+    .render(reply(&req), |_, _, _, _, t| {
+        assert_eq!(t.time_signature, Some((6, 8)));
+        assert_eq!(t.loop_beats, Some((3., 7.)));
+        positions.push((
+            t.position_samples.unwrap(),
+            t.position_beats.unwrap(),
+            t.bar_number.unwrap(),
+        ));
+        Ok(0)
+    })
+    .unwrap();
+    assert_eq!(positions, [(144000, 6., 2), (72000, 3., 1)]);
+}

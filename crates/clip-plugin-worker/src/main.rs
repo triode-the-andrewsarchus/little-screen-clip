@@ -235,7 +235,7 @@ fn validate_events(
     locks: &[Lock],
 ) -> Result<()> {
     if let Some(tempo) = tempo {
-        ensure!((1.0..=999.0).contains(&tempo), "Invalid tempo");
+        ensure!((1.0..=2000.0).contains(&tempo), "Invalid tempo");
     }
     ensure!(locks.len() <= 8192, "Too many parameter changes");
     ensure!(

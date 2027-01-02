@@ -241,6 +241,52 @@ struct Packet {
     #[serde(default)]
     locks: Vec<Lock>,
     tempo: Option<f64>,
+    location: Option<Location>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Location {
+    frame: i64,
+    beat: f64,
+    bar: i64,
+    downbeat: f64,
+    meter: [u8; 2],
+    cycle: Option<(f64, f64)>,
+    recording: bool,
+}
+
+impl Location {
+    fn set(&self, t: &mut Transport, rate: u32) -> Result<()> {
+        let valid = |v: f64| v.abs() < 1e9;
+        ensure!(
+            valid(self.beat)
+                && valid(self.downbeat)
+                && self.downbeat <= self.beat + 1e-8
+                && self.bar.unsigned_abs() < 1_000_000_000,
+            "Invalid musical position"
+        );
+        ensure!(
+            (1..=64).contains(&self.meter[0])
+                && self.meter[1].is_power_of_two()
+                && self.meter[1] <= 64,
+            "Invalid time signature"
+        );
+        ensure!(
+            self.cycle
+                .is_none_or(|(a, b)| valid(a) && valid(b) && a < b),
+            "Invalid transport loop"
+        );
+        t.position_samples = Some(self.frame);
+        t.position_beats = Some(self.beat);
+        t.position_seconds = Some(self.frame as f64 / rate as f64);
+        t.bar_number = Some(self.bar);
+        t.bar_start_beats = Some(self.downbeat);
+        t.time_signature = Some((self.meter[0].into(), self.meter[1].into()));
+        t.loop_beats = self.cycle;
+        t.recording = self.recording;
+        Ok(())
+    }
 }
 
 impl Packet {
@@ -262,6 +308,9 @@ impl Packet {
     fn prepare(&self, reply: &Reply, transport: &mut Transport, rate: u32) -> Result<()> {
         ensure!(reply.midi || self.midi.is_empty(), "No MIDI input");
         reply.check_changes(&[], &self.locks)?;
+        if let Some(p) = &self.location {
+            p.set(transport, rate)?;
+        }
         let pos = transport
             .position_samples
             .context("Missing transport position")?;
