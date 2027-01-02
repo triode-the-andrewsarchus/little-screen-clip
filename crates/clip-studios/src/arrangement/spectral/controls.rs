@@ -24,8 +24,13 @@ impl Studio {
                 ui.separator();
                 self.mask_details(ui, t, edit);
             } else {
-                ui.label("Drag across time and frequency to make a selection.");
-                ui.small("Shift-drag to overlap. Drag a corner to resize.");
+                if self.spectrum.pencil.active {
+                    ui.label("Follow a sound left or right. Retrace a passage to correct it.");
+                    ui.small("B to return to boxes and resize a stroke. Enter to listen.");
+                } else {
+                    ui.label("Drag across time and frequency to make a selection.");
+                    ui.small("Shift-drag to overlap. Drag a corner to resize.");
+                }
             }
             if !t.spectral.edits.is_empty() {
                 ui.separator();
@@ -197,12 +202,27 @@ impl Studio {
         if self.spectrum.selected.is_some() {
             self.put_mask(t.id, e);
         } else {
+            if self.spectrum.pencil.active {
+                self.spectrum.pencil.remember(&e);
+            }
             self.spectrum.draft = Some(e);
         }
     }
 
     fn mask_details(&mut self, ui: &mut Ui, t: &Track, original: Edit) {
         let mut e = original.clone();
+        use clip_timeline::{equalizer::Channel, spectral::MAX_PARTIALS};
+        ui.horizontal_wrapped(|ui|{
+            egui::ComboBox::from_id_salt("channel")
+                .width(60.).selected_text(format!("{:?}",e.brush.channel)).show_ui(ui,|ui|{
+                    for ch in [Channel::Stereo,Channel::Left,Channel::Right,Channel::Mid,Channel::Side]{
+                        ui.selectable_value(&mut e.brush.channel,ch,format!("{ch:?}"));
+                    }
+                }).response.on_hover_text("Work on both channels, one side, the stereo center or the stereo difference");
+            ui.add(DragValue::new(&mut e.brush.partials).speed(0.12).prefix("× ").range(1..=MAX_PARTIALS))
+                .on_hover_text("Harmonics including the fundamental. The same width follows each multiple up to Nyquist.");
+            ui.small("partials");
+        });
         let max = clip_timeline::MAX_TIME;
         let top = self.doc.project().rate as f32 / 2.;
         egui::Grid::new("selection edges")

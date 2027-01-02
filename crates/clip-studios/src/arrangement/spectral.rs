@@ -3,6 +3,7 @@ mod controls;
 mod map;
 mod noise;
 mod selection;
+mod stroke;
 #[cfg(test)]
 mod tests;
 
@@ -27,6 +28,7 @@ pub(super) struct Spectrum {
     selected: Option<usize>,
     draft: Option<Edit>,
     drag: Option<Drag>,
+    pencil: stroke::Pencil,
     cache: map::Cache,
     reduction: noise::Panel,
     log: bool,
@@ -44,6 +46,7 @@ impl Default for Spectrum {
             selected: None,
             draft: None,
             drag: None,
+            pencil: Default::default(),
             cache: Default::default(),
             reduction: Default::default(),
             log: true,
@@ -61,6 +64,7 @@ impl Spectrum {
             self.selected = None;
             self.draft = None;
             self.drag = None;
+            self.pencil = Default::default();
             self.scope = None;
             self.reduction = Default::default();
             self.track = Some(id);
@@ -158,6 +162,7 @@ impl Studio {
         if self.spectrum.open {
             self.spectrum.open = false;
             self.spectrum.drag = None;
+            self.spectrum.pencil.cancel();
             self.spectrum.cache = Default::default();
             self.spectrum.reduction = Default::default();
             self.audition = None;
@@ -167,8 +172,14 @@ impl Studio {
     pub(super) fn spectrum_keys(&mut self, ctx: &Context) {
         let key = |k| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, k));
         let delete = key(Key::Delete) || key(Key::Backspace);
-        if self.spectrum.reduction.open || self.spectrum.drag.is_some() {
+        if self.spectrum.reduction.open
+            || self.spectrum.drag.is_some()
+            || self.spectrum.pencil.drawing()
+        {
             return;
+        }
+        if key(Key::B) {
+            self.spectrum.pencil.active ^= true;
         }
         if delete {
             if self.spectrum.selected.is_some() {
@@ -228,11 +239,12 @@ impl Studio {
             rate: s.project.rate,
         };
         let source = map::Source {
-            revision: self.doc.id(),
             session: s.clone(),
             track: t.id,
             floor: self.spectrum.floor,
-            moving: self.doc.editing() || self.spectrum.drag.is_some(),
+            moving: self.doc.editing()
+                || self.spectrum.drag.is_some()
+                || self.spectrum.pencil.drawing(),
         };
         self.spectrum
             .cache
@@ -261,30 +273,78 @@ impl Studio {
     }
 
     fn spectrum_header(&mut self, ui: &mut Ui, t: &Track, ink: Ink) {
-        ui.horizontal_wrapped(|ui|{
-            if ink.icon(ui,Icon::Close,"Close spectral editing  ·  Esc",false,true).clicked(){self.close_spectrum();}
-            ui.label(RichText::new("Spectrum").color(ink.focus).strong());
-            let mut window=t.spectral.window;
-            egui::ComboBox::from_id_salt("fft")
-                .width(86.).selected_text(format!("FFT {window}")).show_ui(ui,|ui|{
-                for n in [256,512,1024,2048,4096,8192,16384,32768] {
-                    ui.selectable_value(&mut window,n,format!("{n} samples"));
-                }
-                ui.small("Longer windows separate nearby pitches. Shorter windows preserve attack timing.");
-            });
-            if window!=t.spectral.window {self.modify_track(t.id,|r|r.spectral.window=window);}
-            ui.toggle_value(&mut self.spectrum.log,"Log").on_hover_text("Logarithmic frequency axis");
-            ui.add(DragValue::new(&mut self.spectrum.floor).speed(1.).range(30..=120).suffix(" dB")).on_hover_text("Display range below 0 dBFS");
-            if self.spectrum.scope.is_some() {
-                if ui.button("Full range").clicked(){self.spectrum.scope=None;}
-            } else if let Some(e)=self.spectrum.current(t) && ui.button("Zoom band").clicked(){
-                let margin=(e.high_hz-e.low_hz).max(3.)*0.25;
-                self.spectrum.scope=Some(((e.low_hz-margin).max(0.),(e.high_hz+margin).min(self.doc.project().rate as f32/2.)));
+        ui.horizontal_wrapped(|ui| {
+            if ink
+                .icon(
+                    ui,
+                    Icon::Close,
+                    "Close spectral editing  ·  Esc",
+                    false,
+                    true,
+                )
+                .clicked()
+            {
+                self.close_spectrum();
             }
-            let noise=if t.spectral.noise.as_ref().is_some_and(|n|n.enabled){"Noise reduction •"}else{"Noise reduction"};
-            ui.toggle_value(&mut self.spectrum.reduction.open,noise).on_hover_text("Learn background noise and reduce it across this track");
-            if ui.available_width()>170. {ui.small("Source before edits");}
+            ui.label(RichText::new("Spectrum").color(ink.focus).strong());
+            let mut window = t.spectral.window;
+            egui::ComboBox::from_id_salt("fft")
+                .width(86.)
+                .selected_text(format!("FFT {window}"))
+                .show_ui(ui, |ui| {
+                    for n in [256, 512, 1024, 2048, 4096, 8192, 16384, 32768] {
+                        ui.selectable_value(&mut window, n, format!("{n} samples"));
+                    }
+                    ui.small("Longer for nearby pitches, shorter for attacks.");
+                });
+            if window != t.spectral.window {
+                self.modify_track(t.id, |r| r.spectral.window = window);
+            }
+            ui.toggle_value(&mut self.spectrum.log, "Log")
+                .on_hover_text("Logarithmic frequency axis");
+            ui.add(
+                DragValue::new(&mut self.spectrum.floor)
+                    .speed(1.)
+                    .range(30..=120)
+                    .suffix(" dB"),
+            )
+            .on_hover_text("Display range below 0 dBFS");
+            self.zoom_band(ui, t);
+            let noise = if t.spectral.noise.as_ref().is_some_and(|n| n.enabled) {
+                "Noise reduction •"
+            } else {
+                "Noise reduction"
+            };
+            ui.toggle_value(&mut self.spectrum.reduction.open, noise)
+                .on_hover_text("Learn background noise and reduce it across this track");
+            if !self.spectrum.reduction.open {
+                self.spectrum
+                    .pencil
+                    .header(ui, self.doc.project().rate as f32 / 2.);
+            }
+            if ui.available_width() > 170. {
+                ui.small("Source before edits");
+            }
         });
+    }
+
+    fn zoom_band(&mut self, ui: &mut Ui, t: &Track) {
+        if self.spectrum.scope.is_some() {
+            if ui.button("Full range").clicked() {
+                self.spectrum.scope = None;
+            }
+            return;
+        }
+        let edit = self.spectrum.current(t);
+        let zoom = ui.add_enabled(edit.is_some(), egui::Button::new("Zoom band"));
+        if let Some(e) = edit
+            && zoom.clicked()
+        {
+            let top = self.doc.project().rate as f32 / 2.;
+            let hi = (e.high_hz * f32::from(e.brush.partials)).min(top);
+            let margin = (hi - e.low_hz).max(4.) * 0.25;
+            self.spectrum.scope = Some(((e.low_hz - margin).max(0.), (hi + margin).min(top)));
+        }
     }
 
     fn mask_gestures(&mut self, ui: &mut Ui, p: Plane, t: &Track, ink: Ink) {
@@ -294,23 +354,79 @@ impl Studio {
             Sense::click_and_drag(),
         );
         if let Some(pos) = r.hover_pos() {
-            let zoom = ui.input(|i| i.zoom_delta() * (i.smooth_scroll_delta().y / 240.).exp());
-            if zoom != 1. {
-                self.view.zoom_at(pos.x - p.axis.rect.left(), zoom as f64);
-            }
-            let grip = Drag::new(p, pos, self.spectrum.current(t));
-            ui.ctx().set_cursor_icon(grip.cursor());
-            paint_readout(ui, p, pos, ink);
+            self.hover_spectrum(ui, p, t, pos, ink);
         }
         if r.dragged_by(PointerButton::Middle) {
             self.view.left -= r.drag_delta().x as f64 / self.view.zoom;
         }
         if let Some(pos) = r.interact_pointer_pos() {
-            self.edit_gesture(&r, p, t, pos, ui.input(|i| i.modifiers.shift));
+            let force_new = self.spectrum.reduction.open || ui.input(|i| i.modifiers.shift);
+            self.edit_gesture(&r, p, t, pos, force_new);
         }
         if !ui.input(|i| i.pointer.primary_down()) {
             self.spectrum.drag = None;
+            if self.spectrum.pencil.drawing() {
+                let apply = self.spectrum.pencil.finish();
+                if apply
+                    && r.drag_stopped_by(PointerButton::Primary)
+                    && let Some(e) = self.spectrum.draft.clone()
+                {
+                    self.put_mask(t.id, e);
+                }
+            }
         }
+    }
+
+    fn hover_spectrum(&mut self, ui: &Ui, p: Plane, t: &Track, pos: egui::Pos2, ink: Ink) {
+        let brush = self.spectrum.pencil.active && !self.spectrum.reduction.open;
+        if !self.spectrum.pencil.drawing() && self.spectrum.drag.is_none() {
+            let zoom = ui.input(|i| {
+                if brush && i.modifiers.alt {
+                    1.
+                } else {
+                    i.zoom_delta() * (i.smooth_scroll_delta().y / 240.).exp()
+                }
+            });
+            if zoom != 1. {
+                self.view.zoom_at(pos.x - p.axis.rect.left(), zoom as f64);
+            }
+        }
+        let mut pointer = pos;
+        let cursor = if brush {
+            pointer = self
+                .spectrum
+                .pencil
+                .hover(ui, p, pos, &self.spectrum.cache, ink);
+            egui::CursorIcon::Crosshair
+        } else {
+            Drag::new(p, pos, self.spectrum.current(t)).cursor()
+        };
+        ui.ctx().set_cursor_icon(cursor);
+        paint_readout(ui, p, pointer, ink);
+    }
+
+    fn start_spectrum_drag(&mut self, p: Plane, t: &Track, start: egui::Pos2, force_new: bool) {
+        if self.spectrum.pencil.active && !self.spectrum.reduction.open {
+            self.spectrum.select(None);
+            self.spectrum.pencil.start(p, start, &self.spectrum.cache);
+            return;
+        }
+        let hit = (!force_new)
+            .then(|| p.hit(&t.spectral.edits, start))
+            .flatten();
+        if hit.is_some() {
+            self.spectrum.select(hit);
+        }
+        let current = if force_new {
+            None
+        } else {
+            self.spectrum.current(t)
+        };
+        let drag = Drag::new(p, start, current);
+        if drag.cursor() == egui::CursorIcon::Crosshair {
+            self.spectrum.select(None);
+        }
+        self.spectrum.drag = Some(drag);
     }
 
     fn edit_gesture(
@@ -330,22 +446,11 @@ impl Studio {
         }
         if r.drag_started_by(PointerButton::Primary) {
             let start = pos - r.total_drag_delta().unwrap_or_default();
-            let hit = (!force_new)
-                .then(|| p.hit(&t.spectral.edits, start))
-                .flatten();
-            if hit.is_some() {
-                self.spectrum.select(hit);
-            }
-            let current = if force_new {
-                None
-            } else {
-                self.spectrum.current(t)
-            };
-            let drag = Drag::new(p, start, current);
-            if drag.cursor() == egui::CursorIcon::Crosshair {
-                self.spectrum.select(None);
-            }
-            self.spectrum.drag = Some(drag);
+            self.start_spectrum_drag(p, t, start, force_new);
+        }
+        if self.spectrum.pencil.drawing() {
+            self.spectrum.draft = self.spectrum.pencil.draw(p, pos, &self.spectrum.cache);
+            return;
         }
         if let Some(drag) = &self.spectrum.drag
             && let Some(edit) = drag.value(p, pos)
@@ -377,6 +482,9 @@ impl Studio {
     fn put_mask(&mut self, id: Id, e: Edit) {
         if !e.valid() {
             return;
+        }
+        if self.spectrum.pencil.active {
+            self.spectrum.pencil.remember(&e);
         }
         if let Some(i) = self.spectrum.selected {
             self.modify_track(id, |t| {

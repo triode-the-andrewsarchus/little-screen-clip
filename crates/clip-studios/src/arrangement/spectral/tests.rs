@@ -96,3 +96,16 @@ fn moving_wider_than_current_nyquist_is_bounded_and_valid() {
     let edit = Drag::new(p, a, Some(e)).value(p, a + vec2(1., 6.)).unwrap();
     assert!(edit.valid() && edit.high_hz <= 24000.);
 }
+
+#[test]
+fn hit_testing_distinguishes_moving_bands_their_partials_and_empty_space() {
+    use clip_timeline::Point;
+    let p = plane(true);
+    let mut e = Edit::stroke(&[Point::new(0., 320.), Point::new(1., 3200.)], 90., 24000.).unwrap();
+    e.brush.partials = 2;
+    let pick = |hz| p.hit(std::slice::from_ref(&e), pos2(p.axis.x(0.5), p.y(hz)));
+    assert_eq!(pick(1760.), Some(0));
+    assert_eq!(pick(3520.), Some(0));
+    assert_eq!(pick(730.), None);
+    assert_eq!(pick(2560.), None);
+}

@@ -1,5 +1,9 @@
 use super::{Action, Axis, Edit, Ink, Scale};
-use egui::{Align2, Color32, CursorIcon, FontId, Pos2, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
+use clip_timeline::spectral::Band;
+use egui::{
+    Align2, Color32, CursorIcon, FontId, Mesh, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Ui,
+    pos2, vec2,
+};
 
 #[derive(Clone, Copy)]
 pub(super) struct Plane {
@@ -32,10 +36,19 @@ impl Plane {
         )
     }
     pub fn hit(self, edits: &[Edit], p: Pos2) -> Option<usize> {
-        edits
-            .iter()
-            .rposition(|e| self.rect(e).expand(4.).contains(p))
+        edits.iter().rposition(|e| self.contains(e, p))
     }
+    fn contains(self, e: &Edit, p: Pos2) -> bool {
+        if p.x < self.axis.x(e.start) - 4. || p.x > self.axis.x(e.end) + 4. {
+            return false;
+        }
+        let band = e.band_at(self.t(p.x));
+        (0..e.brush.partials).any(|i| {
+            let b = band.partial(i);
+            (self.y(b.high) - 4. ..=self.y(b.low) + 4.).contains(&p.y)
+        })
+    }
+
     pub fn grid(self, ui: &Ui, ink: Ink) {
         let r = self.axis.rect;
         let painter = ui.painter_at(r);
@@ -65,7 +78,7 @@ impl Plane {
     pub fn draw(self, ui: &Ui, edit: &Edit, active: bool, draft: bool, ink: Ink) {
         let r = self.rect(edit);
         let rect = r.intersect(self.axis.rect);
-        if !rect.is_positive() {
+        if rect.width() <= 0. {
             return;
         }
         let painter = ui.painter_at(self.axis.rect);
@@ -76,17 +89,10 @@ impl Plane {
             Action::Repair => ink.warm,
             _ => ink.focus,
         };
-        painter.rect_filled(
-            r,
-            2,
-            accent.gamma_multiply(if active { 0.17 } else { 0.065 }),
-        );
-        painter.rect_stroke(
-            r,
-            2,
-            Stroke::new(if active { 1.8 } else { 1. }, accent),
-            StrokeKind::Inside,
-        );
+        self.bands(&painter, edit, accent, active);
+        if !rect.is_positive() {
+            return;
+        }
         if active {
             for point in [
                 r.left_top(),
@@ -98,12 +104,21 @@ impl Plane {
             ] {
                 painter.rect_filled(Rect::from_center_size(point, vec2(6., 6.)), 1, accent);
             }
-            let mid = self.y(((edit.low_hz + 32.) * (edit.high_hz + 32.)).sqrt() - 32.);
-            painter.hline(
-                rect.x_range(),
-                mid,
-                Stroke::new(1., accent.gamma_multiply(0.6)),
-            );
+            if edit.brush.points().is_some() {
+                painter.rect_stroke(
+                    r,
+                    2,
+                    Stroke::new(1., accent.gamma_multiply(0.4)),
+                    StrokeKind::Inside,
+                );
+            } else {
+                let mid = self.y(((edit.low_hz + 32.) * (edit.high_hz + 32.)).sqrt() - 32.);
+                painter.hline(
+                    rect.x_range(),
+                    mid,
+                    Stroke::new(1., accent.gamma_multiply(0.6)),
+                );
+            }
         }
         let label = match edit.action {
             _ if draft => "Selection".into(),
@@ -132,6 +147,76 @@ impl Plane {
     }
 }
 
+impl Plane {
+    fn bands(self, painter: &Painter, e: &Edit, color: Color32, active: bool) {
+        let stroke = Stroke::new(if active { 1.8 } else { 1. }, color);
+        let fill = color.gamma_multiply(if active { 0.19 } else { 0.08 });
+        let Some(points) = e.brush.points() else {
+            for k in 0..e.brush.partials {
+                let b = e.band_at(e.start).partial(k);
+                if b.low > self.scale.high {
+                    break;
+                }
+                let r = Rect::from_min_max(
+                    pos2(self.axis.x(e.start), self.y(b.high)),
+                    pos2(self.axis.x(e.end), self.y(b.low)),
+                );
+                painter.rect(r, 2, fill, stroke, StrokeKind::Inside);
+            }
+            return;
+        };
+        let left = self.axis.left.max(e.start);
+        let right = self.axis.right().min(e.end);
+        let mut path = vec![(self.axis.x(left), e.band_at(left))];
+        for t in points
+            .iter()
+            .map(|v| e.start + (e.end - e.start) * v.time)
+            .filter(|&t| left < t && t < right)
+            .chain([right])
+        {
+            let x = self.axis.x(t);
+            let prev = path.last().unwrap().0;
+            // Straight lines in Hz can curve on a log-frequency plot.
+            if self.scale.log && x - prev > 8. {
+                for dx in (8..(x - prev).ceil() as i32).step_by(8) {
+                    let at = prev + dx as f32;
+                    path.push((at, e.band_at(self.axis.time(at))));
+                }
+            }
+            path.push((x, e.band_at(t)));
+        }
+        for k in 0..e.brush.partials {
+            if path.iter().all(|(_, b)| b.partial(k).low > self.scale.high) {
+                break;
+            }
+            self.ribbon(painter, &path, k, stroke, fill);
+        }
+    }
+
+    fn ribbon(self, painter: &Painter, path: &[(f32, Band)], k: u8, stroke: Stroke, fill: Color32) {
+        let mut mesh = Mesh::default();
+        let mut upper = Vec::with_capacity(path.len() * 2);
+        let mut lower = Vec::with_capacity(path.len());
+        for &(x, b) in path {
+            let b = b.partial(k);
+            let a = pos2(x, self.y(b.high));
+            let b = pos2(x, self.y(b.low).max(a.y + 1.));
+            upper.push(a);
+            lower.push(b);
+            let i = mesh.vertices.len() as u32;
+            mesh.colored_vertex(a, fill);
+            mesh.colored_vertex(b, fill);
+            if i >= 2 {
+                mesh.add_triangle(i - 2, i - 1, i);
+                mesh.add_triangle(i, i - 1, i + 1);
+            }
+        }
+        painter.add(mesh);
+        upper.extend(lower.into_iter().rev());
+        painter.add(Shape::closed_line(upper, stroke));
+    }
+}
+
 pub(super) struct Drag {
     start: Pos2,
     initial: Option<Edit>,
@@ -139,7 +224,10 @@ pub(super) struct Drag {
 }
 impl Drag {
     pub fn new(p: Plane, start: Pos2, edit: Option<Edit>) -> Self {
-        let initial = edit.filter(|e| p.rect(e).expand(5.).contains(start));
+        let initial = edit.filter(|e| {
+            let r = p.rect(e);
+            p.contains(e, start) || (r.expand(5.).contains(start) && !r.shrink(5.).contains(start))
+        });
         let mut sides = [false; 4];
         if let Some(e) = &initial {
             let r = p.rect(e);
