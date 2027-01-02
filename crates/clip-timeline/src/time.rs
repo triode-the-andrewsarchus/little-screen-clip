@@ -58,6 +58,22 @@ impl Clock {
             .map_or(lo + len, |m| m.beat.min(lo + len));
         (lo, hi)
     }
+    /// One-based bar and possibly fractional beat in the current meter.
+    /// A signature change ends a partial bar at the exact change time.
+    pub fn musical_position(&self, beat: f64) -> (i64, f64) {
+        let mut first = 1;
+        let mut from = 0.;
+        let mut meter = self.meter;
+        for change in self.meters.iter().take_while(|m| m.beat <= beat + 1e-9) {
+            let bars = (change.beat - from) * meter[1] as f64 / (meter[0] as f64 * 4.);
+            first += (bars - 1e-9).ceil() as i64;
+            meter = change.meter;
+            from = change.beat;
+        }
+        let n = (beat - from) * meter[1] as f64 / 4.;
+        let offset = ((n + 1e-9) / meter[0] as f64).floor();
+        (first + offset as i64, 1. + n - offset * meter[0] as f64)
+    }
     pub fn seconds(&self, beat: f64) -> f64 {
         self.convert(beat, false)
     }
@@ -108,6 +124,19 @@ impl Clock {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn measures_reset_at_changes_and_include_preroll() {
+        let mut c = Clock::default();
+        c.meters.push(MeterChange {
+            beat: 6.,
+            meter: [7, 8],
+        });
+        assert_eq!(c.musical_position(-1.), (0, 4.));
+        assert_eq!(c.musical_position(5.), (2, 2.));
+        assert_eq!(c.musical_position(6.5), (3, 2.));
+        assert_eq!(c.musical_position(9.5), (4, 1.));
+    }
+
     #[test]
     fn meter_and_tempo_boundaries() {
         let c = Clock {

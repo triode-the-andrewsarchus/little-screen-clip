@@ -213,6 +213,37 @@ impl Layer {
     }
 }
 
+/// A non-destructive visual guide in tuning degrees. Empty membership means
+/// every step in the tuning. The root is an input key, not a MIDI pitch
+/// class, so non-octave periods and scales larger than twelve work too.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Scale {
+    pub root: u8,
+    pub degrees: Vec<u16>,
+}
+impl Default for Scale {
+    fn default() -> Self {
+        Self {
+            root: 60,
+            degrees: vec![0, 2, 4, 5, 7, 9, 11],
+        }
+    }
+}
+impl Scale {
+    pub fn degree(&self, key: i32, steps: usize) -> u16 {
+        (key - i32::from(self.root)).rem_euclid(steps.max(1) as i32) as u16
+    }
+    pub fn contains(&self, key: i32, steps: usize) -> bool {
+        self.degrees.is_empty() || self.degrees.binary_search(&self.degree(key, steps)).is_ok()
+    }
+    fn valid(&self) -> bool {
+        self.root < 128
+            && self.degrees.len() <= 4096
+            && self.degrees.last().is_none_or(|&d| d < 4096)
+            && self.degrees.windows(2).all(|d| d[0] < d[1])
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Sequence {
     pub notes: Vec<Note>,
@@ -220,6 +251,8 @@ pub struct Sequence {
     pub mpe: bool,
     pub bend_range: u8,
     pub tuning: Tuning,
+    #[serde(default)]
+    pub scale: Scale,
     pub layers: Vec<Layer>,
     pub grid: crate::rhythm::Grid,
 }
@@ -231,6 +264,7 @@ impl Default for Sequence {
             mpe: false,
             bend_range: 48,
             tuning: Tuning::default(),
+            scale: Scale::default(),
             layers: vec![],
             grid: Default::default(),
         }
@@ -263,6 +297,7 @@ impl Sequence {
             && self.layers.iter().all(Layer::valid)
             && (1..=96).contains(&self.bend_range)
             && self.tuning.valid()
+            && self.scale.valid()
             && self.grid.valid()
     }
 }
@@ -270,6 +305,17 @@ impl Sequence {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn highlighted_degrees_repeat_in_the_tunings_own_period() {
+        let guide = Scale {
+            root: 64,
+            degrees: vec![0, 4, 7, 16],
+        };
+        assert!(guide.contains(64 - 3, 19));
+        assert!(!guide.contains(64 + 12, 19));
+        assert!(guide.contains(64 + 2 * 19 + 7, 19));
+    }
+
     #[test]
     fn arbitrary_periods_and_ratios_repeat_above_and_below_reference() {
         let mut t = Tuning::equal(19);
