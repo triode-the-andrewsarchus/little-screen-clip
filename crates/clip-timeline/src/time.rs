@@ -1,5 +1,7 @@
 //! Audio regions use seconds. Note and controller events use quarter notes.
 //! A sorted tempo map translates between the two without stepping sample by sample.
+mod anchor;
+pub use anchor::{Anchor, ClipTempo};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

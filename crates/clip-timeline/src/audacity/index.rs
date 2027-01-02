@@ -2,7 +2,8 @@
 //! describes the media, and never dereferences paths or reads sample payloads.
 use super::{AtomicBool, Element, Result, allegro, check};
 use crate::{
-    Clip, Curve, Id, Kind, Label, MAX_TIME, MAX_TRACKS, PanLaw, Point, Project, Shape, Track,
+    Anchor, Clip, ClipTempo, Curve, Id, Kind, Label, MAX_TIME, MAX_TRACKS, PanLaw, Point, Project,
+    Shape, Track,
 };
 use std::collections::HashMap;
 
@@ -142,24 +143,31 @@ fn sequence(node: &Element, rate: u32) -> Result<(u64, Vec<Part>)> {
     Ok((frames as u64, parts))
 }
 
-fn stretch(node: &Element, bpm: f64, v4: bool) -> Result<f64> {
-    let tempo = if node.attr("clipTempo").is_some() {
-        Some(node.number("clipTempo", bpm)?)
-    } else if !v4 || node.flag("clipStretchToMatchTempo") {
-        Some(bpm)
-    } else {
-        None
+fn follows_tempo(node: &Element) -> bool {
+    node.attr("clipStretchToMatchTempo").is_none() || node.flag("clipStretchToMatchTempo")
+}
+
+fn stretch(node: &Element, bpm: f64, v4: bool) -> Result<(ClipTempo, f64)> {
+    // Audacity 3 always follows project tempo. A missing raw tempo (also
+    // serialized as zero by 3.x) means no additional ratio on initial load.
+    let raw = node.number("rawAudioTempo", 0.)?;
+    let timing = ClipTempo {
+        anchor: if !v4 || follows_tempo(node) {
+            Anchor::Stretch
+        } else {
+            Anchor::Beat
+        },
+        source: (raw != 0.).then_some(raw),
+        playback: node
+            .attr("clipTempo")
+            .map(|_| node.number("clipTempo", bpm))
+            .transpose()?,
     };
-    let mut ratio = node.number("clipStretchRatio", 1.)?;
-    if let Some(t) = tempo
-        && node.attr("rawAudioTempo").is_some()
-    {
-        ratio *= node.number("rawAudioTempo", t)? / t;
+    let ratio = node.number("clipStretchRatio", 1.)? * timing.factor(bpm);
+    if !timing.valid() || !(0.125..=8.).contains(&ratio) {
+        return Err("Unsupported Audacity stretch ratio or clip tempo".into());
     }
-    if !(0.125..=8.).contains(&ratio) {
-        return Err("Unsupported Audacity stretch ratio".into());
-    }
-    Ok(ratio)
+    Ok((timing, ratio))
 }
 
 fn envelope(node: &Element, ratio: f64) -> Result<Curve> {
@@ -258,7 +266,7 @@ impl Reader<'_> {
         check(self.cancel)?;
         let audio = Source::audio(node, right, rate)?;
         let project = &mut self.index.project;
-        let ratio = stretch(node, project.clock.bpm, self.v4)?;
+        let (tempo, ratio) = stretch(node, project.clock.bpm, self.v4)?;
         let (start, duration, offset) = audio.timing(node, ratio)?;
         if duration <= 0. {
             return Ok(None);
@@ -277,6 +285,7 @@ impl Reader<'_> {
         );
         clip.offset = offset;
         clip.stretch = ratio;
+        clip.tempo = tempo;
         clip.cents = node.number("centShift", 0.)?;
         clip.color = node.color();
         clip.envelope = envelope(node, ratio)?;
@@ -354,12 +363,17 @@ impl Reader<'_> {
 }
 
 fn check_pair(left: &Element, right: &Element, rate: u32) -> Result<()> {
+    if follows_tempo(left) != follows_tempo(right) {
+        return Err("Audacity stereo regions have different tempo anchors".into());
+    }
     let tolerance = 0.51 / rate as f64;
     for attr in [
         "offset",
         "trimLeft",
         "trimRight",
         "clipStretchRatio",
+        "rawAudioTempo",
+        "clipTempo",
         "centShift",
     ] {
         if (left.number(attr, 0.)? - right.number(attr, 0.)?).abs() > tolerance {

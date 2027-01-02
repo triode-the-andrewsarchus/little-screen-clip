@@ -309,3 +309,62 @@ fn identical_names_empty_tracks_and_partial_spectral_labels_keep_their_places() 
         }
     }
 }
+
+#[test]
+fn tempo_metadata_survives_without_double_stretching_trimmed_sources() {
+    use crate::{Anchor, ClipTempo};
+    let mut session = Session::new("Tempo", 48000);
+    let id = session.append(
+        Audio::planar(48000, vec![vec![0.1; 48000]]).unwrap(),
+        "Splice",
+        1.,
+        None,
+    );
+    let cancel = false.into();
+    for anchor in [Anchor::Beat, Anchor::Stretch] {
+        let c = session.project.clip_mut(id).unwrap();
+        c.stretch = 1.5;
+        c.offset = 0.125;
+        c.duration = 0.75;
+        c.tempo = ClipTempo {
+            anchor,
+            source: Some(90.),
+            playback: Some(120.),
+        };
+        let tempo = c.tempo;
+        for format in [3, 4] {
+            let mut db = Connection::open_in_memory().unwrap();
+            write_copy(&mut db, &session, format, &cancel).unwrap();
+            let saved = audacity::saved(&db, &cancel).unwrap();
+            let row = saved
+                .named("wavetrack")
+                .next()
+                .unwrap()
+                .named("waveclip")
+                .next()
+                .unwrap();
+            assert_eq!(
+                row.attr("clipStretchRatio")
+                    .unwrap()
+                    .parse::<f64>()
+                    .unwrap(),
+                2.
+            );
+            let mut p = audacity::load(db, "", &cancel).unwrap().project;
+            let copy = &p.tracks[0].clips[0];
+            if format == 4 {
+                assert_eq!(copy.tempo, tempo);
+            }
+            assert_eq!(
+                (copy.start, copy.stretch, copy.duration, copy.offset),
+                (1., 1.5, 0.75, 0.125)
+            );
+            p.set_bpm(60.).unwrap();
+            let copy = &p.tracks[0].clips[0];
+            assert_eq!(copy.start, 2.);
+            let follow = anchor == Anchor::Stretch || format == 3;
+            assert_eq!(copy.duration, if follow { 1.5 } else { 0.75 });
+            assert_eq!(copy.source_end(), 0.625);
+        }
+    }
+}

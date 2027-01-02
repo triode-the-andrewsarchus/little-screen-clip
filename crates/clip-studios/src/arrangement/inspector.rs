@@ -2,7 +2,7 @@
 //! instruments, inserts, gain and bus routing, in signal order.
 use super::{Ink, Studio};
 use crate::icons::Icon;
-use clip_timeline::{Clip, Id, Kind, PanLaw, Send, Shape, Track};
+use clip_timeline::{Anchor, Clip, Id, Kind, PanLaw, Send, Shape, Track};
 use egui::{ComboBox, DragValue, Rect, RichText, ScrollArea, Sense, Ui, UiBuilder};
 use little_clip_core::palette::AppPalette;
 
@@ -365,6 +365,36 @@ impl Studio {
                     .changed()
                 {
                     edit.fade(left, v);
+                }
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label("On tempo change");
+            for (anchor, label, help) in [
+                (
+                    Anchor::Time,
+                    "Stay",
+                    "Keep the start time and duration in seconds",
+                ),
+                (
+                    Anchor::Beat,
+                    "Move",
+                    "Keep the start beat and play at the same speed",
+                ),
+                (
+                    Anchor::Stretch,
+                    "Stretch",
+                    "Keep both ends on their beats. Stretch the sound without changing pitch",
+                ),
+            ] {
+                if ui
+                    .selectable_value(&mut edit.tempo.anchor, anchor, label)
+                    .on_hover_text(help)
+                    .changed()
+                {
+                    let bpm = self.doc.project().clock.bpm;
+                    edit.tempo.source.get_or_insert(bpm);
+                    edit.tempo.playback = Some(bpm);
                 }
             }
         });

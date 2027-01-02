@@ -166,6 +166,15 @@ fn clip_element(
     format: u8,
     cancel: &AtomicBool,
 ) -> Result<()> {
+    let mut timing = clip.tempo;
+    if format == 3 {
+        timing.anchor = crate::Anchor::Stretch;
+        timing.playback = None;
+    }
+    let manual = clip.stretch / timing.factor(bpm);
+    if !manual.is_finite() || manual <= 0. {
+        return Err("Clip tempo is outside the range Audacity can represent".into());
+    }
     let trim_left = clip.offset * clip.stretch;
     let full_duration = audio.frames() as f64 / f64::from(audio.rate) * clip.stretch;
     let trim_right = (full_duration - trim_left - clip.duration).max(0.);
@@ -177,12 +186,22 @@ fn clip_element(
             ("trimRight", Number(trim_right)),
             ("centShift", Int(clip.cents as i32)),
             ("pitchAndSpeedPreset", Long(0)),
-            ("clipStretchRatio", Number(clip.stretch)),
-            ("rawAudioTempo", Number(bpm)),
+            ("clipStretchRatio", Number(manual)),
         ])?;
+        if let Some(raw) = timing.source {
+            writer.attrs([("rawAudioTempo", Number(raw))])?;
+        } else if format == 3 {
+            writer.attrs([("rawAudioTempo", Number(0.))])?;
+        }
         if format == 4 {
+            if let Some(playback) = timing.playback {
+                writer.attrs([("clipTempo", Number(playback))])?;
+            }
             writer.attrs([
-                ("clipStretchToMatchTempo", Bool(false)),
+                (
+                    "clipStretchToMatchTempo",
+                    Bool(timing.anchor == crate::Anchor::Stretch),
+                ),
                 ("groupId", Long(clip.group.map_or(-1, |id| id as i32))),
             ])?;
         }

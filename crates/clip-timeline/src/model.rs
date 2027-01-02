@@ -177,6 +177,8 @@ pub struct Clip {
     /// Earliest audible source position, even when reversed, in seconds.
     pub offset: f64,
     pub stretch: f64,
+    #[serde(default)]
+    pub tempo: crate::ClipTempo,
     pub cents: f64,
     pub reverse: bool,
     pub gain: f32,
@@ -203,6 +205,7 @@ impl Clip {
             duration,
             offset: 0.,
             stretch: 1.,
+            tempo: Default::default(),
             cents: 0.,
             reverse: false,
             gain: 1.,
@@ -260,6 +263,7 @@ impl Clip {
             || self.duration <= 0.
             || !(0.0..=MAX_TIME).contains(&self.offset)
             || !(0.125..=8.).contains(&self.stretch)
+            || !self.tempo.valid()
             || !(-4800.0..=4800.).contains(&self.cents)
         {
             return Err(format!(

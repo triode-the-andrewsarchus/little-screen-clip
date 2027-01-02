@@ -418,8 +418,15 @@ fn output_settings(
         Format::Project => {
             ui.label("Portable project with audio, notes, automation and device settings. Plug-ins start offline when reopened.");
         }
-        Format::Audacity(_) => {
-            ui.label("Editable Audacity copy. If edits can’t be represented, the export stops and explains why.");
+        Format::Audacity(version) => {
+            ui.label(
+                "Editable Audacity copy. Compatible volume automation becomes clip envelopes.",
+            );
+            ui.small(if version==3 {
+                "Audacity 3 moves and stretches every region on future tempo changes."
+            } else {
+                "Audacity 4 moves all regions with the beat. Only regions set to Stretch change speed."
+            });
         }
         Format::Midi => {
             ui.label("Tempo, markers and note performance. Multiple MPE parts need a player that honors MIDI ports. Audio and effects stay in the project.");

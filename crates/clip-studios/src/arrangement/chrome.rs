@@ -327,9 +327,11 @@ impl Studio {
                     .range(1.0..=2000.)
                     .suffix(" BPM"),
             )
+            .on_hover_text("Tempo at the start. Notes and labels follow their beats. Select an audio region to change how it follows tempo.")
             .changed()
+            && let Err(e) = self.doc.edit().project.set_bpm(bpm)
         {
-            self.doc.edit().project.clock.bpm = bpm;
+            self.warning = Some(e);
         }
         let [mut n, mut d] = self.doc.project().clock.meter;
         ui.menu_button(format!("{n}/{d}"), |ui| {

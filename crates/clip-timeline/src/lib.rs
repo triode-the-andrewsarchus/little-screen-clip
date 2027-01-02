@@ -27,4 +27,4 @@ pub use media::{Audio, Bank, Page, PageCache, Peak, STRIDE, Session};
 mod time;
 pub use automation::{Curve, Point, Shape};
 pub use model::*;
-pub use time::{Clock, MeterChange, Tempo};
+pub use time::{Anchor, ClipTempo, Clock, MeterChange, Tempo};
