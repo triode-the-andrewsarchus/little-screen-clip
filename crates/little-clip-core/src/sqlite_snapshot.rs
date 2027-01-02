@@ -12,19 +12,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Opens bounded, checkpointed SQLite bytes as an in-memory read-only database.
-///
-/// The caller supplies a size-limited snapshot and a maximum SQLite value size
-/// in bytes. SQLite reads only the supplied main-file bytes.
+/// Apply shared defensive SQL and value limits to an isolated snapshot.
+/// This does not authorize reads or make an arbitrary filesystem path safe.
 ///
 /// # Errors
-/// Returns an error if SQLite cannot allocate or open the snapshot or apply
-/// the connection settings.
-pub fn open(bytes: &[u8], max_value_bytes: i32) -> rusqlite::Result<Connection> {
+/// Returns an error for a negative value limit or a rejected connection option.
+pub fn restrict(connection: &Connection, max_value_bytes: i32) -> rusqlite::Result<()> {
     if max_value_bytes < 0 {
         return Err(rusqlite::Error::InvalidQuery);
     }
-    let mut connection = Connection::open_in_memory()?;
     connection.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
     connection.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
     connection.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_VIEW, false)?;
@@ -42,6 +38,20 @@ pub fn open(bytes: &[u8], max_value_bytes: i32) -> rusqlite::Result<Connection> 
     ] {
         connection.set_limit(limit, value)?;
     }
+    Ok(())
+}
+
+/// Opens bounded, checkpointed SQLite bytes as an in-memory read-only database.
+///
+/// The caller supplies a size-limited snapshot and a maximum SQLite value size
+/// in bytes. SQLite reads only the supplied main-file bytes.
+///
+/// # Errors
+/// Returns an error if SQLite cannot allocate or open the snapshot or apply
+/// the connection settings.
+pub fn open(bytes: &[u8], max_value_bytes: i32) -> rusqlite::Result<Connection> {
+    let mut connection = Connection::open_in_memory()?;
+    restrict(&connection, max_value_bytes)?;
     let deadline = Instant::now() + Duration::from_secs(2);
     let mut steps = 0;
     connection.progress_handler(

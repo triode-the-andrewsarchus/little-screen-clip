@@ -2042,6 +2042,7 @@ dependencies = [
  "chrono",
  "clip-font-assets",
  "clip-kernels",
+ "clip-timeline",
  "codepage",
  "compressed-rtf",
  "cozy-chess",
