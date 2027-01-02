@@ -2459,6 +2459,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "clip-timeline"
+version = "0.1.0"
+dependencies = [
+ "roxmltree 0.21.2",
+ "rusqlite",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "clip-transfers"
 version = "0.1.0"
 dependencies = [

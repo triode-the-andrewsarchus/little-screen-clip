@@ -27,6 +27,7 @@ members = [
     "crates/clip-transfers",
     "crates/clip-similarity",
     "crates/clip-studios",
+    "crates/clip-timeline",
     "crates/clip-harness",
     "crates/clip-docs",
     "crates/clip-search",
