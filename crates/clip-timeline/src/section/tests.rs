@@ -124,7 +124,7 @@ fn carries_intersections_controls_and_nested_cells_as_one_edit() {
 #[test]
 fn cut_preserves_both_sides_of_gates_labels_and_envelopes() {
     let s = example();
-    let cut = Section::range(s, 0.5..1.5).unwrap().cut();
+    let cut = Section::range(s, 0.5..1.5).unwrap().cut().unwrap();
     cut.validate().unwrap();
     let a = &cut.project.tracks[0];
     assert_eq!(cut.project.labels.len(), 2);
@@ -161,7 +161,7 @@ fn expression_follows_absolute_time_across_a_new_tempo_corner() {
 fn region_paste_restores_evicted_media_and_rejects_incompatible_destinations() {
     let s = example();
     let section = Section::clip(s.clone(), s.project.tracks[0].clips[0].id).unwrap();
-    let mut cut = section.cut();
+    let mut cut = section.cut().unwrap();
     cut.media.clear();
     assert!(
         section
@@ -175,4 +175,46 @@ fn region_paste_restores_evicted_media_and_rejects_incompatible_destinations() {
     assert_eq!(pasted.session.project.tracks[1], cut.project.tracks[1]);
     assert_eq!(pasted.session.project.labels, cut.project.labels);
     assert!(cut.media.is_empty());
+}
+
+#[test]
+fn range_carries_spectral_masks_and_signed_track_and_master_modulation() {
+    use crate::spectral::Action;
+    let mut s = (*example()).clone();
+    let t = &mut s.project.tracks[0];
+    t.spectral.edits.push(Edit {
+        start: 0.1,
+        end: 1.75,
+        low_hz: 223.,
+        high_hz: 466.,
+        fade_ms: 2.,
+        feather_hz: 5.,
+        action: Action::Gain(-4.),
+        enabled: true,
+    });
+    let mut lane = Curve::default();
+    lane.set(Point::new(0., -1.));
+    lane.set(Point::new(2., 1.));
+    t.effects.sources.push(Source::Envelope(lane.clone()));
+    s.project
+        .master_effects
+        .sources
+        .push(Source::Envelope(lane));
+    let section = Section::range(Arc::new(s), 0.5..1.5).unwrap();
+    let cut = section.cut().unwrap();
+    let paste = section.paste(&cut, 5., false, None).unwrap().session;
+    let row = &paste.project.tracks[0];
+    let masks = &row.spectral.edits;
+    assert_eq!(masks.len(), 3);
+    assert_eq!((masks[0].end, masks[1].start), (0.5, 1.5));
+    assert_eq!((masks[2].start, masks[2].end), (5., 6.));
+    assert_eq!(masks[2].action, Action::Gain(-4.));
+    for rack in [&row.effects, &paste.project.master_effects] {
+        let Source::Envelope(ref c) = rack.sources[0] else {
+            panic!()
+        };
+        assert_eq!(c.at(0.75, 1.), 0.);
+        assert_eq!(c.at(5.25, 1.), -0.25);
+        assert_eq!(c.at(5.75, 1.), 0.25);
+    }
 }

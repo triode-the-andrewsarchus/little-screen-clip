@@ -103,7 +103,13 @@ impl Studio {
                     return;
                 };
                 if !matches!(action, Transfer::Copy) {
-                    self.doc.replace(section.cut());
+                    match section.cut() {
+                        Ok(session) => self.doc.replace(session),
+                        Err(e) => {
+                            self.warning = Some(e);
+                            return;
+                        }
+                    }
                     self.clip = None;
                     if let Some((start, _)) = self.selection.take() {
                         self.seek(start);

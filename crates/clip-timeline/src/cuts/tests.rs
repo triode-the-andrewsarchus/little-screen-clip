@@ -69,7 +69,7 @@ fn native_document_and_paste_retain_dependencies_when_the_original_was_removed()
     .unwrap();
     assert_eq!(saved.project, s.project);
     let section = Section::clip(saved.into(), id).unwrap();
-    let mut cut = section.cut();
+    let mut cut = section.cut().unwrap();
     cut.release_unused_media();
     assert!(cut.media.is_empty());
     let mut pasted = section.paste(&cut, 1., false, None).unwrap().session;
@@ -87,7 +87,7 @@ fn splitting_and_cutting_spans_do_not_duplicate_hidden_content() {
     let (mut s, id) = stereo();
     s.project.clip_mut(id).unwrap().reverse = true;
     let section = Section::range(s.into(), 2.25..2.75).unwrap();
-    let mut cut = section.cut();
+    let mut cut = section.cut().unwrap();
     cut.release_unused_media();
     assert_eq!(cut.media.len(), 1);
     let pasted = section.paste(&cut, 4., false, None).unwrap();

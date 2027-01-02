@@ -2,6 +2,10 @@
 //! so a cut still has its sample pages after the last original region goes.
 mod notes;
 use crate::{Clip, Curve, Id, Label, MAX_TIME, Point, Session, Track};
+use crate::{
+    effects::{Rack, modulation::Source},
+    spectral::{Edit, MAX_EDITS},
+};
 use notes::BeatMap;
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
@@ -77,6 +81,11 @@ impl Section {
             }
         }
         if self.only.is_none() {
+            self.transfer_sources(
+                shift,
+                &mut dest.session.project.master_effects,
+                &self.source.project.master_effects,
+            )?;
             let labels = self
                 .source
                 .project
@@ -160,29 +169,66 @@ impl Section {
         Some(cut)
     }
 
+    fn transfer_lane(
+        &self,
+        shift: f64,
+        target: &mut Curve,
+        src: &Curve,
+        default: f32,
+    ) -> Result<(), String> {
+        if src.points.is_empty() {
+            return Ok(());
+        }
+        if !target.points.is_empty() && src.shape != target.shape {
+            return Err("Restore the lane’s original interpolation before pasting".to_string());
+        }
+        target.shape = src.shape;
+        let segment = src.segment(self.time.start, self.time.end);
+        let points = segment
+            .points
+            .into_iter()
+            .map(|p| Point::new(p.time + shift, p.value));
+        target.splice(
+            self.time.start + shift,
+            self.time.end + shift,
+            points,
+            default,
+        );
+        Ok(())
+    }
+
+    fn transfer_sources(
+        &self,
+        shift: f64,
+        target: &mut Rack,
+        original: &Rack,
+    ) -> Result<(), String> {
+        for (i, source) in original.sources.iter().enumerate() {
+            if let Source::Envelope(lane) = source
+                && !lane.points.is_empty()
+            {
+                let Some(Source::Envelope(dest)) = target.sources.get_mut(i) else {
+                    return Err("Restore the original envelope modulator before pasting".into());
+                };
+                self.transfer_lane(shift, dest, lane, 0.)?;
+            }
+        }
+        Ok(())
+    }
+
     fn automation(&self, row: &mut Track, original: &Track, shift: f64) -> Result<(), String> {
-        let apply = |target: &mut Curve, src: &Curve, default: f32| {
-            if src.points.is_empty() {
-                return Ok(());
-            }
-            if !target.points.is_empty() && src.shape != target.shape {
-                return Err("Restore the lane’s original interpolation before pasting".to_string());
-            }
-            target.shape = src.shape;
-            let segment = src.segment(self.time.start, self.time.end);
-            let points = segment
-                .points
-                .into_iter()
-                .map(|p| Point::new(p.time + shift, p.value));
-            target.splice(
-                self.time.start + shift,
-                self.time.end + shift,
-                points,
-                default,
-            );
-            Ok(())
-        };
-        apply(&mut row.volume, &original.volume, 1.)?;
+        self.transfer_sources(shift, &mut row.effects, &original.effects)?;
+        let edits = original.spectral.edits.iter().filter_map(|e| {
+            let start = e.start.max(self.time.start) + shift;
+            let end = e.end.min(self.time.end) + shift;
+            (start < end).then_some(Edit { start, end, ..*e })
+        });
+        if !original.spectral.edits.is_empty() {
+            let span = (self.time.start + shift)..(self.time.end + shift);
+            exclude(&mut row.spectral.edits, &span)?;
+            row.spectral.edits.extend(edits);
+        }
+        self.transfer_lane(shift, &mut row.volume, &original.volume, 1.)?;
         for src in &original.rack {
             if src.automation.is_empty() {
                 continue;
@@ -195,22 +241,50 @@ impl Section {
             for (&id, lane) in &src.automation {
                 let param = device.device.parameter(id).ok_or("Parameter missing")?;
                 let default = device.value(param) as f32;
-                apply(device.automation.entry(id).or_default(), lane, default)?;
+                self.transfer_lane(
+                    shift,
+                    device.automation.entry(id).or_default(),
+                    lane,
+                    default,
+                )?;
             }
         }
         Ok(())
     }
 
+    fn cut_labels(&self, labels: &mut Vec<Label>) {
+        let (a, b) = (self.time.start, self.time.end);
+        let mut right = vec![];
+        labels.retain_mut(|l| {
+            if self.time.contains(&l.start) {
+                if l.end <= b {
+                    return false;
+                }
+                l.start = b;
+            } else if l.start < a && l.end > a {
+                if l.end > b {
+                    right.push(Label {
+                        start: b,
+                        ..l.clone()
+                    });
+                }
+                l.end = a;
+            }
+            true
+        });
+        labels.extend(right);
+    }
+
     /// Delete without rippling later material. Only call on the original
     /// revision. The clipboard remains an independent snapshot of the cut.
-    pub fn cut(&self) -> Session {
+    pub fn cut(&self) -> Result<Session, String> {
         let mut result = (*self.source).clone();
         let p = &mut result.project;
         if let Some(id) = self.only {
             for row in &mut p.tracks {
                 row.clips.retain(|c| c.id != id);
             }
-            return result;
+            return Ok(result);
         }
         let (a, b) = (self.time.start, self.time.end);
         let beats = p.clock.beat(a)..p.clock.beat(b);
@@ -239,46 +313,73 @@ impl Section {
             }
             p.tracks[i].clips = rest;
             notes::remove(p, i, beats.clone());
-            reset_lanes(&mut p.tracks[i], &self.time);
+            let row = &mut p.tracks[i];
+            exclude(&mut row.spectral.edits, &self.time)?;
+            reset_lanes(row, &self.time);
         }
-        let mut right = vec![];
-        p.labels.retain_mut(|l| {
-            if self.time.contains(&l.start) {
-                if l.end <= b {
-                    return false;
-                }
-                l.start = b;
-            } else if l.start < a && l.end > a {
-                if l.end > b {
-                    right.push(Label {
-                        start: b,
-                        ..l.clone()
-                    });
-                }
-                l.end = a;
-            }
-            true
-        });
-        p.labels.extend(right);
-        result
+        self.cut_labels(&mut p.labels);
+        clear_sources(&mut p.master_effects, &self.time);
+        result.validate()?;
+        Ok(result)
+    }
+}
+
+fn exclude(edits: &mut Vec<Edit>, time: &Range<f64>) -> Result<(), String> {
+    if edits.is_empty() {
+        return Ok(());
+    }
+    let mut kept = Vec::with_capacity(edits.len());
+    for &e in edits.iter() {
+        if e.end <= time.start || e.start >= time.end {
+            kept.push(e);
+            continue;
+        }
+        if e.start < time.start {
+            kept.push(Edit {
+                end: time.start,
+                ..e
+            });
+        }
+        if e.end > time.end {
+            kept.push(Edit {
+                start: time.end,
+                ..e
+            });
+        }
+    }
+    if kept.len() > MAX_EDITS {
+        return Err("Splitting the spectral edits would exceed the track limit".into());
+    }
+    *edits = kept;
+    Ok(())
+}
+
+fn clear_sources(rack: &mut Rack, time: &Range<f64>) {
+    for source in &mut rack.sources {
+        if let Source::Envelope(curve) = source {
+            clear(time, curve, 0.);
+        }
+    }
+}
+
+fn clear(time: &Range<f64>, curve: &mut Curve, value: f32) {
+    if !curve.points.is_empty() {
+        curve.ramp(
+            Point::new(time.start, value),
+            Point::new(time.end, value),
+            value,
+        );
     }
 }
 
 fn reset_lanes(track: &mut Track, time: &Range<f64>) {
-    let clear = |curve: &mut Curve, value: f32| {
-        if !curve.points.is_empty() {
-            curve.ramp(
-                Point::new(time.start, value),
-                Point::new(time.end, value),
-                value,
-            );
-        }
-    };
-    clear(&mut track.volume, 1.);
+    clear_sources(&mut track.effects, time);
+    clear(time, &mut track.volume, 1.);
     for slot in &mut track.rack {
         for (&id, curve) in &mut slot.automation {
             if let Some(p) = slot.device.parameter(id) {
                 clear(
+                    time,
                     curve,
                     slot.values.get(&id).copied().unwrap_or(p.default) as f32,
                 );
