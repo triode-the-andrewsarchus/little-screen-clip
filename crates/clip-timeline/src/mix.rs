@@ -2,6 +2,8 @@
 //! Run this on a producer thread. No decoding or DSP ever runs from the GUI or
 //! the device callback.
 mod audio;
+mod chain;
+pub use chain::Chain;
 mod routing;
 mod sampler;
 mod voice;
@@ -20,8 +22,11 @@ pub type Frame = [f32; 2];
 pub const BLOCK: usize = 512;
 
 /// An already authorized runtime. Deserializing a project cannot load code.
-pub trait Processor: Send {
+pub trait Processor: Send + std::any::Any {
     fn latency(&self) -> usize;
+    fn finish(&mut self, _cancel: &AtomicBool) -> Result<(), String> {
+        Ok(())
+    }
     fn instrument(&self) -> bool {
         false
     }
@@ -129,10 +134,10 @@ impl Row {
             w,
             out,
         )?;
-        self.tone.process(out);
         if let Some(processor) = self.rack.as_mut() {
             processor.process(w.at - self.incoming as i64, out, cancel)?;
         }
+        self.tone.process(out);
         Ok(())
     }
 
@@ -224,6 +229,26 @@ impl Renderer {
     }
     pub fn rate(&self) -> u32 {
         self.w.rate as u32
+    }
+    /// Transfer the running processors when rebuilding a graph after a
+    /// timeline edit. Audio workers remain owned by the render thread.
+    pub fn take_racks(&mut self) -> Racks {
+        self.session
+            .project
+            .tracks
+            .iter()
+            .zip(&mut self.rows)
+            .filter_map(|(t, row)| Some((t.id, row.rack.take()?)))
+            .collect()
+    }
+    /// Require clean plug-in termination before publishing an offline bounce.
+    pub fn finish(&mut self, cancel: &AtomicBool) -> Result<(), String> {
+        for row in &mut self.rows {
+            if let Some(mut rack) = row.rack.take() {
+                rack.finish(cancel)?;
+            }
+        }
+        Ok(())
     }
     pub fn peaks(&self) -> impl Iterator<Item = (Id, Frame)> + '_ {
         self.session

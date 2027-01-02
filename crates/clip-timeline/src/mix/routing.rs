@@ -8,18 +8,37 @@ pub(super) struct Route {
     pub to: usize,
     pub pre: bool,
     gain: f32,
-    delay: Vec<Frame>,
+    delay: Delay,
+}
+
+#[derive(Default)]
+pub(super) struct Delay {
+    queue: Vec<Frame>,
     cursor: usize,
 }
 
+impl Delay {
+    pub fn allocate(frames: usize, remaining: &mut usize) -> Result<Self, String> {
+        *remaining = remaining
+            .checked_sub(frames)
+            .ok_or("Delay compensation exceeds 64 MB")?;
+        Ok(Self {
+            queue: vec![[0.; 2]; frames],
+            cursor: 0,
+        })
+    }
+    pub fn next(&mut self, mut sample: Frame) -> Frame {
+        if !self.queue.is_empty() {
+            std::mem::swap(&mut sample, &mut self.queue[self.cursor]);
+            self.cursor = (self.cursor + 1) % self.queue.len();
+        }
+        sample
+    }
+}
 impl Route {
     pub fn sum(&mut self, src: &[Frame], dst: &mut [Frame]) {
         for (frame, total) in src.iter().zip(dst) {
-            let mut sample = *frame;
-            if !self.delay.is_empty() {
-                std::mem::swap(&mut sample, &mut self.delay[self.cursor]);
-                self.cursor = (self.cursor + 1) % self.delay.len();
-            }
+            let sample = self.delay.next(*frame);
             total[0] += sample[0] * self.gain;
             total[1] += sample[1] * self.gain;
         }
@@ -66,15 +85,11 @@ impl Graph {
         for (i, t) in p.tracks.iter().enumerate() {
             let mut route = |to: usize, pre, gain| {
                 let frames = inputs[to] - delay[i];
-                remaining = remaining
-                    .checked_sub(frames)
-                    .ok_or("Delay compensation exceeds 64 MB")?;
                 Ok::<_, String>(Route {
                     to,
                     pre,
                     gain,
-                    cursor: 0,
-                    delay: vec![[0.; 2]; frames],
+                    delay: Delay::allocate(frames, &mut remaining)?,
                 })
             };
             let mut edges = vec![route(
