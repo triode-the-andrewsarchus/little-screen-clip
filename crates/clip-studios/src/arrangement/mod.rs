@@ -3,6 +3,7 @@ mod arrange;
 mod bridge;
 mod capture;
 mod chrome;
+mod cuts;
 mod document;
 mod files;
 pub(crate) mod handoff;
@@ -42,6 +43,7 @@ pub struct Studio {
     warning: Option<String>,
     track: Option<Id>,
     clip: Option<Id>,
+    cut_choice: Option<(Id, usize)>,
     automation: bool,
     cursor: f64,
     home: f64,
@@ -89,6 +91,7 @@ impl Studio {
             warning,
             track,
             clip: None,
+            cut_choice: None,
             automation: false,
             cursor,
             home: cursor,

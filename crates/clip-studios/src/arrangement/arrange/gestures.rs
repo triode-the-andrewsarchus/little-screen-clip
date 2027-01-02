@@ -1,5 +1,5 @@
 use super::{Rows, Studio, envelope::Mapping};
-use crate::arrangement::input::Target;
+use crate::arrangement::{cuts, input::Target};
 use clip_timeline::{Clip, Id, Kind, Point, Track};
 use egui::{CursorIcon, PointerButton, Pos2, Response, Ui};
 
@@ -96,7 +96,11 @@ impl Studio {
         let cursor = if self.automation {
             CursorIcon::Crosshair
         } else if let (Some(i), Some(c)) = (row, track.and_then(|t| clip_at(t, time))) {
-            Handle::hit(c, pos, rows.lane(i), shift).cursor()
+            if cuts::hit(c, rows.lane(i), pos).is_some() {
+                CursorIcon::PointingHand
+            } else {
+                Handle::hit(c, pos, rows.lane(i), shift).cursor()
+            }
         } else {
             CursorIcon::Text
         };
@@ -135,7 +139,9 @@ impl Studio {
             return;
         };
         let id = track.id;
-        let hit = clip_at(track, at).map(|c| c.id);
+        let clip = clip_at(track, at);
+        let hit = clip.map(|c| c.id);
+        let cut = clip.and_then(|c| cuts::hit(c, rows.lane(index), pos));
         let instrument = track.kind == Kind::Instrument;
         self.select_track(id);
         if self.automation {
@@ -149,6 +155,12 @@ impl Studio {
             if let Some(c) = hit.and_then(|cid| self.doc.edit().project.clip_mut(cid)) {
                 c.muted = !c.muted;
             }
+            return;
+        }
+        if let Some((id, index, position)) = cut {
+            self.cut_choice = Some((id, index));
+            self.view.inspector = true;
+            self.seek(position);
             return;
         }
         self.seek(time);

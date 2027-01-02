@@ -147,3 +147,61 @@ fn nested_limit_round_trips_and_deeper_trees_fail_validation() {
     *s.project.clip_mut(id).unwrap() = wrap(region);
     assert!(s.validate().is_err());
 }
+
+#[test]
+fn restore_preserves_an_inner_cut_and_allowed_gap() {
+    let (mut s, id) = stereo();
+    let (_, take) = s.project.restore_cut(id, 0).unwrap();
+    let row = &s.project.tracks[0].clips;
+    assert_eq!(row.len(), 3);
+    assert_eq!(row[0].end(), 2.5);
+    assert_eq!(row[1].id, take);
+    assert_eq!(row[1].start, 2.5);
+    assert_eq!(row[1].end(), 3.125);
+    assert_eq!(row[2].start, 3.125);
+    assert_eq!(row[2].source_time(row[2].start), 0.5);
+    assert!(row[0].cuts.is_empty() && row[2].cuts.is_empty());
+    assert_eq!(row[1].cuts.len(), 1);
+    assert_eq!(row[1].timeline_time(row[1].cuts[0].at), 2.875);
+    s.validate().unwrap();
+}
+
+#[test]
+fn overlapping_or_trimmed_cut_is_extractable_without_leaking_into_playback() {
+    let (mut s, id) = stereo();
+    s.project.duplicate(id, 3., false).unwrap();
+    let before = s.project.clone();
+    assert!(s.project.restore_cut(id, 0).is_err());
+    assert_eq!(s.project, before);
+    let clip = s.project.clip_mut(id).unwrap();
+    clip.reverse = true;
+    clip.trim(2., 2.25, 1.);
+    clip.set_stretch(1.5);
+    let original = s.project.tracks.clone();
+    assert!(s.project.restore_cut(id, 0).is_err());
+    let (track, child) = s.project.extract_cut(id, 0).unwrap();
+    assert_eq!(s.project.tracks[..1], original);
+    assert!(s.project.track(track).unwrap().mute);
+    let c = s.project.clip(child).unwrap();
+    assert_eq!(c.start, 2.75);
+    assert_eq!(c.stretch, 1.5);
+    assert!(c.reverse);
+    assert_eq!(c.cuts.len(), 1);
+    s.validate().unwrap();
+}
+
+#[test]
+fn two_splices_at_the_same_time_recover_only_the_chosen_clip() {
+    let (mut s, id) = stereo();
+    let c = s.project.clip_mut(id).unwrap();
+    c.cuts = [c.cuts[0].clone(), c.cuts[0].clone()].into();
+    Arc::make_mut(&mut c.cuts)[1].region.name = "second".into();
+    c.reverse = true;
+    let (_, take) = s.project.restore_cut(id, 1).unwrap();
+    assert_eq!(s.project.clip(take).unwrap().name, "second");
+    let clips = &s.project.tracks[0].clips;
+    assert!(clips[0].cuts.is_empty());
+    assert_eq!(clips[2].cuts.len(), 1);
+    assert_eq!(clips[2].cuts[0].name(), "outer");
+    s.validate().unwrap();
+}

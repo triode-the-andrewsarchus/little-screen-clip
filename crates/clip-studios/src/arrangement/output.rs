@@ -230,7 +230,7 @@ mod tests {
             None,
         );
         s.project
-            .warn("Hidden Audacity cut lines stay in the original project.");
+            .warn("Audacity may discard stereo cut lines on open.");
         let scratch = tempfile::tempdir().unwrap();
         let progress = AtomicU64::default();
         for format in Format::CHOICES {

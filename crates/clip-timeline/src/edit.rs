@@ -46,6 +46,10 @@ impl Clip {
 
 impl Project {
     pub fn split(&mut self, id: Id, at: f64) -> Option<Id> {
+        self.split_region(id, at, None)
+    }
+
+    pub(crate) fn split_region(&mut self, id: Id, at: f64, restoring: Option<usize>) -> Option<Id> {
         let (track, pos) = self.location(id)?;
         let clip = &self.tracks[track].clips[pos];
         let eps = 1. / self.rate as f64;
@@ -53,14 +57,22 @@ impl Project {
             return None;
         }
         let mut right = clip.clone();
+        if let Some(index) = restoring {
+            let mut cuts = right.cuts.to_vec();
+            cuts.get(index)?;
+            cuts.remove(index);
+            right.cuts = cuts.into();
+        }
+        // Use the original coordinate system for both partitions. A
+        // reversed source can round differently after a trim.
+        right.retain_cuts(at..);
         let new = self.allocate();
         let left = &mut self.tracks[track].clips[pos];
+        left.retain_cuts(..at);
         left.trim(left.start, at, left.source_end());
         left.separate();
         right.trim(at, right.end(), right.source_end());
         right.separate();
-        left.retain_cuts(..at);
-        right.retain_cuts(at..);
         right.id = new;
         self.tracks[track].clips.insert(pos + 1, right);
         Some(new)

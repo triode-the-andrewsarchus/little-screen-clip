@@ -398,6 +398,7 @@ impl Studio {
                 }
             }
         });
+        self.cut_controls(ui, c, ink);
         self.region_render(ui, c, ink);
         if c.link.is_some() && ui.small_button("Unlink gain, pitch and envelope").clicked() {
             edit.link = None;

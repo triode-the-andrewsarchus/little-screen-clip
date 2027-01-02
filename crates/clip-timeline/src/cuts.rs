@@ -1,6 +1,6 @@
 //! Audacity stores removed material as a wave clip inside the surviving
 //! sequence. A splice is relative to the first sample, before any trims.
-use crate::{Clip, MAX_TIME};
+use crate::{Clip, Id, Kind, MAX_TIME, MAX_TRACKS, Project, Track};
 use serde::{Deserialize, Serialize};
 
 /// Keep native save recursion comfortably inside the JSON depth limit.
@@ -50,6 +50,20 @@ impl CutLine {
 }
 
 impl Clip {
+    /// Time and recorded material for one splice. Reversing a region
+    /// mirrors both the splice position and the restored audio.
+    fn recover(&self, index: usize) -> Result<Clip, String> {
+        let cut = self.cuts.get(index).ok_or("This cut no longer exists")?;
+        let mut region = cut.nested(self)?;
+        region.start = self.timeline_time(cut.at);
+        region.reverse ^= self.reverse;
+        region.gain *= self.gain;
+        if region.name.is_empty() {
+            region.name = format!("{} · cut {}", self.name, index + 1);
+        }
+        region.validate()?;
+        Ok(region)
+    }
     /// Depth-first traversal for media accounting. Most regions have no
     /// hidden children, so the stack stays empty for them.
     pub(crate) fn family(&self) -> impl Iterator<Item = &Clip> {
@@ -106,6 +120,64 @@ impl Clip {
             .filter(|cut| span.contains(&self.timeline_time(cut.at)))
             .cloned()
             .collect();
+    }
+}
+
+impl Project {
+    /// Recover a copy without altering the parent or its current mix.
+    /// Return the newly allocated track and region.
+    pub fn extract_cut(&mut self, id: Id, index: usize) -> Result<(Id, Id), String> {
+        if self.tracks.len() >= MAX_TRACKS {
+            return Err("No room for another track".into());
+        }
+        let (row, pos) = self.location(id).ok_or("Select a region with cut lines")?;
+        let mut region = self.tracks[row].clips[pos].recover(index)?;
+        let track = self.allocate();
+        region.id = self.allocate();
+        let clip = region.id;
+        let mut recovery = Track::new(
+            track,
+            Kind::Audio,
+            format!("{} · recovered", self.tracks[row].name),
+        );
+        recovery.pan_law = self.tracks[row].pan_law;
+        recovery.mute = true;
+        recovery.clips.push(region);
+        self.tracks.insert(row + 1, recovery);
+        for labels in &mut self.label_tracks {
+            if labels.after > row {
+                labels.after = labels.after.saturating_add(1);
+            }
+        }
+        Ok((track, clip))
+    }
+
+    /// Insert between two editable halves. Never ripple other clips,
+    /// move automation, or overlap a following recording implicitly.
+    pub fn restore_cut(&mut self, id: Id, index: usize) -> Result<(Id, Id), String> {
+        let (row, pos) = self.location(id).ok_or("Select a region with cut lines")?;
+        let track = &self.tracks[row];
+        let parent = &track.clips[pos];
+        let mut region = parent.recover(index)?;
+        region.muted = parent.muted;
+        let at = region.start;
+        let end = parent.end() + region.duration;
+        if end > MAX_TIME
+            || track
+                .clips
+                .iter()
+                .any(|c| c.id != id && c.end() > at && c.start < end - 1e-9)
+        {
+            return Err("Make room after this region or extract the cut to a muted track.".into());
+        }
+        self.split_region(id, at, Some(index))
+            .ok_or("Extend the trimmed edge to include this cut or extract it to a muted track.")?;
+        region.id = self.allocate();
+        let inserted = region.id;
+        let clips = &mut self.tracks[row].clips;
+        clips[pos + 1].start += region.duration;
+        clips.insert(pos + 1, region);
+        Ok((self.tracks[row].id, inserted))
     }
 }
 

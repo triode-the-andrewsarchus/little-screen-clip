@@ -45,6 +45,9 @@ impl Studio {
             let color = if muted { ink.dim } else { shade }.gamma_multiply(alpha);
             region(ui, lane, c, picked, color, ink);
             waveform(ui, lane, c, audio, color);
+            if !self.automation && !c.cuts.is_empty() {
+                super::super::cuts::markers(ui, lane, c, ink);
+            }
         }
         if self.automation || !t.volume.points.is_empty() {
             self.draw_envelope(ui, lane, t, ink);

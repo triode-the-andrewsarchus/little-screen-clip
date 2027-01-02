@@ -14,6 +14,7 @@ The sample is silent. Click **Splice** in the ruler to select its range. Click h
 - **Move** a region by dragging its body, even between audio tracks. Drag an edge to trim. Shift-drag the middle to slip the audio under fixed edges or an edge to stretch. Drag an upper corner to fade. **G** toggles snap. Hold **Alt** to bypass it temporarily.
 - **Copy a section** by dragging across the ruler. Close the piano roll to direct edit shortcuts to the whole arrangement. Use **Ctrl+C**, **Ctrl+X**, **Ctrl+V** or **Ctrl+D**. **Ctrl+Shift+V** and **Ctrl+Shift+D** link audio gain, pitch and source envelope between copies. Notes stay independent.
 - **Label a point or range** with **Ctrl+B**. Enter a title, pick a label track and press **Enter**. Right-click a label to rename, move or delete it, or to set its low and high frequency bounds. The list at the top of the editor lets you choose between overlapping labels.
+- **Recover an Audacity cut** by clicking its red line or selecting the parent region. The inspector lists each cut, including ones outside the trimmed edges. **Restore** inserts the hidden audio and shifts the right half to make room. If another region is in the way, move it first or choose **Extract to muted track**. Extraction leaves the original cut intact.
 - **Change tempo** in the transport. Notes and labels keep their beats. Select an audio region and choose **Stay** to keep its times in seconds, **Move** to follow the start beat at the same speed, or **Stretch** to follow both ends at the same pitch.
 
 ## Divide time in the piano roll
@@ -53,6 +54,8 @@ Choose the external send track separately in **I/O**. Program changes and contro
 
 **Ctrl+S** saves a Little Screen timeline (`.lscdaw`) with its audio and settings. Reconnect plug-ins explicitly after opening it. **Ctrl+Shift+S** saves a new file. The source Audacity project stays untouched.
 
-Use **Timeline** to export a copy. Audacity 3 and 4 copies keep compatible edits and combine volume automation into clip envelopes. Audacity 3 stretches all regions on future tempo changes. Audacity 4 moves the start of every region and respects the stretch setting. Check source notices for bypassed effects, hidden cuts and unsupported tracks. Close a project in Audacity before opening its latest save here.
+Use **Timeline** to export a copy. Audacity 3 and 4 copies keep compatible edits and combine volume automation into clip envelopes. Audacity 3 stretches all regions on future tempo changes. Audacity 4 moves the start of every region and respects the stretch setting. Check source notices for bypassed effects and unsupported tracks. Close a project in Audacity before opening its latest save here.
+
+**Keep a native copy if you need stereo cuts.** Audacity can discard cut lines while joining channels when it opens a stereo track. Extract important cuts to muted tracks before exporting. Select a recovered region to see any cuts inside it.
 
 For a finished mix, export **WAV** at your chosen rate and depth. Use a time selection for just that span. **MIDI** exports notes, controllers, tempo, meter and markers. When several parts need independent MPE zones, the receiving player must respect MIDI port assignments.
