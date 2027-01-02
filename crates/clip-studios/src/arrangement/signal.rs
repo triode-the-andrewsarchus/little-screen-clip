@@ -249,28 +249,59 @@ mod tests {
         run(s, Mode::Bounce).unwrap();
     }
     #[test]
-    #[ignore = "requires bwrap, clip-plugin-worker and installed native CLAP effect"]
-    fn touching_a_native_knob_reaches_playback_but_not_an_offline_mix() -> Result<(), String> {
+    #[ignore = "requires bwrap, clip-plugin-worker and OctaSine VST2"]
+    fn vst2_accepts_the_whole_mpe_setup_and_attack_in_the_first_block() -> Result<(), String> {
         let cancel = &AtomicBool::new(false);
+        let chosen = super::super::bridge::probe(
+            std::path::Path::new("/usr/lib/vst/OctaSine.so"),
+            48000,
+            cancel,
+        )?;
+        let mut s = Session::new("", 48000);
+        s.project.add_track(Kind::Instrument, "Test");
+        let id = s.project.allocate();
+        let note = Note::new(s.project.allocate(), 0., 1., 57, 0.7);
+        let track = &mut s.project.tracks[0];
+        track.rack.push(chosen.slot(id));
+        assert!(track.rack[0].instrument());
+        track.sequence.mpe = true;
+        track.sequence.notes.push(note);
+        let mut runtime = Runtime::default();
+        runtime.approved.insert(id, chosen);
+        let mut render = runtime.renderer(s, 48000, 0., Mode::Bounce, Racks::new())?;
+        let mut out = [[0.; 2]; 2048];
+        render.read(&mut out, cancel)?;
+        assert!(out.iter().flatten().any(|&v| v.abs() > 0.001));
+        render.finish(cancel)
+    }
+
+    fn effect_session(
+        cancel: &AtomicBool,
+        audio: Vec<Vec<f32>>,
+    ) -> Result<(Session, Runtime), String> {
         let chosen = super::super::bridge::probe(
             std::path::Path::new("/usr/lib/clap/ZaMaximX2.clap"),
             48000,
             cancel,
         )?;
-        let mut s = Session::new("", 48000);
-        s.append(
-            Audio::planar(48000, vec![vec![0.1; 8192]; 2])?,
-            "Signal",
-            0.,
-            None,
-        );
-        let id = s.project.allocate();
-        let slot = chosen.slot(id);
-        let mut panel = chosen.gesture(id);
-        let mut editor = chosen.editor(&slot, 48000, cancel)?;
-        s.project.tracks[0].rack.push(slot);
+        let mut session = Session::new("", 48000);
+        session.append(Audio::planar(48000, audio)?, "Signal", 0., None);
+        let id = session.project.allocate();
+        session.project.tracks[0].rack.push(chosen.slot(id));
         let mut runtime = Runtime::default();
         runtime.approved.insert(id, chosen);
+        Ok((session, runtime))
+    }
+
+    #[test]
+    #[ignore = "requires bwrap, Weston, Xwayland, clip-plugin-worker and ZaMaximX2"]
+    fn touching_a_native_knob_reaches_playback_but_not_an_offline_mix() -> Result<(), String> {
+        let cancel = &AtomicBool::new(false);
+        let (s, runtime) = effect_session(cancel, vec![vec![0.1; 8192]; 2])?;
+        let slot = &s.project.tracks[0].rack[0];
+        let chosen = &runtime.approved[&slot.id];
+        let mut panel = chosen.gesture(slot.id);
+        let mut editor = chosen.editor(slot, 48000, cancel)?;
         let mut playing =
             runtime.renderer(s.clone(), 48000, 0., Mode::Monitor(None), Racks::new())?;
         let before = editor.poll(0, &[], true, true, cancel)?;
@@ -279,8 +310,7 @@ mod tests {
         playing.read(&mut live, cancel)?;
         let dry = live[2047][0];
 
-        editor.poll(0, &[[0, 214, 66], [1, 1, 0]], false, true, cancel)?;
-        editor.poll(0, &[[0, 214, 28]], false, true, cancel)?;
+        editor.drag_maximizer(cancel)?;
         let changed = editor.poll(0, &[], false, true, cancel)?;
         panel.sample(&changed.parameters, true);
         assert_ne!(before.parameters, changed.parameters);
@@ -307,26 +337,11 @@ mod tests {
     #[ignore = "requires bwrap, clip-plugin-worker and installed native CLAP effect"]
     fn graph_and_bounce_use_the_same_real_worker_path() -> Result<(), String> {
         let cancel = &AtomicBool::new(false);
-        let chosen = super::super::bridge::probe(
-            std::path::Path::new("/usr/lib/clap/ZaMaximX2.clap"),
-            48000,
-            cancel,
-        )?;
-        let mut s = Session::new("", 48000);
-        s.append(
-            Audio::planar(48000, vec![vec![0.125; 4096]])?,
-            "Signal",
-            0.,
-            None,
-        );
-        let id = s.project.allocate();
-        let mut slot = chosen.slot(id);
+        let (mut s, runtime) = effect_session(cancel, vec![vec![0.125; 4096]])?;
+        let slot = &mut s.project.tracks[0].rack[0];
         slot.wet = 0.5;
         let parameter = &slot.device.parameters[1];
         slot.values.insert(parameter.id, parameter.max);
-        s.project.tracks[0].rack.push(slot);
-        let mut runtime = Runtime::default();
-        runtime.approved.insert(id, chosen);
         let mut playing = runtime.renderer(
             s.clone(),
             48000,

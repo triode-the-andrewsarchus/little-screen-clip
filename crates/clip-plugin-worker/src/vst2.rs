@@ -93,8 +93,11 @@ fn render(plugin: &mut Vst2Plugin, stream: &mut Stream<'_>, reply: Reply) -> Res
 }
 
 fn midi_events(start: u32, messages: &[Message]) -> Result<EventList> {
-    // Effekt VST2 0.1.0 has a fixed 64-entry MIDI buffer.
-    ensure!(messages.len() <= 64, "Too many VST2 events in block");
+    // The adapter stops appending at capacity. Never lose a note-off.
+    ensure!(
+        messages.len() <= effekt::vst2::MAX_EVENTS,
+        "Too many VST2 events in block"
+    );
     let mut events = EventList::new();
     for &(pos, status, a, b) in messages {
         let len = if (0xc0..0xe0).contains(&status) { 2 } else { 3 };
@@ -127,4 +130,17 @@ fn controls(plugin: &impl PluginCore) -> Result<Vec<Parameter>> {
         }
     }
     Ok(parameters)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_mpe_setup_and_initial_voices_fit_without_dividing_a_single_sample() {
+        let packet = vec![(0, 0xb0, 101, 0); 16 * 6 + 4 * 15];
+        assert_eq!(midi_events(0, &packet).unwrap().len(), packet.len());
+        let too_many = vec![(0, 0xb0, 123, 0); effekt::vst2::MAX_EVENTS + 1];
+        assert!(midi_events(0, &too_many).is_err());
+    }
 }

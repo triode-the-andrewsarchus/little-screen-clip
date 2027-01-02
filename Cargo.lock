@@ -4359,8 +4359,6 @@ dependencies = [
 [[package]]
 name = "effekt-vst2"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8bb7af585905010294c138a90af6aa16821913e44aa277f46243ac5f3626ba08"
 dependencies = [
  "core-foundation 0.10.1",
  "core-foundation-sys",

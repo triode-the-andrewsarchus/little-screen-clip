@@ -1,0 +1,58 @@
+Effekt source provenance
+
+The host crates in this directory are a fork of truce-rack:
+https://github.com/truce-audio/truce-rack
+Copyright the truce-rack contributors.
+Licensed under the MIT license (LICENSE-MIT) or the Apache License,
+Version 2.0 (LICENSE-APACHE), at your option.
+
+Changes in this fork include plugin latency query support and a new
+VST 2.4 host implementation. They are offered under the same terms.
+
+The VST 2.4 ABI declarations in effekt-vst2/src/abi.rs and the
+host implementation that uses them are original to this fork and are
+offered under the MIT license or the Apache License, Version 2.0, at
+your option. They describe the public VST 2.4 binary interface.
+
+VST 2.4 host attribution
+
+The VST 2.4 implementation was informed by the following sources. The
+code in this fork is a fundamentally different implementation, was
+written independently, and is licensed under MIT OR Apache-2.0, not
+under the licenses below. The original authors and their copyright
+notices are credited here and must be preserved in redistributions.
+
+- VST 2 ABI reference: Xaymar/vst2sdk (BSD-3-Clause),
+  include/vst.h and include/aeffectx.h.
+  Copyright (c) 2020 Xaymar Dirks <info@xaymar.com>
+  (previously known as Michael Fabian Dirks).
+  Copyright 2020 Michael Fabian 'Xaymar' Dirks <info@xaymar.com>.
+
+- MIDI-list and time-record layout reference: DISTRHO/DPF
+  distrho/src/DistrhoPluginVST2.cpp (ISC).
+  Copyright (C) 2012-2024 Filipe Coelho <falktx@falktx.com>.
+
+- Host callback, event-list, and time-info handling reference:
+  115dkk/vst-audio (MIT OR Apache-2.0).
+  Copyright (c) 2026 115dkk.
+
+No Steinberg VST2 SDK is included. VST is a registered trademark of
+Steinberg Media Technologies GmbH. This project is independent of
+Steinberg and is not endorsed by it.
+
+ARA host support
+
+effekt-ara uses the ara2-bridge 0.3.0 crates (ara2-bridge-core,
+ara2-bridge-sys, and ara2-bridge-host), Copyright the ara2-bridge
+contributors, licensed under MIT or Apache-2.0, at your option.
+https://github.com/entrepeneur4lyf/ara2-bridge
+
+third_party/ara2-bridge-host is a pinned copy of the upstream 0.3.0
+crate with only additive public accessors documented in its FORK.md.
+It remains MIT OR Apache-2.0.
+
+The ARA API specification and generated ABI retain Apache-2.0
+provenance from Celemony Software GmbH's ARA SDK:
+https://github.com/Celemony/ARA_API
+No Celemony SDK source or ARA header file is vendored in this
+directory; the raw ABI comes from the published ara2-bridge-sys crate.

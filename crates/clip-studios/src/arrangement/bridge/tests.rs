@@ -102,6 +102,18 @@ fn native_stream_and_cancel() -> Result<(), String> {
     })
 }
 
+impl Editor {
+    /// Leave the button down so callers can test intermediate control values.
+    pub(in crate::arrangement) fn drag_maximizer(
+        &mut self,
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
+        self.poll(0, &[[0, 214, 66], [1, 1, 0]], false, true, cancel)?;
+        self.poll(0, &[[0, 214, 28]], false, true, cancel)?;
+        Ok(())
+    }
+}
+
 #[test]
 #[ignore = "requires bwrap, Weston, Xwayland, clip-plugin-worker and the four Zam plug-in packages"]
 fn private_editor_pointer_capture_and_state() -> Result<(), String> {
@@ -117,8 +129,7 @@ fn private_editor_pointer_capture_and_state() -> Result<(), String> {
             (before.width * before.height * 4) as usize
         );
         assert!(before.bgrx.iter().any(|v| *v != 0));
-        editor.poll(0, &[[0, 214, 66], [1, 1, 0]], false, true, cancel)?;
-        editor.poll(0, &[[0, 214, 28]], false, true, cancel)?;
+        editor.drag_maximizer(cancel)?;
         let after = editor.poll(0, &[[2, 1, 0]], true, true, cancel)?;
         assert_ne!(before.parameters, after.parameters, "{}", slot.format);
         editor.poll(420, &[[3, 0xffe1, 0], [4, 0xffe1, 0]], true, false, cancel)?;
