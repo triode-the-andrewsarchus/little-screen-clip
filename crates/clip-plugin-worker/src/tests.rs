@@ -278,3 +278,31 @@ fn packets_follow_a_loop_jump_and_meter_change_without_resetting_the_instance() 
     .unwrap();
     assert_eq!(positions, [(144000, 6., 2), (72000, 3., 1)]);
 }
+
+#[test]
+fn live_monitor_and_punch_report_the_actual_transport_state() {
+    let mut req = read(json!({"tempo":120.0})).unwrap();
+    req.mode = Mode::Stream;
+    let mut input = vec![];
+    for (playing, recording) in [(false, false), (true, true), (true, false)] {
+        let header = json!({"frames":4,"tempo":120.0,"location":{
+            "frame":0,"beat":0.,"bar":0,"downbeat":0.,"meter":[4,4],
+            "recording":recording,"playing":playing
+        }});
+        writeln!(input, "{header}").unwrap();
+        input.extend([0u8; 32]);
+    }
+    let mut states = vec![];
+    Stream {
+        req: &req,
+        input: &mut input.as_slice(),
+        out: &mut Vec::new(),
+        started: &mut true,
+    }
+    .render(reply(&req), |_, _, _, _, t| {
+        states.push((t.playing, t.recording));
+        Ok(0)
+    })
+    .unwrap();
+    assert_eq!(states, [(false, false), (true, true), (true, false)]);
+}

@@ -254,6 +254,7 @@ struct Location {
     meter: [u8; 2],
     cycle: Option<(f64, f64)>,
     recording: bool,
+    playing: Option<bool>,
 }
 
 impl Location {
@@ -285,6 +286,7 @@ impl Location {
         t.time_signature = Some((self.meter[0].into(), self.meter[1].into()));
         t.loop_beats = self.cycle;
         t.recording = self.recording;
+        t.playing = self.playing.unwrap_or(true);
         Ok(())
     }
 }
