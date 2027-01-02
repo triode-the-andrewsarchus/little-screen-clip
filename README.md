@@ -87,6 +87,11 @@ Foreign PCB import needs KiCad 10 or later with `/usr/bin/kicad-cli pcb import`.
 Install bubblewrap for these conversions. For chip layouts, install pip for
 the system Python and run `scripts/prepare_klayout.sh`.
 
+Timeline playback of Audacity pitch edits and built-in effects uses the
+[isolated Audacity worker](crates/clip-audacity-worker/native/pitch/README.md).
+For a partial build, include `-p clip-audacity-worker -p clip-plugin-worker`
+alongside the desktop host. Both workers use bubblewrap.
+
 OpenSCAD previews use bubblewrap and the [NeoSCAD worker](crates/clip-scad-worker/README.md).
 The launcher builds it automatically. With Cargo, build `-p clip-scad-worker`
 alongside Files. Install `openscad` for system font matching and compatibility

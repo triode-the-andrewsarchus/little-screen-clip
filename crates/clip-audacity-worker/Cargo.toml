@@ -1,0 +1,22 @@
+[package]
+name = "clip-audacity-worker"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license = "GPL-3.0-only"
+publish = false
+
+[[bin]]
+name = "clip-audacity-worker"
+path = "src/main.rs"
+
+[dependencies]
+bytemuck = "1"
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+
+[build-dependencies]
+cc = "1"
+
+[lints]
+workspace = true

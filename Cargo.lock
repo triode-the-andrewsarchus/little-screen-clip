@@ -1910,6 +1910,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "clip-audacity-worker"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "cc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "clip-calc-engines"
 version = "0.1.0"
 dependencies = [

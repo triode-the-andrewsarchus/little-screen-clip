@@ -3,3 +3,6 @@
 
 # PDF-compatible Illustrator fixtures use byte offsets and fixed-width xref records.
 /crates/clip-file-formats/tests/fixtures/*.ai binary
+
+# Keep the upstream Audacity and PFFFT snapshots byte-for-byte.
+/crates/clip-audacity-worker/native/pitch/upstream/** -text -whitespace
