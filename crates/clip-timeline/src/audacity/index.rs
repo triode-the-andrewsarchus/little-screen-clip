@@ -349,8 +349,10 @@ impl Reader<'_> {
         }
         let rate = node.rate(p.rate)?;
         let mut track = track_config(p.allocate(), node)?;
-        track.audacity_effects =
-            super::EffectChain::read(node, if self.v4 { 4 } else { 3 }, &mut p.offline_effects)?;
+        track.effects = crate::effects::Rack::import(
+            super::EffectChain::read(node, if self.v4 { 4 } else { 3 }, &mut p.offline_effects)?,
+            p.rate,
+        );
         let regions = node.regions();
         let right = partner.map(Element::regions).unwrap_or_default();
         if let Some(r) = partner
@@ -450,8 +452,10 @@ pub fn index(root: &Element, title: &str, cancel: &AtomicBool) -> Result<Index> 
         || root
             .attr("audacityversion")
             .is_some_and(|s| s.starts_with("4."));
-    project.master_effects =
-        super::EffectChain::read(root, if v4 { 4 } else { 3 }, &mut project.offline_effects)?;
+    project.master_effects = crate::effects::Rack::import(
+        super::EffectChain::read(root, if v4 { 4 } else { 3 }, &mut project.offline_effects)?,
+        project.rate,
+    );
     let mut reader = Reader {
         index: Index {
             project,

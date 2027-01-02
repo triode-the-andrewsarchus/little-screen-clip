@@ -95,7 +95,7 @@ pub struct Track {
     pub pan_law: PanLaw,
     pub eq: [f32; 3],
     #[serde(default)]
-    pub audacity_effects: crate::audacity::EffectChain,
+    pub effects: crate::effects::Rack,
     pub mute: bool,
     pub solo: bool,
     /// Absolute timeline seconds. Multiplies the track fader.
@@ -119,7 +119,7 @@ impl Track {
             pan: 0.,
             pan_law: PanLaw::EqualPower,
             eq: [0.; 3],
-            audacity_effects: Default::default(),
+            effects: Default::default(),
             mute: false,
             solo: false,
             volume: Curve {
@@ -145,9 +145,7 @@ impl Track {
     }
 
     fn validate(&self) -> Result<(), String> {
-        if !self.audacity_effects.valid()
-            || (self.kind != Kind::Audio && !self.audacity_effects.entries.is_empty())
-        {
+        if !self.effects.valid() {
             return Err("Invalid audio track effect chain".into());
         }
         if !crate::device::valid_chain(&self.rack) {
@@ -326,7 +324,7 @@ pub struct Project {
     pub label_tracks: Vec<LabelTrack>,
     pub master: f32,
     #[serde(default)]
-    pub master_effects: crate::audacity::EffectChain,
+    pub master_effects: crate::effects::Rack,
     pub warnings: Vec<String>,
     #[serde(default)]
     pub tags: std::collections::BTreeMap<String, String>,

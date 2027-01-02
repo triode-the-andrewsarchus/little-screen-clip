@@ -389,19 +389,22 @@ fn builtin_stacks_keep_order_bypass_and_voice_setting_on_both_project_versions()
                 .collect(),
         };
         let track = &mut s.project.tracks[0];
-        track.audacity_effects = chain.clone();
+        track.effects = crate::effects::Rack::import(chain.clone(), 48_000);
         track.clips[0].pitch_mode = crate::PitchMode::Voice;
         track.clips[0].cents = 507.;
-        s.project.master_effects = EffectChain {
-            active: false,
-            ..chain.clone()
-        };
+        s.project.master_effects = crate::effects::Rack::import(
+            EffectChain {
+                active: false,
+                ..chain.clone()
+            },
+            48_000,
+        );
         let mut db = Connection::open_in_memory().unwrap();
         write_copy(&mut db, &s, version, &false.into()).unwrap();
         let project = audacity::load(db, "Reload", &false.into()).unwrap().project;
         assert_eq!(project.master_effects, s.project.master_effects);
         assert!(project.master_effects.enabled().next().is_none());
-        assert_eq!(project.tracks[0].audacity_effects, chain);
+        assert_eq!(project.tracks[0].effects.audacity(48_000).unwrap(), chain);
         assert_eq!(
             project.tracks[0].clips[0].pitch_mode,
             crate::PitchMode::Voice

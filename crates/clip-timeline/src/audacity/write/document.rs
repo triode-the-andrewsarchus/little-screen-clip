@@ -23,7 +23,14 @@ pub(super) fn encode(
     let mut writer = Document::new();
     writer.element("project", |writer| {
         project_attributes(writer, &session.project, format)?;
-        effects(writer, &session.project.master_effects, format)?;
+        effects(
+            writer,
+            &session
+                .project
+                .master_effects
+                .audacity(session.project.rate)?,
+            format,
+        )?;
         let mut lanes = label_lanes(&session.project, cancel)?
             .into_iter()
             .peekable();
@@ -93,7 +100,11 @@ fn audio_track(
         writer.element("wavetrack", |writer| {
             track_attributes(writer, track, channel)?;
             if channel == 0 {
-                effects(writer, &track.track.audacity_effects, format)?;
+                effects(
+                    writer,
+                    &track.track.effects.audacity(session.project.rate)?,
+                    format,
+                )?;
             }
             for clip in &track.clips {
                 clip_element(writer, clip, session, blocks, channel, format, cancel)?;

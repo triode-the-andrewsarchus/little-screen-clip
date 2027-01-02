@@ -3,6 +3,7 @@
 
 pub mod audacity;
 pub mod compression;
+pub mod effects;
 pub mod equalizer;
 pub mod spectral;
 pub mod stretch;

@@ -32,12 +32,7 @@ pub(super) fn prepare<'a>(
         return Err("Unsupported Audacity copy format".into());
     }
     session.validate()?;
-    if !session.project.clock.changes.is_empty() || !session.project.clock.meters.is_empty() {
-        return Err("Audacity copies support a single project tempo and meter".into());
-    }
-    if session.project.master != 1. && session.project.master_effects.enabled().next().is_some() {
-        return Err("A post-effect master gain needs rendering before an Audacity copy".into());
-    }
+    check_project(session)?;
     let mut remaining_bytes = crate::audacity::DOCUMENT_LIMIT;
     let mut remaining_notes = crate::audacity::allegro::MAX_NOTES;
     let mut plans = Vec::with_capacity(session.project.tracks.len());
@@ -76,7 +71,11 @@ fn prepare_track<'a>(
     cancel: &AtomicBool,
 ) -> Result<TrackPlan<'a>> {
     check_cancel(cancel)?;
+    let effects = track.effects.audacity(session.project.rate)?;
     if track.kind == Kind::Instrument {
+        if !effects.entries.is_empty() {
+            return Err("Audacity note track effects need rendering".into());
+        }
         if session.project.master != 1. {
             return Err("Audacity copies cannot apply the master gain to note tracks".into());
         }
@@ -131,11 +130,6 @@ fn prepare_audio<'a>(
         return Err(unsupported("clips overlap"));
     }
     let volume = track_envelope(track).map_err(unsupported)?;
-    if volume.is_some() && track.audacity_effects.enabled().next().is_some() {
-        return Err(unsupported(
-            "volume automation after effects needs rendering",
-        ));
-    }
     for clip in &mut clips {
         check_cancel(cancel)?;
         let audio = source(session, clip.source)?;
@@ -199,6 +193,9 @@ fn track_envelope(track: &Track) -> std::result::Result<Option<&Curve>, &'static
     let volume = &track.volume;
     if !varies(volume) {
         return Ok(None);
+    }
+    if track.effects.enabled().next().is_some() {
+        return Err("volume automation after effects needs rendering");
     }
     if volume.points.iter().any(|p| p.value == 0.) {
         return Err("a fade to digital silence needs rendering");
@@ -312,6 +309,20 @@ fn fold_volume(clip: &mut Clip, volume: &Curve, length: f64, format: u8) -> Resu
             "Combined volume on {:?} exceeds Audacity’s envelope limits",
             clip.name
         ));
+    }
+    Ok(())
+}
+
+fn check_project(session: &Session) -> Result<()> {
+    if !session.project.clock.changes.is_empty() || !session.project.clock.meters.is_empty() {
+        return Err("Audacity copies support a single project tempo and meter".into());
+    }
+    session
+        .project
+        .master_effects
+        .audacity(session.project.rate)?;
+    if session.project.master != 1. && session.project.master_effects.enabled().next().is_some() {
+        return Err("A post-effect master gain needs rendering before an Audacity copy".into());
     }
     Ok(())
 }

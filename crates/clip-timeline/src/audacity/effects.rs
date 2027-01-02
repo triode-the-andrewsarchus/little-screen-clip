@@ -56,7 +56,7 @@ pub struct Effect {
 }
 
 impl Effect {
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         matches!(self.version, 3 | 4)
             && self.parameters.len() <= 64
             && self.parameters.iter().all(|(k, v)| {
