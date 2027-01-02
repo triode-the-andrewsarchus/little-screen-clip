@@ -10,8 +10,9 @@ use clip_timeline::{
 };
 use little_clip_core::{
     file_source::{FileSource, ReadCheck},
-    kernel_interface::classify_handle,
+    kernel_interface::{PinnedContentDir, classify_handle, pin_content_directory},
 };
+use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
 use std::{
     fs::File,
     os::unix::fs::{FileExt, MetadataExt},
@@ -58,10 +59,7 @@ pub fn open_checked(
             let root = legacy(&file, version.length, cancel)?;
             legacy_media::load(&root, &title, &source, &file, cancel)?
         }
-        Format::Database => {
-            let database = snapshot::open(&file, version, snapshot::Purpose::Editor, cancel)?;
-            database.load(&title, cancel)?
-        }
+        Format::Database => snapshot::edit(&source, &file, version, &title, cancel)?,
     };
     source.check_file(&file)?;
     read_check.validate(cancel)?;
@@ -115,6 +113,34 @@ fn inspect_with(file: &File, title: &str, mounted: bool, cancel: &AtomicBool) ->
     version.verify(file)?;
     check(cancel)?;
     Ok(index)
+}
+
+fn project_directory(source: &FileSource, file: &File) -> Result<PinnedContentDir> {
+    let path = source.path();
+    let parent = pin_content_directory(path.parent().ok_or("Missing Audacity project directory")?)
+        .map_err(|e| e.to_string())?;
+    let name = Path::new(
+        path.file_name()
+            .ok_or("Missing Audacity project filename")?,
+    );
+    let original = path_handle(&parent, name, OFlags::empty())?;
+    // Check the held parent still names the same project before resolving
+    // anything from it, including when the original path used a symlink.
+    source.check_file(file)?;
+    source.check_file(&original)?;
+    Ok(parent)
+}
+
+fn path_handle(directory: &PinnedContentDir, name: &Path, flags: OFlags) -> Result<File> {
+    openat2(
+        directory,
+        name,
+        flags | OFlags::PATH | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
+    )
+    .map(File::from)
+    .map_err(|e| format!("Cannot pin the Audacity project or data directory: {e}"))
 }
 
 enum Format {

@@ -74,6 +74,53 @@ impl Database {
     }
 }
 
+/// Reading only main while Audacity has a committed transaction in its
+/// WAL would silently open an older save. Never let the SQLite VFS touch a
+/// live user's database, journal or shared memory. Stat the two exact
+/// companion names without following links, bracketing snapshot acquisition.
+pub(super) fn edit(
+    source: &little_clip_core::file_source::FileSource,
+    file: &File,
+    revision: Revision,
+    title: &str,
+    cancel: &AtomicBool,
+) -> Result<Session> {
+    let parent = super::project_directory(source, file)?;
+    let name = source
+        .path()
+        .file_name()
+        .ok_or("Missing Audacity filename")?;
+    check_journals(&parent, name)?;
+    let database = open(file, revision, Purpose::Editor, cancel)?;
+    check_journals(&parent, name)?;
+    source.check_file(file)?;
+    database.load(title, cancel)
+}
+
+fn check_journals(parent: &PinnedContentDir, filename: &std::ffi::OsStr) -> Result<()> {
+    use rustix::{
+        fs::{AtFlags, FileType, statat},
+        io::Errno,
+    };
+    for suffix in ["-wal", "-journal"] {
+        let mut name = filename.to_owned();
+        name.push(suffix);
+        match statat(parent, &name, AtFlags::SYMLINK_NOFOLLOW) {
+            Err(Errno::NOENT) => {}
+            Ok(stat)
+                if stat.st_size == 0
+                    && FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile => {}
+            Ok(_) => {
+                return Err(format!(
+                    "This project may have newer edits in its {suffix} file. Close the project in Audacity or save a clean copy there, then reopen it. Keep the project files together."
+                ));
+            }
+            Err(e) => return Err(format!("Cannot check Audacity {suffix} file: {e}")),
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn open(
     file: &File,
     revision: Revision,

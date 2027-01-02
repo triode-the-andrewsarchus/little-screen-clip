@@ -4,12 +4,12 @@ use clip_timeline::{
 };
 use little_clip_core::{
     file_source::FileSource,
-    kernel_interface::{DocumentResources, PinnedContentDir, pin_content_directory},
+    kernel_interface::{DocumentResources, PinnedContentDir},
 };
-use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
+use rustix::fs::OFlags;
 use std::{ffi::OsString, fs::File, path::Path, sync::atomic::AtomicBool};
 
-use super::{Result, Revision, check, read_bytes};
+use super::{Result, Revision, check, path_handle, read_bytes};
 
 pub(super) fn load(
     root: &Element,
@@ -40,35 +40,13 @@ pub(super) fn load(
 
 fn data_directory(source: &FileSource, file: &File) -> Result<DocumentResources> {
     let path = source.path();
-    let parent = pin_content_directory(path.parent().ok_or("Missing Audacity project directory")?)
-        .map_err(|e| e.to_string())?;
-    let name = Path::new(
-        path.file_name()
-            .ok_or("Missing Audacity project filename")?,
-    );
-    let original = path_handle(&parent, name, OFlags::empty())?;
-    // Check the held parent still names the same project before resolving
-    // anything from it, including when the original path used a symlink.
-    source.check_file(file)?;
-    source.check_file(&original)?;
+    let parent = super::project_directory(source, file)?;
     let mut directory_name =
         OsString::from(path.file_stem().ok_or("Missing Audacity project name")?);
     directory_name.push("_data");
     let directory = path_handle(&parent, Path::new(&directory_name), OFlags::DIRECTORY)?;
     let directory = PinnedContentDir::try_from(directory).map_err(|e| e.to_string())?;
     Ok(DocumentResources::from(directory))
-}
-
-fn path_handle(directory: &PinnedContentDir, name: &Path, flags: OFlags) -> Result<File> {
-    openat2(
-        directory,
-        name,
-        flags | OFlags::PATH | OFlags::CLOEXEC,
-        Mode::empty(),
-        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
-    )
-    .map(File::from)
-    .map_err(|e| format!("Cannot pin the Audacity data directory: {e}"))
 }
 
 fn block_path(name: &str) -> Result<String> {

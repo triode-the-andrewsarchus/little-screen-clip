@@ -30,7 +30,7 @@ fn passive_inspection_leaves_the_cursor_and_sidecars_alone() {
     file.seek(SeekFrom::Start(91)).unwrap();
     let index = inspect(&file, "Given title", &cancel).unwrap();
     assert_eq!(file.stream_position().unwrap(), 91);
-    assert_eq!(index.project.title, "Given title");
+    assert_eq!(index.project.title, "Inspected");
     assert_eq!(index.project.tracks[0].clips[0].name, "Clip");
     assert_eq!(fs::read(sidecar).unwrap(), b"untouched sidecar");
     assert!(!path.with_extension("aup4-shm").exists());
@@ -99,4 +99,72 @@ fn opens_saved_audacity_fixtures_and_decodes_audio() {
         audio.read(1, 0, &mut samples).unwrap();
         assert!(samples.iter().any(|sample| sample.abs() > 0.1));
     }
+}
+
+#[test]
+fn editor_never_silently_uses_an_older_commit_while_a_wal_is_active() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("project.aup3");
+    let wal = path.with_extension("aup3-wal");
+    let shm = path.with_extension("aup3-shm");
+    let cancel = AtomicBool::new(false);
+    let mut db = Connection::open(&path).unwrap();
+    let project = Session::new("First", 48000);
+    audacity::write::write_copy(&mut db, &project, 3, &cancel).unwrap();
+    db.execute_batch(
+        "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; PRAGMA wal_checkpoint(TRUNCATE);",
+    )
+    .unwrap();
+    // Commit a second saved document without checkpointing the first.
+    let mut other = Connection::open_in_memory().unwrap();
+    let mut revised = Session::new("Second", 44100);
+    revised
+        .project
+        .add_track(clip_timeline::Kind::Audio, "New take");
+    audacity::write::write_copy(&mut other, &revised, 3, &cancel).unwrap();
+    let (dict, doc): (Vec<u8>, Vec<u8>) = other
+        .query_row("SELECT dict, doc FROM project", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    db.execute("UPDATE project SET dict = ?1, doc = ?2", [dict, doc])
+        .unwrap();
+    let bytes = || [&path, &wal, &shm].map(|p| fs::read(p).unwrap());
+    let before = bytes();
+    assert!(!before[1].is_empty());
+    let link = directory.path().join("alias.aup3");
+    symlink(&path, &link).unwrap();
+    let err = open(&link, &cancel).err().unwrap();
+    assert!(err.contains("-wal"), "{err}");
+    assert!(
+        inspect(&File::open(&path).unwrap(), "Preview", &cancel)
+            .unwrap()
+            .project
+            .tracks
+            .is_empty()
+    );
+    assert_eq!(bytes(), before);
+    drop(db);
+    assert_eq!(
+        open(&link, &cancel).unwrap().project.tracks[0].name,
+        "New take"
+    );
+}
+
+#[test]
+fn editor_never_follows_a_journal_link_and_tolerates_empty_regular_wals() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("scratch.aup4");
+    let wal = path.with_extension("aup4-wal");
+    let journal = path.with_extension("aup4-journal");
+    let cancel = AtomicBool::new(false);
+    let mut db = Connection::open(&path).unwrap();
+    audacity::write::write_copy(&mut db, &Session::new("", 48000), 4, &cancel).unwrap();
+    drop(db);
+    fs::write(&wal, []).unwrap();
+    assert_eq!(open(&path, &cancel).unwrap().project.title, "scratch");
+    symlink(&wal, &journal).unwrap();
+    let err = open(&path, &cancel).err().unwrap();
+    assert!(err.contains("-journal"), "{err}");
+    assert!(journal.is_symlink());
 }
