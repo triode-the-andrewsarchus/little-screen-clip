@@ -1,8 +1,10 @@
 //! Prepare worker packets independently of the audio callback. Event times
 //! are absolute output frames until the final conversion to block offsets.
+mod external;
 pub use super::control::Change;
 use super::{control::Controls, filtered};
 use crate::{Clock, Note, Slot, Track};
+pub use external::Output;
 use std::collections::BTreeMap;
 
 pub type Message = (u32, u8, u8, u8);
@@ -49,7 +51,11 @@ impl Chase {
             }
         }
     }
-    fn prepare(out: &mut Vec<Message>, events: &[Timed], jump: bool) -> Result<(), String> {
+    fn prepare(
+        out: &mut Vec<Message>,
+        events: impl Iterator<Item = [u8; 3]>,
+        jump: bool,
+    ) -> Result<(), String> {
         let mut c = Self::default();
         if jump {
             for ch in 0..16 {
@@ -57,7 +63,7 @@ impl Chase {
                 out.push((0, 0xb0 | ch, 123, 0));
             }
         }
-        for &(_, msg) in events {
+        for msg in events {
             c.event(msg);
             if c.rpn.len() > 8192 {
                 return Err("Too many MIDI setup events to chase".into());
@@ -73,6 +79,15 @@ impl Chase {
             }
         }
         Ok(())
+    }
+}
+
+fn channel(data: &[u8]) -> Option<[u8; 3]> {
+    match *data {
+        [status @ 0x80..=0xef, a, ref rest @ ..] => {
+            Some([status, a, rest.first().copied().unwrap_or(0)])
+        }
+        _ => None,
     }
 }
 
@@ -98,17 +113,12 @@ impl Schedule {
         let rate = rate as f64;
         let mut notes = Vec::new();
         if s.device.midi {
+            let mut elapsed = clock.ordered_seconds();
             for event in filtered(t, accept)? {
-                let [status, a, ref rest @ ..] = event.data[..] else {
-                    continue;
-                };
-                // The synth adapter takes channel messages only. SysEx stays
-                // on the track for explicit MIDI file or hardware output.
-                if status >= 0xf0 {
-                    continue;
+                if let Some(data) = channel(&event.data) {
+                    let frame = (elapsed(event.beat) * rate).round() as i64;
+                    notes.push((frame, data));
                 }
-                let frame = (clock.seconds(event.beat) * rate).round() as i64;
-                notes.push((frame, [status, a, rest.first().copied().unwrap_or(0)]));
             }
         }
         let params = Controls::new(
@@ -154,7 +164,11 @@ impl Schedule {
         self.midi.clear();
         let idx = self.notes.partition_point(|e| e.0 < start);
         if reset && (!self.notes.is_empty() || self.next == Some(i64::MIN)) {
-            Chase::prepare(&mut self.midi, &self.notes[..idx], self.next.is_some())?;
+            Chase::prepare(
+                &mut self.midi,
+                self.notes[..idx].iter().map(|e| e.1),
+                self.next.is_some(),
+            )?;
         }
         for &(at, [status, a, b]) in self.notes[idx..].iter().take_while(|e| e.0 < end) {
             self.midi.push(((at - start) as u32, status, a, b));

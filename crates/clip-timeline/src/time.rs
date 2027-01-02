@@ -74,6 +74,21 @@ impl Clock {
         let offset = ((n + 1e-9) / meter[0] as f64).floor();
         (first + offset as i64, 1. + n - offset * meter[0] as f64)
     }
+    /// A cursor for an ordered stream of MIDI or automation events. Walk
+    /// tempo changes once instead of rescanning them for every message.
+    pub(crate) fn ordered_seconds(&self) -> impl FnMut(f64) -> f64 + '_ {
+        let mut changes = self.changes.iter().peekable();
+        let (mut beat, mut sec, mut period) = (0., 0., 60. / self.bpm);
+        move |at| {
+            while let Some(t) = changes.next_if(|t| t.beat <= at) {
+                sec += (t.beat - beat) * period;
+                beat = t.beat;
+                period = 60. / t.bpm;
+            }
+            sec + (at - beat) * period
+        }
+    }
+
     pub fn seconds(&self, beat: f64) -> f64 {
         self.convert(beat, false)
     }

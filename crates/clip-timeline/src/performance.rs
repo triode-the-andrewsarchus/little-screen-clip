@@ -3,7 +3,7 @@
 mod control;
 mod schedule;
 use crate::{Curve, Event, Note, Track, Tuning};
-pub use schedule::{Change, Message, Schedule};
+pub use schedule::{Change, Message, Output, Schedule};
 
 const MAX_EVENTS: usize = 1_000_000;
 const POLY_LIMIT: &str =
