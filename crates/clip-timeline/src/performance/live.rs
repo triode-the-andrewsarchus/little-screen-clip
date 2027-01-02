@@ -549,6 +549,22 @@ mod tests {
     }
 
     #[test]
+    fn reanchoring_equal_temperament_retunes_both_live_and_sequenced_midi() {
+        use crate::{Kind, Note, Track};
+        let mut track = Track::new(1, Kind::Instrument, "Reanchored");
+        track.sequence.tuning.root = 60;
+        track.sequence.notes.push(Note::new(2, 0., 1., 60, 1.));
+        assert_eq!(track.sequence.tuning.pitch(60), 69.);
+        let events = crate::performance::messages(&track).unwrap();
+        assert!(events.iter().any(|e| e.data == [0x91, 69, 127]));
+        let mut live = LiveNotes::new(&track.sequence, &slot(), InputMode::Midi, 2).unwrap();
+        live.push(&[0x90, 60, 127]).unwrap();
+        let mut out = Vec::new();
+        live.flush(&mut out).unwrap();
+        assert!(out.contains(&(0, 0x91, 69, 127)));
+    }
+
+    #[test]
     fn tuned_bends_keep_residual_and_expression_follows_output_member() {
         let s = Sequence {
             tuning: Tuning::equal(24),

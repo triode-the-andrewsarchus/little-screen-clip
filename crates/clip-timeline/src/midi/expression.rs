@@ -67,7 +67,7 @@ impl RegisteredParameter {
                 self.discard_null = discard && self.number != [127; 2];
                 discard
             }
-            99 | 98 => {
+            99 | 98 | 121 => {
                 *self = Self::default();
                 false
             }
@@ -131,6 +131,8 @@ struct Member {
     rpn: RegisteredParameter,
     range: u8,
     fine_range: u8,
+    // Keep the actual deflection. RPN 0 can change its interpretation
+    // repeatedly even when no further wheel messages arrive.
     values: [Option<f32>; 3],
     note: Option<usize>,
 }
@@ -143,6 +145,33 @@ impl Default for Member {
             fine_range: 0,
             values: [None; 3],
             note: None,
+        }
+    }
+}
+
+impl Member {
+    fn value(&self, lane: usize) -> Option<f32> {
+        let raw = self.values[lane]?;
+        Some(if lane == 0 {
+            raw * (f32::from(self.range) * 100. + f32::from(self.fine_range))
+        } else {
+            raw
+        })
+    }
+
+    fn emit(&self, lane: usize, beat: f64, notes: &mut [Note]) {
+        if let (Some(index), Some(value)) = (self.note, self.value(lane)) {
+            add_point(&mut notes[index], lane, beat, value);
+        }
+    }
+
+    fn reset(&mut self, beat: f64, notes: &mut [Note]) {
+        for (lane, default) in [0., 0., 64. / 127.].into_iter().enumerate() {
+            if self.values[lane].is_some() {
+                self.values[lane] = Some(default);
+                self.emit(lane, beat, notes);
+                self.values[lane] = None;
+            }
         }
     }
 }
@@ -173,8 +202,8 @@ impl Expression {
         if self.zone.member(note.channel) {
             let member = &mut self.channels[usize::from(note.channel)];
             member.note = Some(index);
-            for (index, value) in member.values.into_iter().enumerate() {
-                if let Some(value) = value {
+            for index in 0..member.values.len() {
+                if let Some(value) = member.value(index) {
                     add_point(note, index, note.beat, value);
                 }
             }
@@ -201,30 +230,36 @@ impl Expression {
         notes: &mut [Note],
         events: &mut [Event],
     ) -> bool {
-        if let MidiMessage::Controller { controller, value } = message
-            && self.rpn_event(channel, controller.as_int(), value.as_int(), events)
-        {
-            return true;
+        let index = usize::from(channel);
+        if let MidiMessage::Controller { controller, value } = message {
+            let previous = self.channels[index].value(0);
+            if self.rpn_event(channel, controller.as_int(), value.as_int(), events) {
+                let member = &self.channels[index];
+                if previous != member.value(0) {
+                    member.emit(0, beat, notes);
+                }
+                return true;
+            }
         }
-        let member = &mut self.channels[usize::from(channel)];
         if !self.zone.member(channel) {
             return false;
         }
-        let (index, value) = match message {
-            MidiMessage::PitchBend { bend } => (
-                0,
-                bend.as_f32() * (f32::from(member.range) * 100.0 + f32::from(member.fine_range)),
-            ),
+        let member = &mut self.channels[index];
+        let (lane, value) = match message {
+            MidiMessage::PitchBend { bend } => (0, bend.as_f32()),
+            MidiMessage::Controller { controller, .. } if controller.as_int() == 121 => {
+                member.reset(beat, notes);
+                // Keep the actual controller reset as well, e.g. for sustain.
+                return false;
+            }
             MidiMessage::ChannelAftertouch { vel } => (1, f32::from(vel.as_int()) / 127.0),
             MidiMessage::Controller { controller, value } if controller.as_int() == 74 => {
                 (2, f32::from(value.as_int()) / 127.0)
             }
             _ => return false,
         };
-        member.values[index] = Some(value);
-        if let Some(note) = member.note {
-            add_point(&mut notes[note], index, beat, value);
-        }
+        member.values[lane] = Some(value);
+        member.emit(lane, beat, notes);
         true
     }
     fn rpn_event(&mut self, channel: u8, controller: u8, value: u8, events: &mut [Event]) -> bool {

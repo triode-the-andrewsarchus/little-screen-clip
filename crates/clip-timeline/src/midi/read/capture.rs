@@ -213,6 +213,42 @@ mod tests {
     }
 
     #[test]
+    fn deflected_wheel_follows_range_and_fine_range_until_reset() {
+        let mut take = Capture::new(InputMode::Lower, 2);
+        for (tick, data) in [
+            [0xe1, 0, 80],
+            [0x91, 60, 100],
+            [0xb1, 101, 0],
+            [0xb1, 100, 0],
+            [0xb1, 6, 12],
+            [0xb1, 38, 50],
+            [0xb1, 74, 120],
+            [0xb1, 121, 0],
+            [0x81, 60, 1],
+            [0x91, 63, 75],
+            [0x81, 63, 1],
+        ]
+        .iter()
+        .enumerate()
+        {
+            take.push(tick as f64, data).unwrap();
+        }
+        let mut p = Project::new("Range", 48_000);
+        let id = p.add_track(Kind::Instrument, "Lead");
+        let live = take.preview(11., &p.tracks[0].sequence);
+        take.place(&mut p, id, 11.).unwrap();
+        for seq in [&live, &p.tracks[0].sequence] {
+            let n = &seq.notes[0];
+            assert_eq!(n.detune(2.), 50.);
+            assert_eq!(n.detune(4.1), 300.);
+            assert_eq!(n.detune(5.1), 312.5);
+            assert_eq!(n.detune(7.1), 0.);
+            assert_eq!(n.timbre.at(0.93, 0.), 64. / 127.);
+            assert_eq!(seq.notes[1].detune(9.), 0.);
+        }
+    }
+
+    #[test]
     fn captured_mpe_respects_both_ends_of_the_zone_and_records_controllers() {
         for (mode, ch) in [(InputMode::Lower, 1), (InputMode::Upper, 14)] {
             let mut project = Project::new("Test", 44100);

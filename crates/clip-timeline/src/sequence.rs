@@ -183,7 +183,8 @@ impl Tuning {
         440. * 2f64.powf(((self.pitch(key) - 69.) + cents / 100.) / 12.)
     }
     pub fn standard(&self) -> bool {
-        self.frequency == 440.
+        self.root == 69
+            && self.frequency == 440.
             && self.cents.len() == 13
             && self
                 .cents
