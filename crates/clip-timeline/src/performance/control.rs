@@ -15,8 +15,20 @@ struct Control {
     envelope: Curve,
     events: Overrides,
     last: Option<f64>,
+    touch: Option<f64>,
 }
 impl Control {
+    fn new(slot: &Slot, p: &crate::Parameter) -> Self {
+        Self {
+            id: p.id,
+            default: slot.value(p),
+            limits: (p.min, p.max),
+            envelope: slot.automation.get(&p.id).cloned().unwrap_or_default(),
+            events: vec![],
+            last: None,
+            touch: None,
+        }
+    }
     fn value(&self, at: i64, rate: f64) -> f64 {
         let i = self.events.partition_point(|e| e.0 <= at);
         if let Some(v) = i.checked_sub(1).and_then(|i| self.events[i].1) {
@@ -35,7 +47,7 @@ impl Control {
         at: i64,
         rate: f64,
     ) -> Result<(), String> {
-        let value = self.value(at, rate);
+        let value = self.touch.unwrap_or_else(|| self.value(at, rate));
         if self.last != Some(value) {
             if out.len() >= 8192 {
                 return Err("Too many control changes in one plug-in block".into());
@@ -53,6 +65,9 @@ impl Control {
         rate: f64,
         reset: bool,
     ) -> Result<(), String> {
+        if self.touch.is_some() {
+            return self.emit(out, start, start, rate);
+        }
         if reset || self.last.is_none() {
             self.last = None;
             self.emit(out, start, start, rate)?;
@@ -145,12 +160,8 @@ impl Controls {
                 .parameter(id)
                 .ok_or("Unknown parameter in automation")?;
             controls.push(Control {
-                id,
-                default: slot.value(param),
-                limits: (param.min, param.max),
-                envelope: slot.automation.get(&id).cloned().unwrap_or_default(),
                 events: overrides(gates.remove(&id).unwrap_or_default()),
-                last: None,
+                ..Control::new(slot, param)
             });
         }
         Ok(Self(controls))
@@ -161,19 +172,38 @@ impl Controls {
             if !ids.contains(&p.id)
                 && (old.value(p) != slot.value(p)
                     || previous.0.iter().any(|c| {
-                        c.id == p.id && (!c.events.is_empty() || !c.envelope.points.is_empty())
+                        c.id == p.id
+                            && (c.touch.is_some()
+                                || !c.events.is_empty()
+                                || !c.envelope.points.is_empty())
                     }))
             {
-                self.0.push(Control {
-                    id: p.id,
-                    default: slot.value(p),
-                    limits: (p.min, p.max),
-                    envelope: Curve::default(),
-                    events: vec![],
-                    last: None,
-                });
+                self.0.push(Control::new(slot, p));
             }
         }
+    }
+    pub fn touch(&mut self, slot: &Slot, values: &BTreeMap<u32, f64>) -> Result<(), String> {
+        for (&id, &value) in values {
+            if !slot.accepts(id, value) {
+                return Err("Invalid live plug-in parameter".into());
+            }
+        }
+        let mut fresh = values.clone();
+        for c in &mut self.0 {
+            let value = fresh.remove(&c.id);
+            if c.touch != value {
+                c.last = None;
+                c.touch = value;
+            }
+        }
+        for (id, value) in fresh {
+            let p = slot.device.parameter(id).ok_or("Unknown live parameter")?;
+            self.0.push(Control {
+                touch: Some(value),
+                ..Control::new(slot, p)
+            });
+        }
+        Ok(())
     }
     pub fn changes(
         &mut self,

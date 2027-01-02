@@ -149,6 +149,11 @@ impl Schedule {
             }
         }
     }
+    /// Temporarily audition controls touched in an editor. An empty set
+    /// resumes the active gate, automation or saved value at this frame.
+    pub fn touch(&mut self, slot: &Slot, values: &BTreeMap<u32, f64>) -> Result<(), String> {
+        self.params.touch(slot, values)
+    }
     /// Force a new stream (or loop) to restore controllers and held notes.
     pub fn reset(&mut self) {
         self.next = Some(i64::MIN);
@@ -208,6 +213,41 @@ mod tests {
             "CLAP".into(),
             "".into(),
         )
+    }
+    #[test]
+    fn live_touch_temporarily_overrides_gates_and_returns_to_the_current_value() {
+        let mut t = Track::new(1, Kind::Instrument, "");
+        let mut note = Note::new(2, 0., 1., 60, 1.);
+        note.locks.push(Lock {
+            slot: 5,
+            parameter: 3,
+            value: 0.4,
+        });
+        t.sequence.notes.push(note);
+        let mut slot = slot();
+        let mut s = Schedule::new(&t, &slot, &Clock::default(), 1000).unwrap();
+        s.prepare(0, 64).unwrap();
+        assert_eq!(s.changes, [(0, 3, 0.4)]);
+        s.touch(&slot, &BTreeMap::from([(3, 0.65)])).unwrap();
+        s.prepare(64, 64).unwrap();
+        assert_eq!(s.changes, [(0, 3, 0.65)]);
+        s.prepare(128, 64).unwrap();
+        assert!(s.changes.is_empty());
+        assert!(s.touch(&slot, &BTreeMap::from([(3, f64::NAN)])).is_err());
+        s.touch(&slot, &BTreeMap::new()).unwrap();
+        s.prepare(192, 400).unwrap();
+        assert_eq!(s.changes, [(0, 3, 0.4), (308, 3, 0.8)]);
+        slot.automation
+            .entry(3)
+            .or_default()
+            .set(Point::new(0., 0.25));
+        let mut s = Schedule::new(&t, &slot, &Clock::default(), 1000).unwrap();
+        s.touch(&slot, &BTreeMap::from([(3, 0.65)])).unwrap();
+        s.prepare(480, 64).unwrap();
+        assert_eq!(s.changes, [(0, 3, 0.65)]);
+        s.touch(&slot, &BTreeMap::new()).unwrap();
+        s.prepare(544, 32).unwrap();
+        assert_eq!(s.changes, [(0, 3, 0.25)]);
     }
     #[test]
     fn revisions_keep_held_notes_and_release_even_the_last_deleted_voice() {
