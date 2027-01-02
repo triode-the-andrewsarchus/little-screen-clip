@@ -56,6 +56,15 @@ pub(super) fn with_choices(entry: &Entry, choices: &Choices, cancel: &AtomicBool
     if cancel.load(Ordering::Relaxed) {
         return Err("Metadata read cancelled".into());
     }
+    // Exercise the reader-to-menu contract on every format fixture.
+    #[cfg(test)]
+    for field in out.fields() {
+        let family = out.family.unwrap_or_else(|| sorting::family(entry));
+        assert!(
+            family.fields().contains(&field),
+            "{family:?} cannot display {field:?}"
+        );
+    }
     Ok(out)
 }
 
@@ -325,6 +334,7 @@ mod tests {
             let row = copy_summary(&root, &format!("arch.{ext}"));
             assert_eq!(row.count(Field::BlockVolume), Some(385), "{ext} {row:?}");
             assert_eq!(row.count(Field::BlockPalette), Some(5), "{ext}");
+            assert!(row.value(Field::Elements).is_none());
             assert!(row.value(Field::BlockEntities).is_some());
         }
         let world = copy_summary(&root, "arch.nbt");
@@ -1835,6 +1845,15 @@ fn should_work() {
         );
         assert_eq!(shapes.value(Field::Shapes), Some(&Value::Number(3)));
         assert_eq!(shapes.value(Field::Positions), Some(&Value::Number(15)));
+        assert!(matches!(
+            shapes.value(Field::Distance),
+            Some(Value::Signed(1..))
+        ));
+        let pin = record(
+            "pin.geojson",
+            r#"{"type":"Feature","geometry":{"type":"Point","coordinates":[0,0]},"properties":{}}"#,
+        );
+        assert!(pin.value(Field::Distance).is_none());
     }
 
     #[test]
@@ -2188,6 +2207,10 @@ fn should_work() {
         assert_eq!(cdr.value(Field::Pages), Some(&Value::Number(1)));
         let affinity = fixture_summary("harbor.afdesign");
         assert!(affinity.value(Field::Revision).is_some());
+        assert!(matches!(
+            affinity.value(Field::Version),
+            Some(Value::Version(_))
+        ));
         assert!(affinity.value(Field::Width).is_none());
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../little-clip-core/tests/fixtures");

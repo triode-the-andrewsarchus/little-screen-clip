@@ -55,12 +55,21 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     if input.family == Category::Gps {
         track(&document, out);
     }
-    let distance = document.features.iter().map(|f| f.distance_m).sum::<f64>();
-    out.measurement(
-        Field::Distance,
-        distance,
-        format!("{:.2} km", distance / 1000.0),
-    );
+    // A point map has no path length. Keep a genuine zero-length line
+    // distinct from a map without any lines or polygon boundaries.
+    if let Some(distance) = document
+        .features
+        .iter()
+        .filter(|f| matches!(f.kind, Kind::Line | Kind::Polygon))
+        .map(|f| f.distance_m)
+        .reduce(|total, d| total + d)
+    {
+        out.measurement(
+            Field::Distance,
+            distance,
+            format!("{:.2} km", distance / 1000.0),
+        );
+    }
     out.number(Field::Positions, document.points);
     out.number(Field::Shapes, document.shape_count());
     if !document.layers.is_empty() {

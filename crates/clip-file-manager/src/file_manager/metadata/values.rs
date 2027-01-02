@@ -149,6 +149,11 @@ impl Summary {
                 .join(" × ")
         };
         self.put(Field::Shape, Value::Dimensions(shape.to_vec()), text);
+    }
+
+    pub fn array_shape(&mut self, shape: &[usize]) {
+        self.shape(shape);
+        self.number(Field::Rank, shape.len());
         if let Some(n) = shape.iter().copied().try_fold(1usize, usize::checked_mul) {
             self.number(Field::Elements, n);
         }

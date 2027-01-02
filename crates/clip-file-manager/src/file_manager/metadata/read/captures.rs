@@ -217,7 +217,7 @@ fn tag(out: &mut Summary, doc: tags::Document) {
         tags::Document::Memory(m) => {
             out.text(Field::Protocol, &m.protocol);
             if let Some(v) = m.version {
-                out.number(Field::Version, v);
+                out.text(Field::Version, v.to_string());
             }
             out.number(Field::Rows, m.rows.len());
             out.number(Field::KnownBytes, m.coverage()[0]);

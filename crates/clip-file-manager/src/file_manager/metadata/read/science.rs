@@ -71,8 +71,7 @@ pub(super) fn datasets(
             out.number(Field::Height, *height);
         }
     } else {
-        out.shape(&first.shape);
-        out.number(Field::Rank, first.shape.len());
+        out.array_shape(&first.shape);
         out.text(Field::Dtype, &first.dtype);
         out.text(
             Field::DatasetNames,
@@ -136,8 +135,7 @@ fn standalone(file: &File, out: &mut Summary) -> Result<(), String> {
             .map(|n| usize::try_from(n.as_u64()?).ok())
             .collect::<Option<Vec<_>>>()
     {
-        out.shape(&shape);
-        out.number(Field::Rank, shape.len());
+        out.array_shape(&shape);
         out.number(Field::Datasets, 1);
         zarr_properties(out, &meta, &shape);
         if let Some(dtype) = meta["dtype"]

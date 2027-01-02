@@ -177,7 +177,7 @@ fn design(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     match input.ext {
         "afphoto" | "afpub" | "afdesign" => {
             let info = inspection::affinity_inventory(input.file)?;
-            out.number(Field::Version, info.version);
+            out.text(Field::Version, info.version.to_string());
             out.number(Field::Revision, info.revision);
             if let Some(t) = info.timestamp {
                 out.timestamp(Field::Saved, t)
