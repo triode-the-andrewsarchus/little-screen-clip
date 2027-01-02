@@ -2,6 +2,8 @@
 
 Press **F9**. Start with the routing or source controls. Trace the signal through the meters before adjusting effects. These examples show the real panels with audio and MIDI devices disconnected. Use the desktop for listening, capture and instrument input.
 
+Choose [Timeline](../Studios/timeline-user.md) to arrange audio, record a take or edit expressive notes in place.
+
 ## Live rig
 
 Follow an input through the processing chain to its output. Watch the level before and after each stage. Use bypass to hear which stage changes the sound. See [rig routing and noise](../workbench-instruments-user.md#live-rig-and-noise).

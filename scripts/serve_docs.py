@@ -153,9 +153,9 @@ class Renderer:
         self.path = path
         self.used = monotonic()
 
-    def draw(self, width, scale, events, wait=0):
+    def draw(self, width, scale, events, wait=0, modifiers=0):
         self.used = monotonic()
-        request = json.dumps(dict(width=width, scale=scale, events=events, wait=wait))
+        request = json.dumps(dict(width=width, scale=scale, events=events, wait=wait, modifiers=modifiers))
         timer = Timer(15, self.child.kill)
         timer.start()
         try:
@@ -213,7 +213,17 @@ class Server(ThreadingHTTPServer):
         if key.startswith('screen-'):
             allowed.update(('wheel', 'right-down', 'right-up', 'middle-down', 'middle-up', 'char',
                             'Backspace', 'Enter', 'Delete', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'))
+        modifiers = request.get('modifiers', 0)
+        timeline = key == 'screen-viewer-timeline'
+        if type(modifiers) is not int or not 0 <= modifiers <= (7 if timeline else 0):
+            raise ValueError('Invalid modifiers')
+        if timeline:
+            allowed.add('edit')
         for kind, x, y in events:
+            if kind == 'edit':
+                letters = 'bdzy' if modifiers & 2 else 'abdfglqs23456789'
+                if modifiers & 4 or type(x) is not int or not 0 <= x < 128 or chr(x).lower() not in letters:
+                    raise ValueError('Invalid editing key')
             if kind not in allowed or not (abs(x) < (65536 if kind == 'char' else 10000) and abs(y) < 10000):
                 raise ValueError('Invalid pointer event')
         width, scale = int(request['width']), float(request['scale'])
@@ -229,7 +239,7 @@ class Server(ThreadingHTTPServer):
             renderer = self.launcher.submit(Renderer, self.target, self.samples[key], key).result()
             self.sessions[token] = renderer
         try:
-            return token, renderer.draw(width, scale, events, 120 if new else 0)
+            return token, renderer.draw(width, scale, events, 120 if new else 0, modifiers)
         except (OSError, EOFError, struct.error):
             self.sessions.pop(token).close()
             raise

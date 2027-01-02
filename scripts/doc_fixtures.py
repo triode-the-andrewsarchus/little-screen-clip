@@ -46,6 +46,7 @@ SAMPLES = {
     'x3d': CORE / 'models/beacon.x3d',
     'e57': CORE / 'models/atrium.e57',
     'colmap': CORE / 'models/colmap/points3D.txt',
+    'timeline': FORMATS / 'workshop.aup',
     'resin': FORMATS / 'reef.ctb',
     'photon': FORMATS / 'reef.photon',
     'pwma': FORMATS / 'reef.pwma',

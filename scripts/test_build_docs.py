@@ -52,6 +52,18 @@ class UserGuideTests(unittest.TestCase):
         original = self.fixtures['sidecar'].with_suffix('.jpg')
         self.assertEqual(original.read_bytes(), (self.root / 'Coast/Coast-05.jpg').read_bytes())
 
+    def test_timeline_screen_uses_a_silent_read_only_project(self):
+        path = self.paths['screen-viewer-timeline']
+        self.assertEqual(path, self.fixtures['timeline'])
+        self.assertEqual([path], list(path.parent.iterdir()))
+        self.assertIn('<silentblockfile', path.read_text())
+        self.assertIn('title="Splice"', path.read_text())
+        command = screen_command(self.output, 'screen-viewer-timeline', path)
+        examples = command.index('/Examples')
+        self.assertEqual(command[examples-2:examples], ['--ro-bind', path.parent])
+        self.assertNotIn('/clip-plugin-worker', command)
+        self.assertNotIn('/dev/snd', command)
+
     def test_publication(self):
         sources = list(DOCS.rglob('*-user.md'))
         self.assertEqual(self.count, len(sources))
@@ -142,6 +154,28 @@ class UserGuideTests(unittest.TestCase):
                 self.assertTrue(headings.isdisjoint(index.ids))
                 if page.examples:
                     self.assertIn('#' + self.entries[page.examples[0]].anchor, page.links)
+
+    def test_only_timeline_accepts_editing_shortcuts(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        target = Path(directory.name)
+        folder = target / 'doc-fixtures'
+        folder.mkdir()
+        key = 'screen-viewer-timeline'
+        (folder / 'paths.json').write_text('{"screen-viewer-timeline": "."}')
+        request = dict(width=1200, scale=1, events=[['edit', ord('b'), 0]], modifiers=2)
+        with patch('serve_docs.Renderer') as renderer, Server(target, 0) as server:
+            renderer.return_value.key = key
+            token, _ = server.frame(key, request)
+            renderer.return_value.draw.assert_called_once_with(1200, 1., request['events'], 120, 2)
+            server.frame(key, dict(request, session=token, events=[['edit', ord('Z'), 0]], modifiers=3))
+            for mask, letter in ((2, 's'), (2, 'v'), (0, 'r'), (4, 'b'), (-1, 'b'), (8, 'b')):
+                with self.subTest(mask=mask, letter=letter), self.assertRaises(ValueError):
+                    server.frame(key, dict(request, events=[['edit', ord(letter), 0]], modifiers=mask))
+            for mask in (0, 2):
+                with self.assertRaises(ValueError):
+                    server.frame('screen-tool-finder', dict(request, modifiers=mask))
+            self.assertEqual(renderer.return_value.draw.call_count, 2)
 
     def test_sandbox_parent_outlives_the_first_request(self):
         # Linux kills --die-with-parent children when their launching thread exits.

@@ -2,6 +2,8 @@
 
 Open a file from its [preview strip](../File%20Manager/file-strips-user.md) to work with one source. The sample controls are live on the local server. Use the desktop to hear sound, send MIDI, copy selections or write an export.
 
+For more than one source, open the [timeline editor](timeline-user.md). The **Timeline** button takes the current recording or MIDI file into an arrangement.
+
 ## Audio
 
 Start in **Inspect & Slice**. Drag across a loud part of the sweep and zoom in on its edges. **Snap 0-Cross** moves the cut to a nearby zero crossing. **Loop** repeats the selection on the desktop. Use **Multi-region** to keep several cuts, or **Transients** to locate attacks. Check whether the copy and save buttons refer to the whole track or the selected region before exporting.

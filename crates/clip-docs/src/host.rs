@@ -21,9 +21,37 @@ struct Input {
     wait: u64,
     #[serde(default)]
     events: Vec<(String, f32, f32)>,
+    #[serde(default)]
+    modifiers: u8,
 }
 
-fn input_events(batch: Vec<(String, f32, f32)>) -> Result<Vec<Event>, String> {
+fn modifiers(mask: u8) -> egui::Modifiers {
+    egui::Modifiers {
+        shift: mask & 1 != 0,
+        ctrl: mask & 2 != 0,
+        command: mask & 2 != 0,
+        alt: mask & 4 != 0,
+        ..Default::default()
+    }
+}
+
+fn edit_key(code: f32, mods: egui::Modifiers) -> Result<char, String> {
+    let c = char::from_u32(code as u32).ok_or("Invalid shortcut")?;
+    let allowed = if mods.command {
+        "bdzy"
+    } else {
+        "abdfglqs23456789"
+    };
+    if mods.alt || !allowed.contains(c.to_ascii_lowercase()) {
+        return Err("Unsupported editing key".into());
+    }
+    Ok(c)
+}
+
+fn input_events(
+    batch: Vec<(String, f32, f32)>,
+    modifiers: egui::Modifiers,
+) -> Result<Vec<Event>, String> {
     let mut events = Vec::new();
     for (kind, x, y) in batch {
         let pos = pos2(x, y);
@@ -35,15 +63,23 @@ fn input_events(batch: Vec<(String, f32, f32)>) -> Result<Vec<Event>, String> {
                     .to_string(),
             ),
             "Enter" | "Backspace" | "Delete" | "ArrowLeft" | "ArrowRight" | "ArrowUp"
-            | "ArrowDown" => {
-                let key = egui::Key::from_name(&kind).ok_or("Unknown key")?;
+            | "ArrowDown" | "edit" => {
+                let name = if kind == "edit" {
+                    edit_key(x, modifiers)?.to_string()
+                } else {
+                    kind
+                };
+                let key = egui::Key::from_name(&name).ok_or("Unknown key")?;
                 events.extend([true, false].map(|pressed| Event::Key {
                     key,
                     physical_key: None,
                     pressed,
                     repeat: false,
-                    modifiers: egui::Modifiers::NONE,
+                    modifiers,
                 }));
+                if name.len() == 1 && !modifiers.command {
+                    events.push(Event::Text(name));
+                }
                 continue;
             }
             "move" => Event::PointerMoved(pos),
@@ -52,7 +88,7 @@ fn input_events(batch: Vec<(String, f32, f32)>) -> Result<Vec<Event>, String> {
                 phase: egui::TouchPhase::Move,
                 source: egui::MouseWheelSource::Wheel,
                 delta: vec2(x, y),
-                modifiers: egui::Modifiers::NONE,
+                modifiers,
             },
             "leave" => Event::PointerGone,
             "down" | "up" | "middle-down" | "middle-up" | "right-down" | "right-up" => {
@@ -64,7 +100,7 @@ fn input_events(batch: Vec<(String, f32, f32)>) -> Result<Vec<Event>, String> {
                         _ => egui::PointerButton::Primary,
                     },
                     pressed: kind.ends_with("down"),
-                    modifiers: egui::Modifiers::NONE,
+                    modifiers,
                 }
             }
             _ => return Err("Invalid pointer event".into()),
@@ -87,7 +123,9 @@ fn frame(
         Viewport::Screen => (input.width.clamp(960, 1800) as f32, 720., scale),
         Viewport::Graphics(_) => (1200., 720., 1.),
     };
-    let mut events = input_events(input.events)?;
+    let modifiers = modifiers(input.modifiers);
+    let mut events = input_events(input.events, modifiers)?;
+    events.insert(0, Event::ModifiersChanged(modifiers));
     let deadline = Instant::now() + Duration::from_millis(input.wait.min(5000));
     let mut output = egui::FullOutput::default();
     loop {
@@ -166,4 +204,38 @@ pub fn serve(
         frame(ctx, start, &mut viewport, input, &mut paint)?.write_to(&mut stdout)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn editing_keys_can_also_type_but_shortcuts_do_not_insert_text() {
+        let send = |c: char, mask| {
+            input_events(vec![("edit".into(), c as u32 as f32, 0.)], modifiers(mask))
+        };
+        let split = send('s', 0).unwrap();
+        assert!(matches!(
+            split[0],
+            Event::Key {
+                key: egui::Key::S,
+                pressed: true,
+                ..
+            }
+        ));
+        assert_eq!(split[2], Event::Text("s".into()));
+        let undo = send('Z', 3).unwrap();
+        assert_eq!(undo.len(), 2);
+        assert!(
+            matches!(undo[0], Event::Key{key:egui::Key::Z,modifiers,..} if modifiers.command && modifiers.shift)
+        );
+        assert!(send('5', 0).is_ok());
+        assert!(send('s', 2).is_err());
+        assert!(send('i', 2).is_err());
+        assert!(send('r', 0).is_err());
+        let drag = input_events(vec![("down".into(), 4., 5.)], modifiers(5)).unwrap();
+        assert!(
+            matches!(drag[0],Event::PointerButton{modifiers,..} if modifiers.shift && modifiers.alt)
+        );
+    }
 }

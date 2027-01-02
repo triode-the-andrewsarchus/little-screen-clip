@@ -101,6 +101,7 @@ async function mount(node, signal) {
   const canvas = node.querySelector('canvas');
   const status = node.querySelector('.status');
   const key = node.dataset.strip;
+  const timeline = key === 'screen-viewer-timeline';
   const screen = node.classList.contains('screen-example');
   let strip, timer, resize;
   signal.addEventListener('abort', () => {
@@ -140,9 +141,17 @@ async function mount(node, signal) {
       busy = true;
       const requested = screen ? 1200 : Math.max(340, Math.min(3840, Math.round(canvas.clientWidth)));
       try {
+        // A frame has one modifier state. Preserve gesture boundaries while
+        // the previous frame is in flight, including rapid repeated shortcuts.
+        const modifiers = queue[0]?.[3] ?? 0;
+        let count = 0;
+        while (count < 64 && queue[count]?.[3] === modifiers) {
+          if (queue[count++][0] === 'edit') break;
+        }
+        const events = queue.splice(0, count).map(([kind, x, y]) => [kind, x, y]);
         const response = await fetch('strip/' + key, {
           method: 'POST', headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({session, width: requested, scale, events: queue.splice(0, 64)}),
+          body: JSON.stringify({session, width: requested, scale, events, modifiers}),
           signal,
         });
         if (!response.ok) throw Error('Preview stopped responding');
@@ -168,10 +177,12 @@ async function mount(node, signal) {
         busy = false;
       }
     }
-    function submit(kind, x, y) {
+    function submit(kind, x, y, event) {
       activate(node);
       if (kind === 'move' && queue.at(-1)?.[0] === 'move') queue.pop();
-      queue.push([kind, x, y]);
+      const mask = timeline && event ? (event.shiftKey ? 1 : 0) |
+        (event.ctrlKey || event.metaKey ? 2 : 0) | (event.altKey ? 4 : 0) : 0;
+      queue.push([kind, x, y, mask]);
       until = performance.now() + (kind === 'leave' ? 350 : 1500);
       update();
     }
@@ -181,14 +192,19 @@ async function mount(node, signal) {
       canvas.addEventListener('wheel', event => {
         if (document.activeElement !== canvas || event.ctrlKey) return;
         event.preventDefault();
-        submit('wheel', -event.deltaX, -event.deltaY);
+        submit('wheel', -event.deltaX, -event.deltaY, event);
       }, {signal, passive: false});
       canvas.addEventListener('keydown', event => {
-        if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
-        if (event.key === 'Escape') return canvas.blur();
-        if (event.key.length === 1) submit('char', event.key.codePointAt(0), 0);
+        if (event.altKey || event.isComposing) return;
+        const command = event.ctrlKey || event.metaKey;
+        const shortcuts = command ? 'bdzy' : 'abdfglqs23456789';
+        if (timeline && event.key.length === 1 && shortcuts.includes(event.key.toLowerCase())) {
+          submit('edit', event.key.codePointAt(0), 0, event);
+        } else if (command && !(timeline && ['ArrowUp', 'ArrowDown'].includes(event.key))) return;
+        else if (event.key === 'Escape') return canvas.blur();
+        else if (event.key.length === 1) submit('char', event.key.codePointAt(0), 0);
         else if (['Backspace', 'Enter', 'Delete', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
-          submit(event.key, 0, 0);
+          submit(event.key, 0, 0, event);
         } else return;
         event.preventDefault();
       }, {signal});
@@ -204,7 +220,7 @@ async function mount(node, signal) {
         const x = (event.clientX - bounds.left) * width / bounds.width;
         const y = (event.clientY - bounds.top) * width / bounds.width;
         const prefix = screen && event.button === 1 ? 'middle-' : screen && event.button === 2 ? 'right-' : '';
-        submit(action === 'cancel' ? 'leave' : prefix + action, x, y);
+        submit(action === 'cancel' ? 'leave' : prefix + action, x, y, event);
       }, {signal});
     }
     resize = new ResizeObserver(() => {

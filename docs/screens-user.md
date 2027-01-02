@@ -35,6 +35,7 @@ Start with [the two hands and the physical display](Workbench/clipboard-user.md)
 | --- | --- |
 | Crop a photo, check layers or compare glyphs | [Images and fonts](Studios/images-user.md) |
 | Slice a recording, inspect notes or follow a cue | [Audio, MIDI and video](Studios/media-user.md) |
+| Arrange an Audacity project, subdivide beats or draw note bends | [Timeline editor](Studios/timeline-user.md) |
 | Read pages, chapters, messages or events | [Documents and reading](Studios/documents-user.md) |
 | Inspect rows, saved output or archive members | [Tables, notebooks and archives](Studios/data-user.md) |
 | Follow a track, orbit a model or inspect a toolpath | [Maps and models](Studios/spatial-user.md) |
