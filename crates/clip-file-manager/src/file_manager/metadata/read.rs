@@ -199,6 +199,7 @@ fn read_tags(
         | Category::VirtualDisk
         | Category::Archive
         | Category::Torrent => storage::read(input, out),
+        Category::Application => storage::application(input, out),
         Category::Embroidery => graphics::embroidery(input, out),
         Category::Chess => games::chess(input, out),
         Category::World | Category::Level | Category::GameResource => games::read(input, out),
@@ -2459,6 +2460,45 @@ enabled=PackedStringArray("res://addons/one/plugin.cfg", "res://addons/two/plugi
         assert_eq!(boot.cell(Field::ElTorito), "Yes");
         iso[catalog + 28] ^= 1;
         assert!(record("damaged.iso", &iso).value(Field::ElTorito).is_none());
+    }
+
+    #[test]
+    fn installer_metadata_routes_compound_arch_suffixes() {
+        use std::io::Write;
+        let mut tar = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        let fields=b"pkgname = harbor\npkgver = 9.1-3\ndepend = map\ndepend = tile\noptdepend = other\nsize = 7654\nlicense = MIT\nlicense = ISC\n";
+        header.set_mode(0o644);
+        header.set_size(fields.len() as u64);
+        tar.append_data(&mut header, ".PKGINFO", fields.as_slice())
+            .unwrap();
+        let source = tar.into_inner().unwrap();
+        let mut xz = xz2::write::XzEncoder::new(Vec::new(), 1);
+        xz.write_all(&source).unwrap();
+        let zst = zstd::stream::encode_all(source.as_slice(), 1).unwrap();
+        for (name, data) in [
+            ("file.PKG.TAR.XZ", xz.finish().unwrap()),
+            ("other.pkg.tar.zst", zst),
+        ] {
+            let row = record(name, &data);
+            assert_eq!(row.cell(Field::PackageName), "harbor");
+            assert_eq!(row.cell(Field::BuildNumber), "3");
+            assert_eq!(row.count(Field::Dependencies), Some(2));
+            assert_eq!(row.count(Field::InstalledSize), Some(7654));
+            assert_eq!(row.cell(Field::License), "MIT, ISC");
+        }
+    }
+
+    #[test]
+    fn installer_metadata_reads_debian_control_without_opening_the_payload() {
+        let r = fixture_summary("harbor.deb");
+        assert_eq!(r.cell(Field::PackageName), "harbor");
+        assert_eq!(r.cell(Field::Version), "1.3-2");
+        assert_eq!(r.cell(Field::BuildNumber), "2");
+        assert_eq!(r.cell(Field::Architecture), "all");
+        assert_eq!(r.cell(Field::Description), "Harbor vector sketchbook");
+        assert_eq!(r.count(Field::Dependencies), Some(1));
+        assert!(r.value(Field::InstalledSize).is_none());
     }
 
     #[test]

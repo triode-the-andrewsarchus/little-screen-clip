@@ -120,7 +120,7 @@ categories! {
     World => "Game worlds" [Title, Version, Regions, Chunks, MediaFormat, SpawnX, SpawnZ, GameMode, Generator, Seed, WorldDimensions, PackId, PackVersion, MinEngine],
     Level => "Level geometry" [MediaFormat, Title, Entities, Vertices, Faces, Shape, Regions, Resources, BlockVolume, BlockPalette, BlockEntities, GameEngine, Version, BrushCount, LightmapScale, BakedLights, CollisionHulls, PhysicsSolids, NavAreas, NavSurface, RootNode, Dependencies],
     GameResource => "Game resources" [MediaFormat, Title, Resources, Maps, Unpacked, Version, GameMode, Generator, Seed, SpawnX, SpawnZ, WorldDimensions, PackId, PackVersion, MinEngine, GameEngine, ShaderName, SurfaceProp, EngineVersion, Dependencies, Platforms, Plugins, GameGraphics, GameSounds, Models],
-    Application => "Applications & packages" [],
+    Application => "Applications & packages" [PackageName, Version, BuildNumber, Architecture, InstalledSize, License, Vendor, Description, Dependencies, MinimumOs],
     Firmware => "Firmware & boot files" [],
     Diagnostics => "Profiles & crash dumps" [],
     Disk => "Filesystem images" [Filesystem, Partitions, VolumeName, Capacity, BlockSize, MediaFormat, Allocated, PartitionTable, Bootable, EfiPartition, ElTorito],

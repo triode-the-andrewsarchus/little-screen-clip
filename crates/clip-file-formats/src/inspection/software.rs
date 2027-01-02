@@ -6,6 +6,7 @@ mod disk;
 mod filesystem;
 mod msi;
 pub mod packing;
+pub(super) mod summary;
 
 use super::{ImageThumbnail, Inspection, Report, sandbox};
 use little_clip_core::file_inventory::format_size;

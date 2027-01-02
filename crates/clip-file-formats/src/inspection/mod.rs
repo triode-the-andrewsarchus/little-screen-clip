@@ -35,7 +35,10 @@ pub use torrent::{Metainfo as TorrentInfo, metainfo as torrent_info};
 mod virtual_disk;
 pub mod visual;
 pub mod voxel;
-pub use software::{LIBARCHIVE_READER, packing};
+pub use software::{
+    LIBARCHIVE_READER, packing,
+    summary::{PackageInfo, package_info},
+};
 pub mod astronomy;
 mod correspondence;
 pub use correspondence::{HttpStats, http_stats};

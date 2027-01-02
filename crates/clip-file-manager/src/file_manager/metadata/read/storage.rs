@@ -135,3 +135,27 @@ fn archive(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     }
     Ok(())
 }
+
+pub(super) fn application(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
+    let extension = little_clip_core::file_format::inspection_extension(&input.entry.path);
+    let info = clip_file_formats::inspection::package_info(
+        input.file,
+        extension.as_deref().unwrap_or(input.ext),
+        input.cancel,
+    )?;
+    out.text(Field::PackageName, info.name);
+    out.text(Field::Version, info.version);
+    out.text(Field::BuildNumber, info.build);
+    out.text(Field::Architecture, info.architecture);
+    out.text(Field::License, info.license);
+    out.text(Field::Vendor, info.vendor);
+    out.text(Field::Description, info.description);
+    out.text(Field::MinimumOs, info.minimum);
+    if let Some(n) = info.size {
+        out.bytes(Field::InstalledSize, n);
+    }
+    if let Some(n) = info.dependencies {
+        out.number(Field::Dependencies, n);
+    }
+    Ok(())
+}

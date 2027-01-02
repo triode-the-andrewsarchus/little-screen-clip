@@ -40,27 +40,7 @@ pub(super) fn read(
     cancel: &AtomicBool,
 ) -> Result<(Package, Option<ImageThumbnail>), String> {
     file.rewind().map_err(|e| e.to_string())?;
-    let deadline = Instant::now() + Duration::from_secs(8);
-    let input = Guarded {
-        inner: file.take(512 << 20),
-        cancel,
-        deadline,
-    };
-    let decoder: Box<dyn Read + '_> = if ext == "pkg.tar.xz" {
-        let stream = xz2::stream::Stream::new_stream_decoder(96 << 20, xz2::stream::CONCATENATED)
-            .map_err(|e| e.to_string())?;
-        Box::new(xz2::read::XzDecoder::new_stream(input, stream))
-    } else {
-        let mut stream = zstd::stream::Decoder::new(input).map_err(|e| e.to_string())?;
-        stream.window_log_max(27).map_err(|e| e.to_string())?;
-        Box::new(stream)
-    };
-    let guarded = Guarded {
-        inner: decoder,
-        cancel,
-        deadline,
-    };
-    let mut stream = guarded.take(MAX_DECODED + 1);
+    let mut stream = compressed(file, ext, 512 << 20, cancel, 8)?.take(MAX_DECODED + 1);
     let mut state = Scan::default();
     let result = state.scan(&mut stream);
     if stream.limit() == 0 {
@@ -73,6 +53,75 @@ pub(super) fn read(
     }
     state.inventory.finish(&mut state.package);
     Ok((state.package, state.image))
+}
+
+// Both the full Arch reader and the small package manifests bound native
+// decoder memory, source bytes, wall time and decoded bytes independently.
+fn compressed<'a>(
+    file: &'a mut File,
+    ext: &str,
+    limit: u64,
+    cancel: &'a AtomicBool,
+    seconds: u64,
+) -> Result<impl Read + 'a, String> {
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    let input = Guarded {
+        inner: file.take(limit),
+        cancel,
+        deadline,
+    };
+    let decoder: Box<dyn Read + 'a> = match ext {
+        "pkg.tar.xz" | "control.tar.xz" => {
+            let stream =
+                xz2::stream::Stream::new_stream_decoder(96 << 20, xz2::stream::CONCATENATED)
+                    .map_err(|e| e.to_string())?;
+            Box::new(xz2::read::XzDecoder::new_stream(input, stream))
+        }
+        "pkg.tar.zst" | "control.tar.zst" => {
+            let mut stream = zstd::stream::Decoder::new(input).map_err(|e| e.to_string())?;
+            stream.window_log_max(27).map_err(|e| e.to_string())?;
+            Box::new(stream)
+        }
+        "control.tar.gz" => Box::new(flate2::read::GzDecoder::new(input)),
+        "control.tar.bz2" => Box::new(bzip2::read::BzDecoder::new(input)),
+        "control.tar" => Box::new(input),
+        _ => return Err("Unsupported package metadata compression".into()),
+    };
+    Ok(Guarded {
+        inner: decoder,
+        cancel,
+        deadline,
+    })
+}
+
+/// Read one small control file without decompressing the rest of the
+/// installation archive. The caller positions the pinned input at its TAR.
+pub(super) fn manifest(
+    file: &mut File,
+    ext: &str,
+    limit: u64,
+    name: &[u8],
+    cancel: &AtomicBool,
+) -> Result<String, String> {
+    let input = compressed(file, ext, limit.min(4 << 20), cancel, 2)?.take(8 << 20);
+    let mut archive = tar::Archive::new(input);
+    for item in archive.entries().map_err(|e| e.to_string())?.take(256) {
+        let mut item = item.map_err(|e| e.to_string())?;
+        let path = item.path_bytes();
+        if path.strip_prefix(b"./").unwrap_or(&path) != name {
+            continue;
+        }
+        if !item.header().entry_type().is_file() || item.size() > 512 << 10 {
+            return Err("Invalid or oversized package manifest".into());
+        }
+        let mut text = String::new();
+        item.read_to_string(&mut text).map_err(|e| e.to_string())?;
+        if text.len() as u64 != item.size() {
+            return Err("Truncated package manifest".into());
+        }
+        return Ok(text);
+    }
+    Err("Missing package metadata in archive prefix".into())
 }
 
 #[derive(Default)]
@@ -143,7 +192,7 @@ impl Scan {
     }
 }
 
-fn fields(package: &mut Package, name: &str, text: &str) {
+pub(super) fn fields(package: &mut Package, name: &str, text: &str) {
     if name == ".INSTALL" {
         package.field("Install script", text);
         return;
@@ -160,6 +209,7 @@ fn fields(package: &mut Package, name: &str, text: &str) {
             (_, "pkgdesc") => "Description",
             (_, "arch") => "Architecture",
             (_, "license") => "License",
+            (_, "size") => "Installed bytes",
             (_, "url") => "Homepage",
             (_, "depend") => "Depends",
             (_, "optdepend") => "Optional",
@@ -204,6 +254,9 @@ mod tests {
         output.write_all(&tar.into_inner().unwrap()).unwrap();
         let mut file = output.finish().unwrap();
         let token = AtomicBool::new(false);
+        let summary = super::super::summary::package_info(&mut file, "pkg.tar.xz", &token).unwrap();
+        assert_eq!(summary.name, "harbor");
+        assert_eq!(summary.dependencies, Some(2));
         let (pkg, _) = read(&mut file, "pkg.tar.xz", &token).unwrap();
         assert_eq!(
             pkg.fields,

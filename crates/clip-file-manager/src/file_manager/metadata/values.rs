@@ -100,6 +100,8 @@ impl Summary {
                 | Field::PackVersion
                 | Field::MinEngine
                 | Field::EngineVersion
+                | Field::BuildNumber
+                | Field::MinimumOs
                 | Field::HardwareVersion => Value::Version(Version(key)),
                 _ => Value::Text(key),
             };

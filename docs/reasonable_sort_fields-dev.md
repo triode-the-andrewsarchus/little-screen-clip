@@ -804,15 +804,15 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
 
 - [ ] System Packages, Disk Images, and Virtualization
   - [ ] Software Packages & Installers (DEB, RPM, MSI, AppX, MSIX, APK, CRX)
-    - [ ] Package / Application name
-    - [ ] Package version string
-    - [ ] Release / Build number
-    - [ ] Target CPU architecture (x86_64 / amd64, aarch64 / arm64, noarch)
-    - [ ] Installed / Unpacked disk footprint
-    - [ ] Software license (MIT, Apache-2.0, GPL-3.0, Proprietary)
-    - [ ] Maintainer / Vendor name
-    - [ ] Short summary / Package description
-    - [ ] Direct dependency count
+    - [x] Package / Application name Saved identity or display name only. Application packages can omit individual fields.
+    - [x] Package version string Natural numeric ordering of version components. No attempt to reproduce a particular package manager’s dependency resolver.
+    - [x] Release / Build number Includes the final [Debian](https://www.debian.org/doc/debian-policy/ch-controlfields.html) revision, Arch pkgrel and RPM release.
+    - [x] Target CPU architecture (x86_64 / amd64, aarch64 / arm64, noarch)
+    - [x] Installed / Unpacked disk footprint Installed-size estimates from Debian control (KiB), [Arch PKGINFO](https://man.archlinux.org/man/PKGINFO.5.en) and [RPM headers](https://rpm-software-management.github.io/rpm/manual/tags.html) (bytes).
+    - [x] Software license (MIT, Apache-2.0, GPL-3.0, Proprietary)
+    - [x] Maintainer / Vendor name
+    - [x] Short summary / Package description
+    - [x] Direct dependency count Debian Depends and Pre-Depends count each required group once. Arch counts direct depend entries. RPM excludes rpmlib requirements.
     - [ ] Minimum OS / SDK version required (e.g. min Android SDK)
   - [x] Disk Images & Optical Media (ISO, DMG, IMG)
     - [x] Volume label / Disc title

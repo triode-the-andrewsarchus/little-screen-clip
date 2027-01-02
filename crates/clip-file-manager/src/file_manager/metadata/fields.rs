@@ -782,6 +782,11 @@ fields! {
     HasComment => "Has comment" [123.0],
     SolidArchive => "Solid",
     Integrity => "Integrity check" [151.0],
+    PackageName => "Package" [164.0],
+    BuildNumber => "Build" [111.0],
+    InstalledSize => "Installed size" [134.0],
+    Description => "Description" [180.0],
+    MinimumOs => "Min OS / SDK" [136.0],
     Filename => "Filename",
 }
 
