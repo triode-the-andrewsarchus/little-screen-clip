@@ -8,7 +8,7 @@ use super::{
     Document, Id, Ink, Kind, Plan, Playback, Studio, capture,
     ports::{InputEvent, OutputLease, Ports},
 };
-use clip_timeline::midi::InputMode;
+use clip_timeline::{Sequence, midi::InputMode, pitch::Guide};
 use egui::Context;
 use std::time::{Duration, Instant};
 use take::Pass;
@@ -29,6 +29,7 @@ pub(super) struct Live {
     hear: bool,
     monitor: Option<Listening>,
     pass: Option<Pass>,
+    overlay: Option<(Sequence, Guide)>,
     event: events::Editor,
 }
 impl Default for Live {
@@ -49,6 +50,7 @@ impl Default for Live {
             hear: true,
             monitor: None,
             pass: None,
+            overlay: None,
             event: Default::default(),
         }
     }
@@ -110,6 +112,12 @@ impl Live {
         }
         Ok(())
     }
+    pub fn on_track(&self, id: Id) -> bool {
+        self.pass.as_ref().is_some_and(|pass| pass.row == id)
+    }
+    pub fn take_layer(&self, id: Id) -> Option<&(Sequence, Guide)> {
+        self.overlay.as_ref().filter(|_| self.on_track(id))
+    }
     pub fn recording(&self) -> bool {
         self.pass.is_some()
     }
@@ -168,6 +176,15 @@ impl Studio {
             }
         }
         self.poll_audio();
+        self.live.overlay = self.live.pass.as_ref().and_then(|p| {
+            let seq = &self.doc.project().track(p.row)?.sequence;
+            let take = p.preview(
+                self.player.as_ref().map_or(self.cursor, Playback::cursor),
+                seq,
+            )?;
+            let guide = Guide::new(&take);
+            Some((take, guide))
+        });
         let make = || Plan::input(self.doc.snapshot(), self.runtime.clone(), self.cursor);
         if let Err(error) = self.live.listen(make, &self.doc) {
             self.live.hear = false;

@@ -29,7 +29,7 @@ impl Studio {
         ink: Ink,
     ) {
         if t.kind == Kind::Instrument {
-            notes(ui, lane, session, t, tint, ink);
+            notes(ui, lane, session, t, tint, ink, &self.live);
         }
         let alpha = if self.automation { 0.32 } else { 1. };
         for c in &t.clips {
@@ -202,7 +202,15 @@ fn waveform(ui: &Ui, lane: Axis, c: &Clip, audio: &Audio, color: Color32) {
     }
 }
 
-fn notes(ui: &Ui, lane: Axis, s: &Session, t: &Track, tint: Color32, ink: Ink) {
+fn notes(
+    ui: &Ui,
+    lane: Axis,
+    s: &Session,
+    t: &Track,
+    tint: Color32,
+    ink: Ink,
+    live: &crate::arrangement::live::Live,
+) {
     let events = &t.sequence.events;
     let mut previous = f32::NEG_INFINITY;
     for e in events {
@@ -223,8 +231,14 @@ fn notes(ui: &Ui, lane: Axis, s: &Session, t: &Track, tint: Color32, ink: Ink) {
             previous = x;
         }
     }
+    let take = live
+        .take_layer(t.id)
+        .map_or(&[][..], |(seq, _)| seq.notes.as_slice());
     let notes = &t.sequence.notes;
-    if notes.is_empty() {
+    if live.on_track(t.id) && notes.is_empty() && take.is_empty() {
+        return;
+    }
+    if notes.is_empty() && take.is_empty() {
         text(
             ui,
             lane.rect.shrink(14.),
@@ -236,11 +250,16 @@ fn notes(ui: &Ui, lane: Axis, s: &Session, t: &Track, tint: Color32, ink: Ink) {
         return;
     }
     let clock = &s.project.clock;
-    let min = notes.iter().map(|n| n.key).min().unwrap_or(0) as f32;
-    let max = notes.iter().map(|n| n.key).max().unwrap_or(127) as f32;
+    let visible = notes.iter().chain(take).map(|n| n.key);
+    let min = visible.clone().min().unwrap_or(0) as f32;
+    let max = visible.max().unwrap_or(127) as f32;
     let scale = ((lane.rect.height() - 18.) / (max - min + 1.)).min(10.);
     let center = lane.rect.center().y;
-    for note in notes {
+    for (note, tint) in notes
+        .iter()
+        .map(|n| (n, tint))
+        .chain(take.iter().map(|n| (n, ink.red)))
+    {
         let y = center + ((min + max) * 0.5 - note.key as f32) * scale;
         let x = lane.bx(clock, note.beat);
         let end = lane.bx(clock, note.end());

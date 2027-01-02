@@ -1,7 +1,7 @@
 //! The first audio block that reaches the output supplies the origin. Ignore
 //! MIDI messages before that point and trim pre-roll without rewriting PCM.
 use super::{InputEvent, Instant, Kind, Playback, Studio, capture};
-use clip_timeline::{Clock, Id, MAX_TIME, Session, midi::Capture};
+use clip_timeline::{Clock, Id, MAX_TIME, Sequence, Session, midi::Capture};
 
 enum Source {
     Notes(Box<Capture>),
@@ -19,7 +19,18 @@ pub(super) struct Pass {
     pub peaks: Vec<f32>,
 }
 
+fn quantity(n: usize, singular: &str) -> String {
+    format!("{n} {singular}{}", if n == 1 { "" } else { "s" })
+}
+
 impl Pass {
+    pub fn preview(&self, at: f64, seq: &Sequence) -> Option<Sequence> {
+        let Source::Notes(capture) = &self.source else {
+            return None;
+        };
+        (capture.note_count() > 0)
+            .then(|| capture.preview(self.clock.beat(at.min(self.span.1)), seq))
+    }
     pub fn sync(&mut self, playback: Option<&Playback>) {
         if self.began.is_none() {
             self.began = playback.and_then(Playback::started);
@@ -34,9 +45,9 @@ impl Pass {
             if t < self.span.1 {
                 capture.push(self.clock.beat(t), &event.bytes)?;
                 self.status = format!(
-                    "{} notes   ·   {} messages",
-                    capture.note_count(),
-                    capture.event_count()
+                    "{}   ·   {}",
+                    quantity(capture.note_count(), "note"),
+                    quantity(capture.event_count(), "message")
                 );
             }
         }
@@ -166,7 +177,7 @@ impl Studio {
             .and_then(|()| pass.place_notes(self.doc.edit(), stop))
             .and_then(|n| self.doc.finish().map(|()| n));
         match result {
-            Ok(n) => self.status = format!("Recorded {n} notes"),
+            Ok(n) => self.status = format!("Recorded {}", quantity(n, "note")),
             Err(e) => {
                 self.doc.cancel();
                 self.warning = Some(e);

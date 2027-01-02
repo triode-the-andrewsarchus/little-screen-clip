@@ -96,6 +96,7 @@ impl Harmony {
         Some(Context {
             own,
             other,
+            recording: None,
             reference: self.reference,
             show_scale: !self.hide_scale,
             projection: Projection::new(&own.seq.tuning),
@@ -147,6 +148,7 @@ impl Projection {
 pub(super) struct Context<'a> {
     pub own: Layer<'a>,
     pub other: Option<Layer<'a>>,
+    pub recording: Option<Layer<'a>>,
     pub reference: Reference,
     pub show_scale: bool,
     pub projection: Projection,
@@ -156,8 +158,26 @@ impl<'a> Context<'a> {
         let own = self.own;
         let (layer, index) = match self.reference {
             Reference::Off => return None,
-            Reference::Entered => (own, own.guide.previous_entry(current.map(|n| n.id))?),
-            Reference::Earlier => (own, own.guide.before(current.map_or(beat, |n| n.beat))?),
+            Reference::Entered => {
+                let id = current.map(|n| n.id);
+                if let Some(take) = self.recording
+                    && let Some(i) = take.guide.previous_entry(id)
+                {
+                    (take, i)
+                } else {
+                    (own, own.guide.previous_entry(id)?)
+                }
+            }
+            Reference::Earlier => {
+                let at = current.map_or(beat, |n| n.beat);
+                [Some(own), self.recording]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|layer| Some((layer, layer.guide.before(at)?)))
+                    .max_by(|(a, i), (b, j)| {
+                        a.seq.notes[*i].beat.total_cmp(&b.seq.notes[*j].beat)
+                    })?
+            }
             Reference::Track(_) => {
                 let other = self.other?;
                 (other, other.guide.sounding(beat)?)
@@ -172,6 +192,7 @@ impl<'a> Context<'a> {
     pub fn in_scale(&self, row: f64) -> bool {
         let s = self.own.seq;
         !self.show_scale
+            || s.scale.degrees.is_empty()
             || (s
                 .scale
                 .contains(row.round() as i32, s.tuning.cents.len() - 1)

@@ -17,8 +17,13 @@ impl Studio {
         let color = if armed || running { ink.red } else { ink.soft };
         if ui
             .add(
-                egui::Button::new(RichText::new(format!("● {title}")).color(color))
-                    .selected(running),
+                egui::Button::new(RichText::new(format!("● {title}")).color(color)).fill(
+                    if running {
+                        ink.panel.lerp_to_gamma(ink.red, 0.12)
+                    } else {
+                        ink.raised
+                    },
+                ),
             )
             .on_hover_text(
                 "Record the armed track  ·  R\nDrag on the ruler first to punch into a range.",
@@ -90,6 +95,24 @@ impl Studio {
         self.live.shown = shown;
     }
     fn live_status(&mut self, ui: &mut Ui, ink: Ink) {
+        // Keep Record and Stop under the same pointer as the meters appear.
+        ui.horizontal(|ui| {
+            if self.live.recording() {
+                if ui.button("Stop & keep take").clicked() {
+                    self.stop();
+                }
+            } else if ui
+                .add_enabled(self.live.armed == self.track, egui::Button::new("● Record"))
+                .clicked()
+            {
+                self.toggle_record();
+            }
+            let origin = self.live.pass.as_ref().map_or(self.cursor, |p| p.span.0);
+            ui.small(self.selection.map_or_else(
+                || format!("From {}", timecode(origin)),
+                |(a, b)| format!("Punch   {}  –  {}", timecode(a), timecode(b)),
+            ));
+        });
         if let Some(pass) = &self.live.pass {
             ui.horizontal(|ui| {
                 ui.colored_label(ink.red, "●");
@@ -105,22 +128,6 @@ impl Studio {
                 );
             }
         }
-        ui.horizontal(|ui| {
-            if self.live.recording() {
-                if ui.button("Stop & keep take").clicked() {
-                    self.stop();
-                }
-            } else if ui
-                .add_enabled(self.live.armed == self.track, egui::Button::new("● Record"))
-                .clicked()
-            {
-                self.toggle_record();
-            }
-            ui.small(self.selection.map_or_else(
-                || format!("From {}", timecode(self.cursor)),
-                |(a, b)| format!("Punch   {}  –  {}", timecode(a), timecode(b)),
-            ));
-        });
     }
 }
 
@@ -133,7 +140,11 @@ impl Live {
             } else {
                 RichText::new("Arm")
             };
-            if ui.selectable_label(armed, label).clicked() {
+            let mut button = egui::Button::new(label);
+            if armed {
+                button = button.fill(ink.panel.lerp_to_gamma(ink.red, 0.12));
+            }
+            if ui.add(button).clicked() {
                 self.armed = (!armed).then_some(row);
             }
             ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
@@ -405,7 +416,7 @@ impl Live {
         p.rect_filled(area, 0, ink.red.gamma_multiply(0.2));
         p.hline(x..=end, lane.rect.bottom() - 1., (2., ink.red));
         p.text(
-            lane.rect.left_top() + egui::vec2(7., 5.),
+            lane.rect.intersect(ui.clip_rect()).left_top() + egui::vec2(7., 5.),
             egui::Align2::LEFT_TOP,
             format!("●  {}", pass.status),
             egui::FontId::monospace(12.),

@@ -7,9 +7,13 @@ use egui::{Mesh, Rect, Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2};
 
 impl Studio {
     pub(super) fn draw_roll(&mut self, ui: &mut Ui, b: Board<'_>, project: &Project, ink: Ink) {
-        let Some(c) = self.roll.harmony.guide(project, b.id) else {
+        let Some(mut c) = self.roll.harmony.guide(project, b.id) else {
             return;
         };
+        c.recording = self
+            .live
+            .take_layer(b.id)
+            .map(|(seq, guide)| Layer { seq, guide });
         let axis = b.axis;
         let mut plane = ui.new_child(UiBuilder::new().id_salt("note-body").max_rect(axis.rect));
         plane.shrink_clip_rect(axis.rect);
@@ -68,6 +72,18 @@ impl Studio {
                 ghost: false,
             },
         );
+        if let Some(layer) = c.recording {
+            self.ribbons(
+                &plane,
+                &Score {
+                    b,
+                    c: &c,
+                    layer,
+                    ink,
+                    ghost: false,
+                },
+            );
+        }
         self.roll.draw_selection(&plane, b, ink);
         if let Some((key, right)) = touched {
             self.roll.key = key;
