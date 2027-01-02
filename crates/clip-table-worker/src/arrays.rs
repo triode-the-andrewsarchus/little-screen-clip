@@ -32,6 +32,9 @@ struct Field {
     axes: Vec<String>,
     dtype: &'static str,
     units: String,
+    compression: String,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    coverage: std::collections::BTreeMap<String, String>,
     detail: String,
     numeric: bool,
     #[serde(skip)]
@@ -85,6 +88,9 @@ fn packet(bytes: Arc<[u8]>, ext: &str, selection: Option<(usize, &[u64], u64)>) 
     };
     // Match the specialist reader's stable sort of planes ahead of vectors.
     items.sort_by_key(|item| item.shape.len() < 2);
+    if let Some(first) = items.first_mut() {
+        hdf::coverage(&file, first);
+    }
     // Stay below its 700 kB escaped metadata budget, including spaces,
     // null weather data and Unicode escapes in the reference representation.
     if serde_json::to_vec(&items).ok()?.len() > 100_000 {

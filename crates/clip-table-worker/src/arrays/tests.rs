@@ -26,6 +26,8 @@ fn catalogs_preserve_group_names_coordinates_and_scalar_order() {
     assert_eq!(nc4.items[0].name, "/surge");
     assert_eq!(nc4.items[1].name, "/time");
     assert_eq!(nc4.items[0].units, "m");
+    assert_eq!(nc4.items[0].compression, "None");
+    assert_eq!(catalog.items[0].compression, "None");
 }
 
 #[test]

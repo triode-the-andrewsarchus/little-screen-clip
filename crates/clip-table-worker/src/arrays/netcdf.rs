@@ -106,6 +106,8 @@ fn field(file: &Hdf5File, var: &NcVariable) -> Option<Field> {
         axes,
         dtype,
         units,
+        coverage: Default::default(),
+        compression: hdf::compression(file, &source)?,
         numeric: true,
         detail,
         source,

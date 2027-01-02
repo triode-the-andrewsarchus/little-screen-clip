@@ -32,7 +32,14 @@ def attributes(items):
     return "\n".join(f"{clean(k)} = {clean(v, 256)}" for k, v in itertools.islice(items, 24))
 
 
-def register(name, shape, dtype, read, *, axes=(), detail="", units="", weather=None):
+def coverage(attributes):
+    keys = ("time_coverage_start", "time_coverage_end", "geospatial_lat_min",
+            "geospatial_lat_max", "geospatial_lon_min", "geospatial_lon_max")
+    return {k: clean(attributes[k], 256) for k in keys if k in attributes}
+
+
+def register(name, shape, dtype, read, *, axes=(), detail="", units="", weather=None,
+             compression="", bounds=None):
     global budget, limited
     shape = list(map(int, shape))
     if len(shape) > 32 or any(d < 0 or d > 2**53 for d in shape):
@@ -45,6 +52,10 @@ def register(name, shape, dtype, read, *, axes=(), detail="", units="", weather=
     item = dict(name=clean(name, 500), shape=shape, dtype=clean(dtype), axes=axes,
                 detail=clean(detail, 4096), units=clean(units), weather=weather,
                 numeric=read is not None and all(shape))
+    if compression:
+        item['compression'] = clean(compression)
+    if bounds:
+        item['coverage'] = bounds
     budget += len(json.dumps(item))
     catalog.append((item, read))
 
@@ -56,6 +67,7 @@ def numeric(dtype):
 def hdf5(matlab=False):
     import h5py
     db = h5py.File(PATH, "r")
+    bounds = coverage(db.attrs)
 
     def visit(name, obj):
         if len(catalog) >= 512:
@@ -81,7 +93,8 @@ def hdf5(matlab=False):
         if not safe:
             detail += "\nExternal, virtual or null dataset · metadata only"
         register(name, shape, obj.dtype, read if safe and numeric(obj.dtype) else None,
-                 detail=detail, axes=axes, units=obj.attrs.get("units", ""))
+                 detail=detail, axes=axes, units=obj.attrs.get("units", ""),
+                 compression=obj.compression or "None", bounds=bounds | coverage(obj.attrs))
 
     db.visititems(visit)
     return "HDF5", attributes(db.attrs.items())
@@ -113,6 +126,7 @@ def hdf4():
 def netcdf():
     from netCDF4 import Dataset
     db = Dataset(PATH, "r")
+    bounds = coverage(db.__dict__)
 
     def attrs(obj):
         return attributes((k, obj.getncattr(k)) for k in obj.ncattrs())
@@ -120,7 +134,11 @@ def netcdf():
     def visit(group):
         for var in group.variables.values():
             name = group.path.rstrip("/") + "/" + var.name
+            filters = var.filters() or {}
+            codec = next((k for k in ("zlib", "szip", "zstd", "bzip2", "blosc") if filters.get(k)), None)
             register(name, var.shape, var.dtype, var.__getitem__ if numeric(var.dtype) else None,
+                     compression="Gzip" if codec == "zlib" else (codec or "None"),
+                     bounds=bounds | coverage(var.__dict__),
                      axes=var.dimensions, detail=attrs(var), units=getattr(var, "units", ""))
         for child in group.groups.values():
             visit(child)
@@ -170,6 +188,7 @@ def zarr_store():
     import zarr
     store = zarr.storage.ZipStore(PATH, mode="r")
     db = zarr.open(store=store, mode="r", use_consolidated=False)
+    bounds = coverage(db.attrs)
     members = [("", db)] if isinstance(db, zarr.Array) else db.members(max_depth=None)
     for name, var in sorted(members):
         if not isinstance(var, zarr.Array):
@@ -178,7 +197,11 @@ def zarr_store():
         codecs = meta.get("codecs") or meta.get("compressor") or "none"
         detail = f"Chunks · {var.chunks}\nCodecs · {clean(codecs, 512)}\n{attributes(var.attrs.items())}"
         axes = meta.get("dimension_names") or var.attrs.get("_ARRAY_DIMENSIONS", [])
+        names = [c.get("name") for c in (meta.get("codecs") or [])]
+        names = [n for n in names if n and n not in ("transpose", "bytes", "crc32c")]
+        codec = (meta.get("compressor") or {}).get("id") or ", ".join(names) or "None"
         register(name or "/", var.shape, var.dtype, var if numeric(var.dtype) else None,
+                 compression=codec, bounds=bounds | coverage(var.attrs),
                  axes=axes, detail=detail, units=var.attrs.get("units", ""))
     return f"Zarr v{db.metadata.zarr_format}", attributes(db.attrs.items())
 

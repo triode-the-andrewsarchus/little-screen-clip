@@ -135,6 +135,61 @@ fn attrs(file: &Hdf5File, address: u64, mut attrs: Vec<Attribute>) -> Option<Str
     Some(attributes(&fields))
 }
 
+/// Only read metadata from the pinned file. Do not resolve filter plugins
+/// or inflate chunks to determine their storage method.
+pub(super) fn compression(file: &Hdf5File, source: &Dataset) -> Option<String> {
+    use hdf5_reader::messages::filter_pipeline::{
+        FILTER_DEFLATE, FILTER_FLETCHER32, FILTER_SHUFFLE, FILTER_SZIP,
+    };
+    let header = file.get_or_parse_header(source.address()).ok()?;
+    let mut names = Vec::new();
+    for message in &header.messages {
+        if let HdfMessage::FilterPipeline(p) = message {
+            for filter in &p.filters {
+                names.push(match filter.id {
+                    FILTER_DEFLATE => "Gzip".into(),
+                    FILTER_SZIP => "Szip".into(),
+                    32000 => "LZF".into(),
+                    FILTER_SHUFFLE | FILTER_FLETCHER32 => continue,
+                    id => filter
+                        .name
+                        .as_deref()
+                        .filter(|name| !name.is_empty())
+                        .map_or_else(|| format!("Filter {id}"), |name| clean(name, 64)),
+                });
+            }
+        }
+    }
+    Some(if names.is_empty() {
+        "None".into()
+    } else {
+        names.join(", ")
+    })
+}
+
+pub(super) fn coverage(file: &Hdf5File, first: &mut Field) {
+    let Ok(root) = file.root_group() else {
+        return;
+    };
+    let Ok(global) = root.attributes() else {
+        return;
+    };
+    for a in global.iter().chain(first.source.attributes().iter()) {
+        if matches!(
+            a.name.as_str(),
+            "time_coverage_start"
+                | "time_coverage_end"
+                | "geospatial_lat_min"
+                | "geospatial_lat_max"
+                | "geospatial_lon_min"
+                | "geospatial_lon_max"
+        ) && let Some(value) = attr_value(a)
+        {
+            first.coverage.insert(a.name.clone(), clean(&value, 256));
+        }
+    }
+}
+
 fn labels(raw: &[Attribute], rank: usize, matlab: bool) -> Option<Vec<String>> {
     let mut axes = raw
         .iter()
@@ -187,6 +242,8 @@ fn field(file: &Hdf5File, name: String, source: Dataset, matlab: bool) -> Option
         axes,
         dtype,
         units,
+        coverage: Default::default(),
+        compression: compression(file, &source)?,
         numeric: true,
         detail,
         source,
