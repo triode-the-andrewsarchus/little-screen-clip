@@ -3,6 +3,7 @@
 //! the device callback.
 mod audio;
 mod chain;
+mod listen;
 pub use chain::Chain;
 mod routing;
 mod sampler;
@@ -26,6 +27,10 @@ pub const BLOCK: usize = 512;
 pub trait Processor: Send + std::any::Any {
     fn latency(&self) -> usize;
     fn finish(&mut self, _cancel: &AtomicBool) -> Result<(), String> {
+        Ok(())
+    }
+    /// Channel input arriving before the next block, on the producer thread.
+    fn input(&mut self, _message: &[u8]) -> Result<(), String> {
         Ok(())
     }
     fn instrument(&self) -> bool {
@@ -66,6 +71,7 @@ impl Window {
 
 struct Row {
     voices: Voices,
+    live: Option<Box<Monitor>>,
     pan: Frame,
     tone: Tone,
     rack: Option<Box<dyn Processor>>,
@@ -95,6 +101,7 @@ impl Row {
         clips.sort_by(|&a, &b| track.clips[b].start.total_cmp(&track.clips[a].start));
         let incoming = delay - rack.as_ref().map_or(0, |p| p.latency());
         Ok(Self {
+            live: None,
             voices: Voices::new(&track.sequence, &s.project.clock, rate, monitor)?,
             pan: pan(track, mono),
             tone: Tone::new(rate, track.eq),
@@ -137,6 +144,9 @@ impl Row {
             w,
             out,
         )?;
+        if let Some(live) = &mut self.live {
+            live.mix(&s.media, out)?;
+        }
         if let Some(processor) = self.rack.as_mut() {
             processor.process(w.at - self.incoming as i64, out, cancel)?;
         }

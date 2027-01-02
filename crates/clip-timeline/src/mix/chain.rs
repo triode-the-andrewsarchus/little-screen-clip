@@ -84,6 +84,12 @@ impl<T: Processor> Processor for Chain<T> {
     fn instrument(&self) -> bool {
         !self.instruments.is_empty()
     }
+    fn input(&mut self, message: &[u8]) -> Result<(), String> {
+        for stage in self.instruments.iter_mut().chain(&mut self.inserts) {
+            stage.processor.input(message)?;
+        }
+        Ok(())
+    }
     fn finish(&mut self, cancel: &AtomicBool) -> Result<(), String> {
         for s in self.instruments.iter_mut().chain(&mut self.inserts) {
             s.processor.finish(cancel)?;
