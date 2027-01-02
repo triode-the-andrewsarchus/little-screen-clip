@@ -252,6 +252,15 @@ impl Renderer {
         }
         Ok(())
     }
+    /// Includes solo propagation through sends and buses.
+    pub fn audible(&self, id: Id) -> bool {
+        self.session
+            .project
+            .tracks
+            .iter()
+            .position(|t| t.id == id)
+            .is_some_and(|i| self.graph.active[i])
+    }
     pub fn peaks(&self) -> impl Iterator<Item = (Id, Frame)> + '_ {
         self.session
             .project

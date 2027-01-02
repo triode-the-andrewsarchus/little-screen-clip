@@ -73,6 +73,10 @@ impl Files {
 
 impl Studio {
     pub(super) fn open_dialog(&mut self, purpose: Purpose) {
+        if self.live.recording() {
+            self.warning = Some("Stop recording before importing or exporting.".into());
+            return;
+        }
         let p = self.doc.project();
         let mut path = self.files.folder.clone();
         if let Purpose::Save(format) = purpose {
@@ -103,7 +107,7 @@ impl Studio {
         });
     }
     pub(super) fn save(&mut self) {
-        if self.files.pending.is_some() || self.files.waiting.is_some() {
+        if self.writes_pending() {
             return;
         }
         if let Some(source) = self.files.replace.clone() {

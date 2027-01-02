@@ -1,15 +1,18 @@
 //! Timeline-only audio and note editing shared by both desktop hosts.
 mod arrange;
 mod bridge;
+mod capture;
 mod chrome;
 mod document;
 mod files;
 pub(crate) mod handoff;
 pub(crate) mod input;
 mod inspector;
+mod live;
 mod output;
 mod pads;
 mod playback;
+mod ports;
 mod rack;
 mod roll;
 mod signal;
@@ -46,6 +49,7 @@ pub struct Studio {
     repeat: bool,
     follow: bool,
     player: Option<Playback>,
+    live: live::Live,
     playing_revision: u64,
     peaks: std::collections::HashMap<Id, f32>,
     drag: Option<arrange::Drag>,
@@ -91,6 +95,7 @@ impl Studio {
             repeat: false,
             follow: true,
             player: None,
+            live: Default::default(),
             playing_revision: 0,
             peaks: Default::default(),
             drag: None,
@@ -100,10 +105,13 @@ impl Studio {
         }
     }
     pub fn has_unsaved_changes(&self) -> bool {
-        self.doc.dirty() || self.rack.pending()
+        self.doc.dirty() || self.rack.pending() || self.live.recording()
     }
     pub fn writes_pending(&self) -> bool {
-        self.files.pending.is_some() || self.files.waiting.is_some() || self.rack.pending()
+        self.files.pending.is_some()
+            || self.files.waiting.is_some()
+            || self.rack.pending()
+            || self.live.recording()
     }
     pub fn source(&self) -> Option<FileSource> {
         self.files.source.clone()
@@ -123,11 +131,15 @@ impl Studio {
         self.files.replace = None;
     }
     pub fn stop(&mut self) {
+        self.finish_pass();
         self.player = None;
         self.audition = None;
         self.peaks.clear();
     }
     fn seek(&mut self, time: f64) {
+        if self.live.recording() {
+            self.stop();
+        }
         self.cursor = time.clamp(-clip_timeline::MAX_TIME, clip_timeline::MAX_TIME);
         self.home = self.cursor;
         if self.player.is_some() {
@@ -139,13 +151,15 @@ impl Studio {
         (p.start(), p.end().max(p.clock.seconds(p.clock.bar())))
     }
     fn plan(&self) -> Plan {
-        Plan {
+        let mut plan = Plan {
             session: self.doc.snapshot(),
             runtime: self.runtime.clone(),
             range: self.selection.unwrap_or_else(|| self.duration()),
             repeat: self.repeat,
             include_tails: self.selection.is_none(),
-        }
+        };
+        self.live.adjust(&mut plan);
+        plan
     }
     fn play(&mut self) {
         let plan = self.plan();
@@ -154,10 +168,15 @@ impl Studio {
             self.cursor = a;
         }
         self.playing_revision = self.doc.id();
-        self.player = Some(Playback::play(plan, self.cursor));
+        self.player = None;
+        self.player = Some(Playback::play_wired(
+            plan,
+            self.cursor,
+            self.live.output(&self.doc),
+        ));
     }
     fn toggle_play(&mut self) {
-        if self.player.is_some() {
+        if self.player.is_some() || self.live.recording() {
             self.stop()
         } else {
             self.play()
@@ -195,6 +214,7 @@ impl Studio {
     pub fn tick(&mut self, ctx: &Context) {
         self.poll_files();
         self.tick_rack(ctx);
+        self.tick_live(ctx);
         self.tick_player();
         self.tick_audition();
         if self.player.is_some() || self.audition.is_some() || self.files.busy() {
@@ -219,6 +239,7 @@ impl Studio {
         self.arrange_and_roll(ui, rect, ink);
         self.footer(ui, ink);
         self.device_windows(&ctx, ink);
+        self.io_window(&ctx, ink);
         self.file_dialog(ui, palette);
         if !ui.input(|i| i.pointer.any_down()) {
             self.drag = None;

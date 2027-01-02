@@ -203,6 +203,26 @@ fn waveform(ui: &Ui, lane: Axis, c: &Clip, audio: &Audio, color: Color32) {
 }
 
 fn notes(ui: &Ui, lane: Axis, s: &Session, t: &Track, tint: Color32, ink: Ink) {
+    let events = &t.sequence.events;
+    let mut previous = f32::NEG_INFINITY;
+    for e in events {
+        let x = lane.bx(&s.project.clock, e.beat);
+        if x < lane.rect.left() || x > lane.rect.right() || x < previous + 3. {
+            continue;
+        }
+        ui.painter()
+            .vline(x, lane.rect.top()..=lane.rect.top() + 9., (2., ink.warm));
+        if x >= previous + 100. {
+            ui.painter().text(
+                pos2(x + 3., lane.rect.top() + 1.),
+                Align2::LEFT_TOP,
+                crate::arrangement::live::label(&e.data),
+                egui::FontId::monospace(10.),
+                ink.warm,
+            );
+            previous = x;
+        }
+    }
     let notes = &t.sequence.notes;
     if notes.is_empty() {
         text(

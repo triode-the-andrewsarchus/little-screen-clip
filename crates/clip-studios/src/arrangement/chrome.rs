@@ -12,21 +12,11 @@ use little_clip_core::palette::AppPalette;
 
 impl Studio {
     pub(super) fn shortcuts(&mut self, ctx: &Context, close: &mut bool) {
-        let cmd = Modifiers::COMMAND;
         let none = Modifiers::NONE;
         let key = |m, k| ctx.input_mut(|i| i.consume_key(m, k));
-        if key(cmd | Modifiers::SHIFT, Key::Z) || key(cmd, Key::Y) {
-            self.doc.redo();
-        } else if key(cmd, Key::Z) {
-            self.doc.undo();
-        }
-        if key(cmd | Modifiers::SHIFT, Key::S) {
-            self.open_dialog(Purpose::Save(Format::Project));
-        } else if key(cmd, Key::S) {
-            self.save();
-        }
-        if key(cmd, Key::I) {
-            self.import_dialog();
+        self.file_keys(ctx);
+        if key(none, Key::R) {
+            self.toggle_record();
         }
         if key(none, Key::Space) {
             self.toggle_play();
@@ -55,6 +45,23 @@ impl Studio {
             self.edit_keys(ctx);
         }
     }
+    fn file_keys(&mut self, ctx: &Context) {
+        let cmd = Modifiers::COMMAND;
+        let key = |m, k| ctx.input_mut(|i| i.consume_key(m, k));
+        if key(cmd | Modifiers::SHIFT, Key::Z) || key(cmd, Key::Y) {
+            self.doc.redo();
+        } else if key(cmd, Key::Z) {
+            self.doc.undo();
+        }
+        if key(cmd | Modifiers::SHIFT, Key::S) {
+            self.open_dialog(Purpose::Save(Format::Project));
+        } else if key(cmd, Key::S) {
+            self.save();
+        }
+        if key(cmd, Key::I) {
+            self.import_dialog();
+        }
+    }
     fn edit_keys(&mut self, ctx: &Context) {
         let key = |m, k| ctx.input_mut(|i| i.consume_key(m, k));
         if key(Modifiers::NONE, Key::S) || key(Modifiers::COMMAND, Key::E) {
@@ -67,7 +74,7 @@ impl Studio {
     fn escape(&mut self, close: &mut bool) {
         if self.drag.take().is_some() {
             self.doc.cancel();
-        } else if self.player.is_some() {
+        } else if self.player.is_some() || self.live.recording() {
             self.stop();
         } else if self.roll.active().is_some() {
             self.roll.close();
@@ -281,13 +288,14 @@ impl Studio {
             self.stop();
             self.cursor = self.home;
         }
+        self.record_controls(ui, ink);
         if ink
             .icon(
                 ui,
                 Icon::Repeat,
                 "Loop the selection or arrangement  ·  L",
-                self.repeat,
-                true,
+                self.repeat && !self.live.recording(),
+                !self.live.recording(),
             )
             .clicked()
         {

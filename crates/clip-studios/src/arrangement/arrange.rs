@@ -152,6 +152,7 @@ impl Studio {
                 grid.painter().vline(x, lane.rect.y_range(), (1., line));
             }
             self.content(&grid, lane, &data, t, tint, ink);
+            self.live.draw(&grid, t.id, lane, self.cursor, ink);
         }
         if data.project.tracks.is_empty() {
             text(
@@ -183,7 +184,7 @@ impl Studio {
                 vec2(if selected { 4. } else { 2. }, rect.height()),
             ),
             0,
-            tint,
+            self.live.arm_color(t.id, ink).unwrap_or(tint),
         );
         if let Some(&peak) = self.peaks.get(&t.id) {
             paint::meter(ui, rect, peak, ink);

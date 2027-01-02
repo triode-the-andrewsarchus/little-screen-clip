@@ -2438,6 +2438,7 @@ dependencies = [
  "little-clip-ops",
  "little-clip-render",
  "little-clip-scene",
+ "midir",
  "ndarray",
  "ort",
  "oxipng",

@@ -1,5 +1,7 @@
 //! The display, render and device clocks are independent. Only the consumer
 //! moves the playhead. A late worker yields silence, never a blocking wait.
+mod midi;
+use super::ports::OutputLease;
 use super::signal::{Mode, Runtime};
 use clip_timeline::{
     Id, Session,
@@ -11,9 +13,9 @@ use std::{
     collections::HashMap,
     sync::{
         Arc, LazyLock, Mutex,
-        atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 static MIX: LazyLock<BackgroundJobs> =
@@ -62,6 +64,8 @@ impl Plan {
 
 struct Meter {
     frame: AtomicI64,
+    epoch: Instant,
+    start_ns: AtomicU64,
     active: AtomicBool,
     underflows: AtomicU32,
     master: AtomicU32,
@@ -72,6 +76,8 @@ impl Meter {
     fn new(session: &Session, first: i64) -> Self {
         Self {
             frame: AtomicI64::new(first),
+            epoch: Instant::now(),
+            start_ns: AtomicU64::default(),
             active: AtomicBool::new(true),
             underflows: AtomicU32::default(),
             master: AtomicU32::default(),
@@ -83,6 +89,12 @@ impl Meter {
                 .collect(),
             update: Mutex::new(None),
         }
+    }
+    fn started(&self) -> Option<Instant> {
+        self.start_ns
+            .load(Ordering::Acquire)
+            .checked_sub(1)
+            .map(|ns| self.epoch + Duration::from_nanos(ns))
     }
     fn measure(&self, renderer: &Renderer) {
         for (id, [a, b]) in renderer.peaks() {
@@ -111,6 +123,8 @@ impl Default for Block {
 struct Reader {
     clock: Arc<Meter>,
     stream: Consumer<Block>,
+    stamps: Option<Producer<Instant>>,
+    next_time: Option<Instant>,
     rate: rodio::SampleRate,
     block: Block,
     at: usize,
@@ -120,6 +134,21 @@ struct Reader {
 impl Reader {
     fn next_block(&mut self) -> bool {
         if let Ok(block) = self.stream.pop() {
+            let now = Instant::now();
+            if self.next_time.is_none() {
+                self.clock.start_ns.store(
+                    now.duration_since(self.clock.epoch).as_nanos() as u64 + 1,
+                    Ordering::Release,
+                );
+            }
+            // A single driver callback may request several consecutive blocks.
+            let at = self.next_time.unwrap_or(now).max(now);
+            if let Some(stamps) = &mut self.stamps {
+                // Each stamp has a reserved slot via its matching packet list.
+                let _ = stamps.push(at);
+            }
+            self.next_time =
+                Some(at + Duration::from_secs_f64(block.count as f64 / self.rate.get() as f64));
             self.block = block;
             self.at = 0;
             self.starved = false;
@@ -179,23 +208,32 @@ impl rodio::Source for Reader {
 pub(super) struct Playback {
     clock: Arc<Meter>,
     rate: u32,
+    output: Option<OutputLease>,
     job: Option<Task<Result<(), String>>>,
 }
 
 impl Playback {
     pub fn play(plan: Plan, start: f64) -> Self {
+        Self::play_wired(plan, start, None)
+    }
+    pub fn play_wired(plan: Plan, start: f64, external: Option<(Id, OutputLease)>) -> Self {
+        let output = external.as_ref().map(|(_, lease)| lease.clone());
         let rate = plan.session.project.rate.clamp(8000, 192000);
         let frame = (start * rate as f64).round() as i64;
         let clock = Arc::new(Meter::new(&plan.session, frame));
         let status = clock.clone();
         let job = Task::start_unbounded(&MIX, move |cancel| {
-            produce(plan, status, rate, frame, cancel)
+            produce(plan, status, rate, frame, cancel, external)
         });
         Self {
             clock,
             rate,
             job: Some(job),
+            output,
         }
+    }
+    pub fn started(&self) -> Option<Instant> {
+        self.clock.started()
     }
     pub fn cursor(&self) -> f64 {
         self.clock.frame.load(Ordering::Relaxed) as f64 / self.rate as f64
@@ -226,6 +264,9 @@ impl Playback {
 impl Drop for Playback {
     fn drop(&mut self) {
         self.clock.active.store(false, Ordering::Release);
+        if let Some(output) = &self.output {
+            output.silence();
+        }
     }
 }
 
@@ -236,6 +277,8 @@ fn audio_queue(rate: u32, status: Arc<Meter>) -> (Producer<Block>, Reader) {
         Reader {
             clock: status,
             stream,
+            stamps: None,
+            next_time: None,
             rate: rodio::SampleRate::new(rate).unwrap(),
             block: Default::default(),
             at: 0,
@@ -309,8 +352,12 @@ fn produce(
     rate: u32,
     pos: i64,
     cancel: &AtomicBool,
+    external: Option<(Id, OutputLease)>,
 ) -> Result<(), String> {
-    let (mut tx, reader) = audio_queue(rate, status.clone());
+    let (mut tx, mut reader) = audio_queue(rate, status.clone());
+    let mut midi = external
+        .map(|(id, lease)| midi::Send::open(id, lease, rate, &mut reader))
+        .transpose()?;
     let mut attach = Some(reader);
     let mut playback = ClockedRender {
         renderer: plan.renderer(rate, pos, Racks::new(), cancel)?,
@@ -326,6 +373,9 @@ fn produce(
         let Some((block, boundary)) = playback.next(&status, cancel)? else {
             break;
         };
+        if let Some(m) = &mut midi {
+            m.prepare(&playback, &block)?;
+        }
         tx.push(block).map_err(|_| "Playback buffer overflow")?;
         if (tx.slots() <= 3 || boundary)
             && let Some(source) = attach.take()
@@ -345,6 +395,7 @@ mod tests {
         let meter = Arc::new(Meter::new(&Session::new("", 48000), 7));
         let (mut tx, mut source) = audio_queue(48000, meter.clone());
         assert_eq!(source.by_ref().take(12).sum::<f32>(), 0.);
+        assert!(meter.started().is_none());
         assert_eq!(meter.frame.load(Ordering::Relaxed), 7);
         assert_eq!(meter.underflows.load(Ordering::Relaxed), 1);
         let mut block = Block {
@@ -356,6 +407,7 @@ mod tests {
         assert!(tx.push(block).is_ok());
         drop(tx);
         assert_eq!(source.collect::<Vec<_>>(), [-0.5, 0.25]);
+        assert!(meter.started().is_some());
         assert_eq!(meter.frame.load(Ordering::Relaxed), 8);
         assert!(!meter.active.load(Ordering::Acquire));
     }
