@@ -1,6 +1,6 @@
 # Reasonable Sort Fields and File Columns
 
-A checked field appears in Files for at least one relevant format. Availability depends on the file and the limits of its metadata reader. Unchecked fields are candidates. The headings group related ideas and may span several Files categories.
+A checked field is available in Files for at least one relevant format. A file may lack a value or exceed the reader’s limits. A heading stays unchecked until all its fields are available. For example, the Audio section includes proposed Guitar Pro fields that still need a viewer.
 
 See [List controls](File%20Manager/browsing-user.md#list) for sorting, paging and column preferences. The [category declarations](../crates/clip-file-manager/src/file_manager/sorting/category.rs) define the available fields in display order. The [field labels](../crates/clip-file-manager/src/file_manager/metadata/fields.rs) give their names in Files.
 
@@ -23,7 +23,7 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
   - [x] Symlink status (target path, broken vs valid link)
   - [x] Hidden status (dotfile prefix or hidden flag)
   - [x] Read-only / Write-protected flag
-  - [x] Cryptographic checksum / Hash (BLAKE3, SHA-256, MD5) Files offers SHA-256 on request for regular files up to 256 MiB.
+  - [x] Cryptographic checksum / Hash (BLAKE3, SHA-256, MD5) — Files offers SHA-256 on request for regular files up to 256 MiB.
 
 - [x] Images
   - [x] General Image Attributes (all raster and vector images)
@@ -39,7 +39,7 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Alpha / Transparency presence (binary boolean)
     - [x] Compression type (Lossless, Lossy, Uncompressed)
     - [x] Bits per pixel (bpp) / Compression density (bytes per pixel)
-    - [x] Embedded color profile presence (ICC / ICM profile name) Profile labels are read without calculating a gamut.
+    - [x] Embedded color profile presence (ICC / ICM profile name) — Profile labels are read without calculating a gamut.
   - [x] Camera RAW & Photography (EXIF / Capture Metadata)
     - [x] Capture date / Date taken (original exposure timestamp)
     - [x] Camera manufacturer / Make (Sony, Canon, Nikon, Fujifilm, Leica, Apple)
@@ -63,14 +63,14 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Geolocation presence (has GPS coordinates)
     - [x] GPS Latitude / Longitude
     - [x] GPS Altitude (elevation above sea level)
-    - [x] GPS City / Region / Country (reverse-geocoded place names) Place names come from saved tags or a nearby city in the bundled offline gazetteer. Approximate matches are labeled.
-    - [x] Sidecar XMP status (linked `.xmp` file exists) Matches either `name.xmp` or `name.ext.xmp` in the current directory listing. No sidecar contents are loaded.
+    - [x] GPS City / Region / Country (reverse-geocoded place names) — Place names come from saved tags or a nearby city in the bundled offline gazetteer. Approximate matches are labeled.
+    - [x] Sidecar XMP status (linked `.xmp` file exists) — Matches either `name.xmp` or `name.ext.xmp` in the current directory listing. No sidecar contents are loaded.
   - [x] Multi-layer & Deep Raster Images (PSD, TIFF, EXR, AI)
     - [x] Layer count
-    - [x] Channel count (beauty, cryptomatte, depth/Z, normals, emission) EXR lists the first channel names and counts all channels across parts.
-    - [x] Multi-page / Sub-image count (multi-page TIFF, PDF layers) TIFF counts up to 2,048 top-level image directories. EXR reports the number of parts separately.
+    - [x] Channel count (beauty, cryptomatte, depth/Z, normals, emission) — EXR lists the first channel names and counts all channels across parts.
+    - [x] Multi-page / Sub-image count (multi-page TIFF, PDF layers) — TIFF counts up to 2,048 top-level image directories. EXR reports the number of parts separately.
     - [x] Canvas physical dimensions and print resolution (DPI / PPI)
-    - [x] Has clipping path / Embedded vector mask Photoshop clipping paths use the resource directory. Layer details use full PSD or XCF files up to 2 MiB.
+    - [x] Has clipping path / Embedded vector mask — Photoshop clipping paths use the resource directory. Layer details use full PSD or XCF files up to 2 MiB.
   - [x] Vector Images (SVG, AI, CDR, EPS, CGM)
     - [x] ViewBox / Canvas dimensions
     - [x] Vector object / Path count
@@ -82,7 +82,7 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Animation frame count
     - [x] Total duration (seconds / milliseconds)
     - [x] Frame rate / Average FPS
-    - [x] Loop count (Infinite vs fixed repeat count) The Plays column includes the first pass. Zero-duration frames use the saved delays, without a player-specific minimum.
+    - [x] Loop count (Infinite vs fixed repeat count) — The Plays column includes the first pass. Zero-duration frames use the saved delays, without a player-specific minimum.
   - [x] Digital Painting, Manga & Motion Packages (Clip Studio Paint, Krita, Procreate, Affinity, dotLottie)
     - [x] Canvas width and height in pixels
     - [x] Print resolution / DPI
@@ -92,22 +92,22 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Bit depth and saved document revision
     - [x] Embedded profile name
     - [x] Canvas orientation (Portrait, Landscape, Square)
-    - [x] Brush engine / Tool type Krita preset engine or the brush tool family when declared.
+    - [x] Brush engine / Tool type — Krita preset engine or the brush tool family when declared.
     - [x] Animation duration (Lottie)
-    - [x] Vector keyframe count Counts timed property keys in the first dotLottie composition up to 2 MiB.
+    - [x] Vector keyframe count — Counts timed property keys in the first dotLottie composition up to 2 MiB.
   - [x] Sprite projects and brushes
     - [x] Frame count, duration, dimensions and layers in sprite projects
     - [x] Brush count
   - [x] Texture Maps & GPU Game Textures (KTX, KTX2, DDS, TGA, PNG)
-    - [x] Texture semantic role (Albedo / Diffuse, Normal, Roughness, Metallic, Height / Displacement, Ambient Occlusion, ORM packed, Emissive, Lightmap) Uses declared tags or a labeled filename convention, such as `_normalgl` and `_orm`.
+    - [x] Texture semantic role (Albedo / Diffuse, Normal, Roughness, Metallic, Height / Displacement, Ambient Occlusion, ORM packed, Emissive, Lightmap) — Uses declared tags or a labeled filename convention, such as `_normalgl` and `_orm`.
     - [x] Mipmap levels count / Has mipmaps
     - [x] GPU block compression format (BC1/DXT1, BC3/DXT5, BC4, BC5, BC7, ASTC, ETC2, Basis Universal ETC1S, UASTC)
-    - [x] Texture target dimensionality (2D, 3D volume, Cube map, 2D Array) Reads the supported 2D, array and cube headers without decompressing a surface.
+    - [x] Texture target dimensionality (2D, 3D volume, Cube map, 2D Array) — Reads the supported 2D, array and cube headers without decompressing a surface.
     - [x] Texture channel packing layout (e.g. R=AO, G=Roughness, B=Metallic)
-    - [x] Seamless / Tileable status Only explicit tileability metadata is used.
+    - [x] Seamless / Tileable status — Only explicit tileability metadata is used.
     - [x] Normal map tangent space (OpenGL Y+ vs DirectX Y-)
   - [x] Environment Lighting & HDRI Panoramas (HDR, EXR)
-    - [x] Dynamic range (exposure stops EV) Lighting measurements use explicit embedded metadata. Files does not estimate photometric values from display pixels.
+    - [x] Dynamic range (exposure stops EV) — Lighting measurements use explicit embedded metadata. Files does not estimate photometric values from display pixels.
     - [x] Peak luminance (nits / cd/m²)
     - [x] Sun / Key light elevation angle (degrees above horizon)
     - [x] Sun / Key light azimuth angle (degrees compass heading)
@@ -118,7 +118,7 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] LUT dimensionality (1D LUT vs 3D LUT)
     - [x] Grid resolution for 3D LUTs
     - [x] Input color space / Log curve (Arri LogC, Sony S-Log3, Canon C-Log, REDWideGamut)
-    - [x] Target / Output color space (Rec.709, Rec.2020, DCI-P3) Input and output labels come from explicit header comments, with no guess based on the title.
+    - [x] Target / Output color space (Rec.709, Rec.2020, DCI-P3) — Input and output labels come from explicit header comments, with no guess based on the title.
     - [x] LUT title, color count and minimum and maximum input values
     - [x] Palette name, color count and format
     - [x] ICC color space, device class, profile connection space and version
@@ -134,8 +134,8 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
   - [x] Face count and bitmap height
   - [x] Variable font status (boolean: is variable font)
   - [x] Variable font axes count and names (Weight `wght`, Width `wdth`, Slant `slnt`, Italic `ital`)
-  - [x] OpenType layout features count (ligatures, kerning, small caps, tabular figures) Counts distinct GSUB and GPOS feature tags in the first face.
-  - [x] Supported character sets / Scripts (Latin, Cyrillic, Greek, CJK, Arabic, Hebrew) Script samples check representative characters in the glyph map. Layout scripts list the font’s own shaping declarations. Neither promises full language coverage.
+  - [x] OpenType layout features count (ligatures, kerning, small caps, tabular figures) — Counts distinct GSUB and GPOS feature tags in the first face.
+  - [x] Supported character sets / Scripts (Latin, Cyrillic, Greek, CJK, Arabic, Hebrew) — Script samples check representative characters in the glyph map. Layout scripts list the font’s own shaping declarations. Neither promises full language coverage.
   - [x] Font version string
   - [x] Designer / Typographer name
   - [x] Foundry / Vendor name
@@ -154,8 +154,8 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Video stream bitrate (kbps / Mbps)
     - [x] Overall file bitrate (kbps / Mbps)
     - [x] Frame rate / FPS (23.976, 24, 25, 29.97, 30, 50, 60, 120 fps)
-    - [x] Variable frame rate (VFR) vs Constant frame rate (CFR) The clock hint compares average and nominal rates. Equal rates alone cannot prove constant frame spacing.
-    - [x] Total video frame count Uses recorded frame totals only.
+    - [x] Variable frame rate (VFR) vs Constant frame rate (CFR) — The clock hint compares average and nominal rates. Equal rates alone cannot prove constant frame spacing.
+    - [x] Total video frame count — Uses recorded frame totals only.
     - [x] Color bit depth (8-bit, 10-bit HDR, 12-bit)
     - [x] Chroma subsampling (4:2:0, 4:2:2, 4:4:4)
     - [x] Color profile / Transfer characteristics (BT.709, BT.2020, HDR10 PQ, HLG, Dolby Vision)
@@ -176,17 +176,17 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Production timecode (SMPTE timecode start e.g. `01:00:00:00`)
     - [x] Title / Episode name / Show title
     - [x] Recording date / Creation time
-    - [x] Scene cut / Shot count Video analysis columns are opt-in estimates over up to 30 seconds from the start. Cuts and movement sample four frames per second.
+    - [x] Scene cut / Shot count — Video analysis columns are opt-in estimates over up to 30 seconds from the start. Cuts and movement sample four frames per second.
     - [x] Average shot duration (seconds)
     - [x] Motion activity level (High action vs static)
-    - [x] Dialogue / Speech ratio vs Music/Silence Speech share measures frames classified as voice with [Earshot](https://docs.rs/earshot/2.1.0/earshot/). Singing, background noise and music can affect it.
-    - [x] Crop bar detection (letterbox / pillarbox aspect ratio) Persistent dark border estimates use the reduced preview.
+    - [x] Dialogue / Speech ratio vs Music/Silence — Speech share measures frames classified as voice with [Earshot](https://docs.rs/earshot/2.1.0/earshot/). Singing, background noise and music can affect it.
+    - [x] Crop bar detection (letterbox / pillarbox aspect ratio) — Persistent dark border estimates use the reduced preview.
     - [x] 360-degree video projection (Equirectangular, Cubemap, Half-equirectangular)
     - [x] Stereoscopic 3D mode (Monoscopic, Side-by-side, Top-and-bottom)
   - [x] Subtitle and Caption Files (Standalone)
     - [x] Subtitle entry / Cue count
     - [x] Total subtitle duration (time from first cue to last cue)
-    - [x] Spoken language Explicit caption language wins over a labeled filename hint such as `.fr.srt`.
+    - [x] Spoken language — Explicit caption language wins over a labeled filename hint such as `.fr.srt`.
 
 - [ ] Audio
   - [x] General Audio Attributes
@@ -221,43 +221,43 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
   - [x] Musical & Audio Analysis Properties
     - [x] Tempo / BPM (Beats per minute)
     - [x] Musical key / Pitch class (e.g. C major, A minor, Camelot wheel: 8B, 5A)
-    - [x] Integrated loudness (LUFS / LKFS) Saved loudness fields apply to the whole recording when available.
+    - [x] Integrated loudness (LUFS / LKFS) — Saved loudness fields apply to the whole recording when available.
     - [x] Loudness range (LU)
     - [x] True peak level (dBTP)
     - [x] Dynamic range rating (DR value)
     - [x] ReplayGain track gain (dB)
     - [x] ReplayGain album gain (dB)
-    - [x] Silence duration / Intro silence length Opt-in measurements cover at most the first 30 seconds. The onset threshold is −60 dBFS.
+    - [x] Silence duration / Intro silence length — Opt-in measurements cover at most the first 30 seconds. The onset threshold is −60 dBFS.
   - [x] Audio Samples, Loops & One-Shots
     - [x] Root note / Unity pitch (MIDI note number e.g. 60 = C4, pitch name)
     - [x] Has loop points (boolean)
     - [x] Loop start and loop end markers
     - [x] Loop type (Forward, Ping-pong, Crossfaded)
-    - [x] Beat count / Bar length in loop (1 bar, 2 bars, 4 bars) ACID beat count and meter follow [libsndfile’s ACID reader](https://github.com/libsndfile/libsndfile/blob/master/src/wav.c#L1414-L1483).
+    - [x] Beat count / Bar length in loop (1 bar, 2 bars, 4 bars) — ACID beat count and meter follow [libsndfile’s ACID reader](https://github.com/libsndfile/libsndfile/blob/master/src/wav.c#L1414-L1483).
     - [x] Detected fundamental frequency (Hz)
     - [x] Tuning reference (A4 = 440 Hz, 432 Hz)
     - [x] Transient attack time (percussive vs sustained)
-    - [x] Harmonicity / Inharmonicity score (tonal vs noisy / metallic) Periodicity uses YIN clarity on a strong window near the onset. An indeterminate pitch leaves the cells blank.
+    - [x] Harmonicity / Inharmonicity score (tonal vs noisy / metallic) — Periodicity uses YIN clarity on a strong window near the onset. An indeterminate pitch leaves the cells blank.
   - [x] Audiobooks & Podcasts
     - [x] Audiobook chapter count
     - [x] Narrator / Reader
     - [x] Series name and book number
-    - [x] Bookmark / Last played position Only explicit playback position tags in seconds are read. No player history is accessed.
+    - [x] Bookmark / Last played position — Only explicit playback position tags in seconds are read. No player history is accessed.
   - [x] Synthesizer Presets, Instruments & SoundFonts
     - [x] Instrument name from a saved preset
     - [x] Multisample instrument count, mapped regions and assigned pads
     - [x] Preset vendor, author, parameter count and MIDI message count
-    - [x] Sample count (number of multisample PCM recordings) Counts distinct recording references in maps, or declared sample headers in SoundFont banks.
+    - [x] Sample count (number of multisample PCM recordings) — Counts distinct recording references in maps, or declared sample headers in SoundFont banks.
     - [x] Preset / Patch count
-    - [x] Bank number and program change index Bank and program refer to the first preset and keep their stored numbering.
-    - [x] Category / Sound type (Bass, Lead, Pad, Strings, Pluck, FX) Includes the saved [VST3 musical instrument classification](https://steinbergmedia.github.io/vst3_doc/vstinterfaces/namespaceSteinberg_1_1Vst_1_1PresetAttributes.html).
+    - [x] Bank number and program change index — Bank and program refer to the first preset and keep their stored numbering.
+    - [x] Category / Sound type (Bass, Lead, Pad, Strings, Pluck, FX) — Includes the saved [VST3 musical instrument classification](https://steinbergmedia.github.io/vst3_doc/vstinterfaces/namespaceSteinberg_1_1Vst_1_1PresetAttributes.html).
     - [x] Target plug-in ID
     - [x] Polyphony (Monophonic vs Polyphonic voice count)
     - [x] Primary oscillator waveforms (Saw, Square/Pulse, Triangle, Sine, Wavetable, Noise)
     - [x] Filter type (Lowpass 12/24dB, Highpass, Bandpass, Comb, Ladder)
-    - [x] Filter cutoff frequency (Hz) and resonance (Q) The [DecentSampler filter](https://decentsampler-developers-guide.readthedocs.io/en/latest/the-effects-element.html) uses Q. [SFZ resonance](https://sfzformat.com/opcodes/resonance/) has a separate dB column. Files shows the first configured DecentSampler filter or the first SFZ region.
+    - [x] Filter cutoff frequency (Hz) and resonance (Q) — The [DecentSampler filter](https://decentsampler-developers-guide.readthedocs.io/en/latest/the-effects-element.html) uses Q. [SFZ resonance](https://sfzformat.com/opcodes/resonance/) has a separate dB column. Files shows the first configured DecentSampler filter or the first SFZ region.
     - [x] Envelope count (ADSR)
-    - [x] LFO count and modulation routings [DecentSampler modulation](https://decentsampler-developers-guide.readthedocs.io/en/latest/the-modulators-element.html) counts explicit sources and their bindings. UI controls are excluded.
+    - [x] LFO count and modulation routings — [DecentSampler modulation](https://decentsampler-developers-guide.readthedocs.io/en/latest/the-modulators-element.html) counts explicit sources and their bindings. UI controls are excluded.
     - [x] Arpeggiator / Step sequencer presence
     - [x] Effect processor count (Reverb, Delay, Chorus, Distortion, Compressor)
   - [x] Audio patch nodes, connections and sheets
@@ -265,7 +265,7 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
   - [x] Wavetable cycles, samples per cycle and sample depth
   - [x] Tracker Modules (MOD, S3M, XM, IT)
     - [x] Song title
-    - [x] Channel count (4-channel Amiga, 8-channel, 16, 32, 64) Tracker channels are separate from the rendered audio channel count.
+    - [x] Channel count (4-channel Amiga, 8-channel, 16, 32, 64) — Tracker channels are separate from the rendered audio channel count.
     - [x] Pattern count
     - [x] Order length / Song sequence length
     - [x] Instrument count
@@ -274,23 +274,23 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
   - [x] Musical Notation & Sheet Music (MusicXML, MIDI, MuseScore)
     - [x] Composition / Piece title
     - [x] Composer
-    - [x] Total measure / Bar count For multi-part scores, use the longest part and count shared bars once.
-    - [x] Total note count The count excludes rests and MIDI note-offs. ABC and LilyPond use literal notes in short scores only.
+    - [x] Total measure / Bar count — For multi-part scores, use the longest part and count shared bars once.
+    - [x] Total note count — The count excludes rests and MIDI note-offs. ABC and LilyPond use literal notes in short scores only.
     - [x] Part / Stave count
     - [x] Time signature (e.g. 4/4, 3/4, 6/8)
     - [x] Initial key signature (e.g. 2 sharps, 3 flats)
-    - [x] Pitch range (Lowest pitch to highest pitch e.g. C2 to G5) Sort by span in semitones.
+    - [x] Pitch range (Lowest pitch to highest pitch e.g. C2 to G5) — Sort by span in semitones.
   - [x] Digital Audio Workstation (DAW) Projects (Ableton Live, FL Studio, REAPER, Logic Pro, Bitwig)
     - [x] Project title
     - [x] Application that saved the project, including its version when available
     - [x] Master tempo / BPM
     - [x] Project time signature
-    - [x] Project sample rate and bit depth (44.1 kHz, 48 kHz, 96 kHz; 24-bit, 32-bit float) Reads REAPER’s saved rate and explicit [WAV recording format](https://github.com/Ultraschall/ultraschall-lua-api-for-reaper/blob/master/ultraschall_api/Modules/ultraschall_functions_Render_Module.lua).
+    - [x] Project sample rate and bit depth (44.1 kHz, 48 kHz, 96 kHz; 24-bit, 32-bit float) — Reads REAPER’s saved rate and explicit [WAV recording format](https://github.com/Ultraschall/ultraschall-lua-api-for-reaper/blob/master/ultraschall_api/Modules/ultraschall_functions_Render_Module.lua).
     - [x] Track count
     - [x] Clip count
     - [x] Sample reference count
     - [x] Virtual instrument and plugin FX count (VST2, VST3, AU, CLAP)
-    - [x] Missing media / Unresolved sample reference count Files checks [package-local DAWproject audio](https://github.com/bitwig/dawproject/blob/main/src/main/java/com/bitwig/dawproject/FileReference.java) against the ZIP directory. External paths stay unverified.
+    - [x] Missing media / Unresolved sample reference count — Files checks [package-local DAWproject audio](https://github.com/bitwig/dawproject/blob/main/src/main/java/com/bitwig/dawproject/FileReference.java) against the ZIP directory. External paths stay unverified.
     - [x] Marker and cue point count
     - [x] Automation lane count
   - [ ] Guitar Tablature & Notation (Guitar Pro GP, GP3, GP4, GP5, GPX)
@@ -307,7 +307,7 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Page count
     - [x] Word count
     - [x] Character count (with spaces and without spaces)
-    - [x] Reading time estimate (minutes) Estimate at 220 words per minute, sorted by the unrounded word count.
+    - [x] Reading time estimate (minutes) — Estimate at 220 words per minute, sorted by the unrounded word count.
     - [x] Document title
     - [x] Author / Creator
     - [x] Subject / Description
@@ -319,57 +319,57 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Document creation date
     - [x] Document modification / Last saved date
     - [x] Revision / Version number
-    - [x] Editing time / Total editing duration Includes saved [SummaryInformation properties](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-oleps/3f9119dc-faa2-4bb9-af95-5cf128fa5fbd), Office package properties and OpenDocument durations.
-    - [x] Security / Encryption status (password protected, permissions flags) Detects encryption markers in supported packages. No passwords are tried.
-    - [x] Digital signature status (signed vs unsigned, certificate validity) The column records signature part presence only. It does not validate a signature or certificate.
+    - [x] Editing time / Total editing duration — Includes saved [SummaryInformation properties](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-oleps/3f9119dc-faa2-4bb9-af95-5cf128fa5fbd), Office package properties and OpenDocument durations.
+    - [x] Security / Encryption status (password protected, permissions flags) — Detects encryption markers in supported packages. No passwords are tried.
+    - [x] Digital signature status (signed vs unsigned, certificate validity) — The column records signature part presence only. It does not validate a signature or certificate.
   - [x] Web page title, language, links, host and scheme
   - [x] Bibliography references, DOI count and first and last publication years
   - [x] Genealogy records for people, families and sources
   - [x] Plain Text, Logs & Source Code
-    - [x] Total line count Text totals use complete files up to 4 MiB.
+    - [x] Total line count — Text totals use complete files up to 4 MiB.
     - [x] Non-empty line count
-    - [x] Code lines vs Comment lines vs Blank lines (SLOC count) Optional, based on syntax scopes. A line with both code and a comment counts as code.
+    - [x] Code lines vs Comment lines vs Blank lines (SLOC count) — Optional, based on syntax scopes. A line with both code and a comment counts as code.
     - [x] Programming / Markup language
-    - [x] Character encoding (UTF-8, UTF-16, ASCII, ISO-8859-1) ASCII, UTF-8 and BOM-tagged UTF-16/32. Ambiguous 8-bit files get a generic label and a Latin-1 byte mapping.
+    - [x] Character encoding (UTF-8, UTF-16, ASCII, ISO-8859-1) — ASCII, UTF-8 and BOM-tagged UTF-16/32. Ambiguous 8-bit files get a generic label and a Latin-1 byte mapping.
     - [x] Byte Order Mark (BOM) status
     - [x] Line endings format (LF Unix, CRLF Windows, CR legacy Mac)
     - [x] Indentation style (Spaces vs Tabs)
-    - [x] Indentation size (2 spaces, 4 spaces, 8 spaces) Estimates the most common increase in leading spaces.
-    - [x] Maximum line length (columns) Uses display widths and eight-column tab stops.
+    - [x] Indentation size (2 spaces, 4 spaces, 8 spaces) — Estimates the most common increase in leading spaces.
+    - [x] Maximum line length (columns) — Uses display widths and eight-column tab stops.
     - [x] Has shebang line (`#!`)
-    - [x] Log entry count (for `.log` files) Counts leading ISO timestamps or severity prefixes, excluding continuation lines.
-    - [x] Earliest and latest log timestamps Keeps floating timestamps separate from UTC and omits bounds for mixed clocks.
+    - [x] Log entry count (for `.log` files) — Counts leading ISO timestamps or severity prefixes, excluding continuation lines.
+    - [x] Earliest and latest log timestamps — Keeps floating timestamps separate from UTC and omits bounds for mixed clocks.
     - [x] Error / Warning count in log
   - [x] Software Engineering & Source Code Metrics
-    - [x] Cyclomatic complexity / Cognitive complexity score Optional lexical estimate for Rust and Python files up to 256 KiB with lines up to 4 KiB. Counts functions and decision points, including logical operators. It does not expand macros or resolve names.
-    - [x] Function / Method count Rust and Python declaration metrics are estimates.
+    - [x] Cyclomatic complexity / Cognitive complexity score — Optional lexical estimate for Rust and Python files up to 256 KiB with lines up to 4 KiB. Counts functions and decision points, including logical operators. It does not expand macros or resolve names.
+    - [x] Function / Method count — Rust and Python declaration metrics are estimates.
     - [x] Class / Struct / Enum count
-    - [x] Exported / Public API symbol count Counts unrestricted Rust `pub` declarations or Python definitions without a leading underscore.
+    - [x] Exported / Public API symbol count — Counts unrestricted Rust `pub` declarations or Python definitions without a leading underscore.
     - [x] Unit test count / Test assertion count
     - [x] External dependency / Import statement count
-    - [x] Documentation comment coverage percentage Estimates the share of declarations with Rust documentation or a leading Python docstring.
-    - [x] TODO / FIXME / HACK comment count Counts TODO, FIXME and HACK markers inside comments.
+    - [x] Documentation comment coverage percentage — Estimates the share of declarations with Rust documentation or a leading Python docstring.
+    - [x] TODO / FIXME / HACK comment count — Counts TODO, FIXME and HACK markers inside comments.
   - [x] Markup, Structured Data & Schemas
-    - [x] Root element / Object type JSON, YAML and TOML up to 64 KiB, and XML up to 1 MiB.
-    - [x] Node / Element / Key count Root counts as a node. XML counts elements, and structured keys include nested objects.
+    - [x] Root element / Object type — JSON, YAML and TOML up to 64 KiB, and XML up to 1 MiB.
+    - [x] Node / Element / Key count — Root counts as a node. XML counts elements, and structured keys include nested objects.
     - [x] Maximum hierarchy depth / Nesting level
-    - [x] Validation status against schema (Valid, Invalid, Unvalidated) Optional offline [JSON Schema](https://docs.rs/jsonschema/0.59.0/jsonschema/) meta-validation for declared drafts 4, 6, 7, 2019-09 and 2020-12 through depth 24. No external references are loaded.
+    - [x] Validation status against schema (Valid, Invalid, Unvalidated) — Optional offline [JSON Schema](https://docs.rs/jsonschema/0.59.0/jsonschema/) meta-validation for declared drafts 4, 6, 7, 2019-09 and 2020-12 through depth 24. No external references are loaded.
     - [x] Associated schema URI / Namespace
     - [x] Front matter format (YAML, TOML, JSON, None)
-    - [x] Front matter field count Top-level Markdown header fields.
+    - [x] Front matter field count — Top-level Markdown header fields.
   - [x] Data Science Notebooks & Computational Workspaces (Jupyter, Mathematica, MATLAB)
     - [x] Total cell count
     - [x] Code cell count
     - [x] Markdown cell count
     - [x] Raw cell count
-    - [x] Execution state (All executed, Partially executed, Unexecuted) Uses the saved execution counts, which may have been cleared.
+    - [x] Execution state (All executed, Partially executed, Unexecuted) — Uses the saved execution counts, which may have been cleared.
     - [x] Kernel / Language specification (Python 3, R, Julia, Wolfram, MATLAB)
-    - [x] Total output figure / image count Counts image outputs once even if they offer several MIME types.
+    - [x] Total output figure / image count — Counts image outputs once even if they offer several MIME types.
     - [x] Workspace variable count (for `.mat`)
-    - [x] Total array footprint / Memory size (for `.mat`) The sum of uncompressed element bytes for complete catalogs with known widths, excluding allocation overhead. MATLAB [characters](https://www.mathworks.com/help/matlab/ref/char.html) use UTF-16.
+    - [x] Total array footprint / Memory size (for `.mat`) — The sum of uncompressed element bytes for complete catalogs with known widths, excluding allocation overhead. MATLAB [characters](https://www.mathworks.com/help/matlab/ref/char.html) use UTF-16.
   - [x] UI/UX Design, Publishing & Visual Canvases (Figma, Sketch, InDesign, Obsidian Canvas)
     - [x] Artboard count
-    - [x] Frame and spread counts IDML spreads and frames exclude masters. OpenDocument drawings count saved frame elements.
+    - [x] Frame and spread counts — IDML spreads and frames exclude masters. OpenDocument drawings count saved frame elements.
     - [x] Page count (IDML, Sketch)
     - [x] Canvas node count (cards, notes, files)
     - [x] Edge / Connection count
@@ -377,51 +377,51 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Views, properties and formulas in knowledge bases
     - [x] Workflow nodes and links, including connected Scratch and Blockly blocks
     - [x] Page width, page height and layers for page layouts
-    - [x] Component / Symbol definition count Sketch symbol masters, excluding placed instances.
-    - [x] Referenced font family count IDML uses the family when known. Sketch and older exports may store individual font names instead.
+    - [x] Component / Symbol definition count — Sketch symbol masters, excluding placed instances.
+    - [x] Referenced font family count — IDML uses the family when known. Sketch and older exports may store individual font names instead.
     - [x] Color swatch / Style count
   - [x] Presentations & Slides (PPTX, Keynote, ODP)
     - [x] Slide count
     - [x] Hidden slide count
     - [x] Slide aspect ratio (16:9 widescreen vs 4:3 standard)
     - [x] Master slide / Theme name
-    - [x] Presentation notes presence (slide speaker notes count) Counts saved notes pages. A page can contain placeholders.
+    - [x] Presentation notes presence (slide speaker notes count) — Counts saved notes pages. A page can contain placeholders.
     - [x] Embedded video / audio count
   - [x] Spreadsheets (XLSX, ODS, Numbers, CSV, TSV)
     - [x] Sheet / Tab count
     - [x] Sheet names
     - [x] Used rows on the first visible sheet
     - [x] Used columns on the first visible sheet
-    - [x] Total non-empty cell count Filled cells describes the first visible sheet. The optional Workbook cells total includes hidden sheets. Multi-sheet Excel totals require all referenced worksheets to fit within 64 sheets and 4 MiB of XML.
+    - [x] Total non-empty cell count — Filled cells describes the first visible sheet. The optional Workbook cells total includes hidden sheets. Multi-sheet Excel totals require all referenced worksheets to fit within 64 sheets and 4 MiB of XML.
     - [x] Formula count on the first visible sheet
     - [x] Embedded chart count
     - [x] Delimiter character (CSV, TSV, semicolon, pipe)
-    - [x] Has header row Header hint uses saved table markers or a change from distinct text labels to numeric data. Ambiguous delimited rows are left blank.
+    - [x] Has header row — Header hint uses saved table markers or a change from distinct text labels to numeric data. Ambiguous delimited rows are left blank.
   - [x] Tabular dataset rows, columns and batch or row group counts
   - [x] Database tables, indexes, views and row counts where available
   - [x] eBooks & Scanned Documents (EPUB, MOBI, PDF, DjVu)
     - [x] Title, author and language where saved
     - [x] Page count for PDF, DjVu and XPS documents
-    - [x] Chapter count EPUB spine entries or top-level FictionBook sections.
+    - [x] Chapter count — EPUB spine entries or top-level FictionBook sections.
     - [x] Publisher
     - [x] ISBN / Identifier
-    - [x] Table of contents depth EPUB navigation or NCX nesting.
-    - [x] Embedded illustrations / Image count Image resources in the EPUB manifest or FictionBook binary records, including covers.
-    - [x] OCR / Searchable text layer presence (for scanned PDFs/DjVu) Opt-in. Checks up to 32 pages for extractable text, never runs OCR, and reports absence only after reading the entire document.
+    - [x] Table of contents depth — EPUB navigation or NCX nesting.
+    - [x] Embedded illustrations / Image count — Image resources in the EPUB manifest or FictionBook binary records, including covers.
+    - [x] OCR / Searchable text layer presence (for scanned PDFs/DjVu) — Opt-in. Checks up to 32 pages for extractable text, never runs OCR, and reports absence only after reading the entire document.
   - [x] Technical Diagrams, Schematics & Diagram-as-Code (Visio, Draw.io, PlantUML, Mermaid, D2, Graphviz, BPMN, Excalidraw)
-    - [x] Page / Sheet count Includes multi-page draw.io, Visio and XMind.
-    - [x] Shape / Node / Box count Counts authored shapes or declarations. Diagram code is indexed without expanding macros or running a renderer. Implicit nodes and complex nested expressions may be omitted.
+    - [x] Page / Sheet count — Includes multi-page draw.io, Visio and XMind.
+    - [x] Shape / Node / Box count — Counts authored shapes or declarations. Diagram code is indexed without expanding macros or running a renderer. Implicit nodes and complex nested expressions may be omitted.
     - [x] Connector / Edge / Arrow count
     - [x] Diagram family / Type (Flowchart, Sequence, Class, State, Architecture C4, ERD, Timing, Network)
     - [x] Target renderer / Engine (PlantUML, Mermaid, D2, Graphviz, BPMN, Diagrams.net / Draw.io, Excalidraw, WaveDrom, WireViz)
     - [x] Layout direction (Top-to-Bottom TB/TD, Left-to-Right LR, Radial)
     - [x] Subgraph / Cluster / Container count
-    - [x] Participant / Lifeline count (for sequence diagrams) Includes declared participants in Mermaid and PlantUML sequences.
+    - [x] Participant / Lifeline count (for sequence diagrams) — Includes declared participants in Mermaid and PlantUML sequences.
     - [x] Entity / Table count (for ERD, DBML)
     - [x] Signal / Bus channel count (for WaveDrom timing diagrams)
     - [x] Cable / Harness connector count (for WireViz)
     - [x] Whiteboard element / Freehand stroke count (for Excalidraw)
-    - [x] Stencil / Master names Up to 64 names from XML Visio drawings.
+    - [x] Stencil / Master names — Up to 64 names from XML Visio drawings.
   - [x] Calendars & Contact Cards (ICS, VCF)
     - [x] Event count (VCALENDAR VEVENT count)
     - [x] To-Do / Task count (VTODO count)
@@ -434,90 +434,90 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
   - [x] General 3D Models & Meshes (glTF, OBJ, STL, FBX, USD, Blend)
     - [x] Vertex count
     - [x] Polygon / Face count
-    - [x] Triangle count Includes triangles equivalent to OBJ and FBX polygons after fan triangulation.
+    - [x] Triangle count — Includes triangles equivalent to OBJ and FBX polygons after fan triangulation.
     - [x] Submesh / Node count
     - [x] Material count
     - [x] Object, camera, photo and scan counts
     - [x] Texture / Image map count
-    - [x] Total texture memory / VRAM footprint Estimate for one RGBA8 base level per embedded glTF image, up to 64 images and 32 KiB of header each. An external or unreadable image leaves this blank.
-    - [x] Bounding box dimensions (Width X × Height Y × Depth Z in scene units) glTF uses the default scene's transformed position bounds at rest. No skinning, morph playback or loading external buffers.
+    - [x] Total texture memory / VRAM footprint — Estimate for one RGBA8 base level per embedded glTF image, up to 64 images and 32 KiB of header each. An external or unreadable image leaves this blank.
+    - [x] Bounding box dimensions (Width X × Height Y × Depth Z in scene units) — glTF uses the default scene's transformed position bounds at rest. No skinning, morph playback or loading external buffers.
     - [x] Bounding box volume
-    - [x] Scene unit (meters, centimeters, millimeters, inches) Uses explicit scene metadata or [format units](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.pdf#page=25). OBJ and STL have no inherent unit.
+    - [x] Scene unit (meters, centimeters, millimeters, inches) — Uses explicit scene metadata or [format units](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.pdf#page=25). OBJ and STL have no inherent unit.
     - [x] Up-axis (Y-up vs Z-up)
     - [x] Coordinate handedness (Right-handed vs Left-handed)
     - [x] Rigged / Skeletal hierarchy presence
     - [x] Bone / Joint count
     - [x] Animation clip count
-    - [x] Total animation duration Sum of the final sampler times per glTF clip, when saved.
+    - [x] Total animation duration — Sum of the final sampler times per glTF clip, when saved.
     - [x] Morph target / Blend shape count
     - [x] Vertex color presence
     - [x] UV map / Texture coordinate channel count
     - [x] Normal map presence / Tangent space availability
-    - [x] Level of Detail (LOD) count Maximum [MSFT_lod](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Vendor/MSFT_lod) chain length including its base.
+    - [x] Level of Detail (LOD) count — Maximum [MSFT_lod](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Vendor/MSFT_lod) chain length including its base.
   - [x] 3D Materials, Shaders & Surface Appearances (.mtl, .mtlx, Material Bindings)
     - [x] Name of the first material
-    - [x] Shading model (Principled BSDF, Metallic-Roughness, Specular-Glossiness, Blinn-Phong, Lambert) Uses the first Wavefront definition, glTF material, or recognized USD shader with literal inputs. Wavefront shows the saved illumination code or [extended PBR parameters](https://github.com/tinyobjloader/tinyobjloader/blob/release/pbr-mtl.md).
+    - [x] Shading model (Principled BSDF, Metallic-Roughness, Specular-Glossiness, Blinn-Phong, Lambert) — Uses the first Wavefront definition, glTF material, or recognized USD shader with literal inputs. Wavefront shows the saved illumination code or [extended PBR parameters](https://github.com/tinyobjloader/tinyobjloader/blob/release/pbr-mtl.md).
     - [x] Roughness of the first material
     - [x] Shininess of the first material
     - [x] Metallic / Metallicity (numeric 0.0 to 1.0: dielectric to pure metal)
     - [x] Emissive luminance / Intensity (candelas/m² or scalar multiplier)
     - [x] Emissive color (hex code, dominant hue, or RGB vector)
     - [x] Base color / Albedo / Diffuse reflectance (dominant hue, average RGB, luminance)
-    - [x] Opacity / Transparency / Alpha (0.0 invisible to 1.0 fully opaque) Saved dissolve or inverted Tr in MTL, base color alpha in glTF. Alpha alone does not determine blending.
+    - [x] Opacity / Transparency / Alpha (0.0 invisible to 1.0 fully opaque) — Saved dissolve or inverted Tr in MTL, base color alpha in glTF. Alpha alone does not determine blending.
     - [x] Index of Refraction (IOR e.g. 1.0 Air, 1.33 Water, 1.5 Glass, 2.4 Diamond)
     - [x] Transmission weight / Glass transparency
-    - [x] Subsurface scattering (SSS) weight and scatter radius / color Direct [Standard Surface](https://github.com/AcademySoftwareFoundation/MaterialX/blob/main/libraries/bxdf/standard_surface.mtlx) inputs in ASCII USD. Connections and referenced layers are skipped.
+    - [x] Subsurface scattering (SSS) weight and scatter radius / color — Direct [Standard Surface](https://github.com/AcademySoftwareFoundation/MaterialX/blob/main/libraries/bxdf/standard_surface.mtlx) inputs in ASCII USD. Connections and referenced layers are skipped.
     - [x] Clearcoat weight and clearcoat roughness
     - [x] Sheen / Velvet weight, roughness, and tint
-    - [x] Anisotropy level and rotation angle [glTF rotation](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_anisotropy) is in radians.
+    - [x] Anisotropy level and rotation angle — [glTF rotation](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_anisotropy) is in radians.
     - [x] Specular reflectance intensity and tint
     - [x] Normal map presence and bump scale
-    - [x] Height / Displacement map presence and scale MTL displacement reference and explicit `-mm` gain.
+    - [x] Height / Displacement map presence and scale — MTL displacement reference and explicit `-mm` gain.
     - [x] Ambient Occlusion (AO) strength
     - [x] Two-sided / Double-sided lighting flag
     - [x] Referenced texture map count
   - [x] 3D Geometry & Mesh Diagnostics
-    - [x] Watertight / Manifold status (boolean: 3D printable without holes) On request, OBJ and STL up to 8 MiB and 120,000 triangles. Closed edges requires two triangles per edge and no degenerate triangles. This alone does not guarantee printability.
-    - [x] Non-manifold edge count Edges used by more than two triangles. STL uses exact shared positions.
+    - [x] Watertight / Manifold status (boolean: 3D printable without holes) — On request, OBJ and STL up to 8 MiB and 120,000 triangles. Closed edges requires two triangles per edge and no degenerate triangles. This alone does not guarantee printability.
+    - [x] Non-manifold edge count — Edges used by more than two triangles. STL uses exact shared positions.
     - [x] Boundary / Open naked edge count
     - [x] Degenerate / Zero-area face count
-    - [x] Inverted / Flipped normal count Compares face winding with nonzero stored normals.
-    - [x] Self-intersecting face count Counts nondegenerate triangles contacting other triangles with no shared vertex. Skips dense or interrupted checks rather than returning partial counts.
-    - [x] Total surface area (m², cm²) Area and volume are in squared and cubed model coordinates. No physical unit is assumed for STL or OBJ.
-    - [x] Enclosed volume (m³, cm³) Absolute signed volume for closed, consistently wound meshes. Overlap between shells can affect the result.
-    - [x] Center of mass / Centroid coordinates (X, Y, Z) Area-weighted surface centroid.
+    - [x] Inverted / Flipped normal count — Compares face winding with nonzero stored normals.
+    - [x] Self-intersecting face count — Counts nondegenerate triangles contacting other triangles with no shared vertex. Skips dense or interrupted checks rather than returning partial counts.
+    - [x] Total surface area (m², cm²) — Area and volume are in squared and cubed model coordinates. No physical unit is assumed for STL or OBJ.
+    - [x] Enclosed volume (m³, cm³) — Absolute signed volume for closed, consistently wound meshes. Overlap between shells can affect the result.
+    - [x] Center of mass / Centroid coordinates (X, Y, Z) — Area-weighted surface centroid.
     - [x] Principal bounding dimension / Longest axis length
     - [x] Topology type (Triangles-only, Quads-only, N-gons, Mixed topology)
-    - [x] Subdivision surface modifier level Optional maximum viewport and render levels for saved Blender Subsurf modifiers. Both compressed and expanded files must fit in 8 MiB.
+    - [x] Subdivision surface modifier level — Optional maximum viewport and render levels for saved Blender Subsurf modifiers. Both compressed and expanded files must fit in 8 MiB.
   - [x] Gaussian Splats (PLY, Splat, SPZ, SOG)
     - [x] Splat count / Gaussian point count
-    - [x] Spherical Harmonics (SH) degree (0, 1, 2, or 3) Uses declared SPZ, SOG, PLY and glTF harmonic channels. Conventional SPLAT stores base color only.
+    - [x] Spherical Harmonics (SH) degree (0, 1, 2, or 3) — Uses declared SPZ, SOG, PLY and glTF harmonic channels. Conventional SPLAT stores base color only.
     - [x] Compressed format status (SPZ, SOG, quantized)
-    - [x] Bounding sphere radius Optional scene-worker measurements use the viewer’s bounding sphere. Limit of 32 MiB input and five seconds. No GPU render.
-    - [x] Mean / Median splat radius (scale) Largest principal scale per splat, in model units.
-    - [x] Min / Max splat scale Extrema across all three principal axes.
+    - [x] Bounding sphere radius — Optional scene-worker measurements use the viewer’s bounding sphere. Limit of 32 MiB input and five seconds. No GPU render.
+    - [x] Mean / Median splat radius (scale) — Largest principal scale per splat, in model units.
+    - [x] Min / Max splat scale — Extrema across all three principal axes.
     - [x] Mean alpha / Opacity distribution
-    - [x] Color distribution / Mean RGB Mean decoded base RGB on the 0–255 scale, without view-dependent lighting.
-    - [x] Spatial point density (splats per unit volume) Count divided by the box volume of the centers. Flat or coincident centers have no 3D density.
+    - [x] Color distribution / Mean RGB — Mean decoded base RGB on the 0–255 scale, without view-dependent lighting.
+    - [x] Spatial point density (splats per unit volume) — Count divided by the box volume of the centers. Flat or coincident centers have no 3D density.
   - [x] CAD, Parametric & Solid Modeling (STEP, IGES, Parasolid, JT, DWF, DXF, DWG, FreeCAD, OpenSCAD, SolidWorks, Inventor)
-    - [x] Solid / Body count STEP/IFC entity definitions before instancing. Counts need one complete DATA section up to 16 MiB.
-    - [x] Feature tree step count (FreeCAD, SolidWorks, Inventor) FreeCAD Part, PartDesign and Sketcher features, with bodies, links and TechDraw pages counted separately.
-    - [x] OpenSCAD parameter / customizer variable count Counts the viewer’s editable top-level controls (up to 128).
+    - [x] Solid / Body count — STEP/IFC entity definitions before instancing. Counts need one complete DATA section up to 16 MiB.
+    - [x] Feature tree step count (FreeCAD, SolidWorks, Inventor) — FreeCAD Part, PartDesign and Sketcher features, with bodies, links and TechDraw pages counted separately.
+    - [x] OpenSCAD parameter / customizer variable count — Counts the viewer’s editable top-level controls (up to 128).
     - [x] Surface / Face count
     - [x] Edge count
     - [x] Assembly component count
-    - [x] Part / Component hierarchy depth STEP occurrence links from a root to the deepest component. A cycle leaves this blank.
-    - [x] Physical mass / Volume / Surface area (mass properties) On request, Open CASCADE measures the shape before tessellation for STEP, IGES and BREP (16 MiB, 5 seconds). STEP and IGES measurements use mm. BREP measurements stay in model units.
+    - [x] Part / Component hierarchy depth — STEP occurrence links from a root to the deepest component. A cycle leaves this blank.
+    - [x] Physical mass / Volume / Surface area (mass properties) — On request, Open CASCADE measures the shape before tessellation for STEP, IGES and BREP (16 MiB, 5 seconds). STEP and IGES measurements use mm. BREP measurements stay in model units.
     - [x] Material assignment (Steel, Aluminum 6061, Brass, Delrin, ABS, PLA)
-    - [x] Material density (g/cm³) First FreeCAD material card with declared units, normalized to g/cm³.
-    - [x] Computed mass / Weight (kg, grams, lbs) FreeCAD boxes and full cylinders with one whole-object material, no further solid features. Unitless densities are ignored.
-    - [x] Center of gravity (CG coordinates) Closed-volume centroid for uniform density.
-    - [x] Principal moments of inertia (Ixx, Iyy, Izz) I max / ρ, I mid / ρ and I min / ρ are principal moments divided by density, in length⁵.
-    - [x] Threaded hole / Fastener count (M3, M4, M5, 1/4"-20) IFC fastener entities. FreeCAD counts threaded Hole operations.
-    - [x] Surface roughness finish specification (Ra µm) FreeCAD Ra or SurfaceRoughnessRa properties carrying length units.
+    - [x] Material density (g/cm³) — First FreeCAD material card with declared units, normalized to g/cm³.
+    - [x] Computed mass / Weight (kg, grams, lbs) — FreeCAD boxes and full cylinders with one whole-object material, no further solid features. Unitless densities are ignored.
+    - [x] Center of gravity (CG coordinates) — Closed-volume centroid for uniform density.
+    - [x] Principal moments of inertia (Ixx, Iyy, Izz) — I max / ρ, I mid / ρ and I min / ρ are principal moments divided by density, in length⁵.
+    - [x] Threaded hole / Fastener count (M3, M4, M5, 1/4"-20) — IFC fastener entities. FreeCAD counts threaded Hole operations.
+    - [x] Surface roughness finish specification (Ra µm) — FreeCAD Ra or SurfaceRoughnessRa properties carrying length units.
     - [x] Geometric Dimensioning and Tolerancing (GD&T) datum count
     - [x] Design units (millimeters, inches)
-    - [x] Drawing sheet count (for 2D CAD DWG/DXF/DWF) DXF paper layouts exclude model space. DWF ePlot sheets or DWFx fixed pages.
+    - [x] Drawing sheet count (for 2D CAD DWG/DXF/DWF) — DXF paper layouts exclude model space. DWF ePlot sheets or DWFx fixed pages.
     - [x] Layer / Level count
     - [x] Authoring CAD system / Kernel (FreeCAD, OpenSCAD, Siemens NX, SolidWorks, CATIA, AutoCAD, Inventor)
   - [x] Open BIM & Architectural Models (IFC)
@@ -525,98 +525,98 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Structural space / Room count
     - [x] IFC entity count (IfcWall, IfcSlab, IfcDoor, IfcWindow)
     - [x] Schema version (IFC2X3, IFC4, IFC4X3)
-    - [x] Project name and site geographic coordinates IFC site reference, when supplied, in decimal degrees.
+    - [x] Project name and site geographic coordinates — IFC site reference, when supplied, in decimal degrees.
   - [x] Point Clouds & LiDAR Surveys (LAS, LAZ, E57)
     - [x] Point count (e.g. 15.2M points)
-    - [x] Coordinate Reference System (CRS / EPSG code) LAS and LAZ projection records or E57 coordinate metadata.
-    - [x] GPS time range Raw time basis as saved. Optional LAS and LAZ fields below use the same sample windows as the viewer, up to 32,000 points. Sampled points shows the denominator for classes.
-    - [x] Bounding box dimensions (X × Y × Z meters) LAS header spans use the source coordinate units, which may differ from metres.
-    - [x] Return pulse breakdown (First return, Last return) First-return totals use a consistent header histogram. Sample percentages use valid pulse records only. A single return counts as both first and last.
-    - [x] Classification breakdown (Ground, High Vegetation, Buildings) Percentages for [ASPRS LAS classes](https://www.asprs.org/wp-content/uploads/2019/03/LAS_1_4_r14.pdf) 2, 5 and 6.
+    - [x] Coordinate Reference System (CRS / EPSG code) — LAS and LAZ projection records or E57 coordinate metadata.
+    - [x] GPS time range — Raw time basis as saved. Optional LAS and LAZ fields below use the same sample windows as the viewer, up to 32,000 points. Sampled points shows the denominator for classes.
+    - [x] Bounding box dimensions (X × Y × Z meters) — LAS header spans use the source coordinate units, which may differ from metres.
+    - [x] Return pulse breakdown (First return, Last return) — First-return totals use a consistent header histogram. Sample percentages use valid pulse records only. A single return counts as both first and last.
+    - [x] Classification breakdown (Ground, High Vegetation, Buildings) — Percentages for [ASPRS LAS classes](https://www.asprs.org/wp-content/uploads/2019/03/LAS_1_4_r14.pdf) 2, 5 and 6.
     - [x] Intensity range (min / max / mean)
   - [x] Motion capture frames, joints, channels, duration and frame rate
   - [x] Laser fabrication layers, output layers, engraving layers, vector shapes and bitmaps
   - [x] 3D Printing & Additive Fabrication (3MF, AMF, G-code, Resin CTB/Photon)
-    - [x] Print bounding box (X × Y × Z mm) Saved G-code MIN/MAX spans in millimetres. No movement is simulated.
+    - [x] Print bounding box (X × Y × Z mm) — Saved G-code MIN/MAX spans in millimetres. No movement is simulated.
     - [x] Layer count (G-code slice count)
     - [x] Estimated print time
-    - [x] Plate / Bed model count Printable 3MF build items, including multiple placements of one definition.
+    - [x] Plate / Bed model count — Printable 3MF build items, including multiple placements of one definition.
     - [x] Filament material type (PLA, PETG, ABS, TPU, PC, PA-CF)
-    - [x] Filament color / Spool slot count (multi-color / AMS / MMU) Declared colors and profile slots, not a count of physical spools.
-    - [x] Filament length / Material volume required (meters, cm³) A saved volume takes priority. When length and a single nominal filament diameter are available, Files marks the calculated volume with ≈.
+    - [x] Filament color / Spool slot count (multi-color / AMS / MMU) — Declared colors and profile slots, not a count of physical spools.
+    - [x] Filament length / Material volume required (meters, cm³) — A saved volume takes priority. When length and a single nominal filament diameter are available, Files marks the calculated volume with ≈.
     - [x] Total filament weight (grams)
     - [x] Layer height in mm
     - [x] Infill density percentage
-    - [x] Nozzle temperature / Bed temperature settings (°C) Maximum saved value across extruders or beds. Falls back to the first-layer setting if necessary.
+    - [x] Nozzle temperature / Bed temperature settings (°C) — Maximum saved value across extruders or beds. Falls back to the first-layer setting if necessary.
     - [x] Resin normal exposure time and bottom exposure time (seconds)
-    - [x] Resin lift speed and retract speed (mm/min) Photon Workshop mm/s and Chitu mm/min normalized to mm/min.
+    - [x] Resin lift speed and retract speed (mm/min) — Photon Workshop mm/s and Chitu mm/min normalized to mm/min.
     - [x] Slicer name and version when saved
     - [x] Printer model and resin print exposure time
   - [x] Electronic Design Automation (EDA), PCB Design & Circuit Simulation (KiCad, EAGLE, Altium, SPICE, Gerber, Drill)
     - [x] Board width and height in mm
-    - [x] Board surface area (cm²) KiCad closes Edge.Cuts contours on the artwork grid, subtracting nested cutouts. Arcs are approximated with short chords. Ambiguous, incomplete and oversized outlines stay blank.
+    - [x] Board surface area (cm²) — KiCad closes Edge.Cuts contours on the artwork grid, subtracting nested cutouts. Arcs are approximated with short chords. Ambiguous, incomplete and oversized outlines stay blank.
     - [x] Copper layer count (1, 2, 4, 6, 8+ layers)
     - [x] Footprint or component count
-    - [x] Count by mounting type (surface mount or through-hole) KiCad footprint attributes, falling back to pad types for unclassified parts.
-    - [x] Unique component count (BOM line items) KiCad groups footprint, value and manufacturer part number, excluding DNP and BOM-excluded items.
+    - [x] Count by mounting type (surface mount or through-hole) — KiCad footprint attributes, falling back to pad types for unclassified parts.
+    - [x] Unique component count (BOM line items) — KiCad groups footprint, value and manufacturer part number, excluding DNP and BOM-excluded items.
     - [x] Electrical net count
-    - [x] Total copper trace length (mm / meters) KiCad segment and arc centerlines, excluding vias and copper pours.
+    - [x] Total copper trace length (mm / meters) — KiCad segment and arc centerlines, excluding vias and copper pours.
     - [x] Drill hole / Via count
     - [x] Blind / Buried via count
     - [x] Schematic sheet count
-    - [x] Schematic symbol count KiCad includes power symbols here. Components excludes power symbols.
+    - [x] Schematic symbol count — KiCad includes power symbols here. Components excludes power symbols.
     - [x] SPICE subcircuit / component / node count
     - [x] Component library footprints, symbols, pins and pads
     - [x] Circuit analysis type, parameter use, models, variables and traces
     - [x] Manufacturing layer, apertures, tools, drill hits and units
     - [x] IC layout cells, layers, pins, components and nets
     - [x] Project boards, sheets, files and net classes
-    - [x] Minimum trace width (mils / mm) Min routed width is observed on the board. Width rule is a declared constraint in a project, legacy board setup or Gerber job.
-    - [x] Minimum trace clearance (mils / mm) Declared trace clearance rule, not a geometric design-rule check.
-    - [x] Surface finish specification (ENIG, HASL, OSP) Saved board stackup or Gerber job finish.
+    - [x] Minimum trace width (mils / mm) — Min routed width is observed on the board. Width rule is a declared constraint in a project, legacy board setup or Gerber job.
+    - [x] Minimum trace clearance (mils / mm) — Declared trace clearance rule, not a geometric design-rule check.
+    - [x] Surface finish specification (ENIG, HASL, OSP) — Saved board stackup or Gerber job finish.
 
 - [x] Radio, RF, and Embedded-Device Captures
-  - [x] Capture duration (seconds / milliseconds) Waveform duration covers the stored time span. Pulse-bank duration sums saved raw timings only.
-  - [x] Sample rate (samples per second / MSps) Multi-rate captures show the highest declared rate. Flowgraph expressions stay inert.
-  - [x] Center frequency (Hz / MHz / GHz) SigMF shows the first tuning. Bare I/Q data provides no clock or center frequency.
-  - [x] Bandwidth (Hz / MHz) RF sweeps use the complete measured span.
+  - [x] Capture duration (seconds / milliseconds) — Waveform duration covers the stored time span. Pulse-bank duration sums saved raw timings only.
+  - [x] Sample rate (samples per second / MSps) — Multi-rate captures show the highest declared rate. Flowgraph expressions stay inert.
+  - [x] Center frequency (Hz / MHz / GHz) — SigMF shows the first tuning. Bare I/Q data provides no clock or center frequency.
+  - [x] Bandwidth (Hz / MHz) — RF sweeps use the complete measured span.
   - [x] Channel count (I/Q complex pairs, logic channels)
   - [x] Total sample count
   - [x] Modulation type / Protocol decoded (ASK, FSK, PSK, LoRa, BLE)
-  - [x] Packet / Frame count Proxmark traces report frame totals only for complete inputs.
+  - [x] Packet / Frame count — Proxmark traces report frame totals only for complete inputs.
   - [x] Target hardware / Device make (HackRF, RTL-SDR, Saleae, Flipper Zero, Proxmark)
-  - [x] Signal-to-noise ratio estimate (SNR dB) Optional narrow-tone estimate from up to 8,192 I/Q samples. The residual includes other signals.
-  - [x] CAN bus message count (for CAN logs) Totals and unique IDs require a complete scan within 8 MiB and 100,000 frames. Longer logs show the number of frames read.
+  - [x] Signal-to-noise ratio estimate (SNR dB) — Optional narrow-tone estimate from up to 8,192 I/Q samples. The residual includes other signals.
+  - [x] CAN bus message count (for CAN logs) — Totals and unique IDs require a complete scan within 8 MiB and 100,000 frames. Longer logs show the number of frames read.
   - [x] CAN bus unique arbitration IDs count
-  - [x] CAN bus baud rate (kbps: 125, 250, 500, 1000) A single explicit BS_ speed from a DBC database. Inter-frame spacing does not establish the bus rate.
+  - [x] CAN bus baud rate (kbps: 125, 250, 500, 1000) — A single explicit BS_ speed from a DBC database. Inter-frame spacing does not establish the bus rate.
 
 - [x] Networking and Messages
   - [x] Packet Captures (PCAP, PCAPNG)
-    - [x] Total packet count PCAP totals require a complete scan within 16 MiB decoded and 100,000 packets. HTTP archives count requests separately.
+    - [x] Total packet count — PCAP totals require a complete scan within 16 MiB decoded and 100,000 packets. HTTP archives count requests separately.
     - [x] Capture duration
     - [x] First packet timestamp
     - [x] Last packet timestamp
-    - [x] Average packet rate (packets/sec) Rates require a positive span and timestamps on every packet. Data rate uses captured length.
+    - [x] Average packet rate (packets/sec) — Rates require a positive span and timestamps on every packet. Data rate uses captured length.
     - [x] Average data rate (kbps / Mbps)
-    - [x] Protocol distribution (TCP %, UDP %, ICMP %, DNS %, HTTP %, TLS %) Protocol percentages overlap. HTTP and TLS count recognizable message or record starts in packet prefixes, without reassembly or decryption.
+    - [x] Protocol distribution (TCP %, UDP %, ICMP %, DNS %, HTTP %, TLS %) — Protocol percentages overlap. HTTP and TLS count recognizable message or record starts in packet prefixes, without reassembly or decryption.
     - [x] Unique IP addresses count (Source and Destination endpoints)
-    - [x] Unique conversation / Flow count Bidirectional TCP and UDP pairs, including port numbers and the outer VLAN.
-    - [x] Dropped packet count / Capture error count Latest cumulative interface and OS counters per interface from [PCAPNG statistics blocks](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06). A missing counter leaves its total blank.
+    - [x] Unique conversation / Flow count — Bidirectional TCP and UDP pairs, including port numbers and the outer VLAN.
+    - [x] Dropped packet count / Capture error count — Latest cumulative interface and OS counters per interface from [PCAPNG statistics blocks](https://datatracker.ietf.org/doc/html/draft-ietf-opsawg-pcapng-06). A missing counter leaves its total blank.
     - [x] Capture interface name and link-layer type (Ethernet, 802.11 Wi-Fi, Loopback)
   - [x] Email & Mailbox Archives (EML, MSG, MBOX)
     - [x] Sender
     - [x] Recipient from the To header
-    - [x] Recipient count To, Cc and Bcc, counted before display truncation.
+    - [x] Recipient count — To, Cc and Bcc, counted before display truncation.
     - [x] Carbon copy recipients (Cc addresses count)
     - [x] Message subject
     - [x] Date sent
     - [x] Date received
     - [x] Has attachments flag
     - [x] Attachment count
-    - [x] Total attachment size Complete messages only. Sizes use decoded MIME lengths or saved Outlook sizes, including inline attachments reported by the reader.
+    - [x] Total attachment size — Complete messages only. Sizes use decoded MIME lengths or saved Outlook sizes, including inline attachments reported by the reader.
     - [x] Attachment file extensions
     - [x] In-Reply-To / Thread ID
-    - [x] Total email message count (for `.mbox` archives) For mbox files up to 16 MiB. The other columns describe the first message.
+    - [x] Total email message count (for `.mbox` archives) — For mbox files up to 16 MiB. The other columns describe the first message.
 
 - [ ] Security, Cryptography, and Certificates
   - [ ] X.509 Certificates & Keystores (PEM, DER, CRT, CER, P12, PFX)
@@ -656,67 +656,67 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
 - [x] Geographic Data and GPS Tracks
   - [x] Track distance
   - [x] Total elapsed time
-  - [x] Total moving time FIT moving time when supplied. An ≈ value sums timed segments at least 0.5 m/s.
-  - [x] Average speed / Pace (km/h, mph, min/km) Distance over positive time intervals within recorded paths. Gaps between paths are excluded.
-  - [x] Maximum speed Prefers recorded speeds over speeds derived from timed positions.
-  - [x] Elevation gain / Total ascent (meters, feet) Raw consecutive elevation changes without smoothing. No interpolation across missing readings or gaps.
+  - [x] Total moving time — FIT moving time when supplied. An ≈ value sums timed segments at least 0.5 m/s.
+  - [x] Average speed / Pace (km/h, mph, min/km) — Distance over positive time intervals within recorded paths. Gaps between paths are excluded.
+  - [x] Maximum speed — Prefers recorded speeds over speeds derived from timed positions.
+  - [x] Elevation gain / Total ascent (meters, feet) — Raw consecutive elevation changes without smoothing. No interpolation across missing readings or gaps.
   - [x] Elevation loss / Total descent (meters, feet)
   - [x] Minimum elevation
   - [x] Maximum elevation
   - [x] Track start time
   - [x] Track end time
   - [x] Activity type / Sport (Cycling, Running, Hiking, Walking, Skiing)
-  - [x] Average heart rate (bpm) Sensor means include only supplied readings, including records with no GPS fix.
+  - [x] Average heart rate (bpm) — Sensor means include only supplied readings, including records with no GPS fix.
   - [x] Maximum heart rate (bpm)
   - [x] Average cadence (rpm / spm)
   - [x] Average power / Normalized power (Watts)
   - [x] Total energy expenditure (calories / kJ)
   - [x] Recorded positions
-  - [x] Geographic bounding box (Southwest and Northeast latitude/longitude bounds) West, south, east and north sort separately. West can exceed east for a date-line crossing.
-  - [x] Start location (reverse-geocoded place name) Approximate start and end labels use only the local city index for the first and last line positions.
+  - [x] Geographic bounding box (Southwest and Northeast latitude/longitude bounds) — West, south, east and north sort separately. West can exceed east for a date-line crossing.
+  - [x] Start location (reverse-geocoded place name) — Approximate start and end labels use only the local city index for the first and last line positions.
   - [x] End location (reverse-geocoded place name)
   - [x] Feature count in vector maps
   - [x] Vector map layer count
   - [x] Raster map width, height and bands
   - [x] Orbital body, start and end times and position count
-  - [x] Coordinate Reference System (CRS / EPSG code e.g. EPSG:4326) Uses source EPSG codes where available, including before conversion to map coordinates. Geographic interchange formats show WGS 84.
+  - [x] Coordinate Reference System (CRS / EPSG code e.g. EPSG:4326) — Uses source EPSG codes where available, including before conversion to map coordinates. Geographic interchange formats show WGS 84.
 
 - [x] Astronomy and Scientific Imaging
   - [x] Astronomical Images (FITS, XISF)
     - [x] Target object name / Catalog identifier (Messier, NGC, IC)
-    - [x] Right Ascension (RA) coordinates Decimal degrees and sexagesimal coordinates normalize to degrees. See [Siril FITS keywords](https://siril.readthedocs.io/en/latest/file-formats/FITS.html) and [XISF image properties](https://pixinsight.com/doc/docs/XISF-1.0-spec/XISF-1.0-spec.html).
+    - [x] Right Ascension (RA) coordinates — Decimal degrees and sexagesimal coordinates normalize to degrees. See [Siril FITS keywords](https://siril.readthedocs.io/en/latest/file-formats/FITS.html) and [XISF image properties](https://pixinsight.com/doc/docs/XISF-1.0-spec/XISF-1.0-spec.html).
     - [x] Declination (Dec) coordinates
     - [x] Exposure time / Integration time (seconds)
-    - [x] Total stacked exposure duration Explicit integration totals only. No multiplication by a guessed stack length.
+    - [x] Total stacked exposure duration — Explicit integration totals only. No multiplication by a guessed stack length.
     - [x] Observation timestamp
     - [x] Telescope / Optical tube assembly
     - [x] Focal length (mm) and Focal ratio (f-number)
     - [x] Camera sensor / Instrument name
     - [x] Optical filter (Luminance, Red, Green, Blue, H-alpha, O-III, S-II)
     - [x] Sensor temperature (°C)
-    - [x] Gain and offset settings Separate camera gain setting and e⁻/ADU gain.
+    - [x] Gain and offset settings — Separate camera gain setting and e⁻/ADU gain.
     - [x] Binning mode (1×1, 2×2, 3×3)
-    - [x] Pixel scale (arcseconds per pixel) Uses saved scale or the area-equivalent angular scale of a celestial CD or PC/CDELT matrix at its reference point.
-    - [x] World Coordinate System (WCS) calibration status Tests for celestial reference coordinates, pixel reference and usable scale in the [WCS header](https://learn.astropy.org/tutorials/wcs-celestial-coordinates.html). No plate solving.
+    - [x] Pixel scale (arcseconds per pixel) — Uses saved scale or the area-equivalent angular scale of a celestial CD or PC/CDELT matrix at its reference point.
+    - [x] World Coordinate System (WCS) calibration status — Tests for celestial reference coordinates, pixel reference and usable scale in the [WCS header](https://learn.astropy.org/tutorials/wcs-celestial-coordinates.html). No plate solving.
   - [x] Scientific arrays (NumPy, HDF, NetCDF, MATLAB, Zarr)
     - [x] Dataset / Variable count
     - [x] Array dimensionality / Rank (1D, 2D, 3D, 4D spatial/temporal grids)
     - [x] Dimensions of the first listed dataset
     - [x] Element count of the first listed dataset
     - [x] Data type of the first listed dataset
-    - [x] Primary variable names Lists up to the first 20 dataset names in viewer order. Shape, rank, units and compression describe the first dataset.
+    - [x] Primary variable names — Lists up to the first 20 dataset names in viewer order. Shape, rank, units and compression describe the first dataset.
     - [x] Physical measurement units (e.g. Kelvin, Pascal, m/s)
-    - [x] Time step count and temporal range Counts a named time axis. Dates and geographic limits come from declared [coverage attributes](https://wiki.esipfed.org/Attribute_Convention_for_Data_Discovery_%28ACDD%29_Mappings) without loading coordinate arrays.
+    - [x] Time step count and temporal range — Counts a named time axis. Dates and geographic limits come from declared [coverage attributes](https://wiki.esipfed.org/Attribute_Convention_for_Data_Discovery_%28ACDD%29_Mappings) without loading coordinate arrays.
     - [x] Spatial coverage bounds
     - [x] Compression algorithm (GZIP, LZF, Blosc, Snappy, Zstandard)
   - [x] Weather forecast time, variable, atmospheric level and grid dimensions for the first field
   - [x] Optical format, resolution, wavelength, pixel pitch and exposure count
   - [x] Sensor recording start time, duration, topic count and message count
   - [x] Medical imaging (DICOM, NIfTI, NRRD)
-    - [x] Modality (CT, MRI, Ultrasound, X-Ray, PET, Mammography) Per DICOM file or the first slice of the viewer’s primary series.
-    - [x] Patient identifier / Anonymized ID Patient and descriptive fields are individually opt-in across folders. Files does not infer identifiers or read names.
-    - [x] Patient sex and age [Saved age units](https://dicom.nema.org/medical/dicom/current/output/chtml/part05/sect_6.2.html) are preserved. Ordering uses mean Gregorian month and year lengths.
-    - [x] Study date and time Separate date and wall-time columns preserve the recorded time precision.
+    - [x] Modality (CT, MRI, Ultrasound, X-Ray, PET, Mammography) — Per DICOM file or the first slice of the viewer’s primary series.
+    - [x] Patient identifier / Anonymized ID — Patient and descriptive fields are individually opt-in across folders. Files does not infer identifiers or read names.
+    - [x] Patient sex and age — [Saved age units](https://dicom.nema.org/medical/dicom/current/output/chtml/part05/sect_6.2.html) are preserved. Ordering uses mean Gregorian month and year lengths.
+    - [x] Study date and time — Separate date and wall-time columns preserve the recorded time precision.
     - [x] Study description / Reason for exam
     - [x] Series description
     - [x] Body part examined (Head, Chest, Abdomen, Pelvis, Spine, Extremity)
@@ -727,16 +727,16 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Scanner manufacturer and model (Siemens, GE, Philips, Canon)
     - [x] Magnetic field strength (Tesla e.g. 1.5T, 3.0T for MRI)
     - [x] KVP and X-ray tube current (for CT / X-Ray)
-    - [x] Contrast agent used (boolean) Only when a contrast bolus agent tag supplies a value. A missing or empty tag stays unknown.
+    - [x] Contrast agent used (boolean) — Only when a contrast bolus agent tag supplies a value. A missing or empty tag stays unknown.
   - [x] Machine Learning & AI Weights (GGUF, Safetensors, ONNX, Checkpoints)
     - [x] Parameter count
     - [x] Stored tensor types, including quantized weights
-    - [x] Context window token limit (4k, 8k, 32k, 128k) Uses the main architecture’s [GGUF keys](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md) and explicit transformer settings in SafeTensors or [ONNX model metadata](https://github.com/onnx/onnx/blob/main/onnx/onnx.proto). No companion files or inference.
+    - [x] Context window token limit (4k, 8k, 32k, 128k) — Uses the main architecture’s [GGUF keys](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md) and explicit transformer settings in SafeTensors or [ONNX model metadata](https://github.com/onnx/onnx/blob/main/onnx/onnx.proto). No companion files or inference.
     - [x] Model architecture
     - [x] Attention head count
     - [x] Transformer layer count
     - [x] Embedding dimension / Hidden size
-    - [x] Vocabulary size Uses the configured vocabulary size or GGUF token table length. No token strings are retained.
+    - [x] Vocabulary size — Uses the configured vocabulary size or GGUF token table length. No token strings are retained.
     - [x] Tensor / Weight count
     - [x] Graph node count
 
@@ -746,45 +746,45 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
   - [x] Minecraft Worlds, Regions & Schematics (NBT, MCA, Schematic, Litematic, MCWorld, MCPack)
     - [x] World / Level name (`levelname.txt`, `level.dat`)
     - [x] Saved version, region count, chunks and spawn coordinates
-    - [x] Game mode (Survival, Creative, Adventure, Spectator) Uses the saved [game mode](https://minecraft.wiki/w/Game_mode) code.
-    - [x] Dimension / Generator type (Overworld, Nether, The End, Flat, Custom) Saved Java dimension names, the overworld generator or a [Bedrock world type](https://minecraft.wiki/w/Bedrock_Edition_level_format). Folders also expose the viewer’s terrain dimensions.
-    - [x] World seed Full signed 64-bit seed where saved.
+    - [x] Game mode (Survival, Creative, Adventure, Spectator) — Uses the saved [game mode](https://minecraft.wiki/w/Game_mode) code.
+    - [x] Dimension / Generator type (Overworld, Nether, The End, Flat, Custom) — Saved Java dimension names, the overworld generator or a [Bedrock world type](https://minecraft.wiki/w/Bedrock_Edition_level_format). Folders also expose the viewer’s terrain dimensions.
+    - [x] World seed — Full signed 64-bit seed where saved.
     - [x] Structure dimensions in blocks
-    - [x] Structure block volume (X × Y × Z) Enclosing volume, including air and gaps between regions.
-    - [x] Block palette count Sponge palette entries, the sum of Litematica region palette sizes or the distinct classic ID and data pairs including air.
-    - [x] Tile entity / Entity count Separate block-entity and other entity counts.
+    - [x] Structure block volume (X × Y × Z) — Enclosing volume, including air and gaps between regions.
+    - [x] Block palette count — Sponge palette entries, the sum of Litematica region palette sizes or the distinct classic ID and data pairs including air.
+    - [x] Tile entity / Entity count — Separate block-entity and other entity counts.
     - [x] Minimum engine version (for Bedrock packs)
-    - [x] Pack UUID and pack version Reads a root manifest or a single unambiguous nested manifest or pack (up to 4 MiB), without opening external resources.
+    - [x] Pack UUID and pack version — Reads a root manifest or a single unambiguous nested manifest or pack (up to 4 MiB), without opening external resources.
   - [ ] Valve Source / GoldSrc Assets (VPK, VTF, VMT, VMF, MDL, DEM, BSP)
-    - [x] Map / Level title (BSP, DEM) BSP world message or chapter title, and VMF world title.
-    - [x] Target game / Engine version (Source Engine, GoldSrc) Compiled BSP engine and version, Hammer editor version or VPK archive version.
+    - [x] Map / Level title (BSP, DEM) — BSP world message or chapter title, and VMF world title.
+    - [x] Target game / Engine version (Source Engine, GoldSrc) — Compiled BSP engine and version, Hammer editor version or VPK archive version.
     - [x] Archive contained item count (VPK)
     - [x] Texture width and height for VTF
-    - [x] VTF pixel format Names recognized pixel encodings and retains the numeric code for other VTF layouts.
+    - [x] VTF pixel format — Names recognized pixel encodings and retains the numeric code for other VTF layouts.
     - [x] Texture frame count (animated VTF)
     - [x] Shader name and surface property (VMT)
-    - [x] World brush / Geometry count (VMF, BSP) VMF solids including entity brushes, Source and id Tech 3 brush directories, plus face and vertex counts where layouts are known.
+    - [x] World brush / Geometry count (VMF, BSP) — VMF solids including entity brushes, Source and id Tech 3 brush directories, plus face and vertex counts where layouts are known.
     - [x] Entity count in level data
     - [ ] Bone / Skeleton count (MDL)
     - [ ] Hitbox / Bodypart count (MDL)
     - [ ] Gameplay duration / Recorded tick count (DEM)
     - [ ] Demo player name / Server name (DEM)
-    - [x] Lightmap resolution / Baked lighting presence Finest explicit lightmap scale in VMF units per luxel, or presence of compiled lighting data.
-    - [x] NavMesh / Navigation surface area Source maps paired with a same-stem, same-directory `.nav` from the same listing. Supports the [base v15–16 layout](https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/game/server/nav_file.cpp) up to 4 MiB with a matching BSP size. Sums two triangles per navigation patch in squared Hammer units. Skips custom layouts, incomplete files and symlinks.
-    - [x] Physics collision hull count [GoldSrc](https://github.com/ValveSoftware/halflife/blob/master/utils/common/bspfile.h) collision roots per model and [Source](https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/public/bspfile.h) physics solids have distinct columns. Skips compressed physics data.
+    - [x] Lightmap resolution / Baked lighting presence — Finest explicit lightmap scale in VMF units per luxel, or presence of compiled lighting data.
+    - [x] NavMesh / Navigation surface area — Source maps paired with a same-stem, same-directory `.nav` from the same listing. Supports the [base v15–16 layout](https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/game/server/nav_file.cpp) up to 4 MiB with a matching BSP size. Sums two triangles per navigation patch in squared Hammer units. Skips custom layouts, incomplete files and symlinks.
+    - [x] Physics collision hull count — [GoldSrc](https://github.com/ValveSoftware/halflife/blob/master/utils/common/bspfile.h) collision roots per model and [Source](https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/public/bspfile.h) physics solids have distinct columns. Skips compressed physics data.
   - [ ] Game Engine Projects & Scene Packages (Godot, Unity, Unreal Engine, Roblox)
-    - [x] Target engine version (Unreal 5.x, Godot 4.x, Unity 202x) Godot’s [declared engine feature version](https://github.com/godotengine/godot-demo-projects/blob/master/2d/dodge_the_creeps/project.godot), separate from the project or resource format version.
-    - [x] Scene node / GameObject count Godot scene nodes use the level entity column.
+    - [x] Target engine version (Unreal 5.x, Godot 4.x, Unity 202x) — Godot’s [declared engine feature version](https://github.com/godotengine/godot-demo-projects/blob/master/2d/dodge_the_creeps/project.godot), separate from the project or resource format version.
+    - [x] Scene node / GameObject count — Godot scene nodes use the level entity column.
     - [x] Root node / Prefab name
-    - [x] External resource / Asset dependency count External resource declarations for `.tscn` and `.tres`, distinct project resource paths for `.godot`.
-    - [x] Target platforms / Build targets For `project.godot`, unique [platforms in export_presets.cfg](https://github.com/godotengine/godot/blob/master/editor/export/editor_export.cpp) from the same listing. No export options or credentials are displayed.
-    - [x] Enabled plugin count Explicit Godot editor plugins.
+    - [x] External resource / Asset dependency count — External resource declarations for `.tscn` and `.tres`, distinct project resource paths for `.godot`.
+    - [x] Target platforms / Build targets — For `project.godot`, unique [platforms in export_presets.cfg](https://github.com/godotengine/godot/blob/master/editor/export/editor_export.cpp) from the same listing. No export options or credentials are displayed.
+    - [x] Enabled plugin count — Explicit Godot editor plugins.
     - [ ] Package chunk count / Compression method (IoStore, Pak)
   - [x] id Tech and Retro FPS Mod Packages (WAD, PK3, PK4)
     - [x] Wad / Package type (IWAD vs PWAD)
     - [x] Map count / Level lump count
-    - [x] Texture / Graphic lump count Identifies IWAD or PWAD and counts graphic namespace entries and known title screens. PK3 and PK4 use the same top-level resource types as the viewer.
-    - [x] Sound effect / Music lump count Counts standard WAD sound and music prefixes, or audio entries in the outer PK3/PK4 directory. Custom names and nested archives may be missed.
+    - [x] Texture / Graphic lump count — Identifies IWAD or PWAD and counts graphic namespace entries and known title screens. PK3 and PK4 use the same top-level resource types as the viewer.
+    - [x] Sound effect / Music lump count — Counts standard WAD sound and music prefixes, or audio entries in the outer PK3/PK4 directory. Custom names and nested archives may be missed.
   - [ ] Interactive Fiction & Text Adventures (Z-Machine, Glulx, TADS)
     - [ ] Story title
     - [ ] Author
@@ -804,42 +804,42 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
 
 - [x] System Packages, Disk Images, and Virtualization
   - [x] Software Packages & Installers (DEB, RPM, MSI, AppX, MSIX, APK, CRX)
-    - [x] Package / Application name Saved identity or display name only. Application packages can omit individual fields.
-    - [x] Package version string Natural numeric ordering of version components. No attempt to reproduce a particular package manager’s dependency resolver.
-    - [x] Release / Build number Includes the final [Debian](https://www.debian.org/doc/debian-policy/ch-controlfields.html) revision, Arch pkgrel and RPM release. Android uses versionCode and Windows packages use the build component.
-    - [x] Target CPU architecture (x86_64 / amd64, aarch64 / arm64, noarch) [Android ABIs](https://developer.android.com/ndk/guides/abis) come from packaged native libraries.
-    - [x] Installed / Unpacked disk footprint Installed-size estimates from Debian control (KiB), [Arch PKGINFO](https://man.archlinux.org/man/PKGINFO.5.en) and [RPM headers](https://rpm-software-management.github.io/rpm/manual/tags.html) (bytes). For application archives and MSI, **Footprint** sums regular file sizes from complete listings, excluding directory totals.
+    - [x] Package / Application name — Saved identity or display name only. Application packages can omit individual fields.
+    - [x] Package version string — Natural numeric ordering of version components. No attempt to reproduce a particular package manager’s dependency resolver.
+    - [x] Release / Build number — Includes the final [Debian](https://www.debian.org/doc/debian-policy/ch-controlfields.html) revision, Arch pkgrel and RPM release. Android uses versionCode and Windows packages use the build component.
+    - [x] Target CPU architecture (x86_64 / amd64, aarch64 / arm64, noarch) — [Android ABIs](https://developer.android.com/ndk/guides/abis) come from packaged native libraries.
+    - [x] Installed / Unpacked disk footprint — Installed-size estimates from Debian control (KiB), [Arch PKGINFO](https://man.archlinux.org/man/PKGINFO.5.en) and [RPM headers](https://rpm-software-management.github.io/rpm/manual/tags.html) (bytes). For application archives and MSI, **Footprint** sums regular file sizes from complete listings, excluding directory totals.
     - [x] Software license (MIT, Apache-2.0, GPL-3.0, Proprietary)
     - [x] Maintainer / Vendor name
     - [x] Short summary / Package description
-    - [x] Direct dependency count Debian Depends and Pre-Depends count each required group once. Arch counts direct depend entries. RPM excludes rpmlib requirements. For Java archives, count manifest class path entries or, if absent, bundled archives. Android counts required library declarations. Windows counts package dependencies.
-    - [x] Minimum OS / SDK version required (e.g. min Android SDK) **Min platform** uses [Android minSdkVersion](https://developer.android.com/guide/topics/manifest/uses-sdk-element), the first [Windows target family minimum](https://learn.microsoft.com/en-us/uwp/schemas/appxpackage/uapmanifestschema/element-targetdevicefamily) or legacy OSMinVersion, and declared [Chrome](https://developer.chrome.com/docs/extensions/reference/manifest/minimum-chrome-version) or [Firefox](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/browser_specific_settings) requirements for extensions.
+    - [x] Direct dependency count — Debian Depends and Pre-Depends count each required group once. Arch counts direct depend entries. RPM excludes rpmlib requirements. For Java archives, count manifest class path entries or, if absent, bundled archives. Android counts required library declarations. Windows counts package dependencies.
+    - [x] Minimum OS / SDK version required (e.g. min Android SDK) — **Min platform** uses [Android minSdkVersion](https://developer.android.com/guide/topics/manifest/uses-sdk-element), the first [Windows target family minimum](https://learn.microsoft.com/en-us/uwp/schemas/appxpackage/uapmanifestschema/element-targetdevicefamily) or legacy OSMinVersion, and declared [Chrome](https://developer.chrome.com/docs/extensions/reference/manifest/minimum-chrome-version) or [Firefox](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/browser_specific_settings) requirements for extensions.
   - [x] Disk Images & Optical Media (ISO, DMG, IMG)
     - [x] Volume label / Disc title
     - [x] Detected filesystem
-    - [x] Bootable flag (is bootable installer image) A saved boot hint from an active partition, an EFI system partition or a bootable optical catalog entry. No code runs.
+    - [x] Bootable flag (is bootable installer image) — A saved boot hint from an active partition, an EFI system partition or a bootable optical catalog entry. No code runs.
     - [x] Partition count
-    - [x] Partition table scheme (GPT or MBR) Only valid entries in the bounded prefix. GPT header and array checksums must match.
-    - [x] El Torito boot specification / EFI boot partition presence [El Torito](https://github.com/tianocore/edk2/blob/master/MdePkg/Include/IndustryStandard/ElTorito.h) uses the first catalog sector. [EFI system partition](https://github.com/tianocore/edk2/blob/master/MdePkg/Include/Guid/Gpt.h) uses the partition type.
+    - [x] Partition table scheme (GPT or MBR) — Only valid entries in the bounded prefix. GPT header and array checksums must match.
+    - [x] El Torito boot specification / EFI boot partition presence — [El Torito](https://github.com/tianocore/edk2/blob/master/MdePkg/Include/IndustryStandard/ElTorito.h) uses the first catalog sector. [EFI system partition](https://github.com/tianocore/edk2/blob/master/MdePkg/Include/Guid/Gpt.h) uses the partition type.
     - [x] Block size in bytes
   - [x] Virtual Machine Disks & Appliances (VDI, VMDK, VHD, OVA, OVF)
     - [x] Virtual disk capacity / Maximum provisioned size
-    - [x] Actual allocated file size On disk counts host filesystem blocks for this file only. Never follows references to external extents or parent images.
-    - [x] Allocation type (Dynamic / Thin provisioned vs Fixed / Pre-allocated) VDI kind, VMDK extent type or descriptor createType. QCOW2 indicates copy-on-write without inferring preallocation.
+    - [x] Actual allocated file size — On disk counts host filesystem blocks for this file only. Never follows references to external extents or parent images.
+    - [x] Allocation type (Dynamic / Thin provisioned vs Fixed / Pre-allocated) — VDI kind, VMDK extent type or descriptor createType. QCOW2 indicates copy-on-write without inferring preallocation.
     - [x] Virtual disk format version
     - [x] Guest operating system identifier
     - [x] Virtual CPU count, memory and number of systems
-    - [x] Virtual hardware revision Current VirtualBox Hardware version, first OVF hardware family or saved VMware revision.
-    - [x] Snapshot count / Parent snapshot chain depth Internal QCOW2 snapshots and VirtualBox snapshot records only.
+    - [x] Virtual hardware revision — Current VirtualBox Hardware version, first OVF hardware family or saved VMware revision.
+    - [x] Snapshot count / Parent snapshot chain depth — Internal QCOW2 snapshots and VirtualBox snapshot records only.
   - [x] BitTorrent Metainfo Files (Torrent)
-    - [x] Content name The Torrents group reads up to 4 MiB of local metainfo. No payload lookup, DNS or peer connection.
+    - [x] Content name — The Torrents group reads up to 4 MiB of local metainfo. No payload lookup, DNS or peer connection.
     - [x] Total payload size (cumulative size of all torrent files)
     - [x] File count in torrent
     - [x] Piece size (KB / MB)
-    - [x] Total piece count Counts respect v2 file alignment. Padding is excluded from payload bytes and file count.
-    - [x] Info hash (SHA-1 / BitTorrent v1, SHA-256 / BitTorrent v2) Hashes cover the original encoded info dictionary per [BEP 3](https://www.bittorrent.org/beps/bep_0003.html) and [BEP 52](https://www.bittorrent.org/beps/bep_0052.html). Hybrid files show both.
-    - [x] Primary tracker URL Origin only, falling back to the first usable tier entry. Credentials, paths and queries stay hidden.
-    - [x] Tracker announce tier count Number of declared announce-list groups.
+    - [x] Total piece count — Counts respect v2 file alignment. Padding is excluded from payload bytes and file count.
+    - [x] Info hash (SHA-1 / BitTorrent v1, SHA-256 / BitTorrent v2) — Hashes cover the original encoded info dictionary per [BEP 3](https://www.bittorrent.org/beps/bep_0003.html) and [BEP 52](https://www.bittorrent.org/beps/bep_0052.html). Hybrid files show both.
+    - [x] Primary tracker URL — Origin only, falling back to the first usable tier entry. Credentials, paths and queries stay hidden.
+    - [x] Tracker announce tier count — Number of declared announce-list groups.
     - [x] Creation date
     - [x] Created by client software
     - [x] Private torrent flag
@@ -849,43 +849,43 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
   - [x] Uncompressed / Extracted content size
   - [x] Ratio of uncompressed size to archive size
   - [x] Contained file count
-  - [x] Contained directory count Counts explicit directory entries in complete, bounded inventories. Omitted links and partial scans suppress totals.
-  - [x] Encryption / Password protection status (boolean) ZIP member flags, including mixed archives. No password prompts or payload reads.
-  - [x] Encryption cipher (ZipCrypto, AES-128, AES-256) Reports saved ZIP methods, including the strength in the WinZip AES extra field.
-  - [x] Compression method / Algorithm (Deflate, LZMA, LZMA2, BZip2, Zstandard, PPMd) ZIP member methods, TAR and the first compressed stream header. Large streams can still show their method when counts are over budget.
-  - [x] Multi-part / Split archive status (is part of `.001`, `.part1.rar` volume set) ZIP spanning marker, [RAR 4](https://github.com/pmachapman/unrar/blob/master/headers.hpp), [RAR 5](https://github.com/pmachapman/unrar/blob/master/headers5.hpp) and Cabinet volume flags. Never searches for additional parts.
-  - [x] Archive comment presence and text ZIP archive-level comment, separate from per-entry notes. Text uses the normal cell length limit.
-  - [x] Solid archive status (boolean) RAR main headers, ordinary ZIP and 7z. An isolated 7-Zip listing supplies the latter when available. Missing or protected headers can leave details blank.
-  - [x] Integrity check algorithm (CRC32, Adler32, SHA-256) Identifies the saved check, without verifying member contents. Includes ZIP CRC and AES authentication metadata, TAR header sums and first-frame compressed stream checks.
+  - [x] Contained directory count — Counts explicit directory entries in complete, bounded inventories. Omitted links and partial scans suppress totals.
+  - [x] Encryption / Password protection status (boolean) — ZIP member flags, including mixed archives. No password prompts or payload reads.
+  - [x] Encryption cipher (ZipCrypto, AES-128, AES-256) — Reports saved ZIP methods, including the strength in the WinZip AES extra field.
+  - [x] Compression method / Algorithm (Deflate, LZMA, LZMA2, BZip2, Zstandard, PPMd) — ZIP member methods, TAR and the first compressed stream header. Large streams can still show their method when counts are over budget.
+  - [x] Multi-part / Split archive status (is part of `.001`, `.part1.rar` volume set) — ZIP spanning marker, [RAR 4](https://github.com/pmachapman/unrar/blob/master/headers.hpp), [RAR 5](https://github.com/pmachapman/unrar/blob/master/headers5.hpp) and Cabinet volume flags. Never searches for additional parts.
+  - [x] Archive comment presence and text — ZIP archive-level comment, separate from per-entry notes. Text uses the normal cell length limit.
+  - [x] Solid archive status (boolean) — RAR main headers, ordinary ZIP and 7z. An isolated 7-Zip listing supplies the latter when available. Missing or protected headers can leave details blank.
+  - [x] Integrity check algorithm (CRC32, Adler32, SHA-256) — Identifies the saved check, without verifying member contents. Includes ZIP CRC and AES authentication metadata, TAR header sums and first-frame compressed stream checks.
 
 - [ ] Specialized Craft & Niche Formats
   - [x] Machine Embroidery & Sewing (DST, PES, JEF, EXP, VP3)
     - [x] Total stitch count
-    - [x] Color / Thread change count Decoded thread changes, including combined stop/color operations when the format does not distinguish them.
-    - [x] Hoop / Pattern dimensions (Width × Height mm) Visible sewn bounds. A larger physical hoop is not inferred.
-    - [x] Thread length required (meters) Sewn path estimate in meters. Excludes jumps, trim gaps, backing, slack and waste.
-    - [x] Machine stop count Only where the reader distinguishes a stop, including JEF zero-index and PEC repeated-thread records.
+    - [x] Color / Thread change count — Decoded thread changes, including combined stop/color operations when the format does not distinguish them.
+    - [x] Hoop / Pattern dimensions (Width × Height mm) — Visible sewn bounds. A larger physical hoop is not inferred.
+    - [x] Thread length required (meters) — Sewn path estimate in meters. Excludes jumps, trim gaps, backing, slack and waste.
+    - [x] Machine stop count — Only where the reader distinguishes a stop, including JEF zero-index and PEC repeated-thread records.
   - [x] Chess Games & Databases (PGN, CBH)
-    - [x] White player name First game, as in the PGN viewer. Unknown player or rating tags remain blank.
+    - [x] White player name — First game, as in the PGN viewer. Unknown player or rating tags remain blank.
     - [x] Black player name
     - [x] White Elo rating
     - [x] Black Elo rating
     - [x] Game result (1-0, 0-1, 1/2-1/2)
     - [x] Event / Tournament name
-    - [x] Event date / Year EventDate, falling back to Date with only the saved precision.
+    - [x] Event date / Year — EventDate, falling back to Date with only the saved precision.
     - [x] ECO opening code (e.g. B90, E60)
-    - [x] Move count / Half-move count Validated main line in half-moves, skipping comments, variations and annotations. Invalid or very long play leaves the count unknown.
+    - [x] Move count / Half-move count — Validated main line in half-moves, skipping comments, variations and annotations. Invalid or very long play leaves the count unknown.
   - [x] Comics & Graphic Novels (CBZ, CBR, CB7)
     - [x] Page count (image files inside archive)
-    - [x] Series / Comic title Reads a unique [ComicInfo.xml](https://github.com/anansi-project/comicinfo/blob/main/DOCUMENTATION.md) up to 1 MiB. Ambiguous bundles still show page counts.
-    - [x] Issue number Numeric labels sort by value, including fractional issues. Variants follow the issue (2, 2A, 2B, 2.5, 10), then named specials.
+    - [x] Series / Comic title — Reads a unique [ComicInfo.xml](https://github.com/anansi-project/comicinfo/blob/main/DOCUMENTATION.md) up to 1 MiB. Ambiguous bundles still show page counts.
+    - [x] Issue number — Numeric labels sort by value, including fractional issues. Variants follow the issue (2, 2A, 2B, 2.5, 10), then named specials.
     - [x] Publication volume
     - [x] Writer
     - [x] Penciller / Artist
     - [x] Colorist
     - [x] Letterer
     - [x] Cover artist
-    - [x] Comic age / Imprint Age rating and imprint when saved.
+    - [x] Comic age / Imprint — Age rating and imprint when saved.
   - [ ] Screenwriting (FDX)
     - [ ] Script title
     - [ ] Author

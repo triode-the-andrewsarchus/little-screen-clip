@@ -18,7 +18,7 @@ def sort_header(session, shot, label):
     # word even though the heading and click target remain in the same place.
     positions = getattr(session, "sort_header_positions", {})
     if label not in positions:
-        positions[label] = session.word(shot, label, minimum_y=190)
+        positions[label] = session.word(shot, label, minimum_y=165)
     session.sort_header_positions = positions
     session.click(*positions[label])
 
@@ -41,16 +41,18 @@ def exercise(session, root):
     private.run_checked(["wtype", "Beta"], env=session.env)
     session.observe("type-after-sort", ["Find: Beta", "Selection: 1 file"])
 
-    session.click(600, 160)  # Collapse Shelf so both family sections fit the private output.
+    session.hide_shelf()  # Fit both family sections in the private output.
     session.address(root.parent / "types")
     session.observe("types-start", ["Type", "Name", "Size", "Modified"])
     sort_header(session, "types-start", "Type")
-    ordered(session, "type-groups", ["Beta.wav", "Delta.mp3", "Alpha.jpg"])
+    # Type orders the extensions inside each family. Reversing the global
+    # header changes the family order and leaves their own sorts alone.
+    ordered(session, "type-groups", ["Delta.mp3", "Beta.wav", "Alpha.jpg", "Gamma.png"])
     session.observe("family-headers", ["Audio", "Images"])
     sort_header(session, "type-groups", "Type")
-    ordered(session, "type-groups-reversed", ["Alpha.jpg", "Gamma.png", "Beta.wav"])
-    session.click(*session.word("type-groups-reversed", "Name", minimum_y=260))
-    ordered(session, "group-header-name", ["Alpha.jpg", "Beta.wav", "Delta.mp3"])
+    ordered(session, "type-groups-reversed", ["Alpha.jpg", "Gamma.png", "Delta.mp3", "Beta.wav"])
+    session.click(*session.word("type-groups-reversed", "Name", last=True))
+    ordered(session, "group-header-name", ["Alpha.jpg", "Gamma.png", "Beta.wav", "Delta.mp3"])
 
 
 def main():

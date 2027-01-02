@@ -30,20 +30,24 @@ def fixtures(root):
 def exercise(session, root):
     resize(session, 1120, 760)
     session.observe("initial", ["List", "Columns", "Type"])
-    session.click(600, 160)  # Collapse Shelf on the observed browser toolbar.
+    session.hide_shelf()
     session.observe("list-start", ["Type", "Name", "Size", "Modified"])
-    session.click(*session.word("list-start", "Type", minimum_y=190))
+    session.click(*session.word("list-start", "Type", minimum_y=165))
     session.observe("grouped", ["Audio", "Artist", "Album", "Duration", "Size", "Modified"])
-    session.scroll(1050, 550, 900)
-    session.observe("pinned-audio", ["Audio", "Artist", "Album", "Genre", "Duration", "Size", "Modified"])
+    # Check the pinned header against two distinct sets of rows. The labels
+    # alone also match the very first frame, before scrolling has taken effect.
+    columns = ["Audio", "Artist", "Album", "Genre", "Duration", "Size", "Modified"]
+    session.scroll_to_visible("pinned-audio", [*columns, "track-05.wav"], step=350, attempts=6)
     _, first_y = session.word("pinned-audio", "Artist", minimum_y=200)
-    session.scroll(1050, 550, 500)
-    session.observe("pinned-audio-deeper", ["Audio", "Artist", "Duration", "Size", "Modified"])
+    session.scroll_to_visible("pinned-audio-deeper", [*columns, "track-10.wav"], step=350, attempts=6)
     _, next_y = session.word("pinned-audio-deeper", "Artist", minimum_y=200)
     assert abs(first_y - next_y) < 3, "Family headings must stay pinned while scrolling their rows"
     x, y = session.word("pinned-audio-deeper", "Duration", minimum_y=200)
     session.click(x + 8, y)
-    session.observe("pinned-duration-sort", ["Audio", "Duration", "Size", "Modified"])
+    text = session.observe("pinned-duration-sort", ["Audio", "Duration", "Size", "Modified"])
+    # The fixture cycles through three lengths. Ties retain filename order.
+    tracks = [int(n) for n in re.findall(r"track-(\d+)\.wav", text.lower())]
+    assert len(tracks) >= 3 and tracks == sorted(tracks, key=lambda n: (n % 3, n)), tracks
     for _ in range(6):
         session.scroll(1050, 550, 900)
     session.observe("pinned-images", ["Images", "Width", "Height", "Megapixels", "Size", "Modified"])
@@ -72,8 +76,14 @@ def exercise(session, root):
     session.observe("wide-list", ["Columns", "Audio", "Duration"])
     x, y = session.word("wide-list", "Columns", tree=True, minimum_y=100)
     session.click(x + 20, y)
-    session.observe("single-family-columns", ["Audio", "Artist", "Duration", "Size", "Modified", "picture-00.png"])
+    # The narrower active pane fits three metadata headings. Page through
+    # the rest using the arrow immediately to the left of the Columns menu.
+    common = ["Audio", "Size", "Modified", "picture-00.png"]
+    session.observe("single-family-columns", [*common, "Artist", "Album", "Genre"])
     assert session.word("single-family-columns", "Type", required=False, minimum_y=190) is None
+    x, y = session.word("single-family-columns", "Columns", minimum_y=165)
+    session.click(x - 44, y)
+    session.observe("next-columns", [*common, "Duration", "200 ms", "400 ms"])
     session.key("q", "ctrl")
 
 
