@@ -162,6 +162,13 @@ impl Expression {
         }
     }
 
+    pub fn set_initial_range(&mut self, range: u8) {
+        self.bend_range = range.clamp(1, 96);
+        for channel in &mut self.channels {
+            channel.range = self.bend_range;
+        }
+    }
+
     pub fn note_on(&mut self, note: &mut Note, index: usize) {
         if self.zone.member(note.channel) {
             let member = &mut self.channels[usize::from(note.channel)];

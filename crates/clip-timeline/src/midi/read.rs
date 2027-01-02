@@ -7,6 +7,9 @@ use super::expression::{self, Expression, Zone};
 use super::{EVENT_LIMIT, FILE_LIMIT, SYSEX_LIMIT, channel_bytes, check_cancel, framed_sysex};
 use crate::{Event, Kind, Label, MAX_TRACKS, MeterChange, Note, Project, Sequence, Tempo, Track};
 
+mod capture;
+pub use capture::{Capture, InputMode};
+
 type Stamped<'a> = (u64, TrackEventKind<'a>);
 const DEFAULT_RATE: u32 = 48_000;
 const TEXT_LIMIT: usize = 4_096;
