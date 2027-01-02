@@ -24,6 +24,7 @@ pub(super) struct Voices {
 impl Voices {
     pub fn new(s: &Sequence, clock: &Clock, rate: f64, monitor: bool) -> Result<Self, String> {
         let mut pending = Vec::<Voice>::new();
+        let releases = crate::performance::sustain::ends(s);
         let mut indices: Vec<_> = (0..s.notes.len()).collect();
         indices.sort_by(|&a, &b| s.notes[a].beat.total_cmp(&s.notes[b].beat));
         let mut groups: [Vec<usize>; 33] = std::array::from_fn(|_| vec![]);
@@ -33,7 +34,7 @@ impl Voices {
                 continue;
             }
             let start = (clock.seconds(note.beat) * rate).round() as i64;
-            let end = (clock.seconds(note.end()) * rate).round() as i64;
+            let end = (clock.seconds(releases[i]) * rate).round() as i64;
             if s.layers.is_empty() && monitor {
                 pending.push(Voice {
                     start,

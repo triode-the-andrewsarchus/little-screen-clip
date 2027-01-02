@@ -2,7 +2,7 @@
 //! pixel. References are note identities. Their sounding pitch is evaluated
 //! at display time, so two notes bending together stay at the same interval.
 use super::Bends;
-use crate::{Id, Note, Sequence};
+use crate::{Id, Sequence};
 use std::collections::BTreeSet;
 
 pub struct Guide {
@@ -23,7 +23,7 @@ impl Guide {
         Self {
             bends: Bends::new(sequence),
             placed,
-            changes: reference_changes(notes, &starts),
+            changes: reference_changes(&crate::performance::sustain::ends(sequence), &starts),
             starts,
         }
     }
@@ -54,11 +54,11 @@ impl Guide {
     }
 }
 
-fn reference_changes(notes: &[Note], starts: &[(f64, usize)]) -> Vec<(f64, usize)> {
-    let mut events = Vec::with_capacity(notes.len() * 2);
+fn reference_changes(ends: &[f64], starts: &[(f64, usize)]) -> Vec<(f64, usize)> {
+    let mut events = Vec::with_capacity(ends.len() * 2);
     for (rank, &(time, index)) in starts.iter().enumerate() {
         events.push((time, true, rank));
-        events.push((notes[index].end(), false, rank));
+        events.push((ends[index], false, rank));
     }
     events.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let mut held = BTreeSet::new();
@@ -88,7 +88,7 @@ fn reference_changes(notes: &[Note], starts: &[(f64, usize)]) -> Vec<(f64, usize
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Point, pitch::Interval};
+    use crate::{Note, Point, pitch::Interval};
     #[test]
     fn insertion_is_independent_of_position_and_chords_share_a_predecessor() {
         let seq = Sequence {

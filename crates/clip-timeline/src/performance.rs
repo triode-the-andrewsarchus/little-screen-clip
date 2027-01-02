@@ -3,6 +3,7 @@
 mod control;
 mod live;
 mod schedule;
+pub(crate) mod sustain;
 use crate::{Curve, Event, Note, Track, Tuning};
 pub use live::LiveNotes;
 pub use schedule::{Change, Message, Output, Schedule};
@@ -158,23 +159,36 @@ fn filtered(track: &Track, accepts: impl Fn(&Note) -> bool) -> Result<Vec<Event>
     let mut notes: Vec<_> = s
         .notes
         .iter()
-        .filter(|n| n.velocity > 0. && accepts(n))
+        .enumerate()
+        .filter(|(_, n)| n.velocity > 0. && accepts(n))
         .collect();
-    notes.sort_by(|a, b| a.beat.total_cmp(&b.beat));
-    let expressive = s.mpe || !s.tuning.standard() || notes.iter().any(|n| n.expressive());
+    notes.sort_by(|(_, a), (_, b)| a.beat.total_cmp(&b.beat));
+    let expressive = s.mpe || !s.tuning.standard() || notes.iter().any(|(_, n)| n.expressive());
     let mut stream = Stream::default();
     if expressive && !notes.is_empty() {
-        stream.zone(s.start(), 0, s.bend_range)?;
+        members(&mut stream, s, notes)?;
+    } else {
+        stream.0.extend(s.events.iter().cloned());
+        for (_, note) in notes {
+            stream.keys(note, note.channel, note.key)?;
+        }
     }
+    stream.0.sort_by(|a, b| a.beat.total_cmp(&b.beat));
+    Ok(stream.0)
+}
+
+fn members(
+    stream: &mut Stream,
+    s: &crate::Sequence,
+    notes: Vec<(usize, &Note)>,
+) -> Result<(), String> {
+    stream.zone(s.start(), 0, s.bend_range)?;
+    let releases = sustain::ends(s);
     stream.0.extend(s.events.iter().cloned());
     // Bound work even when long, constant gestures collapse to a few bytes.
     let mut samples = 0usize;
     let mut until = [f64::NEG_INFINITY; 15];
-    for n in notes {
-        if !expressive {
-            stream.keys(n, n.channel, n.key)?;
-            continue;
-        }
+    for (i, n) in notes {
         samples += ((n.length * 96.).ceil().min(8192.) as usize)
             * [&n.pitch, &n.pressure, &n.timbre]
                 .iter()
@@ -187,13 +201,12 @@ fn filtered(track: &Track, accepts: impl Fn(&Note) -> bool) -> Result<Vec<Event>
             .iter()
             .position(|&end| end <= n.beat + 1e-10)
             .ok_or(POLY_LIMIT)?;
-        until[slot] = n.end();
+        until[slot] = releases[i];
         let member = Member::new(slot as u8 + 1, n.key, &s.tuning, s.bend_range);
         stream.expression(n, &member)?;
         stream.keys(n, member.channel, member.key)?;
     }
-    stream.0.sort_by(|a, b| a.beat.total_cmp(&b.beat));
-    Ok(stream.0)
+    Ok(())
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@
 //! are absolute output frames until the final conversion to block offsets.
 mod external;
 pub use super::control::Change;
-use super::{control::Controls, filtered};
+use super::{control::Controls, filtered, sustain::Pedals};
 use crate::{Clock, Note, Slot, Track};
 pub use external::Output;
 use std::collections::BTreeMap;
@@ -11,8 +11,8 @@ pub type Message = (u32, u8, u8, u8);
 type Timed = (i64, [u8; 3]);
 #[derive(Default)]
 struct Chase {
-    keys: BTreeMap<(u8, u8), (u8, bool)>,
-    held: [bool; 16],
+    keys: BTreeMap<(u8, u8), (u8, Option<u8>)>,
+    pedals: Pedals,
     settings: BTreeMap<(u8, u8), [u8; 3]>,
     rpn: Vec<[u8; 3]>,
 }
@@ -20,27 +20,30 @@ impl Chase {
     fn event(&mut self, msg: [u8; 3]) {
         let [status, a, b] = msg;
         let ch = status & 15;
-        let held = &mut self.held[ch as usize];
         match (status & 0xf0, a, b) {
             (0x80, _, _) | (0x90, _, 0) => {
-                if *held {
+                if self.pedals.pressed(ch) {
                     if let Some(note) = self.keys.get_mut(&(ch, a)) {
-                        note.1 = true;
+                        note.1 = Some(b);
                     }
                 } else {
                     self.keys.remove(&(ch, a));
                 }
             }
             (0x90, _, _) => {
-                self.keys.insert((ch, a), (b, false));
+                self.keys.insert((ch, a), (b, None));
             }
             (0xb0, 120 | 123, _) => self.keys.retain(|&(c, _), _| c != ch),
-            (0xb0, 64, _) => {
-                *held = b >= 64;
-                if !*held {
-                    self.keys.retain(|&(c, _), k| c != ch || !k.1);
+            (0xb0, 64 | 121, _) => {
+                self.pedals.set(ch, a == 64 && b >= 64);
+                self.keys
+                    .retain(|&(c, _), k| k.1.is_none() || self.pedals.pressed(c));
+                if a == 121 {
+                    self.settings.remove(&(status, 64));
+                    self.settings.remove(&(0xe0 | ch, 0));
+                } else {
+                    self.settings.insert((status, a), msg);
                 }
-                self.settings.insert((status, a), msg);
             }
             (0xb0, 101 | 100 | 99 | 98 | 6 | 38 | 96 | 97, _) => self.rpn.push(msg),
             (0xa0 | 0xb0, _, _) => {
@@ -55,8 +58,10 @@ impl Chase {
         out: &mut Vec<Message>,
         events: impl Iterator<Item = [u8; 3]>,
         jump: bool,
+        master: bool,
     ) -> Result<(), String> {
         let mut c = Self::default();
+        c.pedals.master = master;
         if jump {
             for ch in 0..16 {
                 out.push((0, 0xb0 | ch, 64, 0));
@@ -74,8 +79,8 @@ impl Chase {
         }
         for ((ch, key), (velocity, off)) in c.keys {
             out.push((0, 0x90 | ch, key, velocity));
-            if off {
-                out.push((0, 0x80 | ch, key, 0));
+            if let Some(velocity) = off {
+                out.push((0, 0x80 | ch, key, velocity));
             }
         }
         Ok(())
@@ -92,6 +97,7 @@ fn channel(data: &[u8]) -> Option<[u8; 3]> {
 }
 
 pub struct Schedule {
+    master: bool,
     rate: f64,
     notes: Vec<Timed>,
     params: Controls,
@@ -128,6 +134,7 @@ impl Schedule {
             rate,
         )?;
         Ok(Self {
+            master: t.sequence.mpe,
             rate,
             notes,
             params,
@@ -173,6 +180,7 @@ impl Schedule {
                 &mut self.midi,
                 self.notes[..idx].iter().map(|e| e.1),
                 self.next.is_some(),
+                self.master,
             )?;
         }
         for &(at, [status, a, b]) in self.notes[idx..].iter().take_while(|e| e.0 < end) {
@@ -307,6 +315,40 @@ mod tests {
         s.prepare(38, 5).unwrap();
         assert_eq!(s.changes, [(0, 3, 0.9), (2, 3, 0.7)]);
     }
+    #[test]
+    fn master_pedal_reserves_members_and_seek_reconstructs_release_velocity() {
+        let mut row = Track::new(1, Kind::Instrument, "");
+        row.sequence.mpe = true;
+        let mut n = Note::new(2, 0., 0.1, 60, 1.);
+        n.release = 103;
+        row.sequence.notes = vec![
+            n,
+            Note::new(3, 0.2, 0.1, 65, 0.25),
+            Note::new(4, 0.5, 1., 67, 1.),
+        ];
+        row.sequence.events = vec![
+            Event {
+                beat: 0.01,
+                data: vec![0xb0, 64, 127],
+            },
+            Event {
+                beat: 0.5,
+                data: vec![0xb0, 64, 0],
+            },
+        ];
+        let mut s = Schedule::new(&row, &slot(), &Clock::default(), 1000).unwrap();
+        s.prepare(75, 213).unwrap();
+        assert!(s.midi.contains(&(0, 0x91, 60, 127)) && s.midi.contains(&(0, 0x81, 60, 103)));
+        assert!(s.midi.contains(&(25, 0x92, 65, 32)));
+        assert!(s.midi.contains(&(175, 0x91, 67, 127)));
+        s.prepare(300, 20).unwrap();
+        assert!(
+            !s.midi
+                .iter()
+                .any(|v| v.1 == 0x92 || (v.1 == 0x91 && v.2 == 60))
+        );
+    }
+
     #[test]
     fn seek_recovers_held_notes_program_and_sustain_after_zone_filtering() {
         let mut row = Track::new(1, Kind::Instrument, "");

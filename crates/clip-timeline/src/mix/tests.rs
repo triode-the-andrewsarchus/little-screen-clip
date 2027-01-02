@@ -158,6 +158,20 @@ fn one_shots_ring_out_but_choked_and_gated_samples_end_early() {
     assert_eq!(end(&s), 8);
     s.project.tracks[0].sequence.layers[0].one_shot = false;
     assert_eq!(end(&s), 1);
+    let seq = &mut s.project.tracks[0].sequence;
+    seq.events = vec![
+        crate::Event {
+            beat: 0.,
+            data: vec![0xb0, 64, 127],
+        },
+        crate::Event {
+            beat: 3. / 24000.,
+            data: vec![0xb0, 64, 0],
+        },
+    ];
+    let held = mix(s);
+    assert!(held[2][0].abs() > 0.1);
+    assert_eq!(held[3], [0.; 2]);
 }
 
 #[test]

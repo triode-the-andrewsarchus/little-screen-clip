@@ -5,6 +5,7 @@ use crate::performance::messages;
 
 #[derive(Default)]
 pub struct Output {
+    master: bool,
     packets: Vec<(i64, Vec<u8>)>,
     next: Option<i64>,
 }
@@ -19,6 +20,7 @@ impl Output {
             .map(|e| ((elapsed(e.beat) * rate as f64).round() as i64, e.data))
             .collect();
         Ok(Self {
+            master: track.sequence.mpe,
             packets,
             next: None,
         })
@@ -53,6 +55,7 @@ impl Output {
                 &mut held,
                 self.packets[..i].iter().filter_map(|e| channel(&e.1)),
                 self.next.is_some(),
+                self.master,
             )?;
             result.extend(held.into_iter().map(|(_, status, a, b)| {
                 let data = match status & 0xf0 {
