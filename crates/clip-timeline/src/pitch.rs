@@ -71,12 +71,16 @@ impl Bends {
     }
     pub fn pitch(&self, s: &Sequence, n: &Note, beat: f64) -> f64 {
         let t = beat.clamp(n.beat, n.end());
+        // Channel messages at note-off (often a wheel reset, or the next
+        // attack's bend) belong to the following note. Its own expression
+        // curve still has an inclusive endpoint at the release handle.
+        let channel_time = t.min(n.end().next_down().max(n.beat));
         let master = if s.mpe && n.channel != 0 {
-            self.value(0, t)
+            self.value(0, channel_time)
         } else {
             0.
         };
-        s.tuning.pitch(n.key) + (n.detune(t) + master + self.value(n.channel, t)) / 100.
+        s.tuning.pitch(n.key) + (n.detune(t) + master + self.value(n.channel, channel_time)) / 100.
     }
     pub fn breakpoints(&self, channel: u8) -> &[Point] {
         &self.0[usize::from(channel & 15)].points
@@ -138,6 +142,42 @@ impl Interval {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn last_placed_reference_holds_its_release_pitch_when_a_channel_is_reused() {
+        let seq = Sequence {
+            mpe: true,
+            events: vec![
+                crate::Event {
+                    beat: 0.,
+                    data: vec![0xe0, 0, 80],
+                },
+                crate::Event {
+                    beat: 0.,
+                    data: vec![0xe2, 0, 96],
+                },
+                crate::Event {
+                    beat: 1.,
+                    data: vec![0xe0, 0, 64],
+                },
+                crate::Event {
+                    beat: 1.,
+                    data: vec![0xe2, 0, 32],
+                },
+            ],
+            ..Default::default()
+        };
+        let bends = Bends::new(&seq);
+        let mut before = Note::new(1, 0., 1., 60, 1.);
+        before.channel = 2;
+        before.pitch.set(Point::new(0., 0.));
+        before.pitch.set(Point::new(1., 25.));
+        let mut after = Note::new(2, 1., 1., 60, 1.);
+        after.channel = 2;
+        assert_eq!(bends.pitch(&seq, &before, 1.), 61.75);
+        assert_eq!(bends.pitch(&seq, &before, 2.), 61.75);
+        assert_eq!(bends.pitch(&seq, &after, 1.), 59.);
+    }
+
     #[test]
     fn reference_and_target_bend_independently() {
         let mut seq = Sequence::default();
