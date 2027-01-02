@@ -12,7 +12,66 @@ mod tests;
 
 use std::sync::atomic::AtomicBool;
 
-use super::{MAX_COMMANDS, Stitch, check_cancelled};
+use super::{MAX_BYTES, MAX_COMMANDS, Stitch, check_cancelled};
+
+/// Measurements of the visible stitches. Unsewn travel, trims and jumps
+/// don't consume thread here. This isn't an allowance for backing or waste.
+#[derive(Default)]
+pub struct Inventory {
+    pub stitches: usize,
+    pub thread_changes: usize,
+    pub thread_m: f64,
+    /// Only set when the reader can distinguish stops from changes.
+    pub stops: Option<usize>,
+    min: [i32; 2],
+    max: [i32; 2],
+}
+
+impl Inventory {
+    fn sew(&mut self, from: [i32; 2], to: [i32; 2]) {
+        if self.stitches == 0 {
+            self.min = to;
+            self.max = to;
+        }
+        for (axis, v) in to.into_iter().enumerate() {
+            self.min[axis] = self.min[axis].min(v);
+            self.max[axis] = self.max[axis].max(v);
+        }
+        let delta = |i: usize| f64::from(to[i]) - f64::from(from[i]);
+        self.thread_m += delta(0).hypot(delta(1)) / 10_000.;
+        self.stitches += 1;
+    }
+
+    /// Width and height of the sewn pattern, in millimeters.
+    pub fn size_mm(&self) -> [f64; 2] {
+        std::array::from_fn(|i| (f64::from(self.max[i]) - f64::from(self.min[i])) / 10.)
+    }
+}
+
+/// Scan the same bounded machine commands as the design preview without
+/// retaining its per-stitch coordinates and colors.
+pub fn inventory(file: &mut std::fs::File, ext: &str, cancelled: &AtomicBool) -> Result<Inventory> {
+    let decode = reader(ext).ok_or("Unsupported embroidery format")?;
+    check_cancelled(cancelled)?;
+    let (bytes, _) =
+        crate::file_source::read_held_snapshot(file, MAX_BYTES).map_err(|e| e.to_string())?;
+    let mut stats = Inventory::default();
+    let mut plot = Plot::new(cancelled);
+    plot.inventory = Some(&mut stats);
+    decode(&bytes, &mut plot)?;
+    check_cancelled(cancelled)?;
+    let Plot {
+        thread_block,
+        stops,
+        ..
+    } = plot;
+    stats.thread_changes = thread_block;
+    stats.stops = stops;
+    if stats.stitches == 0 {
+        return Err("No stitches in design".into());
+    }
+    Ok(stats)
+}
 
 type Result<T = ()> = std::result::Result<T, String>;
 type Reader = fn(&[u8], &mut Plot<'_>) -> Result;
@@ -88,6 +147,8 @@ const FALLBACK_COLORS: [[u8; 3]; 6] = [
 
 pub(super) struct Plot<'a> {
     stitches: Vec<Stitch>,
+    inventory: Option<&'a mut Inventory>,
+    stops: Option<usize>,
     previous: Option<[i32; 2]>,
     thread_block: usize,
     cancelled: &'a AtomicBool,
@@ -102,6 +163,8 @@ impl<'a> Plot<'a> {
     fn new(cancelled: &'a AtomicBool) -> Self {
         Self {
             stitches: Vec::new(),
+            inventory: None,
+            stops: None,
             previous: None,
             thread_block: 0,
             cancelled,
@@ -137,13 +200,18 @@ impl<'a> Plot<'a> {
         match movement {
             Move::Sew => {
                 let point = self.point.map(|value| value.round_ties_even() as i32);
-                self.stitches.push(Stitch {
-                    from: self.previous.unwrap_or(point),
-                    to: point,
-                    color: self
-                        .color(self.color_index)
-                        .unwrap_or(FALLBACK_COLORS[self.thread_block % FALLBACK_COLORS.len()]),
-                });
+                let from = self.previous.unwrap_or(point);
+                if let Some(stats) = &mut self.inventory {
+                    stats.sew(from, point);
+                } else {
+                    self.stitches.push(Stitch {
+                        from,
+                        to: point,
+                        color: self
+                            .color(self.color_index)
+                            .unwrap_or(FALLBACK_COLORS[self.thread_block % FALLBACK_COLORS.len()]),
+                    });
+                }
                 self.previous = Some(point);
                 self.sewn_in_block = true;
             }
@@ -158,6 +226,11 @@ impl<'a> Plot<'a> {
 
     fn color(&self, index: usize) -> Option<[u8; 3]> {
         self.palette.get(index).copied().flatten()
+    }
+
+    fn stop(&mut self, index: usize) {
+        self.stops = Some(self.stops.unwrap_or_default() + 1);
+        self.color_index = index;
     }
 
     fn change(&mut self) {

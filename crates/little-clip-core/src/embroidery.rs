@@ -3,6 +3,7 @@
 mod decode;
 mod raster;
 
+pub use decode::{Inventory, inventory};
 pub use raster::{Timeline, TimelineLayout};
 
 use crate::file_source::read_file_snapshot_with_source;
@@ -129,6 +130,34 @@ mod tests {
             crate::ClipItem::from_text(path.to_string_lossy().as_ref()).payload,
             crate::ClipPayload::FileBatch(paths) if paths == [path]
         ));
+    }
+
+    #[test]
+    fn jef_stops_keep_sewing_continuous_and_jumps_do_not_consume_thread() {
+        let mut header = vec![0; 0x80];
+        header[0] = 0x80;
+        header[24] = 3;
+        header[0x74] = 1;
+        header[0x7c] = 2;
+        header.extend([
+            0, 0, 30, 40, // 5 mm
+            0x80, 1, 0, 0, // stop
+            0, 20, // another 2 mm
+            0x80, 2, 100, 0, // jump
+            0, 0, 0x80, 1, 0, 0, // thread change
+            0, 10, 0x80, 0x10,
+        ]);
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("test.jef");
+        std::fs::write(&path, header).unwrap();
+        let mut file = crate::kernel_interface::open_content(&path, false).unwrap();
+        let info = inventory(&mut file, "jef", &false.into()).unwrap();
+        assert_eq!(info.stitches, 5);
+        assert_eq!(info.thread_changes, 1);
+        assert_eq!(info.stops, Some(1));
+        assert_eq!(info.size_mm(), [13., 7.]);
+        assert!((info.thread_m - 0.007).abs() < 1e-8);
+        assert!(inventory(&mut file, "jef", &true.into()).is_err());
     }
 
     #[test]

@@ -53,6 +53,24 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn embroidery(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
+    let design = little_clip_core::embroidery::inventory(input.file, input.ext, input.cancel)?;
+    let [w, h] = design.size_mm();
+    out.number(Field::Stitches, design.stitches);
+    out.number(Field::ThreadChanges, design.thread_changes);
+    out.measurement(Field::PatternWidth, w, format!("{w:.1} mm"));
+    out.measurement(Field::PatternHeight, h, format!("{h:.1} mm"));
+    out.measurement(
+        Field::ThreadLength,
+        design.thread_m,
+        format!("{:.3} m", design.thread_m),
+    );
+    if let Some(stops) = design.stops {
+        out.number(Field::Stops, stops);
+    }
+    Ok(())
+}
+
 fn image(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     let (w, h) = match input.ext {
         "ktx" | "ktx2" | "vtf" | "dds" => {

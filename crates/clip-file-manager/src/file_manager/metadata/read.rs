@@ -197,6 +197,7 @@ fn read_tags(
         Category::Vm | Category::Disk | Category::VirtualDisk | Category::Archive => {
             storage::read(input, out)
         }
+        Category::Embroidery => graphics::embroidery(input, out),
         Category::Chess => games::chess(input, out),
         Category::World | Category::Level | Category::GameResource => games::read(input, out),
         Category::Image
@@ -348,6 +349,25 @@ mod tests {
         let copy = dir.path().join(name);
         std::fs::copy(path, &copy).unwrap();
         load(&entry(&copy), &false.into()).unwrap()
+    }
+
+    #[test]
+    fn embroidery_columns_measure_sewing_and_only_explicit_stops() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../little-clip-core/tests/fixtures/embroidery");
+        for name in ["Wildflower.pes", "Wildflower.dst", "Wildflower.jef"] {
+            let pattern = copy_summary(&root, name);
+            assert_eq!(pattern.count(Field::Stitches), Some(553));
+            assert_eq!(pattern.count(Field::ThreadChanges), Some(2), "{name}");
+            assert_eq!(
+                pattern.count(Field::Stops),
+                (!name.ends_with("dst")).then_some(0),
+                "{name}"
+            );
+            assert!(pattern.cell(Field::PatternWidth).ends_with(" mm"));
+            assert!(pattern.cell(Field::PatternHeight).ends_with(" mm"));
+            assert!(pattern.cell(Field::ThreadLength).ends_with(" m"));
+        }
     }
 
     #[test]

@@ -31,6 +31,7 @@ pub(super) fn jef(data: &[u8], plot: &mut Plot<'_>) -> Result {
         let index = i32::from_le_bytes(palette.array()?).unsigned_abs() as usize;
         plot.palette.push(palettes::color(palettes::JEF, index));
     }
+    plot.stops = Some(0);
     pairs(Bytes::at(data, offset)?, PairFormat::Jef, plot)
 }
 
@@ -117,7 +118,7 @@ fn pairs(mut input: Bytes<'_>, format: PairFormat, plot: &mut Plot<'_>) -> Resul
                     let index = plot.color_index + 1;
                     if plot.palette.get(index) == Some(&None) {
                         plot.palette[index] = plot.color(plot.color_index);
-                        plot.color_index = index;
+                        plot.stop(index);
                     } else {
                         plot.change();
                     }

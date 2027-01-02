@@ -55,7 +55,7 @@ categories! {
     Lut => "LUTs" [Grid, Title, Colors, DomainMin, DomainMax, LutType, LutInput, LutOutput],
     Palette => "Palettes" [Colors, Title, MediaFormat],
     Brushes => "Brushes" [BrushCount, BrushEngine],
-    Embroidery => "Embroidery" [],
+    Embroidery => "Embroidery" [Stitches, ThreadChanges, PatternWidth, PatternHeight, ThreadLength, Stops],
     AnalysisSession => "Analysis sessions" [Duration, Sources, Equations],
     Oscilloscope => "Oscilloscope captures" [Duration, Rate, Channels, Samples, Hardware, Segments, Units, ChannelNames],
     PowerRecording => "Power recordings" [Duration, Rate, Channels, Samples, Hardware, Units, ChannelNames],

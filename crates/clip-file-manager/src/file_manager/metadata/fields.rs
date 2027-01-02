@@ -751,6 +751,12 @@ fields! {
     GameResult => "Result" [100.0],
     Eco => "ECO" [93.0],
     Plies => "Half-moves" [118.0],
+    Stitches => "Stitches",
+    ThreadChanges => "Thread changes" [145.0],
+    PatternWidth => "Pattern width" [134.0],
+    PatternHeight => "Pattern height" [134.0],
+    ThreadLength => "Sewn length" [128.0],
+    Stops => "Stops",
     Filename => "Filename",
 }
 

@@ -142,6 +142,7 @@ fn indexed_palette(mut header: Bytes<'_>) -> Result<Vec<Option<[u8; 3]>>> {
 }
 
 fn stitches(mut input: Bytes<'_>, plot: &mut Plot<'_>) -> Result {
+    plot.stops = Some(0);
     while !input.0.is_empty() {
         plot.record()?;
         match pec_record(&mut input)? {
@@ -151,7 +152,7 @@ fn stitches(mut input: Bytes<'_>, plot: &mut Plot<'_>) -> Result {
                 let current = plot.color(plot.color_index);
                 if plot.sewn_in_block && current.is_some() && current == plot.color(next) {
                     // The same thread can appear twice to encode a stop.
-                    plot.color_index = next;
+                    plot.stop(next);
                 } else {
                     plot.change();
                 }

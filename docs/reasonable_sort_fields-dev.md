@@ -859,12 +859,12 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
   - [ ] Integrity check algorithm (CRC32, Adler32, SHA-256)
 
 - [ ] Specialized Craft & Niche Formats
-  - [ ] Machine Embroidery & Sewing (DST, PES, JEF, EXP, VP3)
-    - [ ] Total stitch count
-    - [ ] Color / Thread change count
-    - [ ] Hoop / Pattern dimensions (Width × Height mm)
-    - [ ] Thread length required (meters)
-    - [ ] Machine stop count
+  - [x] Machine Embroidery & Sewing (DST, PES, JEF, EXP, VP3)
+    - [x] Total stitch count
+    - [x] Color / Thread change count Decoded thread changes, including combined stop/color operations when the format does not distinguish them.
+    - [x] Hoop / Pattern dimensions (Width × Height mm) Visible sewn bounds. A larger physical hoop is not inferred.
+    - [x] Thread length required (meters) Sewn path estimate in meters. Excludes jumps, trim gaps, backing, slack and waste.
+    - [x] Machine stop count Only where the reader distinguishes a stop, including JEF zero-index and PEC repeated-thread records.
   - [x] Chess Games & Databases (PGN, CBH)
     - [x] White player name First game, as in the PGN viewer. Unknown player or rating tags remain blank.
     - [x] Black player name
