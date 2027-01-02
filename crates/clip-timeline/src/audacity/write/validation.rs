@@ -4,7 +4,16 @@ use crate::{Audio, Clip, Id, Kind, MAX_TIME, PanLaw, Session, Shape, Track};
 
 use super::{Result, check_cancel};
 
-pub(super) struct TrackPlan<'a> {
+pub(super) enum TrackPlan<'a> {
+    Audio(AudioPlan<'a>),
+    Notes {
+        track: &'a Track,
+        offset: f64,
+        data: String,
+    },
+}
+
+pub(super) struct AudioPlan<'a> {
     pub track: &'a Track,
     pub clips: Vec<&'a Clip>,
     pub rate: u32,
@@ -26,12 +35,22 @@ pub(super) fn prepare<'a>(
     if !session.project.clock.changes.is_empty() || !session.project.clock.meters.is_empty() {
         return Err("Audacity copies support a single project tempo and meter".into());
     }
-    session
-        .project
-        .tracks
-        .iter()
-        .map(|track| prepare_track(session, track, format, cancel))
-        .collect()
+    let mut remaining_bytes = crate::audacity::DOCUMENT_LIMIT;
+    let mut remaining_notes = crate::audacity::allegro::MAX_NOTES;
+    let mut plans = Vec::with_capacity(session.project.tracks.len());
+    for track in &session.project.tracks {
+        let plan = prepare_track(session, track, format, cancel)?;
+        if let TrackPlan::Notes { data, .. } = &plan {
+            remaining_bytes = remaining_bytes
+                .checked_sub(data.len())
+                .ok_or("Audacity copy note tracks exceed the document limit")?;
+            remaining_notes = remaining_notes
+                .checked_sub(track.sequence.notes.len())
+                .ok_or("Audacity copy exceeds the note limit")?;
+        }
+        plans.push(plan);
+    }
+    Ok(plans)
 }
 
 fn prepare_track<'a>(
@@ -41,6 +60,29 @@ fn prepare_track<'a>(
     cancel: &AtomicBool,
 ) -> Result<TrackPlan<'a>> {
     check_cancel(cancel)?;
+    if track.kind == Kind::Instrument {
+        if session.project.master != 1. {
+            return Err("Audacity copies cannot apply the master gain to note tracks".into());
+        }
+        let (offset, data) =
+            crate::audacity::allegro::export(track, &session.project.clock, cancel).map_err(
+                |error| format!("Cannot export track {:?} to Audacity: {error}", track.name),
+            )?;
+        return Ok(TrackPlan::Notes {
+            track,
+            offset,
+            data,
+        });
+    }
+    prepare_audio(session, track, format, cancel).map(TrackPlan::Audio)
+}
+
+fn prepare_audio<'a>(
+    session: &Session,
+    track: &'a Track,
+    format: u8,
+    cancel: &AtomicBool,
+) -> Result<AudioPlan<'a>> {
     let unsupported =
         |detail| format!("Cannot export track {:?} to Audacity: {detail}", track.name);
     if track.kind != Kind::Audio || track.destinations().next().is_some() {
@@ -75,7 +117,7 @@ fn prepare_track<'a>(
     }
     let (gain, pan) = mixer(track, channels, session.project.master)
         .ok_or_else(|| unsupported("its EQ, level automation or gain requires rendering"))?;
-    Ok(TrackPlan {
+    Ok(AudioPlan {
         track,
         clips,
         rate,

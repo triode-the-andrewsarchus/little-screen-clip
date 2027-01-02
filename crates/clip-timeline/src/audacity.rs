@@ -1,5 +1,6 @@
 //! Audacity project data. The caller owns the read-only database and all file guards.
 //! The saved project and the recovery document are deliberately distinct.
+mod allegro;
 mod binary;
 mod index;
 mod samples;

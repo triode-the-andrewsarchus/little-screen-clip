@@ -2,13 +2,13 @@
 // WaveTrack.cpp, WaveClip.cpp and Sequence.cpp describe the project tags.
 use std::{collections::HashMap, sync::atomic::AtomicBool};
 
-use crate::{Audio, Clip, Label, Project, Session};
+use crate::{Audio, Clip, Label, Project, Session, Track};
 
 use super::{
     Result,
     blocks::{BLOCK_FRAMES, BlockRef, FLOAT32, SampleBlocks},
     check_cancel,
-    validation::{TrackPlan, source},
+    validation::{AudioPlan, TrackPlan, source},
 };
 
 use Field::{Bool, Int, Long, LongLong, Number, Size, Text};
@@ -24,30 +24,66 @@ pub(super) fn encode(
     writer.element("project", |writer| {
         project_attributes(writer, &session.project, format)?;
         for track in tracks {
-            for channel in 0..track.channels {
-                check_cancel(cancel)?;
-                writer.element("wavetrack", |writer| {
-                    track_attributes(writer, track, channel)?;
-                    for clip in &track.clips {
-                        check_cancel(cancel)?;
-                        let audio = source(session, clip.source)?;
-                        clip_element(
-                            writer,
-                            clip,
-                            audio,
-                            blocks.channel(clip.source, audio, channel)?,
-                            session.project.clock.bpm,
-                            format,
-                            cancel,
-                        )?;
-                    }
-                    Ok(())
-                })?;
+            check_cancel(cancel)?;
+            match track {
+                TrackPlan::Audio(plan) => {
+                    audio_track(writer, session, plan, format, blocks, cancel)?
+                }
+                TrackPlan::Notes {
+                    track,
+                    offset,
+                    data,
+                } => note_track(writer, track, *offset, data)?,
             }
         }
         labels(writer, &session.project.labels, cancel)
     })?;
     Ok((writer.dictionary, writer.body))
+}
+
+fn audio_track(
+    writer: &mut Document,
+    session: &Session,
+    track: &AudioPlan<'_>,
+    format: u8,
+    blocks: &mut SampleBlocks<'_>,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    for channel in 0..track.channels {
+        check_cancel(cancel)?;
+        writer.element("wavetrack", |writer| {
+            track_attributes(writer, track, channel)?;
+            for clip in &track.clips {
+                check_cancel(cancel)?;
+                let audio = source(session, clip.source)?;
+                clip_element(
+                    writer,
+                    clip,
+                    audio,
+                    blocks.channel(clip.source, audio, channel)?,
+                    session.project.clock.bpm,
+                    format,
+                    cancel,
+                )?;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+fn note_track(writer: &mut Document, track: &Track, offset: f64, data: &str) -> Result<()> {
+    writer.element("notetrack", |writer| {
+        writer.attrs([
+            ("name", Text(&track.name)),
+            ("mute", Bool(track.mute)),
+            ("solo", Bool(track.solo)),
+            ("offset", Number(offset)),
+            ("visiblechannels", Int(i32::from(u16::MAX))),
+            ("velocity", Number(0.0)),
+            ("data", Text(data)),
+        ])
+    })
 }
 
 fn project_attributes(writer: &mut Document, project: &Project, format: u8) -> Result<()> {
@@ -88,7 +124,7 @@ fn project_attributes(writer: &mut Document, project: &Project, format: u8) -> R
     Ok(())
 }
 
-fn track_attributes(writer: &mut Document, plan: &TrackPlan<'_>, channel: usize) -> Result<()> {
+fn track_attributes(writer: &mut Document, plan: &AudioPlan<'_>, channel: usize) -> Result<()> {
     let track = plan.track;
     writer.attrs([
         ("name", Text(&track.name)),

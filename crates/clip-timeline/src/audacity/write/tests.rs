@@ -1,6 +1,6 @@
 use std::sync::{Arc, atomic::AtomicBool};
 
-use crate::{Audio, Label, Page, Peak, Session, audacity};
+use crate::{Audio, Event, Kind, Label, Note, Page, Peak, Session, audacity};
 
 use super::{Connection, blocks::BLOCK_FRAMES, check_copy, write_copy};
 
@@ -119,4 +119,68 @@ fn reports_fades_and_non_audio_tracks_before_writing() {
     session.project.clip_mut(clip).unwrap().fade_in = 0.;
     session.project.add_track(crate::Kind::Bus, "Bus");
     assert!(check_copy(&session, 4).unwrap_err().contains("routing"));
+}
+
+#[test]
+fn reopens_note_and_audio_tracks_from_the_binary_database() {
+    let mut session = Session::new("Notes and audio", 48_000);
+    session.project.clock.meter = [6, 8];
+    session.append(
+        Audio::planar(48_000, vec![vec![0.25; 480]]).unwrap(),
+        "Audio",
+        0.,
+        None,
+    );
+    let id = session.project.add_track(Kind::Instrument, "Notes");
+    let mut note = Note::new(session.project.allocate(), -0.25, 0.5, 60, 96.0 / 127.0);
+    note.channel = 2;
+    let track = session.project.track_mut(id).unwrap();
+    track.mute = true;
+    track.sequence.notes.push(note);
+    track.sequence.events.push(Event {
+        beat: -0.5,
+        data: vec![0xc2, 7],
+    });
+
+    let cancel = AtomicBool::new(false);
+    for format in [3, 4] {
+        let mut db = Connection::open_in_memory().unwrap();
+        write_copy(&mut db, &session, format, &cancel).unwrap();
+        let saved = audacity::saved(&db, &cancel).unwrap();
+        let raw = saved.named("notetrack").next().unwrap();
+        assert_eq!(raw.attr("offset").unwrap().parse::<f64>().unwrap(), -0.25);
+        assert!(
+            raw.attr("data")
+                .unwrap()
+                .starts_with("#offset 0\n#track 0\n")
+        );
+        let reopened = audacity::load(db, "", &cancel).unwrap();
+        assert_eq!(reopened.project.clock.meter, [6, 8]);
+        assert!(reopened.project.warnings.is_empty());
+        assert_eq!(reopened.project.tracks[0].kind, Kind::Audio);
+        let track = &reopened.project.tracks[1];
+        assert_eq!(
+            (track.kind, track.name.as_str(), track.mute),
+            (Kind::Instrument, "Notes", true)
+        );
+        let [note] = track.sequence.notes.as_slice() else {
+            panic!("expected one note")
+        };
+        assert_eq!(
+            (note.beat, note.length, note.channel, note.key),
+            (-0.25, 0.5, 2, 60)
+        );
+        assert_eq!(note.velocity, 96.0 / 127.0);
+        assert_eq!(
+            track.sequence.events,
+            session.project.tracks[1].sequence.events
+        );
+        let media = reopened.media.values().next().unwrap();
+        let mut samples = [0.0; 480];
+        media.read(0, 0, &mut samples).unwrap();
+        assert_eq!(samples, [0.25; 480]);
+    }
+
+    session.project.master = 0.5;
+    assert!(check_copy(&session, 4).unwrap_err().contains("master gain"));
 }

@@ -1,6 +1,6 @@
 //! Convert Audacity's per-channel XML tracks into timeline tracks. An index
 //! describes the media, and never dereferences paths or reads sample payloads.
-use super::{AtomicBool, Element, Result, check};
+use super::{AtomicBool, Element, Result, allegro, check};
 use crate::{
     Clip, Curve, Id, Kind, Label, MAX_TIME, MAX_TRACKS, PanLaw, Point, Project, Shape, Track,
 };
@@ -331,7 +331,12 @@ impl Reader<'_> {
                 }
                 "labeltrack"=>self.labels(node)?,
                 "timetrack"=>self.index.project.warn("Time tracks are retained only in the Audacity original. Playback uses the unwarped timeline."),
-                "notetrack"=>self.index.project.warn("This project contains Audacity note data."),
+                "notetrack" => {
+                    if let Err(error) = allegro::import(node, &mut self.index.project, self.cancel) {
+                        check(self.cancel)?;
+                        self.index.project.warn(format!("Audacity note track was skipped: {error}"));
+                    }
+                }
                 "import"=>self.index.project.warn("This legacy project references external media. Save a self-contained copy in Audacity."),
                 _=>(),
             }
@@ -425,6 +430,29 @@ mod tests {
             "Test",
             &false.into(),
         )
+    }
+
+    #[test]
+    fn malformed_allegro_does_not_discard_audio_tracks() {
+        let xml = r#"<project rate="44100">
+            <notetrack data="T0 -tempor:invalid"/>
+            <wavetrack name="Audio">
+                <sequence numsamples="16">
+                    <waveblock start="0"><silentblockfile len="16"/></waveblock>
+                </sequence>
+            </wavetrack>
+        </project>"#;
+        let index = read(xml).unwrap();
+        assert_eq!(index.project.tracks.len(), 1);
+        assert_eq!(index.project.tracks[0].name, "Audio");
+        assert_eq!(index.sources.len(), 1);
+        assert!(
+            index
+                .project
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("note track was skipped"))
+        );
     }
 
     #[test]
