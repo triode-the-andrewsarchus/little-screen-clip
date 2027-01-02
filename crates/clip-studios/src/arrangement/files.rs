@@ -257,6 +257,7 @@ impl Dialog {
                     egui::TextEdit::singleline(&mut self.text)
                         .desired_width((ui.available_width() - 102.).max(110.)),
                 )
+                .accessible_name("File path")
                 .changed()
             {
                 self.path = PathBuf::from(&self.text);

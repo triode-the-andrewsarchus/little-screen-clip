@@ -54,6 +54,7 @@ impl WorkbenchApp {
             || self.office_load_job.is_some()
             || self.spreadsheet_load_job.is_some()
             || self.midi_load_job.is_some()
+            || self.timeline_load.is_some()
     }
 
     pub(crate) fn rolling_audio_visible(&self) -> bool {
@@ -124,8 +125,10 @@ impl WorkbenchApp {
         } else if self.text_load_job.is_some() {
             Some("Loading text…")
         } else if self.viewer.is_some() && self.linked_document.is_none() {
-            // Spreadsheet and MIDI requests wait behind the active viewer.
+            // Queued requests wait behind the active viewer.
             None
+        } else if self.timeline_load.is_some() {
+            Some("Opening timeline…")
         } else if self.spreadsheet_load_job.is_some() {
             Some("Loading spreadsheet…")
         } else {
@@ -201,7 +204,7 @@ impl WorkbenchApp {
                 ViewerSession::Text(_) | ViewerSession::Shared(Studio::Text(_))
             )
         });
-        let back = return_to.and_then(|target| {
+        let mut back = return_to.and_then(|target| {
             egui::Panel::top("markdown_link_return")
                 .show(root, |ui| {
                     let waiting =
@@ -242,6 +245,9 @@ impl WorkbenchApp {
             }
         }
 
+        if self.guard_studio(ctx, &mut close, &mut back) {
+            return true;
+        }
         if !close && let Some(request) = gallery_open_request {
             self.viewer = Some(gallery_request_to_viewer_session(request, &self.config));
             self.active_image_key = None;
@@ -263,6 +269,7 @@ impl WorkbenchApp {
                     || message.starts_with("Spreadsheet:")
                     || message.starts_with("Spreadsheet load failed:")
                     || message.starts_with("MIDI load failed:")
+                    || message.starts_with("Timeline load failed:")
                     || message.starts_with("Document preview")
             });
         if show_loading || (loading.is_none() && failed) {
@@ -422,7 +429,9 @@ impl WorkbenchApp {
 
     pub(crate) fn open_slot_file_preview(&mut self, fp: &std::path::Path, is_image: bool) {
         self.link_back = None;
-        if geographic_path(fp) || self.minecraft_map_available(fp) {
+        if clip_studios::arrangement::project_path(fp) {
+            self.start_timeline(Some(fp.to_path_buf()));
+        } else if geographic_path(fp) || self.minecraft_map_available(fp) {
             self.open_geography_file(fp);
         } else if little_clip_core::file_format::is_midi(fp) {
             self.start_midi_load(fp.to_path_buf());

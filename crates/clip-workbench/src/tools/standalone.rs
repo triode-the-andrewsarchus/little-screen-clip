@@ -344,7 +344,7 @@ impl eframe::App for ToolApp {
     }
 
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        self.tools.closing(ctx);
+        self.tools.closing(ctx, false);
         self.tools.poll_files(ctx, Some(self.tools.category));
         if let Some(rx) = &self.state_rx {
             for state in rx.try_iter().flatten() {

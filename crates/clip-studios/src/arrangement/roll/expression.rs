@@ -212,7 +212,9 @@ impl Studio {
                     for l in [Lane::Velocity, Lane::Pitch, Lane::Pressure, Lane::Timbre] {
                         ui.selectable_value(lane, l, l.title());
                     }
-                });
+                })
+                .response
+                .accessible_name("Note expression lane");
             if *lane != Lane::Velocity
                 && ui
                     .small_button("Reset")

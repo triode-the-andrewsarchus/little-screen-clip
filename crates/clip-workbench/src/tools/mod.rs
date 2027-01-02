@@ -149,7 +149,11 @@ impl Tools {
         self.sampler.close_bar(root);
         self.hardware.confirm_keyboard_change(root.ctx());
     }
-    pub(super) fn closing(&mut self, ctx: &egui::Context) -> bool {
+    /// Continue a window close that was deferred by an active editor.
+    pub(super) fn resume_close(&mut self) {
+        self.closing = true;
+    }
+    pub(super) fn closing(&mut self, ctx: &egui::Context, hold: bool) -> bool {
         self.sampler.poll(ctx);
         self.extra.geometry.export.poll(ctx);
         let requested = ctx.input(|i| i.viewport().close_requested());
@@ -168,7 +172,7 @@ impl Tools {
             self.bits.poll_save(ctx, closing),
             self.calculator.poll_save(ctx),
         ];
-        if !closing {
+        if !closing || hold {
             return false;
         }
         self.sampler.suspend();

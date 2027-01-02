@@ -106,14 +106,18 @@ impl Studio {
                             for (i, label) in KEYS.iter().enumerate() {
                                 ui.selectable_value(&mut guide.root, 60 + i as u8, *label);
                             }
-                        });
+                        })
+                        .response
+                        .accessible_name("Scale root");
                     ComboBox::from_id_salt("mode")
                         .selected_text("Choose mode")
                         .show_ui(ui, |ui| {
                             for (name, mode) in MODES {
                                 ui.selectable_value(&mut guide.degrees, mode.to_vec(), *name);
                             }
-                        });
+                        })
+                        .response
+                        .accessible_name("Scale mode");
                 });
             } else {
                 ui.add(

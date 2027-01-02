@@ -22,7 +22,8 @@ impl Controls {
             .selected_text(&p.name)
             .show_ui(ui, |ui| {
                 ui.set_max_width(width);
-                ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Find parameter"));
+                ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Find parameter"))
+                    .accessible_name("Find parameter");
                 let query = self.filter.trim().to_lowercase();
                 for p in list
                     .iter()
@@ -34,7 +35,9 @@ impl Controls {
                         }
                     });
                 }
-            });
+            })
+            .response
+            .accessible_name("Device parameter");
         s.device.parameter(*id)
     }
 }

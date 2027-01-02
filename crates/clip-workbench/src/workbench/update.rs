@@ -116,7 +116,8 @@ impl eframe::App for WorkbenchApp {
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.tools.closing(ctx);
+        let hold = self.hold_studio_window(ctx);
+        self.tools.closing(ctx, hold);
         let active = if let WorkbenchView::Tools(category) = self.view {
             Some(category)
         } else {

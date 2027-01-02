@@ -124,6 +124,8 @@ impl WorkbenchApp {
             active_image_key: None,
             retained_image_session: None,
             pending_image_close: false,
+            timeline_load: None,
+            leave_studio: None,
             startup_viewers,
             startup_file_loads,
             image_load_job: None,
@@ -172,6 +174,7 @@ impl WorkbenchApp {
                 }
                 StartupFileLoad::Text(path) => self.start_text_file_load(path),
                 StartupFileLoad::Midi(path) => self.start_midi_load(path),
+                StartupFileLoad::Timeline(project) => self.start_timeline(project),
             }
         }
     }

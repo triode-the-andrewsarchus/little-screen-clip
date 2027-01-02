@@ -497,3 +497,69 @@ fn midi_escape_retains_accepted_export_and_handles_its_completion() {
     });
     assert!(app.viewer.is_none());
 }
+
+#[test]
+fn timeline_preserves_edits_on_replacement_and_cancellable_close() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    let mut app = test_workbench_app(None, VecDeque::new());
+    app.start_timeline(None);
+    let mut h = Harness::builder()
+        .with_size([1200.0, 800.0])
+        .with_context_setup(crate::ui_ext::configure_workbench_style)
+        .build_ui_state(
+            |ui, app| {
+                app.tick_viewer(ui.ctx());
+                app.render_modal_viewers(ui);
+            },
+            app,
+        );
+    h.get_by_label("+ Track").click();
+    h.run();
+    h.get_by_label("Bus").click();
+    h.run();
+    h.state_mut().replace_viewer(None);
+    assert!(
+        matches!(&h.state().viewer, Some(ViewerSession::Shared(Studio::Timeline(s))) if s.has_unsaved_changes())
+    );
+    h.key_press(egui::Key::Escape);
+    for _ in 0..4 {
+        h.step();
+    }
+    h.get_by_label("Keep editing").click();
+    h.step();
+    assert!(h.state().leave_studio.is_none());
+    assert!(h.state().viewer.is_some());
+    h.key_press(egui::Key::Escape);
+    for _ in 0..4 {
+        h.step();
+    }
+    h.get_by_label("Discard changes").click();
+    h.step();
+    assert!(h.state().viewer.is_none());
+}
+
+#[test]
+fn timeline_load_failure_advances_the_startup_queue_without_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let bad = dir.path().join("broken.aup3");
+    std::fs::write(&bad, b"bad").unwrap();
+    let mut app = test_workbench_app(None, VecDeque::new());
+    app.startup_file_loads
+        .push_back(StartupFileLoad::Timeline(Some(bad.clone())));
+    app.startup_file_loads
+        .push_back(StartupFileLoad::Timeline(None));
+    app.advance_startup();
+    let ctx = egui::Context::default();
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while app.timeline_load.is_some() {
+        app.poll_preview_loads(&ctx);
+        assert!(std::time::Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(matches!(
+        app.viewer,
+        Some(ViewerSession::Shared(Studio::Timeline(_)))
+    ));
+    assert_eq!(std::fs::read(bad).unwrap(), b"bad");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}

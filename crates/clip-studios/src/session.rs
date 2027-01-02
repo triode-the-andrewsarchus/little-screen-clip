@@ -54,6 +54,16 @@ impl StudioSession {
         }
     }
 
+    /// Includes timelines retained behind the basic audio and MIDI editors.
+    pub fn timeline_dirty(&self) -> bool {
+        match self {
+            Self::Timeline(state) => state.has_unsaved_changes(),
+            Self::Audio(state) => state.timeline_dirty(),
+            Self::Midi(state) => state.timeline_dirty(),
+            _ => false,
+        }
+    }
+
     /// Accepted work needs another tick before the host may drop this session.
     pub fn writes_pending(&self) -> bool {
         match self {

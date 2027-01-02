@@ -8,7 +8,7 @@ impl WorkbenchApp {
             return false;
         }
         if let Some(ViewerSession::Shared(state)) = &mut self.viewer {
-            if state.writes_pending() {
+            if state.writes_pending() || state.timeline_dirty() {
                 return false;
             }
             state.stop_playback();

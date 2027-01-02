@@ -14,5 +14,7 @@ mod loaders;
 mod rolling_editor;
 mod shortcuts;
 mod startup;
+mod timeline;
+pub(super) use timeline::{Leave, TimelineLoad};
 mod update;
 mod viewers;

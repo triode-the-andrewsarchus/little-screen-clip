@@ -1169,6 +1169,10 @@ impl AudioPreviewState {
             || self.slice_copy_job.is_some()
             || self.stem_write_pending()
     }
+    pub(crate) fn timeline_dirty(&self) -> bool {
+        self.timeline.dirty()
+    }
+
     /// Reports temporary channel/region edits, which persist only through export.
     pub fn has_session_edits(&self) -> bool {
         self.timeline.dirty()

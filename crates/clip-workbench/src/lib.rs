@@ -257,6 +257,7 @@ struct InAppPromptState {
 }
 
 enum StartupFileLoad {
+    Timeline(Option<PathBuf>),
     Sheet(PathBuf),
     Text(PathBuf),
     Midi(PathBuf),
@@ -751,6 +752,8 @@ struct WorkbenchApp {
     active_image_key: Option<ImageSessionKey>,
     retained_image_session: Option<(ImageSessionKey, Box<ImagePreviewState>)>,
     pending_image_close: bool,
+    timeline_load: Option<workbench::TimelineLoad>,
+    leave_studio: Option<workbench::Leave>,
     startup_viewers: VecDeque<ViewerSession>,
     startup_file_loads: VecDeque<StartupFileLoad>,
     image_load_job: Option<ImageLoadJob>,
@@ -1291,6 +1294,7 @@ pub fn run_workbench() -> Result<(), eframe::Error> {
         println!("  -i, --image <PATH>   Open image preview & editor directly");
         println!("      --pdf <PATH>     Open PDF page editor directly");
         println!("      --midi <PATH>    Open MIDI piano roll directly");
+        println!("      --timeline [PATH]  Arrange a new, Audacity or .lscdaw project");
         println!("      --scene <PATH>   Open a read-only 3D scene viewer directly");
         println!("      --sheet <PATH>   Open spreadsheet viewer directly");
         println!("  -t, --text <PATH>    Open text preview directly");
@@ -1316,6 +1320,11 @@ pub fn run_workbench() -> Result<(), eframe::Error> {
     let initial_image = input_path(&["--image", "-i"]);
     let initial_pdf = input_path(&["--pdf"]);
     let initial_midi = input_path(&["--midi"]);
+    let timeline = args.iter().position(|a| a == "--timeline").map(|at| {
+        args.get(at + 1)
+            .filter(|s| !s.starts_with('-'))
+            .map(PathBuf::from)
+    });
     let open_component_gallery = args.iter().any(|a| a == "--component-gallery");
     let initial_scene = input_path(&["--scene"]);
     let initial_sheet = input_path(&["--sheet", "--spreadsheet"]);
@@ -1389,6 +1398,13 @@ pub fn run_workbench() -> Result<(), eframe::Error> {
                 start_auto_actions,
             );
             app.tools.attach(cc);
+            if let Some(project) = timeline {
+                app.startup_file_loads
+                    .push_back(StartupFileLoad::Timeline(project));
+                if app.startup_comparison.is_none() && !app.modal_active() {
+                    app.advance_startup();
+                }
+            }
             app.vector_runtime = vector_runtime;
             Ok(Box::new(app))
         }),

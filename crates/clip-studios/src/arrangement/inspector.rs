@@ -130,6 +130,7 @@ impl Studio {
         let mut name = t.name.clone();
         if ui
             .add(egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY))
+            .accessible_name("Track name")
             .changed()
         {
             self.modify_track(t.id, |r| r.name = name);
@@ -221,7 +222,9 @@ impl Studio {
                     for s in [Shape::Linear, Shape::Log, Shape::Hold] {
                         ui.selectable_value(&mut shape, s, format!("{s:?}"));
                     }
-                });
+                })
+                .response
+                .accessible_name("Volume interpolation");
             if t.volume.shape != shape {
                 self.modify_track(t.id, |r| r.volume.shape = shape);
             }
@@ -313,7 +316,8 @@ impl Studio {
             ink,
         );
         let mut edit = c.clone();
-        ui.add(egui::TextEdit::singleline(&mut edit.name).desired_width(f32::INFINITY));
+        ui.add(egui::TextEdit::singleline(&mut edit.name).desired_width(f32::INFINITY))
+            .accessible_name("Region name");
         ui.horizontal_wrapped(|ui| {
             ui.add(
                 DragValue::new(&mut edit.start)
@@ -385,7 +389,11 @@ impl Studio {
             let p = self.doc.project();
             let mut title = p.title.clone();
             let mut rate = p.rate;
-            if ui.text_edit_singleline(&mut title).changed() {
+            if ui
+                .text_edit_singleline(&mut title)
+                .accessible_name("Project title")
+                .changed()
+            {
                 self.doc.edit().project.title = title;
             }
             if ui

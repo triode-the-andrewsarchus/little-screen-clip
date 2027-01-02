@@ -51,6 +51,7 @@ impl WorkbenchApp {
     pub(crate) fn cancel_preview_loads(&mut self) {
         self.image_load_job = None;
         self.text_load_job = None;
+        self.timeline_load = None;
         self.linked_document = None;
         if let Some((ticket, _, _)) = self.spreadsheet_load_job.take() {
             ticket.cancel();
@@ -75,7 +76,9 @@ impl WorkbenchApp {
             && self.text_load_job.is_none()
             && self.office_load_job.is_none()
         {
-            if self.spreadsheet_load_job.is_some() {
+            if self.timeline_load.is_some() {
+                self.poll_timeline(ctx);
+            } else if self.spreadsheet_load_job.is_some() {
                 self.poll_spreadsheet_load(ctx);
             } else {
                 self.poll_midi_load(ctx);
@@ -145,6 +148,7 @@ impl WorkbenchApp {
             && self.text_load_job.is_none()
             && self.spreadsheet_load_job.is_none()
             && self.midi_load_job.is_none()
+            && self.timeline_load.is_none()
             && self.office_load_job.is_none()
             && self.image_load_job.is_none()
             && !self.startup_file_loads.is_empty()

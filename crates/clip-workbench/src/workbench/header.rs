@@ -303,6 +303,13 @@ impl WorkbenchApp {
             (false, true) => 158.,
             (false, false) => 110.,
         };
+        let audio = tool == Some(crate::tools::Category::Audio);
+        let actions = actions
+            + match (audio, roomy) {
+                (true, true) => 114.,
+                (true, false) => 41.,
+                _ => 0.,
+            };
         let tabs = (ui.available_width() - actions - ui.spacing().item_spacing.x).max(1.);
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(
@@ -351,6 +358,9 @@ impl WorkbenchApp {
                     if let Some(category) = tool {
                         self.tools.new_window_button(ui, category, roomy);
                     }
+                    if audio && self.new_timeline_button(ui, roomy).clicked() {
+                        self.start_timeline(None);
+                    }
                     self.header_status(ui, colors);
                     if switch {
                         self.toggle_appearance(ui.ctx());
@@ -358,6 +368,16 @@ impl WorkbenchApp {
                 },
             );
         });
+    }
+    fn new_timeline_button(&self, ui: &mut egui::Ui, roomy: bool) -> egui::Response {
+        let label = if roomy { "Timeline" } else { "" };
+        let button = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
+            Some(Icon::Layers),
+            label,
+            &self.ui_palette,
+        );
+        ui.add(button)
+            .on_hover_text("New timeline · Arrange audio and MIDI tracks")
     }
     fn section_tabs(&mut self, ui: &mut egui::Ui) {
         use crate::tools::Category;

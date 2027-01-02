@@ -55,6 +55,8 @@ pub(super) fn test_workbench_app(
         active_image_key: None,
         retained_image_session: None,
         pending_image_close: false,
+        timeline_load: None,
+        leave_studio: None,
         startup_viewers,
         startup_file_loads: VecDeque::new(),
         image_load_job: None,
