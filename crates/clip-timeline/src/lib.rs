@@ -2,6 +2,9 @@
 #![forbid(unsafe_code)]
 
 pub mod audacity;
+pub mod compression;
+pub mod equalizer;
+pub mod spectral;
 pub mod stretch;
 pub mod wave;
 
