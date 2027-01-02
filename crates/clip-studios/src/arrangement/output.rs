@@ -149,8 +149,14 @@ impl Destination {
             let installed = file_source::write_new_file_in(&path, &held, encode)?;
             FileSource::capture_file(&installed)?
         };
+        let notices =
+            !session.project.warnings.is_empty() || !session.project.offline_effects.is_empty();
+        let status = match self.format {
+            Format::Audacity(_) if notices => "Saved copy with source notices · See Timeline",
+            _ => "Saved",
+        };
         Ok(Saved {
-            status: format!("Saved {}{detail}", source.path().display()),
+            status: format!("{status} {}{detail}", source.path().display()),
             source,
         })
     }
@@ -223,6 +229,8 @@ mod tests {
             0.,
             None,
         );
+        s.project
+            .warn("Hidden Audacity cut lines stay in the original project.");
         let scratch = tempfile::tempdir().unwrap();
         let progress = AtomicU64::default();
         for format in Format::CHOICES {
@@ -238,7 +246,12 @@ mod tests {
                 range: None,
             };
             let save = || dest.save(&s, &progress, &Runtime::default());
-            let original = save().unwrap().source;
+            let outcome = save().unwrap();
+            assert_eq!(
+                outcome.status.contains("source notices"),
+                matches!(format, Format::Audacity(_))
+            );
+            let original = outcome.source;
             assert!(save().is_err());
             original.check().unwrap();
             if input::project_path(&path) {

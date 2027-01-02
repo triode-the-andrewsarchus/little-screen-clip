@@ -264,15 +264,7 @@ impl Studio {
             ui.separator();
             ui.checkbox(&mut self.follow, "Follow playback");
             ui.add(egui::Slider::new(&mut self.view.height, 72.0..=260.).text("Row height"));
-            for text in self
-                .doc
-                .project()
-                .warnings
-                .iter()
-                .chain(&self.doc.project().offline_effects)
-            {
-                ui.label(text);
-            }
+            super::files::project_notices(ui, self.doc.project());
         });
     }
     fn transport(&mut self, ui: &mut Ui, ink: Ink) {

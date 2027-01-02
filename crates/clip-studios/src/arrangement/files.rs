@@ -263,7 +263,13 @@ impl Studio {
         let ctx = ui.ctx().clone();
         let response = egui::Modal::new(ui.make_persistent_id("timeline_file")).show(&ctx, |ui| {
             ui.set_width((ctx.content_rect().width() - 70.).clamp(200., 490.));
-            dialog.draw(ui, palette, self.selection.is_some())
+            dialog.draw(
+                ui,
+                palette,
+                self.selection.is_some(),
+                self.doc.project(),
+                self.live.unplaced(),
+            )
         });
         if response.inner {
             match dialog.purpose {
@@ -289,10 +295,23 @@ impl Studio {
 }
 
 impl Dialog {
-    fn draw(&mut self, ui: &mut Ui, palette: &AppPalette, selection: bool) -> bool {
+    fn draw(
+        &mut self,
+        ui: &mut Ui,
+        palette: &AppPalette,
+        selection: bool,
+        project: &clip_timeline::Project,
+        unplaced: bool,
+    ) -> bool {
         self.poll();
         let saving = matches!(self.purpose, Purpose::Save(_));
         self.options(ui, selection);
+        if saving {
+            if unplaced {
+                ui.colored_label(ui.visuals().warn_fg_color,"The last take is still in memory. Use I/O to place it before saving to include it.");
+            }
+            project_notices(ui, project);
+        }
         ui.add_space(8.);
         ui.horizontal(|ui| {
             if ui
@@ -407,6 +426,28 @@ impl Dialog {
         }
     }
 }
+pub(super) fn project_notices(ui: &mut Ui, project: &clip_timeline::Project) {
+    if project.warnings.is_empty() && project.offline_effects.is_empty() {
+        return;
+    }
+    ui.separator();
+    ui.colored_label(
+        ui.visuals().warn_fg_color,
+        "Source notices · Keep the original",
+    );
+    egui::ScrollArea::vertical()
+        .max_height(96.)
+        .id_salt("source_notices")
+        .show(ui, |ui| {
+            for warning in &project.warnings {
+                ui.label(warning);
+            }
+            for effect in &project.offline_effects {
+                ui.small(format!("Bypassed    {effect}"));
+            }
+        });
+}
+
 fn output_settings(
     ui: &mut Ui,
     format: Format,
