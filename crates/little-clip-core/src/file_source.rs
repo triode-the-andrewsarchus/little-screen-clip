@@ -319,13 +319,28 @@ impl FileSource {
         bytes: &[u8],
         directory: &PinnedContentDir,
     ) -> Result<Self, String> {
+        self.write_stream_in(destination, directory, write_bytes(bytes))
+    }
+
+    /// Stage a streamed replacement for this observed revision or install a new copy.
+    /// Recheck the destination after the encoder finishes and before replacing it.
+    ///
+    /// # Errors
+    /// Rejects changed originals, aliases, occupied copy destinations, invalid
+    /// directory handles, and failed encoders without publishing partial output.
+    pub fn write_stream_in(
+        &self,
+        destination: &Path,
+        directory: &PinnedContentDir,
+        encode: impl FnOnce(&mut File) -> Result<(), String>,
+    ) -> Result<Self, String> {
         if destination != self.path.as_path() {
-            let installed = create_file_in(destination, bytes, directory)?;
+            let installed = write_new_file_in(destination, directory, encode)?;
             return Self::capture_file(&installed);
         }
         let parent = directory.anchor();
         let target = parent.join(destination.file_name().ok_or("Missing filename")?);
-        let temporary = stage_file_in(directory, Some(self.mode), None, write_bytes(bytes))?;
+        let temporary = stage_file_in(directory, Some(self.mode), None, encode)?;
         let current = Self::capture(&target)?;
         if current != *self
             || std::fs::symlink_metadata(&target)
@@ -714,6 +729,22 @@ mod tests {
         assert_eq!(saved.path, moved.join("saved.txt"));
         saved.check().unwrap();
         original.check().unwrap();
+    }
+
+    #[test]
+    fn streamed_save_rechecks_original_after_encoding() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recording");
+        let held = crate::kernel_interface::pin_content_directory(dir.path()).unwrap();
+        std::fs::write(&path, b"original").unwrap();
+        let observed = FileSource::capture(&path).unwrap();
+        let saved = observed.write_stream_in(&path, &held, |file| {
+            file.write_all(b"new mix").unwrap();
+            std::fs::write(&path, b"external edit").map_err(|e| e.to_string())
+        });
+        assert!(saved.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"external edit");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]
