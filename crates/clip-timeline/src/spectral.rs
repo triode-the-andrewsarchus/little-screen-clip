@@ -1,4 +1,5 @@
 //! Time and frequency selections for native spectral processing.
+pub mod analysis;
 mod stft;
 
 pub use realfft::num_complex::Complex32;

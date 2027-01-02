@@ -1,6 +1,8 @@
 //! One render path for playback, stems, offline bounces and plug-in processing.
 //! Run this on a producer thread. No decoding or DSP ever runs from the GUI or
 //! the device callback.
+mod analysis;
+pub use analysis::Spectrogram;
 mod audio;
 mod chain;
 mod listen;
