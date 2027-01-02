@@ -6,14 +6,21 @@ use clip_timeline::{Note, Project};
 use egui::{Mesh, Rect, Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2};
 
 impl Studio {
-    pub(super) fn draw_roll(&mut self, ui: &mut Ui, b: Board<'_>, project: &Project, ink: Ink) {
-        let Some(mut c) = self.roll.harmony.guide(project, b.id) else {
+    pub(super) fn draw_roll(
+        &mut self,
+        ui: &mut Ui,
+        b: Board<'_>,
+        project: &Project,
+        ink: Ink,
+        proposal: Option<&Note>,
+    ) {
+        let Some(c) = self
+            .roll
+            .harmony
+            .guide(project, b.id, self.live.take_layer(b.id))
+        else {
             return;
         };
-        c.recording = self
-            .live
-            .take_layer(b.id)
-            .map(|(seq, guide)| Layer { seq, guide });
         let axis = b.axis;
         let mut plane = ui.new_child(UiBuilder::new().id_salt("note-body").max_rect(axis.rect));
         plane.shrink_clip_rect(axis.rect);
@@ -62,16 +69,20 @@ impl Studio {
                 );
             }
         }
-        self.ribbons(
-            &plane,
-            &Score {
-                b,
-                c: &c,
-                layer: c.own,
-                ink,
-                ghost: false,
-            },
-        );
+        let score = Score {
+            b,
+            c: &c,
+            layer: c.own,
+            ink,
+            ghost: false,
+        };
+        self.ribbons(&plane, &score);
+        if let Some(note) = proposal
+            && note.end() > lo
+            && note.beat < hi
+        {
+            score.note(&plane, note, Style::Proposal, &mut 4096);
+        }
         if let Some(layer) = c.recording {
             self.ribbons(
                 &plane,
@@ -121,7 +132,16 @@ impl Studio {
                 continue;
             }
             let selected = !score.ghost && self.roll.selected.contains(&n.id);
-            score.note(ui, n, selected, &mut budget);
+            score.note(
+                ui,
+                n,
+                if selected {
+                    Style::Selected
+                } else {
+                    Style::Normal
+                },
+                &mut budget,
+            );
         }
     }
 }
@@ -173,6 +193,9 @@ impl Row<'_> {
         } else {
             self.ink.dim
         };
+        if r.intersect(self.b.keys).height() < 13. {
+            return;
+        }
         let key = harmony::name(&s.tuning, self.key);
         let name = s
             .layers
@@ -180,7 +203,7 @@ impl Row<'_> {
             .find(|l| l.root == self.key)
             .map(|l| format!("{key}  {}", l.name));
         let mut label = r.shrink2(vec2(7., 0.));
-        let pitch = s.tuning.pitch(self.key);
+        let pitch = self.guide.own.entry(self.key, self.time);
         if let Some(iv) = self.guide.interval(None, self.time, pitch) {
             let tint = self.guide.color(self.ink, None, self.key, pitch, self.time);
             let end = label.max.x;
@@ -191,7 +214,7 @@ impl Row<'_> {
                 Align2::RIGHT_CENTER,
                 iv.label(),
                 egui::FontId::monospace(10.5),
-                tint,
+                crate::ui_ext::trace_ink(fill, tint),
             );
             p.vline(r.right() - 2., r.y_range(), (3., tint));
         }
@@ -200,7 +223,7 @@ impl Row<'_> {
             Align2::LEFT_CENTER,
             name.unwrap_or(key),
             egui::FontId::proportional(12.),
-            color,
+            crate::ui_ext::trace_ink(fill, color),
         );
     }
     fn grid(&self, ui: &Ui, general: &[f64]) {
@@ -208,14 +231,14 @@ impl Row<'_> {
         let r = Rect::from_x_y_ranges(self.b.axis.rect.x_range(), self.rect().y_range());
         let p = ui.painter();
         let mut fill = if root {
-            self.ink.canvas.lerp_to_gamma(self.ink.focus, 0.13)
+            self.ink.canvas.lerp_to_gamma(self.ink.focus, 0.19)
         } else if in_scale {
-            self.ink.panel
+            self.ink.panel.lerp_to_gamma(self.ink.text, 0.028)
         } else {
             self.ink.canvas
         };
         if self.hover {
-            let pitch = self.guide.own.seq.tuning.pitch(self.key);
+            let pitch = self.guide.own.entry(self.key, self.time);
             fill = fill.lerp_to_gamma(
                 self.guide.color(self.ink, None, self.key, pitch, self.time),
                 0.23,
@@ -246,6 +269,13 @@ impl Row<'_> {
             last = x;
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Style {
+    Normal,
+    Selected,
+    Proposal,
 }
 
 struct Score<'a> {
@@ -284,7 +314,7 @@ impl Score<'_> {
                     knots(&mut times, other, &other.seq.notes[idx], at, stop);
                 }
                 if stop != hi {
-                    times.extend([stop - 1e-10, stop]);
+                    times.extend([stop.next_down(), stop]);
                 }
                 at = stop;
             }
@@ -297,7 +327,7 @@ impl Score<'_> {
         times.dedup();
         times
     }
-    fn note(&self, ui: &Ui, n: &Note, selected: bool, budget: &mut usize) {
+    fn note(&self, ui: &Ui, n: &Note, style: Style, budget: &mut usize) {
         let mut path = Mesh::default();
         let mut top = vec![];
         let mut bottom = vec![];
@@ -323,25 +353,38 @@ impl Score<'_> {
                 path.add_triangle(k - 2, k - 1, k);
                 path.add_triangle(k - 1, k, k + 1);
             }
-            if selected {
+            if style != Style::Normal {
                 top.push(a);
                 bottom.push(b);
             }
             line.push(center);
         }
         connect_bends(&mut path, &line, d);
+        if style == Style::Proposal {
+            for v in &mut path.vertices {
+                v.color = v.color.gamma_multiply(0.48);
+            }
+        }
+        let onset = path.vertices[0].color;
         ui.painter().add(Shape::mesh(path));
         if self.ghost {
             return;
         }
-        if selected {
+        if style != Style::Normal {
             top.extend(bottom.into_iter().rev());
+            if style == Style::Proposal {
+                ui.painter().add(Shape::closed_line(
+                    top,
+                    Stroke::new(1., self.ink.text.gamma_multiply(0.78)),
+                ));
+                return;
+            }
             ui.painter()
                 .add(Shape::closed_line(top, Stroke::new(1.4, self.ink.text)));
         }
-        self.detail(ui, n, line, d);
+        self.detail(ui, n, line, d, onset);
     }
-    fn detail(&self, ui: &Ui, n: &Note, line: Vec<egui::Pos2>, half: f32) {
+    fn detail(&self, ui: &Ui, n: &Note, line: Vec<egui::Pos2>, half: f32, onset: egui::Color32) {
         let p = ui.painter();
         let start = line[0];
         let end = line.last().unwrap().x;
@@ -359,7 +402,7 @@ impl Score<'_> {
                 Align2::LEFT_CENTER,
                 harmony::name(&self.layer.seq.tuning, n.key),
                 egui::FontId::monospace(10.5),
-                dark,
+                crate::ui_ext::trace_ink(onset, dark),
             );
         }
         if end - start.x > 5. {
@@ -398,8 +441,15 @@ pub(super) fn knots(out: &mut Vec<f64>, layer: Layer<'_>, note: &Note, lo: f64, 
     }
     for p in &note.pitch.points {
         let beat = note.beat + note.length * p.time;
-        if beat > lo && beat < hi {
-            out.push(beat);
+        if beat > lo && beat <= hi {
+            // The stored phase and beat need not round-trip, particularly
+            // across beat zero. Resolve both sides of each held controller.
+            if note.pitch.shape == clip_timeline::Shape::Hold {
+                let margin = 4. * f64::EPSILON * (note.beat.abs() + note.length);
+                out.extend([(beat - margin).max(lo), (beat + margin).min(hi)]);
+            } else {
+                out.push(beat);
+            }
         }
         if out.len() > 8192 {
             break;
@@ -415,7 +465,7 @@ pub(super) fn knots(out: &mut Vec<f64>, layer: Layer<'_>, note: &Note, lo: f64, 
         let points = layer.guide.bends.breakpoints(channel);
         let left = points.partition_point(|p| p.time <= lo);
         for point in points[left..].iter().take_while(|p| p.time < hi).take(2048) {
-            out.extend([point.time - 1e-10, point.time]);
+            out.extend([point.time.next_down(), point.time]);
         }
     }
 }
@@ -423,6 +473,27 @@ pub(super) fn knots(out: &mut Vec<f64>, layer: Layer<'_>, note: &Note, lo: f64, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn held_member_pitch_samples_both_sides_of_the_actual_jump() {
+        use clip_timeline::{Point, Sequence, pitch::Guide};
+        let seq = Sequence::default();
+        let guide = Guide::new(&seq);
+        let layer = Layer {
+            seq: &seq,
+            guide: &guide,
+        };
+        let mut note = Note::new(1, -1., 3., 60, 0.8);
+        note.pitch.shape = clip_timeline::Shape::Hold;
+        note.pitch.set(Point::new(0., 0.));
+        note.pitch.set(Point::new(1. / 3., 118.));
+        let mut times = vec![];
+        knots(&mut times, layer, &note, -0.5, 1.);
+        assert_eq!(times.len(), 2);
+        assert!(times[1] - times[0] < 1e-10);
+        assert_eq!(layer.pitch(&note, times[0]), 60.);
+        assert_eq!(layer.pitch(&note, times[1]), 61.18);
+    }
 
     #[test]
     fn stepped_channel_bends_stay_connected_without_widening_the_whole_note() {

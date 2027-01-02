@@ -1,5 +1,5 @@
 use super::{Board, Id, Ink, Note, Sequence, Studio};
-use clip_timeline::{Curve, Point};
+use clip_timeline::{Curve, Point, Shape as Interpolation};
 use egui::{
     ComboBox, DragValue, PointerButton, Pos2, Rect, Sense, Shape, Ui, UiBuilder, pos2, vec2,
 };
@@ -59,6 +59,14 @@ pub(super) struct Stroke {
     handle: bool,
 }
 
+#[derive(PartialEq)]
+enum Mark {
+    Dim,
+    Selected,
+    Focus,
+    Live,
+}
+
 struct Plot<'a> {
     b: Board<'a>,
     ink: Ink,
@@ -86,21 +94,21 @@ impl Plot<'_> {
     fn at(&self, n: &Note, p: &Point) -> Pos2 {
         pos2(self.b.x(n.beat + n.length * p.time), self.y(p.value))
     }
-    fn line(&self, ui: &Ui, n: &Note, focus: bool, selected: bool) {
+    fn line(&self, ui: &Ui, n: &Note, style: Mark) {
+        let focus = style == Mark::Focus;
         let r = Rect::from_x_y_ranges(self.b.x(n.beat)..=self.b.x(n.end()), self.r.y_range());
         let p = ui.painter().with_clip_rect(self.r.expand(3.));
-        let color = if focus {
-            self.ink.focus
-        } else if selected {
-            self.ink.warm
-        } else {
-            self.ink.soft.gamma_multiply(0.46)
+        let color = match style {
+            Mark::Focus => self.ink.focus,
+            Mark::Selected => self.ink.warm,
+            Mark::Live => self.ink.red,
+            Mark::Dim => self.ink.soft.gamma_multiply(0.46),
         };
         if let Some((beat, amount)) = self.lane.stem(n) {
             let pt = pos2(self.b.x(beat), self.y(amount));
             p.vline(pt.x, pt.y..=r.bottom(), (3., color));
             p.circle_filled(pt, 3.2, color);
-            if selected {
+            if style != Mark::Dim {
                 p.hline(r.x_range(), pt.y, (1., color.gamma_multiply(0.65)));
             }
             return;
@@ -114,6 +122,9 @@ impl Plot<'_> {
         let mut pts = vec![pos2(r.left(), self.y(curve.at(0., 0.)))];
         for point in &curve.points {
             let xy = self.at(n, point);
+            if curve.shape == Interpolation::Hold {
+                pts.push(pos2(xy.x, pts.last().unwrap().y));
+            }
             if focus {
                 p.circle_filled(xy, 2.8, color);
             }
@@ -192,10 +203,20 @@ impl Studio {
             .filter(visible)
             .filter(|n| Some(n.id) != self.roll.primary)
         {
-            plot.line(ui, n, false, self.roll.selected.contains(&n.id));
+            let style = if self.roll.selected.contains(&n.id) {
+                Mark::Selected
+            } else {
+                Mark::Dim
+            };
+            plot.line(ui, n, style);
         }
         if let Some(n) = self.roll.primary(s) {
-            plot.line(ui, n, true, true);
+            plot.line(ui, n, Mark::Focus);
+        }
+        if let Some((take, _)) = self.live.take_layer(b.id) {
+            for note in take.notes.iter().filter(visible) {
+                plot.line(ui, note, Mark::Live);
+            }
         }
         let resp = ui.interact(
             rect,
@@ -267,8 +288,23 @@ impl Studio {
                 )
                 .on_hover_text("Zoom bend display. Shift snaps to semitones.");
         }
+        let lane = *lane;
         let Some(n) = self.roll.primary(s) else {
-            panel.weak("Select a note");
+            if let Some((take, _)) = self.live.take_layer(id)
+                && let Some(latest) = take.notes.last()
+            {
+                let value = match lane.stem(latest) {
+                    Some((_, v)) => format!("{:.0} / 127", 127. * v),
+                    None => format!(
+                        "{:+.2}{}",
+                        lane.curve(latest).at(1., 0.),
+                        if lane == Lane::Pitch { "¢" } else { "" }
+                    ),
+                };
+                panel.label(format!("Take   ·   {value}"));
+            } else {
+                panel.weak("Select a note");
+            }
             return;
         };
         self.note_fields(&mut panel, id, n);

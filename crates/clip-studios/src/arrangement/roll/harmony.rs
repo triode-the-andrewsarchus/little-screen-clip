@@ -86,7 +86,12 @@ impl Harmony {
             guide: self.indexes.get(&id)?,
         })
     }
-    pub fn guide<'a>(&'a self, p: &'a Project, active: Id) -> Option<Context<'a>> {
+    pub fn guide<'a>(
+        &'a self,
+        p: &'a Project,
+        active: Id,
+        take: Option<&'a (Sequence, Guide)>,
+    ) -> Option<Context<'a>> {
         let own = self.layer(p, active)?;
         let other = if let Reference::Track(id) = self.reference {
             self.layer(p, id)
@@ -96,7 +101,7 @@ impl Harmony {
         Some(Context {
             own,
             other,
-            recording: None,
+            recording: take.map(|(seq, guide)| Layer { seq, guide }),
             reference: self.reference,
             show_scale: !self.hide_scale,
             projection: Projection::new(&own.seq.tuning),
@@ -110,6 +115,18 @@ pub(super) struct Layer<'a> {
     pub guide: &'a Guide,
 }
 impl Layer<'_> {
+    pub fn sounding_name(self, key: u8, pitch: f64) -> String {
+        let key_name = name(&self.seq.tuning, key);
+        let cents = (pitch - self.seq.tuning.pitch(key)) * 100.;
+        if cents.abs() < 0.05 {
+            key_name
+        } else {
+            format!("{key_name} ({cents:+.1}¢)")
+        }
+    }
+    pub fn entry(self, key: u8, beat: f64) -> f64 {
+        self.guide.bends.entry_pitch(self.seq, key, beat)
+    }
     pub fn pitch(self, n: &Note, beat: f64) -> f64 {
         self.guide.bends.pitch(self.seq, n, beat)
     }
@@ -232,19 +249,31 @@ pub(super) fn interval_color(interval: Interval, dark: bool, in_scale: bool) -> 
         (false, false) => 0.505,
     };
     let v = l + s * l.min(1. - l);
-    egui::ecolor::HsvaGamma {
-        h,
-        s: 2. * (1. - l / v),
-        v,
-        a: 1.,
-    }
-    .into()
+    // These are display HSL choices. Applying the gamma curve again to the
+    // individual channels washes out the shifts between nearby intervals.
+    let [r, g, b] =
+        egui::ecolor::rgb_from_hsv((h, 2. * (1. - l / v), v)).map(|f| (f * 255.).round() as u8);
+    Color32::from_rgb(r, g, b)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use clip_timeline::{Kind, Point};
+    #[test]
+    fn display_lightness_separates_scale_degrees_in_both_themes() {
+        let lightness = |c: Color32| {
+            let rgb = [c.r(), c.g(), c.b()];
+            (f32::from(*rgb.iter().min().unwrap()) + f32::from(*rgb.iter().max().unwrap())) / 510.
+        };
+        for step in 0..=120 {
+            let i = Interval::new(61., 61. + step as f64 / 10.);
+            let light = |dark: bool, in_scale| lightness(interval_color(i, dark, in_scale));
+            assert!(light(true, true) - light(true, false) > 0.17);
+            assert!(light(false, false) - light(false, true) > 0.14);
+        }
+    }
+
     #[test]
     fn a_stationary_note_changes_color_with_the_bend_behind_it() {
         let mut p = Project::new("test", 48000);
@@ -260,7 +289,7 @@ mod tests {
         };
         h.ghosts.insert(b);
         h.refresh(&p, a, 1);
-        let g = h.guide(&p, a).unwrap();
+        let g = h.guide(&p, a, None).unwrap();
         let ink = Ink::new(&Default::default());
         assert_ne!(
             g.color(ink, None, 67, 67., 0.),

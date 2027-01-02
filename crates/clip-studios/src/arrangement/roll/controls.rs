@@ -197,7 +197,8 @@ impl Studio {
                 for i in 0..12{
                     let step=Interval::new(60.,60.+i as f64);
                     let name=step.label();
-                    ui.colored_label(harmony::interval_color(step,ink.dark,true),name.trim_start_matches("↑ "));
+                    let color=crate::ui_ext::trace_ink(ui.visuals().window_fill(),harmony::interval_color(step,ink.dark,true));
+                    ui.colored_label(color,name.trim_start_matches("↑ "));
                 }
             });
             ui.small("This is a visual guide. Hover for interval and cents, including bends on both tracks.");

@@ -49,12 +49,9 @@ impl Context<'_> {
     fn describe(&self, b: Board<'_>, pos: Pos2, current: Option<&Note>) -> String {
         let beat = b.beat(pos.x);
         let key = current.map_or_else(|| b.key(pos.y), |n| n.key);
-        let pitch = current.map_or_else(
-            || self.own.seq.tuning.pitch(key),
-            |n| self.own.pitch(n, beat),
-        );
+        let pitch = current.map_or_else(|| self.own.entry(key, beat), |n| self.own.pitch(n, beat));
         let hz = 440. * 2f64.powf((pitch - 69.) / 12.);
-        let name = harmony::name(&self.own.seq.tuning, key);
+        let name = self.own.sounding_name(key, pitch);
         let mut info = format!("{name}   {hz:.2} Hz    ·    Beat {:.3}", beat + 1.);
         if let Some(n) = current {
             info += &format!(
@@ -67,14 +64,43 @@ impl Context<'_> {
             let ref_pitch = ref_layer.pitch(n, beat);
             let iv = clip_timeline::pitch::Interval::new(ref_pitch, pitch);
             info += &format!(
-                "    ·    {} from {}   {:+.1}¢    ·    Tension {:.0}%",
+                "    ·    {}   {:+.1}¢ from {}    ·    Tension {:.0}%",
                 iv.label(),
-                harmony::name(&ref_layer.seq.tuning, n.key),
                 iv.semitones * 100.,
+                ref_layer.sounding_name(n.key, ref_pitch),
                 iv.tension * 100.
             );
         }
         info
+    }
+}
+
+// Test hover and insertion against the same modifiers. The press origin
+// stays in effect even on a frame which also includes a fast pointer move.
+enum Intent {
+    Aim,
+    Press(Pos2),
+    Erase,
+    Continue,
+}
+impl Intent {
+    fn read(response: &Response, pos: Pos2) -> (Self, Modifiers) {
+        let down = response.is_pointer_button_down_on()
+            || response.clicked()
+            || response.secondary_clicked();
+        response.ctx.input(|i| {
+            let mouse = &i.pointer;
+            let intent = if down && mouse.secondary_pressed() {
+                Self::Erase
+            } else if down && mouse.primary_pressed() {
+                Self::Press(mouse.press_origin().unwrap_or(pos))
+            } else if response.hovered() && !mouse.any_down() && !mouse.any_released() {
+                Self::Aim
+            } else {
+                Self::Continue
+            };
+            (intent, i.modifiers)
+        })
     }
 }
 
@@ -155,6 +181,21 @@ impl Motion {
 }
 
 impl Roll {
+    fn proposal(&self, b: Board<'_>, seq: &Sequence, pos: Pos2, free: bool) -> Note {
+        let key = b.key(pos.y);
+        let beat = b.beat(pos.x);
+        let (a, z) = seq.grid.cell(beat, b.step, Some(key));
+        let start = if free || b.snap <= 0. { beat } else { a };
+        // Follow the placement order of the next press without allocating a project ID.
+        Note::new(
+            Id::MAX,
+            start,
+            ((z - a) * self.gate).max(1e-9),
+            key,
+            self.velocity,
+        )
+    }
+
     pub(in crate::arrangement) fn release(&mut self) {
         self.drag = None;
         self.stroke = None;
@@ -197,17 +238,15 @@ impl Studio {
         response: &Response,
         b: Board<'_>,
         project: &Project,
-    ) {
+    ) -> Option<Note> {
         self.roll.detail.clear();
-        let Some(pos) = response
+        let pos = response
             .interact_pointer_pos()
-            .or_else(|| response.hover_pos())
-        else {
-            return;
-        };
-        let Some(guide) = self.roll.harmony.guide(project, b.id) else {
-            return;
-        };
+            .or_else(|| response.hover_pos())?;
+        let guide = self
+            .roll
+            .harmony
+            .guide(project, b.id, self.live.take_layer(b.id))?;
         let seq = &project.track(b.id).unwrap().sequence;
         let hit = guide.hit(seq, b, pos);
         self.roll.detail = guide.describe(b, pos, hit.map(|h| h.note));
@@ -217,27 +256,19 @@ impl Studio {
             None => CursorIcon::Crosshair,
         };
         ui.ctx().set_cursor_icon(cursor);
-        let (right, left, mods) = ui.input(|i| {
-            (
-                i.pointer.secondary_pressed(),
-                i.pointer.primary_pressed(),
-                i.modifiers,
-            )
-        });
-        if response.is_pointer_button_down_on()
-            || response.clicked()
-            || response.secondary_clicked()
-        {
-            if right {
-                self.roll.drag = Some(Gesture::Erase);
-            } else if left {
-                let origin = ui.input(|i| i.pointer.press_origin()).unwrap_or(pos);
-                self.start_note(b, origin, guide.hit(seq, b, origin), seq, mods);
+        let (intent, mods) = Intent::read(response, pos);
+        match intent {
+            Intent::Aim => {
+                return (hit.is_none() && !mods.shift && !mods.command)
+                    .then(|| self.roll.proposal(b, seq, pos, mods.alt));
             }
+            Intent::Press(origin) => {
+                self.start_note(b, origin, guide.hit(seq, b, origin), seq, mods)
+            }
+            Intent::Erase => self.roll.drag = Some(Gesture::Erase),
+            Intent::Continue => (),
         }
-        let Some(mut gesture) = self.roll.drag.take() else {
-            return;
-        };
+        let mut gesture = self.roll.drag.take()?;
         match &mut gesture {
             Gesture::Erase => {
                 if let Some(h) = hit {
@@ -255,6 +286,7 @@ impl Studio {
             _ => (),
         }
         self.roll.drag = Some(gesture);
+        None
     }
     fn start_note(
         &mut self,
@@ -320,18 +352,9 @@ impl Studio {
         });
     }
     fn enter(&mut self, b: Board<'_>, seq: &Sequence, pos: Pos2, free: bool) -> Note {
-        let key = b.key(pos.y);
-        let beat = b.beat(pos.x);
-        let (a, z) = seq.grid.cell(beat, b.step, Some(key));
-        let start = if free || b.snap <= 0. { beat } else { a };
+        let mut n = self.roll.proposal(b, seq, pos, free);
         let p = &mut self.doc.edit().project;
-        let n = Note::new(
-            p.allocate(),
-            start,
-            ((z - a) * self.roll.gate).max(1e-9),
-            key,
-            self.roll.velocity,
-        );
+        n.id = p.allocate();
         p.track_mut(b.id).unwrap().sequence.notes.push(n.clone());
         n
     }
@@ -374,7 +397,7 @@ impl Studio {
         }
     }
     fn select_inside(&mut self, b: Board<'_>, p: &Project, r: Rect, prior: &BTreeSet<Id>) {
-        let Some(c) = self.roll.harmony.guide(p, b.id) else {
+        let Some(c) = self.roll.harmony.guide(p, b.id, None) else {
             return;
         };
         self.roll.selected.clone_from(prior);
@@ -516,6 +539,41 @@ mod tests {
     }
 
     #[test]
+    fn gate_preview_agrees_with_placement_and_cursor_pitch_on_a_bent_channel() {
+        let mut studio = Studio::blank(Default::default());
+        let p = &mut studio.doc.edit().project;
+        let id = p.tracks[1].id;
+        p.track_mut(id)
+            .unwrap()
+            .sequence
+            .events
+            .push(clip_timeline::Event {
+                beat: 0.,
+                data: vec![0xe0, 0, 96],
+            });
+        studio.doc.finish().unwrap();
+        let data = studio.doc.snapshot();
+        let b = board(&data.project.clock, id);
+        let seq = &data.project.track(id).unwrap().sequence;
+        let pos = pos2(b.x(0.32), b.y(60.));
+        studio.roll.gate = 0.8;
+        studio
+            .roll
+            .harmony
+            .refresh(&data.project, id, studio.doc.id());
+        let c = studio.roll.harmony.guide(&data.project, id, None).unwrap();
+        let mut hint = studio.roll.proposal(b, seq, pos, false);
+        assert_eq!(hint.beat, 0.25);
+        assert_eq!(hint.length, 0.2);
+        assert_eq!(c.own.pitch(&hint, hint.beat), 61.);
+        let label = c.describe(b, pos, None);
+        assert!(label.contains("C4 (+100.0¢)") && label.contains("277.18 Hz"));
+        let n = studio.enter(b, seq, pos, false);
+        hint.id = n.id;
+        assert_eq!(hint, n);
+    }
+
+    #[test]
     fn picking_follows_real_pitch_and_ignores_ghosts() {
         let mut studio = Studio::blank(Default::default());
         let p = &mut studio.doc.edit().project;
@@ -534,7 +592,7 @@ mod tests {
         let s = studio.doc.snapshot();
         h.refresh(&s.project, id, studio.doc.id());
         let b = board(&s.project.clock, id);
-        let c = h.guide(&s.project, id).unwrap();
+        let c = h.guide(&s.project, id, None).unwrap();
         let t = pos2(b.x(0.5), b.y(62.));
         assert!(c.hit(c.own.seq, b, pos2(t.x, b.y(60.))).is_none());
         let note = c.hit(c.own.seq, b, t).unwrap().note.id;

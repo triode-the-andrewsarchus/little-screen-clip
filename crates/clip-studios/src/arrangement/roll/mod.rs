@@ -277,8 +277,8 @@ impl Studio {
         };
         let top_rect = Rect::from_min_max(r.min, body.right_top());
         self.subdivisions(&mut panel, b, &track.sequence, top_rect, ink);
-        self.edit_notes(&panel, &response, b, project);
-        self.draw_roll(&mut panel, b, project, ink);
+        let proposal = self.edit_notes(&panel, &response, b, project);
+        self.draw_roll(&mut panel, b, project, ink, proposal.as_ref());
         if lane_h > 0. {
             let lane_rect = Rect::from_min_max(keys.left_bottom(), rect.max);
             self.expression(&mut panel, b, &track.sequence, lane_rect, ink);
