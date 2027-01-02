@@ -41,7 +41,7 @@ impl Lookup {
             .ok()
             .and_then(|s| s.family)
             .unwrap_or_else(|| sorting::family(entry));
-        if !choices.has_extras(family) {
+        if !choices.has_attributes(family) {
             return result;
         }
         // A corrupt header does not invalidate an independently verified mode or inode.
@@ -186,6 +186,25 @@ fn account(
 mod tests {
     use super::*;
     use crate::file_manager::metadata::ColumnEdit;
+
+    #[test]
+    fn opting_into_analysis_alone_preserves_reader_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("broken.dcm"), "truncated").unwrap();
+        let file = fs::read_dir(dir.path()).unwrap().next().unwrap().unwrap();
+        let entry = little_clip_core::file_inventory::read_entry(file, false);
+        let family = sorting::family(&entry);
+        assert!(family.fields().contains(&Field::PatientId));
+        let lookup = Lookup::default();
+        let cancel = AtomicBool::new(false);
+        let mut choices = Choices::default();
+        choices.edit(family, ColumnEdit::Show(Field::PatientId, true));
+        assert!(lookup.read(&entry, &choices, &cancel).is_err());
+        choices.edit(family, ColumnEdit::Show(Field::Permissions, true));
+        let got = lookup.read(&entry, &choices, &cancel).unwrap();
+        assert!(!got.cell(Field::Permissions).is_empty());
+        assert!(got.cell(Field::PatientId).is_empty());
+    }
 
     #[test]
     fn filesystem_columns_do_not_require_a_reader_or_follow_a_link_for_hashes() {

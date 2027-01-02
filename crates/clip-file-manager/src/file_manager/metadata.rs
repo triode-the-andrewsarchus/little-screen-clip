@@ -150,7 +150,8 @@ impl Metadata {
                 self.values.remove(&key(entry));
             }
             let group = self.progress.entry(family).or_default();
-            if eligible(entry) || (entry.identity.is_some() && self.choices.has_extras(family)) {
+            if eligible(entry) || (entry.identity.is_some() && self.choices.has_attributes(family))
+            {
                 self.total += 1;
                 group.1 += 1;
                 if candidates.len() < CAPACITY {

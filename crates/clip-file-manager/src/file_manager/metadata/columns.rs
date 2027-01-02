@@ -61,8 +61,12 @@ impl Choices {
             .filter(|e| !e.is_empty())
     }
 
-    pub(super) fn has_extras(&self, family: Category) -> bool {
-        self.extras(family).is_some()
+    pub(super) fn has_attributes(&self, family: Category) -> bool {
+        self.extras(family).is_some_and(|extra| {
+            Field::UNIVERSAL
+                .iter()
+                .any(|key| extra.contains(key.label()))
+        })
     }
 
     pub(super) fn enabled(&self, family: Category, field: Field) -> bool {
@@ -133,14 +137,13 @@ impl Metadata {
 
     fn column_list(&self, ui: &mut egui::Ui, family: Category, search: &str) -> Option<ColumnEdit> {
         let mut action = None;
+        let mut found = false;
         for fields in [family.fields(), Field::UNIVERSAL] {
-            if fields == Field::UNIVERSAL {
-                ui.separator();
-                ui.strong("File attributes");
-            }
-            for &field in fields {
-                if !search.is_empty() && !field.label().to_ascii_lowercase().contains(search) {
-                    continue;
+            for (index, &field) in fields.iter().filter(|f| f.matches(search)).enumerate() {
+                found = true;
+                if index == 0 && fields == Field::UNIVERSAL {
+                    ui.separator();
+                    ui.strong("File attributes");
                 }
                 let mut visible = self.choices.enabled(family, field);
                 let response = ui.checkbox(&mut visible, field.label());
@@ -167,6 +170,9 @@ impl Metadata {
                     response.on_hover_text("Reads the whole file on a background worker. Skips links and files over 256 MiB.");
                 }
             }
+        }
+        if !found {
+            ui.weak("No matching columns");
         }
         action
     }
@@ -224,6 +230,17 @@ impl Metadata {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn find_column_accepts_heading_or_familiar_terms() {
+        assert!(Field::Permissions.matches("mode"));
+        assert!(Field::Permissions.matches("permissions"));
+        assert!(Field::Sha256.matches("sha256"));
+        assert!(Field::SamplePeak.matches("peak sample"));
+        assert!(Field::Tempo.matches("tempo"));
+        assert!(!Field::SamplePeak.matches("peak time"));
+        assert!(!Field::Owner.matches("permissions"));
+    }
 
     #[test]
     fn optional_fields_reload_only_the_edited_group_and_can_be_restored() {
