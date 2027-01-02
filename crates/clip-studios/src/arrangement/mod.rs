@@ -8,6 +8,7 @@ mod input;
 mod inspector;
 mod output;
 mod playback;
+mod roll;
 mod surface;
 pub use input::{Opened, open, project_path};
 
@@ -39,6 +40,8 @@ pub struct Studio {
     playing_revision: u64,
     peaks: std::collections::HashMap<Id, f32>,
     drag: Option<arrange::Drag>,
+    roll: roll::Roll,
+    audition: Option<Playback>,
 }
 
 impl Studio {
@@ -77,6 +80,8 @@ impl Studio {
             playing_revision: 0,
             peaks: Default::default(),
             drag: None,
+            roll: Default::default(),
+            audition: None,
         }
     }
     pub fn has_unsaved_changes(&self) -> bool {
@@ -104,6 +109,7 @@ impl Studio {
     }
     pub fn stop(&mut self) {
         self.player = None;
+        self.audition = None;
         self.peaks.clear();
     }
     fn seek(&mut self, time: f64) {
@@ -172,7 +178,8 @@ impl Studio {
     pub fn tick(&mut self, ctx: &Context) {
         self.poll_files();
         self.tick_player();
-        if self.player.is_some() || self.files.busy() {
+        self.tick_audition();
+        if self.player.is_some() || self.audition.is_some() || self.files.busy() {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
     }
@@ -191,11 +198,12 @@ impl Studio {
         if self.view.inspector && rect.width() > 516. {
             rect = self.inspector(ui, rect, ink, palette);
         }
-        self.arrangement(ui, rect, ink);
+        self.arrange_and_roll(ui, rect, ink);
         self.footer(ui, ink);
         self.file_dialog(ui, palette);
         if !ui.input(|i| i.pointer.any_down()) {
             self.drag = None;
+            self.roll.release();
             if let Err(e) = self.doc.finish() {
                 self.warning = Some(e);
             }
@@ -217,6 +225,18 @@ impl Studio {
             self.clip = None;
         }
         self.track = Some(id);
+        if self.roll.active().is_some() {
+            if self
+                .doc
+                .project()
+                .track(id)
+                .is_some_and(|t| t.kind == Kind::Instrument)
+            {
+                self.open_roll(id);
+            } else {
+                self.roll.close();
+            }
+        }
     }
     fn add_track(&mut self, kind: Kind) {
         let count = self
@@ -233,6 +253,9 @@ impl Studio {
             .project
             .add_track(kind, format!("{kind:?} {count}"));
         self.select_track(id);
+        if kind == Kind::Instrument {
+            self.open_roll(id);
+        }
         self.view.scroll = (self.doc.project().tracks.len() as f32 * self.view.height).max(0.);
     }
 }

@@ -228,7 +228,13 @@ mod tests {
             assert!(save().is_err());
             original.check().unwrap();
             if input::project_path(&path) {
-                let read = input::open(&path, &Default::default(), &false.into()).unwrap();
+                let read = input::open(
+                    &path,
+                    &Default::default(),
+                    little_clip_core::eda::CompanionScope::Local,
+                    &false.into(),
+                )
+                .unwrap();
                 let project = &read.session.project;
                 assert_eq!(project.tracks[0].clips[0].name, "Mono");
                 assert!((project.end() - 0.1).abs() < 1e-6);

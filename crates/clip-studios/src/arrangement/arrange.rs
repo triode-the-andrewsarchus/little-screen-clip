@@ -38,7 +38,7 @@ impl Studio {
             return;
         }
         ui.painter().rect_filled(rect, 3, ink.canvas);
-        let head = (rect.width() * 0.25).clamp(117., 202.);
+        let head = super::surface::gutter(rect.width());
         let mut grid = rect;
         grid.min.x += head;
         if self.view.fit {
@@ -230,26 +230,39 @@ impl Studio {
             }
         });
         if rect.height() > 84. {
-            let detail = match t.kind {
-                Kind::Audio if t.clips.len() == 1 => "1 region".into(),
-                Kind::Audio => format!("{} regions", t.clips.len()),
-                Kind::Bus => "Return bus".into(),
-                Kind::Instrument if t.sequence.notes.len() == 1 => "1 note".into(),
-                Kind::Instrument => format!("{} notes", t.sequence.notes.len()),
-            };
-            let output = t
-                .output
-                .and_then(|id| self.doc.project().track(id))
-                .map_or("Master", |x| x.name.as_str());
-            h.add(
-                egui::Label::new(
-                    RichText::new(format!("{detail}  →  {output}"))
-                        .small()
-                        .color(ink.soft),
-                )
-                .truncate(),
-            );
+            self.track_summary(&mut h, t, ink);
         }
+    }
+    fn track_summary(&mut self, h: &mut Ui, t: &Track, ink: Ink) {
+        let detail = match t.kind {
+            Kind::Instrument => {
+                if h.selectable_label(self.roll.active() == Some(t.id), "Piano roll")
+                    .clicked()
+                {
+                    if self.roll.active() == Some(t.id) {
+                        self.roll.close();
+                    } else {
+                        self.open_roll(t.id);
+                    }
+                }
+                return;
+            }
+            Kind::Audio if t.clips.len() == 1 => "1 region".into(),
+            Kind::Audio => format!("{} regions", t.clips.len()),
+            Kind::Bus => "Return bus".into(),
+        };
+        let output = t
+            .output
+            .and_then(|id| self.doc.project().track(id))
+            .map_or("Master", |x| x.name.as_str());
+        h.add(
+            egui::Label::new(
+                RichText::new(format!("{detail}  →  {output}"))
+                    .small()
+                    .color(ink.soft),
+            )
+            .truncate(),
+        );
     }
     pub(super) fn modify_track(&mut self, id: Id, apply: impl FnOnce(&mut Track)) {
         if let Some(row) = self.doc.track(id) {
@@ -344,7 +357,7 @@ impl Studio {
             );
         }
     }
-    fn overlay(&self, ui: &Ui, axis: Axis, ink: Ink) {
+    pub(super) fn overlay(&self, ui: &Ui, axis: Axis, ink: Ink) {
         let p = ui.painter().with_clip_rect(axis.rect);
         let y = axis.rect.y_range();
         if let Some((a, b)) = self.selection {

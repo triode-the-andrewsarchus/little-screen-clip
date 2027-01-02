@@ -218,6 +218,10 @@ impl Axis {
     }
 }
 
+pub(super) fn gutter(width: f32) -> f32 {
+    (width * 0.25).clamp(120., 202.).min(width * 0.46)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

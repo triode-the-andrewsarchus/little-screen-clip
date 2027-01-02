@@ -147,6 +147,7 @@ impl Studio {
                     self.select_track(id);
                     if matches!(target, Target::Tracks { .. }) {
                         self.view.fit = true;
+                        self.open_roll(id);
                     }
                     self.status = "Imported".into();
                     self.warning = None;
@@ -243,7 +244,7 @@ impl Dialog {
             }
             output_settings(ui, *format, &mut self.rate, &mut self.selected, selection);
         } else {
-            ui.label("Choose an audio or MIDI file. The source stays unchanged.");
+            ui.label("Choose audio, MIDI or a Scala tuning (.scl). The source stays unchanged.");
         }
         ui.add_space(8.);
         ui.horizontal(|ui| {

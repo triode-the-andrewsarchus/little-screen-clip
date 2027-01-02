@@ -147,7 +147,7 @@ impl Studio {
         {
             self.clip = self.doc.edit().project.split(cid, time).or(hit);
         } else if r.double_clicked() && instrument {
-            self.view.inspector = true;
+            self.open_roll(id);
         }
     }
 

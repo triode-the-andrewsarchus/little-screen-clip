@@ -49,7 +49,11 @@ impl Studio {
         if key(none, Key::A) {
             self.automation = !self.automation;
         }
-        self.edit_keys(ctx);
+        if let Some(track) = self.roll.active() {
+            self.note_keys(ctx, track);
+        } else {
+            self.edit_keys(ctx);
+        }
     }
     fn edit_keys(&mut self, ctx: &Context) {
         let key = |m, k| ctx.input_mut(|i| i.consume_key(m, k));
@@ -74,6 +78,8 @@ impl Studio {
             self.doc.cancel();
         } else if self.player.is_some() {
             self.stop();
+        } else if self.roll.active().is_some() {
+            self.roll.close();
         } else if self.selection.take().is_none() && self.clip.take().is_none() {
             *close = !self.writes_pending();
         }
@@ -401,7 +407,7 @@ impl Studio {
             }else if let Some(p)=self.files.pending.as_ref(){
                 ui.spinner();let done=p.progress.load(std::sync::atomic::Ordering::Relaxed);ui.label(format!("Saving… {done}%"));
             }else{
-                let info=if let Some((a,b))=self.selection{format!("{} – {}    {} s",timecode(a),timecode(b),timecode(b-a))}
+                let info=if let Some(hint)=self.roll.hint(){hint.to_owned()}else if let Some((a,b))=self.selection{format!("{} – {}    {} s",timecode(a),timecode(b),timecode(b-a))}
                 else if !self.status.is_empty(){self.status.clone()}
                 else {"Wheel on ruler to zoom    ·    Middle drag to pan    ·    Drag ruler for a range    ·    Double-click region to cut".into()};
                 if let Some(player)=&self.player && player.underflows()>0 {ui.colored_label(ink.warm,format!("{} buffer gaps",player.underflows()));}

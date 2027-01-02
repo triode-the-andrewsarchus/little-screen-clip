@@ -28,7 +28,21 @@ pub struct Opened {
     pub source: FileSource,
 }
 
-pub fn open(path: &Path, check: &ReadCheck, cancel: &AtomicBool) -> Result<Opened, String> {
+pub fn open(
+    path: &Path,
+    check: &ReadCheck,
+    scope: little_clip_core::eda::CompanionScope,
+    cancel: &AtomicBool,
+) -> Result<Opened, String> {
+    if scope == little_clip_core::eda::CompanionScope::SourceOnly
+        && path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("aup"))
+    {
+        return Err(
+            "Extract the legacy project and its data directory before opening the timeline.".into(),
+        );
+    }
     let (file, source) = check.open(path, None, cancel)?;
     let session = if path
         .extension()
@@ -51,6 +65,7 @@ pub fn open(path: &Path, check: &ReadCheck, cancel: &AtomicBool) -> Result<Opene
 pub(super) enum Import {
     Recording(String, Audio),
     Midi(Project),
+    Tuning(String, Vec<f64>),
 }
 
 #[derive(Clone, Copy)]
@@ -68,7 +83,21 @@ impl Import {
             .to_string_lossy()
             .into_owned();
         let mut signature = [0; 4];
-        let imported = if file.read_exact_at(&mut signature, 0).is_ok() && &signature == b"MThd" {
+        let imported = if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("scl"))
+        {
+            if source.observed_size() > 1024 * 1024 {
+                return Err("Scala file exceeds 1 MiB".into());
+            }
+            let mut bytes = vec![];
+            (&file)
+                .take(1024 * 1024)
+                .read_to_end(&mut bytes)
+                .map_err(|e| e.to_string())?;
+            let (name, scale) = clip_file_formats::inspection::visual::intervals(&bytes, cancel)?;
+            Self::Tuning(name, scale.cents)
+        } else if file.read_exact_at(&mut signature, 0).is_ok() && &signature == b"MThd" {
             let mut data = vec![];
             (&file)
                 .take(32 * 1024 * 1024 + 1)
@@ -87,6 +116,28 @@ impl Import {
 
     pub fn install(self, s: &mut Session, target: Target) -> Result<Id, String> {
         match (self, target) {
+            (Self::Tuning(name, cents), Target::Tracks { row: Some(id), .. }) => {
+                let t = s
+                    .project
+                    .track_mut(id)
+                    .filter(|t| t.kind == Kind::Instrument)
+                    .ok_or("Select an instrument track before loading a tuning")?;
+                let tuning = clip_timeline::Tuning {
+                    name,
+                    cents,
+                    ..t.sequence.tuning.clone()
+                };
+                if !tuning.valid() {
+                    return Err("This tuning needs a positive period and playable intervals".into());
+                }
+                t.sequence.scale.root = tuning.root;
+                t.sequence.scale.degrees.clear();
+                t.sequence.tuning = tuning;
+                Ok(id)
+            }
+            (Self::Tuning(..), _) => {
+                Err("Select an instrument track before loading a tuning".into())
+            }
             (Self::Recording(name, audio), Target::Pad { track, key }) => {
                 let source = s.project.allocate();
                 let layer = Layer::pad(s.project.allocate(), source, name, key);
@@ -188,4 +239,18 @@ pub(crate) fn decode(file: &File, cancel: &AtomicBool) -> Result<Audio, String> 
         }
     }
     Audio::planar(rate, planes)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn standalone_legacy_projects_never_consult_the_neighborhood() {
+        let result = super::open(
+            std::path::Path::new("absent.AUP"),
+            &Default::default(),
+            little_clip_core::eda::CompanionScope::SourceOnly,
+            &Default::default(),
+        );
+        assert!(matches!(result,Err(error) if error.contains("data directory")));
+    }
 }

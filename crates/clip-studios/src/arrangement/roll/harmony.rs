@@ -1,0 +1,258 @@
+//! Tuning and bend-aware physical pitch are independent of the key a
+//! gesture edits. Sample hue along the sound, never across MIDI key numbers.
+use crate::arrangement::Ink;
+use clip_timeline::{
+    Id, Note, Project, Sequence, Tuning,
+    pitch::{Guide, Interval},
+};
+use egui::Color32;
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(super) const KEYS: [&str; 12] = [
+    "C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B",
+];
+pub(super) const MODES: &[(&str, &[u16])] = &[
+    ("All degrees", &[]),
+    ("Major", &[0, 2, 4, 5, 7, 9, 11]),
+    ("Natural minor", &[0, 2, 3, 5, 7, 8, 10]),
+    ("Harmonic minor", &[0, 2, 3, 5, 7, 8, 11]),
+    ("Dorian", &[0, 2, 3, 5, 7, 9, 10]),
+    ("Phrygian", &[0, 1, 3, 5, 7, 8, 10]),
+    ("Lydian", &[0, 2, 4, 6, 7, 9, 11]),
+    ("Mixolydian", &[0, 2, 4, 5, 7, 9, 10]),
+    ("Locrian", &[0, 1, 3, 5, 6, 8, 10]),
+    ("Major pentatonic", &[0, 2, 4, 7, 9]),
+    ("Minor pentatonic", &[0, 3, 5, 7, 10]),
+    ("Whole tone", &[0, 2, 4, 6, 8, 10]),
+];
+pub(super) fn name(t: &Tuning, key: u8) -> String {
+    if t.cents.len() == 13 {
+        return format!("{}{}", KEYS[key as usize % 12], i32::from(key) / 12 - 1);
+    }
+    let degree = (key as i32 - t.root as i32).rem_euclid(t.cents.len() as i32 - 1);
+    format!("{key} · {degree}")
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum Reference {
+    Off,
+    #[default]
+    Entered,
+    Earlier,
+    Track(Id),
+}
+impl Reference {
+    pub fn title(self, p: &Project) -> &str {
+        match self {
+            Self::Off => "No reference",
+            Self::Entered => "Last placed",
+            Self::Earlier => "Previous in time",
+            Self::Track(id) => p.track(id).map_or("Missing track", |t| &t.name),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Harmony {
+    pub reference: Reference,
+    pub ghosts: BTreeSet<Id>,
+    pub hide_scale: bool,
+    revision: u64,
+    indexes: BTreeMap<Id, Guide>,
+}
+impl Harmony {
+    pub fn refresh(&mut self, p: &Project, active: Id, revision: u64) {
+        if self.revision != revision {
+            self.revision = revision;
+            self.indexes.clear();
+        }
+        self.ghosts.retain(|&id| p.track(id).is_some());
+        if let Reference::Track(id) = self.reference
+            && (active == id || p.track(id).is_none())
+        {
+            self.reference = Reference::Entered;
+        }
+        for id in std::iter::once(active).chain(self.ghosts.iter().copied()) {
+            if let Some(track) = p.track(id) {
+                self.indexes
+                    .entry(id)
+                    .or_insert_with(|| Guide::new(&track.sequence));
+            }
+        }
+    }
+    pub fn layer<'a>(&'a self, p: &'a Project, id: Id) -> Option<Layer<'a>> {
+        Some(Layer {
+            seq: &p.track(id)?.sequence,
+            guide: self.indexes.get(&id)?,
+        })
+    }
+    pub fn guide<'a>(&'a self, p: &'a Project, active: Id) -> Option<Context<'a>> {
+        let own = self.layer(p, active)?;
+        let other = if let Reference::Track(id) = self.reference {
+            self.layer(p, id)
+        } else {
+            None
+        };
+        Some(Context {
+            own,
+            other,
+            reference: self.reference,
+            show_scale: !self.hide_scale,
+            projection: Projection::new(&own.seq.tuning),
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Layer<'a> {
+    pub seq: &'a Sequence,
+    pub guide: &'a Guide,
+}
+impl Layer<'_> {
+    pub fn pitch(self, n: &Note, beat: f64) -> f64 {
+        self.guide.bends.pitch(self.seq, n, beat)
+    }
+}
+
+/// Convert an absolute pitch to a fractional key under the current tuning.
+/// The fallback for unordered scales is local to the played key, so two
+/// deliberately duplicated or inverted degrees remain individually editable.
+pub(super) struct Projection {
+    keys: [f64; 128],
+    ascending: bool,
+    step: f64,
+}
+impl Projection {
+    fn new(t: &Tuning) -> Self {
+        let keys = std::array::from_fn(|k| t.pitch(k as u8));
+        let ascending = keys.windows(2).all(|s| s[0] + 1e-6 < s[1]);
+        let step = (t.cents[t.cents.len() - 1] / 100. / (t.cents.len() - 1) as f64).max(1e-4);
+        Self {
+            keys,
+            ascending,
+            step,
+        }
+    }
+    pub fn row(&self, pitch: f64, key: u8) -> f64 {
+        let i = key as usize;
+        if !self.ascending {
+            return i as f64 + (pitch - self.keys[i]) / self.step;
+        }
+        let right = self.keys.partition_point(|&v| v < pitch).clamp(1, 127);
+        let lo = self.keys[right - 1];
+        (right - 1) as f64 + (pitch - lo) / (self.keys[right] - lo)
+    }
+}
+
+pub(super) struct Context<'a> {
+    pub own: Layer<'a>,
+    pub other: Option<Layer<'a>>,
+    pub reference: Reference,
+    pub show_scale: bool,
+    pub projection: Projection,
+}
+impl<'a> Context<'a> {
+    pub fn anchor(&self, current: Option<&Note>, beat: f64) -> Option<(Layer<'a>, &'a Note)> {
+        let own = self.own;
+        let (layer, index) = match self.reference {
+            Reference::Off => return None,
+            Reference::Entered => (own, own.guide.previous_entry(current.map(|n| n.id))?),
+            Reference::Earlier => (own, own.guide.before(current.map_or(beat, |n| n.beat))?),
+            Reference::Track(_) => {
+                let other = self.other?;
+                (other, other.guide.sounding(beat)?)
+            }
+        };
+        Some((layer, &layer.seq.notes[index]))
+    }
+    pub fn interval(&self, current: Option<&Note>, beat: f64, pitch: f64) -> Option<Interval> {
+        let (layer, n) = self.anchor(current, beat)?;
+        Some(Interval::new(layer.pitch(n, beat), pitch))
+    }
+    pub fn in_scale(&self, row: f64) -> bool {
+        let s = self.own.seq;
+        !self.show_scale
+            || (s
+                .scale
+                .contains(row.round() as i32, s.tuning.cents.len() - 1)
+                && (row - row.round()).abs() <= 0.34)
+    }
+    pub fn color(&self, ink: Ink, note: Option<&Note>, key: u8, pitch: f64, beat: f64) -> Color32 {
+        let in_scale = self.in_scale(self.projection.row(pitch, key));
+        self.interval(note, beat, pitch).map_or_else(
+            || {
+                if in_scale {
+                    ink.focus
+                } else {
+                    ink.focus.lerp_to_gamma(ink.panel, 0.35)
+                }
+            },
+            |i| interval_color(i, ink.dark, in_scale),
+        )
+    }
+}
+
+pub(super) fn interval_color(interval: Interval, dark: bool, in_scale: bool) -> Color32 {
+    // Unison and fourth/fifth in cool colors, thirds/sixths green, seconds
+    // and sevenths warm, tritone violet. Interpolate around the shorter arc.
+    const HUES: [f32; 13] = [
+        209., 356., 35., 150., 106., 184., 284., 225., 167., 79., 46., 13., 209.,
+    ];
+    let x = interval.semitones.abs() % 12.;
+    let i = x.floor() as usize;
+    let u = x.fract() as f32;
+    let delta = (HUES[i + 1] - HUES[i] + 180.).rem_euclid(360.) - 180.;
+    let h = (HUES[i] + delta * u * u * (3. - 2. * u)).rem_euclid(360.) / 360.;
+    let s = 0.43 + 0.49 * interval.tension;
+    let l = match (dark, in_scale) {
+        (true, true) => 0.715f32,
+        (true, false) => 0.53,
+        (false, true) => 0.355,
+        (false, false) => 0.505,
+    };
+    let v = l + s * l.min(1. - l);
+    egui::ecolor::HsvaGamma {
+        h,
+        s: 2. * (1. - l / v),
+        v,
+        a: 1.,
+    }
+    .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clip_timeline::{Kind, Point};
+    #[test]
+    fn a_stationary_note_changes_color_with_the_bend_behind_it() {
+        let mut p = Project::new("test", 48000);
+        let a = p.add_track(Kind::Instrument, "one");
+        let b = p.add_track(Kind::Instrument, "two");
+        let mut other = Note::new(p.allocate(), 0., 1., 60, 1.);
+        other.pitch.set(Point::new(0., 0.));
+        other.pitch.set(Point::new(1., 100.));
+        p.track_mut(b).unwrap().sequence.notes.push(other);
+        let mut h = Harmony {
+            reference: Reference::Track(b),
+            ..Default::default()
+        };
+        h.ghosts.insert(b);
+        h.refresh(&p, a, 1);
+        let g = h.guide(&p, a).unwrap();
+        let ink = Ink::new(&Default::default());
+        assert_ne!(
+            g.color(ink, None, 67, 67., 0.),
+            g.color(ink, None, 67, 67., 0.9)
+        );
+        assert_eq!(g.interval(None, 0., 67.).unwrap().label(), "↑ P5");
+        assert_eq!(g.interval(None, 0.5, 67.).unwrap().label(), "↑ P5 -50.0¢");
+    }
+    #[test]
+    fn microtonal_bends_map_to_fractional_rows() {
+        let t = Tuning::equal(31);
+        let p = Projection::new(&t);
+        let bent = t.pitch(60) + 6. / 31.;
+        assert!((p.row(bent, 60) - 60.5).abs() < 1e-6);
+    }
+}

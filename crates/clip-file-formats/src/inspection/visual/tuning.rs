@@ -72,6 +72,13 @@ pub(super) fn read(data: &[u8], doc: &mut Report, token: &AtomicBool) -> Result<
     Ok(scale)
 }
 
+/// Parse the same bounded Scala intervals used by the file strip, without
+/// constructing a report. The caller is responsible for validating its
+/// instrument's allowable period and frequency range.
+pub fn intervals(data: &[u8], token: &AtomicBool) -> Result<(String, Scale)> {
+    parse_scale(data, None, token)
+}
+
 pub(crate) fn parse_scale(
     data: &[u8],
     mut report: Option<&mut Report>,

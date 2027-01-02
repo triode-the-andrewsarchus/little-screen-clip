@@ -1686,18 +1686,9 @@ fn load_scoped(
             super::font_strip::viewer::Viewer::load(path, cancelled).map(Loaded::Font)
         }
         Kind::Image { max_bytes } => load_image(path, max_bytes, cancelled),
-        Kind::Timeline => {
-            if scope == little_clip_core::eda::CompanionScope::SourceOnly
-                && path
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("aup"))
-            {
-                return Err("Extract the legacy project and its data directory before opening the timeline.".into());
-            }
-            clip_studios::arrangement::open(path, &Default::default(), cancelled)
+        Kind::Timeline => clip_studios::arrangement::open(path, &Default::default(), scope, cancelled)
                 .map(Box::new)
-                .map(Loaded::Timeline)
-        }
+                .map(Loaded::Timeline),
         Kind::Audio => {
             let source = FileSource::capture(path)?;
             let metadata =

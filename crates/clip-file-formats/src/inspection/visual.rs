@@ -7,7 +7,7 @@ mod profile;
 mod program;
 pub(super) mod tuning;
 pub use program::{Pad, ProgramInfo, program_info};
-pub use tuning::{Scale, recognizes_scale};
+pub use tuning::{Scale, intervals, recognizes_scale};
 mod texture;
 
 use super::{Inspection, Report, Visual, bytes, field_at as at, le16_at as word, le32_at};
