@@ -41,6 +41,7 @@ impl Selection {
         package: &mut Package,
         cancel: &AtomicBool,
         deadline: Instant,
+        with_icon: bool,
     ) -> Result<Option<ImageThumbnail>, String> {
         let read = |item: &Member, package: &mut Package| -> Result<Option<Vec<u8>>, String> {
             if cancel.load(Ordering::Relaxed) {
@@ -59,6 +60,9 @@ impl Selection {
             && let Some(data) = read(&desktop, package)?
         {
             desktop_fields(package, &String::from_utf8_lossy(&data), "Name");
+        }
+        if !with_icon {
+            return Ok(None);
         }
         let mut rank = 0;
         let mut attempts = 0;

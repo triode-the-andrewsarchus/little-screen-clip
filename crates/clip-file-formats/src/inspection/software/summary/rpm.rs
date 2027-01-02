@@ -1,21 +1,14 @@
 //! Read the main RPM index. Signature data and the CPIO payload are
 //! skipped, and a package signature is never treated as a trust decision.
-use super::{File, PackageInfo};
+use super::{super::block, File, PackageInfo};
 use std::os::unix::fs::FileExt;
-
-fn bytes<const N: usize>(file: &File, offset: u64) -> Result<[u8; N], String> {
-    let mut data = [0; N];
-    file.read_exact_at(&mut data, offset)
-        .map_err(|e| e.to_string())?;
-    Ok(data)
-}
 
 fn word(data: &[u8], start: usize) -> u32 {
     u32::from_be_bytes(data[start..start + 4].try_into().unwrap())
 }
 
 fn sizes(file: &File, offset: u64) -> Result<(usize, usize), String> {
-    let h = bytes::<16>(file, offset)?;
+    let h = block::<16>(file, offset)?;
     let count = word(&h, 8) as usize;
     let size = word(&h, 12) as usize;
     if !h.starts_with(b"\x8e\xad\xe8\x01") || count > 4096 || size > 16 << 20 {
@@ -25,7 +18,7 @@ fn sizes(file: &File, offset: u64) -> Result<(usize, usize), String> {
 }
 
 pub(super) fn read(file: &File) -> Result<PackageInfo, String> {
-    if bytes::<4>(file, 0)? != *b"\xed\xab\xee\xdb" {
+    if block::<4>(file, 0)? != *b"\xed\xab\xee\xdb" {
         return Err("Missing RPM lead".into());
     }
     let (signature, store) = sizes(file, 96)?;

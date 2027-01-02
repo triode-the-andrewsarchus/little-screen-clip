@@ -21,6 +21,7 @@ pub(super) fn read(
     file: &File,
     ext: &str,
     cancel: &AtomicBool,
+    with_icon: bool,
 ) -> Result<(Package, Option<ImageThumbnail>)> {
     let prefix = if ext == "crx" { crx_prefix(file)? } else { 0 };
     let archive =
@@ -38,7 +39,11 @@ pub(super) fn read(
         "appx" | "msix" => windows::read(&mut data, &mut package)?,
         _ => manifests::java(&mut data, &mut package, ext)?,
     };
-    let image = data.icon(&mut package, candidates, cancel)?;
+    let image = if with_icon {
+        data.icon(&mut package, candidates, cancel)?
+    } else {
+        None
+    };
     if package.fields.is_empty() {
         return Err("Missing package metadata".into());
     }

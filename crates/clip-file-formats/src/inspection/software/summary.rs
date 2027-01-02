@@ -1,7 +1,7 @@
 //! Package columns use saved manifests, not filenames or installed software.
 mod rpm;
 
-use super::{AtomicBool, File, Package, arch};
+use super::{AtomicBool, File, Package, applications, arch, filesystem, msi};
 use std::{
     io::{Read, Seek, SeekFrom},
     sync::atomic::Ordering,
@@ -39,13 +39,20 @@ pub fn package_info(
             let text = arch::manifest(file, ext, 4 << 20, b".PKGINFO", cancel)?;
             let mut package = Package::default();
             arch::fields(&mut package, ".PKGINFO", &text);
-            let mut info = package.summary();
-            info.dependencies = package.count(&["Depends"]);
-            info
+            package.summary()
+        }
+        "msi" => msi::read(file, cancel)?.application_info(ext),
+        "appimage" => filesystem::read(file, ext, cancel, false)?
+            .0
+            .application_info(ext),
+        "apk" | "appx" | "msix" | "jar" | "war" | "ear" | "xpi" | "crx" => {
+            applications::read(file, ext, cancel, false)?
+                .0
+                .application_info(ext)
         }
         _ => return Err("Unsupported application package".into()),
     };
-    if info.name.is_empty() {
+    if info.name.is_empty() && matches!(ext, "deb" | "rpm" | "pkg.tar.zst" | "pkg.tar.xz") {
         return Err("Package name missing".into());
     }
     Ok(info)
@@ -89,8 +96,88 @@ impl Package {
                 .join(", "),
             vendor: self.value(&["Packager"]),
             description: self.value(&["Description"]),
+            dependencies: self.count(&["Depends"]),
             ..Default::default()
         }
+    }
+
+    fn application_info(&self, ext: &str) -> PackageInfo {
+        let mut info = PackageInfo {
+            name: self.value(&["Name", "Bundle-Name", "Specification-Title", "Main-Class"]),
+            version: self.value(&[
+                "Version",
+                "Implementation-Version",
+                "Bundle-Version",
+                "X-AppImage-Version",
+            ]),
+            architecture: self.value(&["Architecture"]),
+            license: self.value(&["License", "Bundle-License"]),
+            description: self.value(&["Description", "Bundle-Description", "Comment"]),
+            vendor: self.value(&[
+                "Publisher label",
+                "Publisher",
+                "Manufacturer",
+                "Implementation-Vendor",
+                "Bundle-Vendor",
+                "Author",
+            ]),
+            ..Default::default()
+        };
+        // Directory rows contain roll-ups. An incomplete list cannot supply
+        // an unpacked total, even when the manifest itself is complete.
+        if !self.limited && !self.files.is_empty() {
+            info.size = self
+                .files
+                .iter()
+                .filter(|(_, kind, _)| kind == "File")
+                .try_fold(0u64, |total, (_, _, bytes)| total.checked_add(*bytes));
+        }
+        match ext {
+            "apk" => {
+                info.version = self.value(&["versionName"]);
+                info.build = self.value(&["versionCode"]);
+                info.minimum = self.value(&["minSdkVersion"]);
+                info.architecture = self.android_abis();
+                info.dependencies = self.count(&["uses-library", "uses-native-library"]);
+            }
+            "appx" | "msix" => {
+                info.minimum = self.value(&["Minimum OS"]);
+                info.dependencies = self.count(&["Depends"]);
+                info.build = info
+                    .version
+                    .split('.')
+                    .nth(2)
+                    .unwrap_or_default()
+                    .to_owned();
+            }
+            "xpi" => info.minimum = self.value(&["Minimum Firefox"]),
+            "crx" => info.minimum = self.value(&["Minimum Chrome"]),
+            "jar" | "war" | "ear" => {
+                info.build = self.value(&["Build-Number"]);
+                if !self.limited {
+                    let paths = self.value(&["Class-Path"]);
+                    info.dependencies = if paths.is_empty() {
+                        self.count(&["Bundled dependency"])
+                    } else {
+                        Some(paths.split_whitespace().count())
+                    };
+                }
+            }
+            _ => {}
+        }
+        info
+    }
+
+    fn android_abis(&self) -> String {
+        let abis = self
+            .files
+            .iter()
+            .filter_map(|(path, kind, _)| {
+                let (abi, name) = path.strip_prefix("lib/")?.split_once('/')?;
+                (kind == "File" && name.ends_with(".so") && !name.contains('/')).then_some(abi)
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        abis.into_iter().collect::<Vec<_>>().join(", ")
     }
 }
 

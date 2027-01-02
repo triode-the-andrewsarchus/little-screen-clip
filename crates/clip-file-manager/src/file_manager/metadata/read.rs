@@ -2463,6 +2463,82 @@ enabled=PackedStringArray("res://addons/one/plugin.cfg", "res://addons/two/plugi
     }
 
     #[test]
+    fn application_sorting_separates_build_platform_dependencies_and_permissions() {
+        let xml = r#"<manifest xmlns:a="http://schemas.android.com/apk/res/android"
+                package="test.app" a:versionCode="4096" a:versionName="1.9">
+                <uses-sdk a:minSdkVersion="23" a:targetSdkVersion="34"/>
+                <uses-permission a:name="net"/>
+                <application>
+                    <uses-library a:name="support"/>
+                    <uses-native-library a:name="map" a:required="false"/>
+                </application>
+            </manifest>"#;
+        let app = packed(
+            "phone.apk",
+            &[
+                ("AndroidManifest.xml", xml),
+                ("lib/x86/libfoo.so", "abc"),
+                ("lib/arm64-v8a/libfoo.so", "defg"),
+                ("res/drawable/icon.png", "bad"),
+            ],
+        );
+        assert_eq!(app.cell(Field::PackageName), "test.app");
+        assert_eq!(app.cell(Field::Version), "1.9");
+        assert_eq!(app.cell(Field::BuildNumber), "4096");
+        assert_eq!(app.cell(Field::MinimumOs), "23");
+        assert_eq!(app.cell(Field::Architecture), "arm64-v8a, x86");
+        assert_eq!(app.count(Field::Dependencies), Some(1));
+        assert_eq!(app.count(Field::InstalledSize), Some(xml.len() as u64 + 10));
+
+        let windows = r#"<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">
+            <Identity Name="atlas" Version="2.0.234.0" Publisher="CN=Atlas" ProcessorArchitecture="x64"/>
+            <Dependencies>
+                <PackageDependency Name="A" MinVersion="4.1.0.0"/>
+                <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.10240.0" MaxVersionTested="10.0.22000.0"/>
+            </Dependencies></Package>"#;
+        for name in ["demo.appx", "demo.msix"] {
+            let app = packed(name, &[("AppxManifest.xml", windows)]);
+            assert_eq!(app.cell(Field::Architecture), "x64");
+            assert_eq!(app.cell(Field::BuildNumber), "234");
+            assert_eq!(app.cell(Field::MinimumOs), "10.0.10240.0");
+            assert_eq!(app.count(Field::Dependencies), Some(1));
+        }
+    }
+
+    #[test]
+    fn application_columns_keep_java_and_extension_versions_distinct() {
+        let manifest = concat!(
+            "Manifest-Version: 1.0\nImplementation-Title: Tide\n",
+            "Implementation-Version: 11.1-alpha\nImplementation-Vendor: Coast\n",
+            "Class-Path: lib/a.jar lib/b.jar\nBuild-Jdk: 21\n\n",
+        );
+        for name in ["chart.jar", "chart.war", "chart.ear"] {
+            let java = packed(
+                name,
+                &[("META-INF/MANIFEST.MF", manifest), ("lib/a.jar", "test")],
+            );
+            assert_eq!(java.cell(Field::PackageName), "Tide");
+            assert_eq!(java.cell(Field::Version), "11.1-alpha");
+            assert_eq!(java.cell(Field::Vendor), "Coast");
+            assert!(java.value(Field::BuildNumber).is_none());
+            assert!(java.value(Field::MinimumOs).is_none());
+            assert_eq!(java.count(Field::Dependencies), Some(2));
+        }
+        let extension = packed(
+            "index.xpi",
+            &[(
+                "manifest.json",
+                r#"{
+            "manifest_version":3,"name":"Index","version":"8","minimum_chrome_version":"87",
+            "browser_specific_settings":{"gecko":{"strict_min_version":"96.0"}}
+        }"#,
+            )],
+        );
+        assert_eq!(extension.cell(Field::MinimumOs), "96.0");
+        assert_eq!(extension.cell(Field::Version), "8");
+    }
+
+    #[test]
     fn installer_metadata_routes_compound_arch_suffixes() {
         use std::io::Write;
         let mut tar = tar::Builder::new(Vec::new());

@@ -65,6 +65,10 @@ fn record(package: &mut Package, first: bool, tag: &str, attrs: &[(&str, &str)])
         for (name, text) in attrs {
             package.field(name, text);
         }
+    } else if matches!(tag, "uses-library" | "uses-native-library")
+        && value("required").eq_ignore_ascii_case("false")
+    {
+        package.field("Optional library", value("name"));
     } else if tag.starts_with("uses-")
         || matches!(
             tag,

@@ -132,12 +132,21 @@ fn identity(root: Element<'_>, package: &mut Package) -> Result<()> {
 }
 
 fn requirements(root: Element<'_>, package: &mut Package) {
+    for node in children(root, "Prerequisites").flat_map(|n| children(n, "OSMinVersion")) {
+        package.field("Minimum OS", node.text().unwrap_or_default());
+    }
     for child in children(root, "Dependencies")
         .flat_map(|node| node.children().filter(roxmltree::Node::is_element))
     {
         let label = match child.tag_name().name() {
             "PackageDependency" => "Depends",
-            "TargetDeviceFamily" => "Device family",
+            "TargetDeviceFamily" => {
+                package.field(
+                    "Minimum OS",
+                    child.attribute("MinVersion").unwrap_or_default(),
+                );
+                "Device family"
+            }
             other => other,
         };
         let mut fields = vec![child.attribute("Name").unwrap_or_default().to_owned()];

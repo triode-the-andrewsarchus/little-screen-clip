@@ -802,18 +802,18 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [ ] Total step / Note count
     - [ ] Jump / Hand / Freeze / Mine count
 
-- [ ] System Packages, Disk Images, and Virtualization
-  - [ ] Software Packages & Installers (DEB, RPM, MSI, AppX, MSIX, APK, CRX)
+- [x] System Packages, Disk Images, and Virtualization
+  - [x] Software Packages & Installers (DEB, RPM, MSI, AppX, MSIX, APK, CRX)
     - [x] Package / Application name Saved identity or display name only. Application packages can omit individual fields.
     - [x] Package version string Natural numeric ordering of version components. No attempt to reproduce a particular package manager’s dependency resolver.
-    - [x] Release / Build number Includes the final [Debian](https://www.debian.org/doc/debian-policy/ch-controlfields.html) revision, Arch pkgrel and RPM release.
-    - [x] Target CPU architecture (x86_64 / amd64, aarch64 / arm64, noarch)
-    - [x] Installed / Unpacked disk footprint Installed-size estimates from Debian control (KiB), [Arch PKGINFO](https://man.archlinux.org/man/PKGINFO.5.en) and [RPM headers](https://rpm-software-management.github.io/rpm/manual/tags.html) (bytes).
+    - [x] Release / Build number Includes the final [Debian](https://www.debian.org/doc/debian-policy/ch-controlfields.html) revision, Arch pkgrel and RPM release. Android uses versionCode and Windows packages use the build component.
+    - [x] Target CPU architecture (x86_64 / amd64, aarch64 / arm64, noarch) [Android ABIs](https://developer.android.com/ndk/guides/abis) come from packaged native libraries.
+    - [x] Installed / Unpacked disk footprint Installed-size estimates from Debian control (KiB), [Arch PKGINFO](https://man.archlinux.org/man/PKGINFO.5.en) and [RPM headers](https://rpm-software-management.github.io/rpm/manual/tags.html) (bytes). For application archives and MSI, **Footprint** sums regular file sizes from complete listings, excluding directory totals.
     - [x] Software license (MIT, Apache-2.0, GPL-3.0, Proprietary)
     - [x] Maintainer / Vendor name
     - [x] Short summary / Package description
-    - [x] Direct dependency count Debian Depends and Pre-Depends count each required group once. Arch counts direct depend entries. RPM excludes rpmlib requirements.
-    - [ ] Minimum OS / SDK version required (e.g. min Android SDK)
+    - [x] Direct dependency count Debian Depends and Pre-Depends count each required group once. Arch counts direct depend entries. RPM excludes rpmlib requirements. For Java archives, count manifest class path entries or, if absent, bundled archives. Android counts required library declarations. Windows counts package dependencies.
+    - [x] Minimum OS / SDK version required (e.g. min Android SDK) **Min platform** uses [Android minSdkVersion](https://developer.android.com/guide/topics/manifest/uses-sdk-element), the first [Windows target family minimum](https://learn.microsoft.com/en-us/uwp/schemas/appxpackage/uapmanifestschema/element-targetdevicefamily) or legacy OSMinVersion, and declared [Chrome](https://developer.chrome.com/docs/extensions/reference/manifest/minimum-chrome-version) or [Firefox](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/browser_specific_settings) requirements for extensions.
   - [x] Disk Images & Optical Media (ISO, DMG, IMG)
     - [x] Volume label / Disc title
     - [x] Detected filesystem

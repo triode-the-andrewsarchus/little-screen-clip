@@ -121,18 +121,26 @@ impl Inventory {
 pub(super) fn read(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
     let (package, image) = match ext {
         "jar" | "war" | "ear" | "crx" | "xpi" | "apk" | "appx" | "msix" => {
-            applications::read(file, ext, cancel)?
+            applications::read(file, ext, cancel, true)?
         }
         "pkg.tar.zst" | "pkg.tar.xz" => arch::read(file, ext, cancel)?,
         "msi" => (msi::read(file, cancel)?, None),
         "img" | "dmg" => (disk::read(file, ext, cancel)?, None),
-        "iso" | "squashfs" | "sqfs" | "appimage" => filesystem::read(file, ext, cancel)?,
+        "iso" | "squashfs" | "sqfs" | "appimage" => filesystem::read(file, ext, cancel, true)?,
         "deb" | "rpm" | "cab" => isolated(file, ext, cancel)?,
         _ => return Err("Unrecognized package type".into()),
     };
     let packed = file.metadata().map_err(|e| e.to_string())?.len();
     let report = package.report(packed, ext)?;
     Ok(Inspection { image, report })
+}
+
+fn block<const N: usize>(file: &File, offset: u64) -> Result<[u8; N], String> {
+    use std::os::unix::fs::FileExt;
+    let mut data = [0; N];
+    file.read_exact_at(&mut data, offset)
+        .map_err(|e| e.to_string())?;
+    Ok(data)
 }
 
 fn isolated(

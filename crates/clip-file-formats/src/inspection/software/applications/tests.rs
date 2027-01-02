@@ -16,7 +16,7 @@ fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
 fn inspect(bytes: &[u8], ext: &str) -> Result<(Package, Option<ImageThumbnail>)> {
     let mut file = tempfile::tempfile().unwrap();
     file.write_all(bytes).unwrap();
-    read(&file, ext, &AtomicBool::new(false))
+    read(&file, ext, &AtomicBool::new(false), true)
 }
 
 fn field(package: &Package, key: &str, value: &str) -> bool {

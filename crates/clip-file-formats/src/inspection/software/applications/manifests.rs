@@ -55,6 +55,12 @@ pub(super) fn extension(data: &mut Contents, package: &mut Package) -> Result<Ve
     if manifest["manifest_version"].as_u64().unwrap_or_default() == 0 {
         return Err("Missing extension manifest".into());
     }
+    if let Some(minimum) = ["browser_specific_settings", "applications"]
+        .into_iter()
+        .find_map(|key| manifest[key]["gecko"]["strict_min_version"].as_str())
+    {
+        package.field("Minimum Firefox", minimum);
+    }
     let locale = manifest["default_locale"].as_str().unwrap_or("en");
     let path = format!("_locales/{locale}/messages.json");
     let messages = if data.names.contains_key(&path) {
@@ -68,6 +74,8 @@ pub(super) fn extension(data: &mut Contents, package: &mut Package) -> Result<Ve
         ("description", "Description"),
         ("manifest_version", "Manifest_version"),
         ("author", "Author"),
+        ("license", "License"),
+        ("minimum_chrome_version", "Minimum Chrome"),
         ("homepage_url", "Homepage_url"),
     ] {
         if let Some(value) = manifest.get(key) {

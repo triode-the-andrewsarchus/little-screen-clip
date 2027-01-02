@@ -1,14 +1,7 @@
 //! Fixed offsets refer to retained file bytes only. 7-Zip locates the
 //! embedded SquashFS in a type 2 AppImage, without starting its ELF runtime.
-use super::{File, Package};
+use super::{super::block, File, Package};
 use std::os::unix::fs::FileExt;
-
-fn block<const N: usize>(file: &File, offset: u64) -> Result<[u8; N], String> {
-    let mut data = [0; N];
-    file.read_exact_at(&mut data, offset)
-        .map_err(|e| e.to_string())?;
-    Ok(data)
-}
 
 pub(super) fn inspect(
     file: &File,

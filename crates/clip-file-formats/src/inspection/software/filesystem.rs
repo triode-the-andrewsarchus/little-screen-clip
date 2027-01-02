@@ -257,14 +257,25 @@ pub(super) fn read(
     file: &File,
     ext: &str,
     cancel: &AtomicBool,
+    with_icon: bool,
 ) -> Result<(Package, Option<ImageThumbnail>), String> {
-    let deadline = Instant::now() + Duration::from_secs(12);
+    let deadline = Instant::now() + Duration::from_secs(if with_icon { 12 } else { 3 });
     let mut package = Package::default();
     let fmt = headers::inspect(file, ext, &mut package)?;
     let mut selected = (ext == "appimage").then(appimage::Selection::default);
-    list(file, fmt, cancel, deadline)?.populate(&mut package, selected.as_mut(), cancel)?;
+    let listing = match list(file, fmt, cancel, deadline) {
+        Ok(listing) => listing,
+        // A verified ELF header still provides the CPU when the optional
+        // archive helper cannot read the embedded filesystem.
+        Err(_) if selected.is_some() && !with_icon && !cancel.load(Ordering::Relaxed) => {
+            package.limited = true;
+            return Ok((package, None));
+        }
+        Err(e) => return Err(e),
+    };
+    listing.populate(&mut package, selected.as_mut(), cancel)?;
     let image = match selected {
-        Some(app) => app.extract(file, &mut package, cancel, deadline)?,
+        Some(app) => app.extract(file, &mut package, cancel, deadline, with_icon)?,
         None => None,
     };
     Ok((package, image))
@@ -347,7 +358,7 @@ mod tests {
         assert!(package.ranges.windows(2).all(|pair| pair[0].1 == pair[1].0));
         let empty = tempfile::tempfile().unwrap();
         for ext in ["iso", "sqfs", "appimage"] {
-            assert!(read(&empty, ext, &AtomicBool::new(false)).is_err());
+            assert!(read(&empty, ext, &AtomicBool::new(false), true).is_err());
         }
     }
 
@@ -369,7 +380,7 @@ mod tests {
             (fixture("harbor.squashfs"), "squashfs"),
             (temp.reopen().unwrap(), "appimage"),
         ] {
-            let (pkg, _) = read(&input, ext, &cancel).unwrap();
+            let (pkg, _) = read(&input, ext, &cancel, true).unwrap();
             assert!(!pkg.limited);
             assert!(
                 pkg.files
