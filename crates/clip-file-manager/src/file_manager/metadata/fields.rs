@@ -740,6 +740,8 @@ fields! {
     Dependencies => "Dependencies" [135.0],
     Platforms => "Platforms" [144.0],
     Plugins => "Plugins" [104.0],
+    GameGraphics => "Graphics" [108.0],
+    GameSounds => "Sounds & music" [148.0],
     Filename => "Filename",
 }
 

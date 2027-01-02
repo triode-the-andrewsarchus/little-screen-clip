@@ -6,6 +6,7 @@ struct Lump {
     start: u64,
     size: usize,
     row: usize,
+    image: Option<texture::Encoding>,
 }
 fn read_at(file: &mut (impl Read + Seek), start: u64, len: usize) -> Result<Vec<u8>, String> {
     file.seek(SeekFrom::Start(start))
@@ -16,7 +17,7 @@ fn read_at(file: &mut (impl Read + Seek), start: u64, len: usize) -> Result<Vec<
 }
 
 pub(super) fn read(file: &mut (impl Read + Seek), c: &mut Catalog<'_>) -> Result<(), String> {
-    let lumps = directory(file, c)?;
+    let (_, lumps) = directory(file, c)?;
     let palette = lumps
         .iter()
         .find(|l| l.name == "PLAYPAL" && (768..=65536).contains(&l.size))
@@ -39,7 +40,7 @@ pub(super) fn inventory(
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<super::Properties, String> {
     let mut c = super::catalog("wad", cancel);
-    let lumps = directory(file, &mut c)?;
+    let (format, lumps) = directory(file, &mut c)?;
     if c.report.limited {
         return Err("WAD index is incomplete".into());
     }
@@ -49,7 +50,9 @@ pub(super) fn inventory(
         .count();
     let size = lumps.iter().map(|v| v.size as u64).sum();
     Ok(super::Properties {
-        format: "WAD",
+        format,
+        graphics: Some(c.textures),
+        sounds: Some(c.sounds),
         resources: Some(lumps.len()),
         maps: Some(maps),
         unpacked: Some(size),
@@ -62,38 +65,55 @@ fn resources(
     lumps: &[Lump],
     palette: Option<&[u8]>,
 ) -> Result<(), String> {
-    let mut namespace = None;
     for lump in lumps {
         c.check()?;
-        match lump.name.as_str() {
-            "FF_START" | "F_START" => namespace = Some(texture::Encoding::Flat),
-            "SS_START" | "S_START" | "PP_START" | "P_START" | "TX_START" => {
-                namespace = Some(texture::Encoding::Patch)
-            }
-            name if name.ends_with("_END") => namespace = None,
-            _ if lump.size == 0 => (),
-            _ if namespace.is_some() => {
-                c.textures += 1;
-                if let Some(kind) = namespace
-                    && c.reserve(lump.size, false)
-                {
-                    texture::add(
-                        c,
-                        lump.row,
-                        &read_at(file, lump.start, lump.size)?,
-                        kind,
-                        palette,
-                    );
-                }
-            }
-            name if name.starts_with("DS") || name.starts_with("D_") => c.sounds += 1,
-            _ => (),
+        if let Some(kind) = lump.image
+            && c.reserve(lump.size, false)
+        {
+            texture::add(
+                c,
+                lump.row,
+                &read_at(file, lump.start, lump.size)?,
+                kind,
+                palette,
+            );
         }
     }
     Ok(())
 }
 
-fn directory(file: &mut (impl Read + Seek), c: &mut Catalog<'_>) -> Result<Vec<Lump>, String> {
+// Use the same namespace and name rules for the viewer and for counts.
+// Marker lumps are not themselves graphics, even inside a namespace.
+fn image_kind(
+    namespace: &mut Option<texture::Encoding>,
+    name: &str,
+    size: usize,
+    c: &mut Catalog<'_>,
+) -> Option<texture::Encoding> {
+    use texture::Encoding::{Flat, Patch};
+    match name {
+        "FF_START" | "F_START" => *namespace = Some(Flat),
+        "SS_START" | "S_START" | "PP_START" | "P_START" | "TX_START" => *namespace = Some(Patch),
+        n if n.ends_with("_END") => *namespace = None,
+        _ if size == 0 => (),
+        _ if namespace.is_some() => {
+            c.textures += 1;
+            return *namespace;
+        }
+        "TITLEPIC" | "INTERPIC" | "CREDIT" | "HELP" | "HELP1" | "HELP2" => {
+            c.textures += 1;
+            return Some(Patch);
+        }
+        n if n.starts_with("DS") || n.starts_with("DP") || n.starts_with("D_") => c.sounds += 1,
+        _ => (),
+    }
+    None
+}
+
+fn directory(
+    file: &mut (impl Read + Seek),
+    c: &mut Catalog<'_>,
+) -> Result<(&'static str, Vec<Lump>), String> {
     let len = file.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
     file.rewind().map_err(|e| e.to_string())?;
     let mut header = [0; 12];
@@ -109,6 +129,7 @@ fn directory(file: &mut (impl Read + Seek), c: &mut Catalog<'_>) -> Result<Vec<L
     }
     let directory = read_at(file, offset, 16 * count)?;
     let mut lumps = Vec::new();
+    let mut namespace = None;
     for entry in directory.as_chunks::<16>().0 {
         c.check()?;
         let start = u32::from_le_bytes(entry[..4].try_into().unwrap()) as u64;
@@ -128,13 +149,14 @@ fn directory(file: &mut (impl Read + Seek), c: &mut Catalog<'_>) -> Result<Vec<L
             break;
         }
         lumps.push(Lump {
+            image: image_kind(&mut namespace, &name, size, c),
             name,
             start,
             size,
             row,
         });
     }
-    Ok(lumps)
+    Ok((if &magic == b"IWAD" { "IWAD" } else { "PWAD" }, lumps))
 }
 
 fn map(file: &mut (impl Read + Seek), lumps: &[Lump], c: &mut Catalog<'_>) -> Result<(), String> {

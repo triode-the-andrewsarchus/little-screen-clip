@@ -122,3 +122,26 @@ fn udmf_ignores_comments_and_resolves_forward_references() {
     let plan = mesh::textmap(0, text, &AtomicBool::new(false)).unwrap();
     assert_eq!(plan.edges, [[[1.5, -2.], [2., 3.]]]);
 }
+
+#[test]
+fn iwads_classify_namespace_entries_before_sound_prefixes() {
+    let entries = [
+        "S_START", "DSICON", "S_END", "DSPUNCH", "D_THEME", "TITLEPIC",
+    ];
+    let mut bytes = b"IWAD".to_vec();
+    bytes.extend((entries.len() as u32).to_le_bytes());
+    bytes.extend(13u32.to_le_bytes());
+    bytes.push(1);
+    for name in entries {
+        bytes.extend(12u32.to_le_bytes());
+        bytes.extend(u32::from(!name.starts_with("S_")).to_le_bytes());
+        bytes.extend(name.as_bytes());
+        bytes.resize(bytes.len() + 8 - name.len(), 0);
+    }
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(&bytes).unwrap();
+    let info = inventory(&mut file, "wad", &false.into()).unwrap();
+    assert_eq!(info.format, "IWAD");
+    assert_eq!(info.graphics, Some(2));
+    assert_eq!(info.sounds, Some(2));
+}

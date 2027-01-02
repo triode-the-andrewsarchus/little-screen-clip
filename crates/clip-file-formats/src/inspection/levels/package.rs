@@ -114,14 +114,15 @@ fn directory(
 }
 
 impl Catalog<'_> {
-    fn kind(&mut self, ext: &str) -> &'static str {
+    pub(super) fn kind(&mut self, ext: &str) -> &'static str {
         let (label, count) = match ext {
             "wad" => return "WAD",
             "bsp" | "proc" | "map" => ("Map", &mut self.map_files),
             "md2" | "md3" | "md5mesh" | "md5" | "ase" | "lwo" | "obj" | "iqm" | "mdc" => {
                 ("Model", &mut self.models)
             }
-            "wav" | "ogg" | "flac" | "mp3" | "opus" | "mid" => ("Sound", &mut self.sounds),
+            "wav" | "ogg" | "flac" | "mp3" | "opus" | "mid" | "mus" | "it" | "xm" | "s3m"
+            | "mod" => ("Sound", &mut self.sounds),
             "png" | "jpg" | "jpeg" | "tga" | "dds" | "webp" => ("Texture", &mut self.textures),
             _ => return "Resource",
         };

@@ -19,6 +19,9 @@ pub struct Properties {
     pub spawn: [Option<i32>; 2],
     pub chunks: Option<usize>,
     pub maps: Option<usize>,
+    pub graphics: Option<usize>,
+    pub sounds: Option<usize>,
+    pub models: Option<usize>,
     pub unpacked: Option<u64>,
     pub minecraft: Minecraft,
     pub engine: String,
@@ -83,7 +86,7 @@ fn package(file: &File, ext: &str, cancel: &AtomicBool) -> Result<Properties, St
     };
     let mut files = 0;
     let mut total = 0u64;
-    let mut maps = 0;
+    let mut catalog = catalog(ext, cancel);
     for i in 0..zip.len() {
         if cancel.load(Ordering::Relaxed) {
             return Err("Game inventory cancelled".into());
@@ -96,13 +99,11 @@ fn package(file: &File, ext: &str, cancel: &AtomicBool) -> Result<Properties, St
         total = total
             .checked_add(item.size())
             .ok_or("Game package size overflow")?;
-        if item
-            .name()
-            .map_err(|e| e.to_string())?
-            .to_ascii_lowercase()
-            .ends_with(".bsp")
-        {
-            maps += 1
+        if !bedrock {
+            let name = item.name().map_err(|e| e.to_string())?;
+            if let Some((_, suffix)) = name.rsplit_once('.') {
+                catalog.kind(&suffix.to_ascii_lowercase());
+            }
         }
     }
     props.resources = Some(files);
@@ -110,7 +111,10 @@ fn package(file: &File, ext: &str, cancel: &AtomicBool) -> Result<Properties, St
     if bedrock {
         bedrock_metadata(&mut zip, &mut props, cancel)
     } else {
-        props.maps = Some(maps)
+        props.maps = Some(catalog.map_files);
+        props.graphics = Some(catalog.textures);
+        props.sounds = Some(catalog.sounds);
+        props.models = Some(catalog.models);
     }
     Ok(props)
 }

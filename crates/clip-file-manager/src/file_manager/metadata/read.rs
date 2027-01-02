@@ -2273,7 +2273,31 @@ enabled=PackedStringArray("res://addons/one/plugin.cfg", "res://addons/two/plugi
         std::fs::write(world.join("level.dat"), b"replaced").unwrap();
         assert!(load(&folder, &false.into()).is_err());
         let wad = fixture_summary("harbor.wad");
+        assert_eq!(wad.cell(Field::MediaFormat), "PWAD");
+        assert_eq!(wad.count(Field::GameGraphics), Some(3));
+        assert_eq!(wad.count(Field::GameSounds), Some(0));
         assert!(matches!(wad.value(Field::Maps), Some(Value::Number(1..))));
+    }
+
+    #[test]
+    fn game_archives_sort_by_resource_directory_without_decoding_payloads() {
+        for name in ["level.pk3", "level.pk4"] {
+            let info = packed(
+                name,
+                &[
+                    ("textures/sky.DDS", "a"),
+                    ("sounds/wind.ogg", "b"),
+                    ("textures/wall.TGA", "c"),
+                    ("maps/tower.proc", "d"),
+                    ("models/tree.md3", "e"),
+                    ("music/tower.mid", "f"),
+                ],
+            );
+            assert_eq!(info.count(Field::GameGraphics), Some(2));
+            assert_eq!(info.count(Field::GameSounds), Some(2));
+            assert_eq!(info.count(Field::Maps), Some(1));
+            assert_eq!(info.count(Field::Models), Some(1));
+        }
     }
 
     fn packed(name: &str, members: &[(&str, &str)]) -> Summary {

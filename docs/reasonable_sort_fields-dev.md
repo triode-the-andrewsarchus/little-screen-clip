@@ -780,11 +780,11 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Target platforms / Build targets For `project.godot`, unique [platforms in export_presets.cfg](https://github.com/godotengine/godot/blob/master/editor/export/editor_export.cpp) from the same listing. No export options or credentials are displayed.
     - [x] Enabled plugin count Explicit Godot editor plugins.
     - [ ] Package chunk count / Compression method (IoStore, Pak)
-  - [ ] id Tech and Retro FPS Mod Packages (WAD, PK3, PK4)
+  - [x] id Tech and Retro FPS Mod Packages (WAD, PK3, PK4)
     - [x] Wad / Package type (IWAD vs PWAD)
     - [x] Map count / Level lump count
-    - [ ] Texture / Graphic lump count
-    - [ ] Sound effect / Music lump count
+    - [x] Texture / Graphic lump count Identifies IWAD or PWAD and counts graphic namespace entries and known title screens. PK3 and PK4 use the same top-level resource types as the viewer.
+    - [x] Sound effect / Music lump count Counts standard WAD sound and music prefixes, or audio entries in the outer PK3/PK4 directory. Custom names and nested archives may be missed.
   - [ ] Interactive Fiction & Text Adventures (Z-Machine, Glulx, TADS)
     - [ ] Story title
     - [ ] Author
