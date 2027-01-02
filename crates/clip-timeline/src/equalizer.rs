@@ -1,6 +1,7 @@
 //! The display, real-time filter bank and linear-phase kernel share designs.
 //! Filter frequencies are in Hz, slopes in dB/octave, and gain in dB.
 pub mod filter;
+pub mod fit;
 pub mod linear;
 pub mod selective;
 pub use filter::{Design, Shape};
