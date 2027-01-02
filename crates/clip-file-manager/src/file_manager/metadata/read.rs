@@ -26,7 +26,14 @@ use std::{
 };
 
 pub(super) fn supported(entry: &Entry) -> bool {
-    super::identify::candidate(entry) || !sorting::family(entry).fields().is_empty()
+    // The Applications group also contains loose package members such as
+    // .INSTALL. The installer reader only accepts complete package formats.
+    match sorting::family(entry) {
+        Category::Application => {
+            little_clip_core::file_format::inspection_extension(&entry.path).is_some()
+        }
+        family => !family.fields().is_empty() || super::identify::candidate(entry),
+    }
 }
 
 #[cfg(test)]
@@ -461,6 +468,32 @@ mod tests {
             assert_eq!(resin.cell(Field::RetractSpeed), "240 mm/min");
             assert_eq!(resin.cell(Field::MaterialVolume), "1.1 cm³");
         }
+    }
+
+    #[test]
+    fn ic_columns_use_the_layout_header_without_loading_adjacent_technology_files() {
+        let layout = record(
+            "chip.def",
+            "VERSION 5.8 ;\nDESIGN adder ;\nCOMPONENTS 17 ;\nNETS 42 ;\nPINS 6 ;\nVIAS 2 ;\nEND DESIGN",
+        );
+        assert_eq!(layout.cell(Field::MediaFormat), "DEF");
+        assert_eq!(layout.cell(Field::Title), "adder");
+        assert_eq!(layout.cell(Field::Version), "5.8");
+        assert_eq!(layout.count(Field::Components), Some(17));
+        assert_eq!(layout.count(Field::Nets), Some(42));
+        assert_eq!(layout.count(Field::Pins), Some(6));
+        assert_eq!(layout.count(Field::Vias), Some(2));
+
+        let library = record(
+            "gates.lef",
+            "VERSION 5.8 ;\nMACRO add\n LAYER metal1 ;\n LAYER metal2 ;\nEND add\n",
+        );
+        assert_eq!(library.count(Field::Cells), Some(1));
+        assert_eq!(library.count(Field::Layers), Some(2));
+        assert!(library.value(Field::Nets).is_none());
+        let compressed = record("chip.oas", b"%SEMI-OASIS\r\n\x01\x031.0");
+        assert_eq!(compressed.cell(Field::Version), "1.0");
+        assert!(compressed.value(Field::Cells).is_none());
     }
 
     #[test]
@@ -2460,6 +2493,28 @@ enabled=PackedStringArray("res://addons/one/plugin.cfg", "res://addons/two/plugi
         assert_eq!(boot.cell(Field::ElTorito), "Yes");
         iso[catalog + 28] ^= 1;
         assert!(record("damaged.iso", &iso).value(Field::ElTorito).is_none());
+    }
+
+    #[test]
+    fn loose_package_members_only_request_file_attributes() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["loose.install", "loose.BUILDINFO", "loose.pkginfo"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "invalid package").unwrap();
+            let e = entry(&path);
+            assert_eq!(sorting::family(&e), Category::Application);
+            assert!(!supported(&e));
+            let mut choices = Choices::default();
+            choices.edit(
+                Category::Application,
+                super::super::ColumnEdit::Show(Field::Inode, true),
+            );
+            let info = super::super::attributes::Lookup::default()
+                .read(&e, &choices, &false.into())
+                .unwrap();
+            assert!(info.value(Field::Inode).is_some());
+            assert!(info.value(Field::PackageName).is_none());
+        }
     }
 
     #[test]
