@@ -36,12 +36,7 @@ impl Mapping {
     }
     pub fn edit(self, t: &mut Track) -> Option<&mut Curve> {
         match self {
-            Self::Volume => {
-                if t.volume.points.is_empty() {
-                    t.volume.shape = clip_timeline::Shape::Log;
-                }
-                Some(&mut t.volume)
-            }
+            Self::Volume => Some(&mut t.volume),
             Self::Control { slot, id, .. } => {
                 let device = t.rack.iter_mut().find(|s| s.id == slot)?;
                 device.device.parameter(id)?;
@@ -84,6 +79,17 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn first_fader_point_keeps_an_explicit_shape() {
+        let mut track = Track::new(1, clip_timeline::Kind::Audio, "Test");
+        assert_eq!(track.volume.shape, clip_timeline::Shape::Log);
+        track.volume.shape = clip_timeline::Shape::Hold;
+        Mapping::Volume
+            .edit(&mut track)
+            .unwrap()
+            .set(clip_timeline::Point::new(0., 1.));
+        assert_eq!(track.volume.shape, clip_timeline::Shape::Hold);
+    }
     #[test]
     fn bipolar_parameter_and_gain_have_different_centers() {
         let r = Rect::from_min_max(egui::pos2(0., 5.), egui::pos2(100., 115.));

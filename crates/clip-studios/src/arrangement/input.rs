@@ -64,7 +64,7 @@ pub fn open(
 
 pub(super) enum Import {
     Recording(String, Audio),
-    Midi(Project),
+    Midi(Box<Project>),
     Tuning(String, Vec<f64>),
 }
 
@@ -106,7 +106,7 @@ impl Import {
             if data.len() > 32 * 1024 * 1024 {
                 return Err("MIDI import exceeds 32 MiB".into());
             }
-            Self::Midi(midi::import(&data, &name, cancel)?)
+            Self::Midi(Box::new(midi::import(&data, &name, cancel)?))
         } else {
             Self::Recording(name, decode(&file, cancel)?)
         };
@@ -159,7 +159,7 @@ impl Import {
                     .map(|t| t.id)
                     .ok_or_else(|| "Missing audio destination".into())
             }
-            (Self::Midi(p), Target::Tracks { time, .. }) => insert_notes(&mut s.project, p, time),
+            (Self::Midi(p), Target::Tracks { time, .. }) => insert_notes(&mut s.project, *p, time),
             (Self::Midi(_), _) => {
                 Err("Drop audio onto a pad. Import MIDI into the arrangement.".into())
             }

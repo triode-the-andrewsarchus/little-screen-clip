@@ -119,7 +119,10 @@ impl Track {
             eq: [0.; 3],
             mute: false,
             solo: false,
-            volume: Curve::default(),
+            volume: Curve {
+                shape: crate::Shape::Log,
+                ..Curve::default()
+            },
             clips: vec![],
             output: None,
             sends: vec![],

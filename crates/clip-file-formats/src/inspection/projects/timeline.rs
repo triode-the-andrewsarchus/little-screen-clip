@@ -156,11 +156,18 @@ pub(super) fn read(file: &File, ext: &str, cancel: &AtomicBool) -> Result<Report
         }
     }
     for label in &p.labels {
+        check(cancel)?;
+        let mut detail: String = p.lane_name(&label.lane).chars().take(240).collect();
+        for (edge, hz) in ["low", "high"].into_iter().zip(label.band) {
+            if let Some(hz) = hz {
+                detail.push_str(&format!(" · {edge} {hz} Hz"));
+            }
+        }
         if !timed(
             &mut doc,
             &label.title,
             "Label",
-            label.lane.clone(),
+            detail,
             p.tracks.len(),
             Some((label.start - origin, label.end - origin)),
         ) {
