@@ -2531,6 +2531,30 @@ RW 4096 FLAT "no-such-file" 0"#,
     }
 
     #[test]
+    #[ignore = "requires the archive worker, bubblewrap and 7-Zip"]
+    fn packed_archive_flags_match_the_verified_listing() {
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let dir = tempfile::tempdir().unwrap();
+        for (source, name, solid) in [
+            ("comic.cb7", "bundle.7z", "Yes"),
+            ("comic.cbr", "bundle.rar", "No"),
+        ] {
+            let file = dir.path().join(name);
+            std::fs::copy(fixtures.join(source), &file).unwrap();
+            let row = load(&entry(&file), &false.into()).unwrap();
+            assert_eq!(row.count(Field::PackageCount), Some(3));
+            assert_eq!(row.cell(Field::SolidArchive), solid, "{name}");
+            assert_eq!(row.cell(Field::Encrypted), "No");
+            if name.ends_with(".7z") {
+                assert_eq!(row.cell(Field::Compression), "LZMA");
+                assert_eq!(row.cell(Field::Integrity), "CRC32");
+            } else {
+                assert_eq!(row.cell(Field::Multipart), "No");
+            }
+        }
+    }
+
+    #[test]
     fn archive_stream_counts_are_only_published_for_complete_inventories() {
         use std::io::Write;
         let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());

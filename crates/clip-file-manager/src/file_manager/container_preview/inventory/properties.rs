@@ -88,8 +88,19 @@ pub fn read(file: &mut File, path: &Path, ext: &str, cancel: &AtomicBool) -> Res
         facts.totals = counts(listing);
         return Ok(facts);
     }
-    let stream = compressed::supported(path);
-    if stream {
+    if let Some(packing) = clip_file_formats::inspection::packing::read(file, ext, cancel) {
+        facts.solid = packing.solid;
+        facts.multipart = packing.multipart;
+        facts.encrypted = packing.encrypted;
+        facts.methods = packing.methods;
+        facts.ciphers.extend(packing.cipher);
+        facts.checks.extend(packing.checksum);
+        // Never ask for a password or go looking for other volumes.
+        if facts.multipart == Some(true) || facts.encrypted == Some(true) {
+            return Ok(facts);
+        }
+    }
+    if compressed::supported(path) {
         facts.stream(&header[..n]);
         if len > 4 << 20 {
             return Ok(facts);
@@ -97,15 +108,42 @@ pub fn read(file: &mut File, path: &Path, ext: &str, cancel: &AtomicBool) -> Res
     }
     let listing = scan(file, path, cancel, members)?;
     facts.totals = counts(listing);
-    if ext == "tar" {
-        facts.methods.insert("Stored");
-        facts.checks.insert("TAR header sum");
-        facts.encrypted = Some(false);
-    }
+    facts.packed(ext, &header[..n]);
     Ok(facts)
 }
 
 impl Facts {
+    fn packed(&mut self, ext: &str, header: &[u8]) {
+        // The member worker rejects encrypted entries. Only a successful
+        // scan can establish a negative here.
+        if matches!(ext, "rar" | "7z" | "tar" | "cpio" | "cab" | "lha" | "lzh") {
+            self.encrypted.get_or_insert(false);
+        }
+        match ext {
+            "tar" => {
+                self.methods.insert("Stored");
+                self.checks.insert("TAR header sum");
+            }
+            "cpio" => {
+                self.methods.insert("Stored");
+                if header.starts_with(b"070702") {
+                    self.checks.insert("Byte sum");
+                }
+            }
+            "lha" | "lzh" => {
+                let method = match header.get(2..7) {
+                    Some(b"-lh0-" | b"-lz4-") => "Stored",
+                    Some(b"-lh1-") => "LH1",
+                    Some(b"-lh5-") => "LH5",
+                    Some(b"-lh6-") => "LH6",
+                    Some(b"-lh7-") => "LH7",
+                    _ => return,
+                };
+                self.methods.insert(method);
+            }
+            _ => {}
+        }
+    }
     fn stream(&mut self, b: &[u8]) {
         // First frame only. Concatenated streams need not share a check.
         let (method, check) = match b {

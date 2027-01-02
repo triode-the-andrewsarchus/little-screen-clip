@@ -844,7 +844,7 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Created by client software
     - [x] Private torrent flag
 
-- [ ] Archives and Compressed Containers
+- [x] Archives and Compressed Containers
   - [x] Compressed archive size
   - [x] Uncompressed / Extracted content size
   - [x] Ratio of uncompressed size to archive size
@@ -853,9 +853,9 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
   - [x] Encryption / Password protection status (boolean) ZIP member flags, including mixed archives. No password prompts or payload reads.
   - [x] Encryption cipher (ZipCrypto, AES-128, AES-256) Reports saved ZIP methods, including the strength in the WinZip AES extra field.
   - [x] Compression method / Algorithm (Deflate, LZMA, LZMA2, BZip2, Zstandard, PPMd) ZIP member methods, TAR and the first compressed stream header. Large streams can still show their method when counts are over budget.
-  - [ ] Multi-part / Split archive status (is part of `.001`, `.part1.rar` volume set)
+  - [x] Multi-part / Split archive status (is part of `.001`, `.part1.rar` volume set) ZIP spanning marker, [RAR 4](https://github.com/pmachapman/unrar/blob/master/headers.hpp), [RAR 5](https://github.com/pmachapman/unrar/blob/master/headers5.hpp) and Cabinet volume flags. Never searches for additional parts.
   - [x] Archive comment presence and text ZIP archive-level comment, separate from per-entry notes. Text uses the normal cell length limit.
-  - [ ] Solid archive status (boolean)
+  - [x] Solid archive status (boolean) RAR main headers, ordinary ZIP and 7z. An isolated 7-Zip listing supplies the latter when available. Missing or protected headers can leave details blank.
   - [x] Integrity check algorithm (CRC32, Adler32, SHA-256) Identifies the saved check, without verifying member contents. Includes ZIP CRC and AES authentication metadata, TAR header sums and first-frame compressed stream checks.
 
 - [ ] Specialized Craft & Niche Formats
