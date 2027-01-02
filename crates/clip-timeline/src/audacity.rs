@@ -2,6 +2,8 @@
 //! The saved project and the recovery document are deliberately distinct.
 mod allegro;
 mod binary;
+mod effects;
+pub use effects::{Builtin, Effect, EffectChain};
 mod index;
 mod samples;
 pub mod write;

@@ -79,9 +79,6 @@ impl Element {
             self.children_of("waveclip")
         }
     }
-    fn effects(&self) -> impl Iterator<Item = &Self> {
-        self.named("effects").flat_map(|e| e.named("effect"))
-    }
 }
 
 fn block_ref(b: &Element, frames: u64) -> Result<Block> {
@@ -290,6 +287,11 @@ impl Reader<'_> {
         clip.stretch = ratio;
         clip.tempo = tempo;
         clip.cents = node.number("centShift", 0.)?;
+        clip.pitch_mode = if node.attr("pitchAndSpeedPreset") == Some("1") {
+            crate::PitchMode::Voice
+        } else {
+            crate::PitchMode::Music
+        };
         clip.color = node.color();
         clip.envelope = envelope(node, ratio)?;
         if node.attr("groupId").is_some() {
@@ -347,6 +349,8 @@ impl Reader<'_> {
         }
         let rate = node.rate(p.rate)?;
         let mut track = track_config(p.allocate(), node)?;
+        track.audacity_effects =
+            super::EffectChain::read(node, if self.v4 { 4 } else { 3 }, &mut p.offline_effects)?;
         let regions = node.regions();
         let right = partner.map(Element::regions).unwrap_or_default();
         if let Some(r) = partner
@@ -411,6 +415,7 @@ fn check_pair(left: &Element, right: &Element, rate: u32) -> Result<()> {
         "rawAudioTempo",
         "clipTempo",
         "centShift",
+        "pitchAndSpeedPreset",
     ] {
         if (left.number(attr, 0.)? - right.number(attr, 0.)?).abs() > tolerance {
             return Err(
@@ -430,26 +435,6 @@ fn metadata(root: &Element, project: &mut Project) {
     if let Some(name) = project.tags.get("TITLE").filter(|s| !s.is_empty()) {
         project.title.clone_from(name);
     }
-    for parent in std::iter::once(root).chain(root.children()) {
-        let lane = parent.attr("name").unwrap_or("Master");
-        for effect in parent.effects().take(256) {
-            if project.offline_effects.len() >= 1024 {
-                break;
-            }
-            let id = effect
-                .attr("id")
-                .or_else(|| effect.attr("name"))
-                .unwrap_or("Effect");
-            project
-                .offline_effects
-                .push(format!("{:.100} · {:.160}", lane, id));
-        }
-    }
-    if !project.offline_effects.is_empty() {
-        project.warn(
-            "Audacity real-time effects are bypassed. The source project keeps their settings.",
-        );
-    }
 }
 
 /// Build a shared-media arrangement without fetching any actual audio.
@@ -465,6 +450,8 @@ pub fn index(root: &Element, title: &str, cancel: &AtomicBool) -> Result<Index> 
         || root
             .attr("audacityversion")
             .is_some_and(|s| s.starts_with("4."));
+    project.master_effects =
+        super::EffectChain::read(root, if v4 { 4 } else { 3 }, &mut project.offline_effects)?;
     let mut reader = Reader {
         index: Index {
             project,
@@ -475,6 +462,11 @@ pub fn index(root: &Element, title: &str, cancel: &AtomicBool) -> Result<Index> 
         groups: HashMap::new(),
     };
     reader.read(root)?;
+    if !reader.index.project.offline_effects.is_empty() {
+        reader.index.project.warn(
+            "Unrecognized Audacity effects are offline. The source project keeps their settings.",
+        );
+    }
     reader.index.project.validate()?;
     Ok(reader.index)
 }

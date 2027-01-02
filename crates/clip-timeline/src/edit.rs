@@ -150,6 +150,7 @@ impl Project {
             if c.link == original.link && c.id != id {
                 c.gain = original.gain;
                 c.cents = original.cents;
+                c.pitch_mode = original.pitch_mode;
                 c.envelope.clone_from(&original.envelope);
             }
         }

@@ -23,6 +23,7 @@ pub(super) fn encode(
     let mut writer = Document::new();
     writer.element("project", |writer| {
         project_attributes(writer, &session.project, format)?;
+        effects(writer, &session.project.master_effects, format)?;
         let mut lanes = label_lanes(&session.project, cancel)?
             .into_iter()
             .peekable();
@@ -50,6 +51,35 @@ pub(super) fn encode(
     Ok((writer.dictionary, writer.body))
 }
 
+fn effects(writer: &mut Document, chain: &crate::audacity::EffectChain, format: u8) -> Result<()> {
+    if chain.entries.is_empty() {
+        return Ok(());
+    }
+    writer.element("effects", |writer| {
+        writer.attrs([("active", Bool(chain.active))])?;
+        for fx in &chain.entries {
+            writer.element("effect", |writer| {
+                writer.attrs([
+                    ("active", Bool(fx.active)),
+                    ("id", Text(&fx.kind.identifier())),
+                ])?;
+                if format == 3 {
+                    writer.attrs([("version", Text("3.7.9"))])?;
+                }
+                writer.element("parameters", |writer| {
+                    for (key, value) in &fx.parameters {
+                        writer.element("parameter", |writer| {
+                            writer.attrs([("name", Text(key)), ("value", Text(value))])
+                        })?;
+                    }
+                    Ok(())
+                })
+            })?;
+        }
+        Ok(())
+    })
+}
+
 fn audio_track(
     writer: &mut Document,
     session: &Session,
@@ -62,6 +92,9 @@ fn audio_track(
         check_cancel(cancel)?;
         writer.element("wavetrack", |writer| {
             track_attributes(writer, track, channel)?;
+            if channel == 0 {
+                effects(writer, &track.track.audacity_effects, format)?;
+            }
             for clip in &track.clips {
                 clip_element(writer, clip, session, blocks, channel, format, cancel)?;
             }
@@ -207,7 +240,10 @@ fn clip_attributes(
         ("trimLeft", Number(trim_left)),
         ("trimRight", Number(trim_right)),
         ("centShift", Int(clip.cents as i32)),
-        ("pitchAndSpeedPreset", Long(0)),
+        (
+            "pitchAndSpeedPreset",
+            Long((clip.pitch_mode == crate::PitchMode::Voice).into()),
+        ),
         ("clipStretchRatio", Number(manual)),
     ])?;
     if let Some(raw) = timing.source {

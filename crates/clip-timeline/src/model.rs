@@ -94,6 +94,8 @@ pub struct Track {
     pub pan: f32,
     pub pan_law: PanLaw,
     pub eq: [f32; 3],
+    #[serde(default)]
+    pub audacity_effects: crate::audacity::EffectChain,
     pub mute: bool,
     pub solo: bool,
     /// Absolute timeline seconds. Multiplies the track fader.
@@ -117,6 +119,7 @@ impl Track {
             pan: 0.,
             pan_law: PanLaw::EqualPower,
             eq: [0.; 3],
+            audacity_effects: Default::default(),
             mute: false,
             solo: false,
             volume: Curve {
@@ -142,6 +145,11 @@ impl Track {
     }
 
     fn validate(&self) -> Result<(), String> {
+        if !self.audacity_effects.valid()
+            || (self.kind != Kind::Audio && !self.audacity_effects.entries.is_empty())
+        {
+            return Err("Invalid audio track effect chain".into());
+        }
         if !crate::device::valid_chain(&self.rack) {
             return Err("Invalid device parameters or an instrument below effects".into());
         }
@@ -167,6 +175,15 @@ impl Track {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum PitchMode {
+    /// The timeline's original whole-source, phase-coherent engine.
+    #[default]
+    General,
+    Music,
+    Voice,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Clip {
     pub id: Id,
@@ -180,6 +197,8 @@ pub struct Clip {
     #[serde(default)]
     pub tempo: crate::ClipTempo,
     pub cents: f64,
+    #[serde(default)]
+    pub pitch_mode: PitchMode,
     pub reverse: bool,
     pub gain: f32,
     /// Points are anchored to source seconds so trims, splits, reverse and
@@ -210,6 +229,7 @@ impl Clip {
             stretch: 1.,
             tempo: Default::default(),
             cents: 0.,
+            pitch_mode: PitchMode::default(),
             reverse: false,
             gain: 1.,
             envelope: Curve {
@@ -305,6 +325,8 @@ pub struct Project {
     #[serde(default)]
     pub label_tracks: Vec<LabelTrack>,
     pub master: f32,
+    #[serde(default)]
+    pub master_effects: crate::audacity::EffectChain,
     pub warnings: Vec<String>,
     #[serde(default)]
     pub tags: std::collections::BTreeMap<String, String>,
@@ -329,6 +351,7 @@ impl Project {
             labels: vec![],
             label_tracks: vec![],
             master: 1.,
+            master_effects: Default::default(),
             warnings: vec![],
             tags: Default::default(),
             offline_effects: vec![],
@@ -425,6 +448,9 @@ impl Project {
             || self.label_tracks.len() > MAX_TRACKS
         {
             return Err("Timeline exceeds project limits".into());
+        }
+        if !self.master_effects.valid() {
+            return Err("Invalid master effect chain".into());
         }
         self.validate_renders()?;
         self.validate_tracks()?;

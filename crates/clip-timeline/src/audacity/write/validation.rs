@@ -35,6 +35,9 @@ pub(super) fn prepare<'a>(
     if !session.project.clock.changes.is_empty() || !session.project.clock.meters.is_empty() {
         return Err("Audacity copies support a single project tempo and meter".into());
     }
+    if session.project.master != 1. && session.project.master_effects.enabled().next().is_some() {
+        return Err("A post-effect master gain needs rendering before an Audacity copy".into());
+    }
     let mut remaining_bytes = crate::audacity::DOCUMENT_LIMIT;
     let mut remaining_notes = crate::audacity::allegro::MAX_NOTES;
     let mut plans = Vec::with_capacity(session.project.tracks.len());
@@ -128,6 +131,11 @@ fn prepare_audio<'a>(
         return Err(unsupported("clips overlap"));
     }
     let volume = track_envelope(track).map_err(unsupported)?;
+    if volume.is_some() && track.audacity_effects.enabled().next().is_some() {
+        return Err(unsupported(
+            "volume automation after effects needs rendering",
+        ));
+    }
     for clip in &mut clips {
         check_cancel(cancel)?;
         let audio = source(session, clip.source)?;
