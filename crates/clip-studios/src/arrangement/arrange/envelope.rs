@@ -36,7 +36,12 @@ impl Mapping {
     }
     pub fn edit(self, t: &mut Track) -> Option<&mut Curve> {
         match self {
-            Self::Volume => Some(&mut t.volume),
+            Self::Volume => {
+                if t.volume.points.is_empty() {
+                    t.volume.shape = clip_timeline::Shape::Log;
+                }
+                Some(&mut t.volume)
+            }
             Self::Control { slot, id, .. } => {
                 let device = t.rack.iter_mut().find(|s| s.id == slot)?;
                 device.device.parameter(id)?;

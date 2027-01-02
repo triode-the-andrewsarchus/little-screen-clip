@@ -1,6 +1,6 @@
-use std::sync::atomic::AtomicBool;
+use std::{borrow::Cow, sync::atomic::AtomicBool};
 
-use crate::{Audio, Clip, Id, Kind, MAX_TIME, PanLaw, Session, Shape, Track};
+use crate::{Audio, Clip, Curve, Id, Kind, MAX_TIME, PanLaw, Point, Session, Shape, Track};
 
 use super::{Result, check_cancel};
 
@@ -15,7 +15,7 @@ pub(super) enum TrackPlan<'a> {
 
 pub(super) struct AudioPlan<'a> {
     pub track: &'a Track,
-    pub clips: Vec<&'a Clip>,
+    pub clips: Vec<Cow<'a, Clip>>,
     pub rate: u32,
     pub channels: usize,
     pub gain: f64,
@@ -40,6 +40,18 @@ pub(super) fn prepare<'a>(
     let mut plans = Vec::with_capacity(session.project.tracks.len());
     for track in &session.project.tracks {
         let plan = prepare_track(session, track, format, cancel)?;
+        if let TrackPlan::Audio(audio) = &plan {
+            // At least two serialized doubles per point. Bound the retained
+            // plans before proceeding to the next track.
+            let points = audio
+                .clips
+                .iter()
+                .map(|c| c.envelope.points.len())
+                .sum::<usize>();
+            remaining_bytes = remaining_bytes
+                .checked_sub(16 * points * audio.channels)
+                .ok_or("Audacity envelopes exceed the document limit")?;
+        }
         if let TrackPlan::Notes { data, .. } = &plan {
             remaining_bytes = remaining_bytes
                 .checked_sub(data.len())
@@ -77,6 +89,23 @@ fn prepare_track<'a>(
     prepare_audio(session, track, format, cancel).map(TrackPlan::Audio)
 }
 
+// A wave track has a single sample rate and channel layout. Empty tracks
+// are mono at the project rate until they receive audio.
+fn track_format(session: &Session, track: &Track) -> Result<(u32, usize)> {
+    let Some(clip) = track.clips.first() else {
+        return Ok((session.project.rate, 1));
+    };
+    let audio = source(session, clip.source)?;
+    let format = (audio.rate, audio.channels());
+    if !matches!(format, (1000..=768_000, 1 | 2)) {
+        return Err(format!(
+            "Cannot export track {:?} to Audacity: it needs a supported mono or stereo source",
+            track.name
+        ));
+    }
+    Ok(format)
+}
+
 fn prepare_audio<'a>(
     session: &Session,
     track: &'a Track,
@@ -88,24 +117,17 @@ fn prepare_audio<'a>(
     if track.kind != Kind::Audio || track.destinations().next().is_some() {
         return Err(unsupported("the track or its routing needs rendering"));
     }
-    let mut clips: Vec<_> = track.clips.iter().collect();
+    let mut clips: Vec<_> = track.clips.iter().map(Cow::Borrowed).collect();
     clips.sort_by(|a, b| a.start.total_cmp(&b.start));
-    let (rate, channels) = if let Some(clip) = clips.first() {
-        let audio = source(session, clip.source)?;
-        (audio.rate, audio.channels())
-    } else {
-        (session.project.rate, 1)
-    };
-    if !matches!((rate, channels), (1000..=768_000, 1 | 2)) {
-        return Err(unsupported("it needs a supported mono or stereo source"));
-    }
+    let (rate, channels) = track_format(session, track)?;
     if clips
         .windows(2)
         .any(|pair| pair[1].start + 1e-9 < pair[0].end())
     {
         return Err(unsupported("clips overlap"));
     }
-    for clip in &clips {
+    let volume = track_envelope(track).map_err(unsupported)?;
+    for clip in &mut clips {
         check_cancel(cancel)?;
         let audio = source(session, clip.source)?;
         if (audio.rate, audio.channels()) != (rate, channels) {
@@ -114,6 +136,9 @@ fn prepare_audio<'a>(
             ));
         }
         check_clip(clip, audio, format)?;
+        if let Some(volume) = volume {
+            fold_volume(clip.to_mut(), volume, audio.duration(), format)?;
+        }
     }
     let (gain, pan) = mixer(track, channels, session.project.master)
         .ok_or_else(|| unsupported("its EQ, level automation or gain requires rendering"))?;
@@ -131,14 +156,14 @@ fn prepare_audio<'a>(
 // stereo coefficients for a mono equal-power pan are expressible with a
 // single balance control and fader.
 fn mixer(track: &Track, channels: usize, master: f32) -> Option<(f64, f64)> {
-    let points = &track.volume.points;
-    let volume = points.first().map_or(1., |point| point.value);
-    if !track.rack.is_empty()
-        || track.eq != [0.; 3]
-        || points.iter().any(|point| point.value != volume)
-    {
+    if !track.rack.is_empty() || track.eq != [0.; 3] {
         return None;
     }
+    let volume = if varies(&track.volume) {
+        1.
+    } else {
+        track.volume.at(0., 1.)
+    };
     let mut gain = f64::from(track.gain) * f64::from(master) * f64::from(volume);
     let mut pan = f64::from(track.pan);
     if track.pan_law == PanLaw::EqualPower && channels == 1 {
@@ -159,6 +184,20 @@ pub(super) fn source(session: &Session, id: Id) -> Result<&Audio> {
         .get(&id)
         .map(AsRef::as_ref)
         .ok_or_else(|| format!("Missing media {id} in Audacity copy"))
+}
+
+fn track_envelope(track: &Track) -> std::result::Result<Option<&Curve>, &'static str> {
+    let volume = &track.volume;
+    if !varies(volume) {
+        return Ok(None);
+    }
+    if volume.points.iter().any(|p| p.value == 0.) {
+        return Err("a fade to digital silence needs rendering");
+    }
+    if track.clips.is_empty() || volume.shape == Shape::Linear {
+        return Err("its level automation needs a clip and dB or stepped interpolation");
+    }
+    Ok(Some(volume))
 }
 
 fn check_clip(clip: &Clip, audio: &Audio, format: u8) -> Result<()> {
@@ -210,8 +249,51 @@ fn compatible_envelope(clip: &Clip, length: f64, format: u8) -> bool {
     if clip.envelope.shape != Shape::Log && points.iter().any(|p| p.value != points[0].value) {
         return false;
     }
-    points.windows(2).all(|pair| pair[0].time < pair[1].time)
+    points.windows(3).all(|w| w[0].time < w[2].time)
         && points
             .iter()
             .all(|p| (0. ..=length + 1e-9).contains(&p.time) && level_fits(p.value))
+}
+
+fn varies(curve: &Curve) -> bool {
+    curve.points.windows(2).any(|p| p[0].value != p[1].value)
+}
+
+// A product of dB ramps is another dB ramp between successive knots.
+// Evaluate both sides of each knot so simultaneous jumps stay one jump.
+// Track times run in project seconds, clip envelopes run in source seconds.
+fn fold_volume(clip: &mut Clip, volume: &Curve, length: f64, format: u8) -> Result<()> {
+    let mut segment = volume.segment(clip.start, clip.end());
+    for point in &mut segment.points {
+        point.time = clip.offset + (point.time - clip.start) / clip.stretch;
+    }
+    let mut knots: Vec<_> = clip
+        .envelope
+        .points
+        .iter()
+        .chain(&segment.points)
+        .map(|p| p.time)
+        .collect();
+    knots.sort_unstable_by(f64::total_cmp);
+    knots.dedup();
+    let mut points = Vec::with_capacity(knots.len());
+    for time in knots {
+        let before = segment.before(time, 1.) * clip.envelope.before(time, 1.);
+        let after = segment.at(time, 1.) * clip.envelope.at(time, 1.);
+        if before != after {
+            points.push(Point::new(time, before));
+        }
+        points.push(Point::new(time, after));
+    }
+    clip.envelope = Curve {
+        points,
+        shape: Shape::Log,
+    };
+    if !clip.envelope.valid(0.0..=64.) || !compatible_envelope(clip, length, format) {
+        return Err(format!(
+            "Combined volume on {:?} exceeds Audacity’s envelope limits",
+            clip.name
+        ));
+    }
+    Ok(())
 }

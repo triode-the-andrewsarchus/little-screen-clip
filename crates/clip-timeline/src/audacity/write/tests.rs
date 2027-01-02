@@ -184,3 +184,76 @@ fn reopens_note_and_audio_tracks_from_the_binary_database() {
     session.project.master = 0.5;
     assert!(check_copy(&session, 4).unwrap_err().contains("master gain"));
 }
+
+#[test]
+fn copy_retains_both_sides_of_stretched_envelope_jumps_and_track_fader_ramps() {
+    use crate::{Curve, PanLaw, Point, Shape};
+    let mut session = Session::new("Gain", 48000);
+    let id = session.append(
+        Audio::planar(48000, vec![vec![0.25; 96000]]).unwrap(),
+        "Splice",
+        4.,
+        None,
+    );
+    let t = &mut session.project.tracks[0];
+    t.pan_law = PanLaw::Balance;
+    let c = &mut t.clips[0];
+    c.stretch = 2.;
+    c.offset = 0.25;
+    c.duration = 3.;
+    c.gain = 0.5;
+    c.envelope = Curve {
+        shape: Shape::Log,
+        points: vec![
+            Point::new(0., 1.),
+            Point::new(0.75, 0.25),
+            Point::new(0.75, 1.),
+            Point::new(1.75, 0.5),
+        ],
+    };
+    let cancel = false.into();
+    for shape in [Shape::Log, Shape::Hold] {
+        session.project.tracks[0].volume = Curve {
+            shape,
+            points: vec![
+                Point::new(2., 0.5),
+                Point::new(5., 1.),
+                Point::new(5., 0.75),
+                Point::new(5.5, 1.25),
+                Point::new(8., 1.),
+            ],
+        };
+        for format in [3, 4] {
+            let mut db = Connection::open_in_memory().unwrap();
+            write_copy(&mut db, &session, format, &cancel).unwrap();
+            let saved = audacity::load(db, "", &cancel).unwrap();
+            let c = session.project.clip(id).unwrap();
+            let copy = &saved.project.tracks[0].clips[0];
+            let fader = &session.project.tracks[0].volume;
+            for delta in [0., 0.4, 0.9999, 1., 1.0001, 1.3, 1.5, 2., 2.999] {
+                let source = c.offset + delta / c.stretch;
+                let expected = c.envelope.at(source, 1.) * c.gain * fader.at(c.start + delta, 1.);
+                assert!(
+                    (copy.envelope.at(source, 1.) - expected).abs() < 1e-6,
+                    "{shape:?} at {delta}"
+                );
+            }
+        }
+    }
+    session.project.tracks[0].volume.shape = Shape::Linear;
+    assert!(
+        check_copy(&session, 4)
+            .unwrap_err()
+            .contains("interpolation")
+    );
+    session.project.tracks[0].volume = Curve::default();
+    assert!(check_copy(&session, 4).is_ok());
+    session
+        .project
+        .clip_mut(id)
+        .unwrap()
+        .envelope
+        .points
+        .insert(2, Point::new(0.75, 0.8));
+    assert!(check_copy(&session, 4).unwrap_err().contains("envelope"));
+}

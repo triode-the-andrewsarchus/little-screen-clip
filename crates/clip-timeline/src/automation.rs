@@ -34,6 +34,15 @@ impl Curve {
         self.interpolate(hi, time, default)
     }
 
+    /// Left-hand limit at a breakpoint, including the preceding held value.
+    pub(crate) fn before(&self, time: f64, default: f32) -> f32 {
+        let hi = self.points.partition_point(|p| p.time < time);
+        match self.points.get(hi) {
+            Some(p) if self.shape != Shape::Hold && p.time == time => p.value,
+            _ => self.interpolate(hi, time, default),
+        }
+    }
+
     fn interpolate(&self, hi: usize, time: f64, default: f32) -> f32 {
         let Some(lo) = hi.checked_sub(1) else {
             return self.points.first().map_or(default, |p| p.value);
