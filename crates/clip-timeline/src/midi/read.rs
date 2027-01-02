@@ -8,7 +8,7 @@ use super::{EVENT_LIMIT, FILE_LIMIT, SYSEX_LIMIT, channel_bytes, check_cancel, f
 use crate::{Event, Kind, Label, MAX_TRACKS, MeterChange, Note, Project, Sequence, Tempo, Track};
 
 mod capture;
-pub use capture::{Capture, InputMode};
+pub use capture::{Capture, InputMode, RecordedPart};
 
 type Stamped<'a> = (u64, TrackEventKind<'a>);
 const DEFAULT_RATE: u32 = 48_000;

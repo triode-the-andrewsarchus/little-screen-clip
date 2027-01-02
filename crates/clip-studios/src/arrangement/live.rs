@@ -29,6 +29,7 @@ pub(super) struct Live {
     hear: bool,
     monitor: Option<Listening>,
     pass: Option<Pass>,
+    held: Option<take::Held>,
     overlay: Option<(Sequence, Guide)>,
     event: events::Editor,
 }
@@ -50,6 +51,7 @@ impl Default for Live {
             hear: true,
             monitor: None,
             pass: None,
+            held: None,
             overlay: None,
             event: Default::default(),
         }
@@ -117,6 +119,9 @@ impl Live {
     }
     pub fn take_layer(&self, id: Id) -> Option<&(Sequence, Guide)> {
         self.overlay.as_ref().filter(|_| self.on_track(id))
+    }
+    pub fn unplaced(&self) -> bool {
+        self.held.is_some()
     }
     pub fn recording(&self) -> bool {
         self.pass.is_some()

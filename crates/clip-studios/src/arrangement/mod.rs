@@ -105,7 +105,7 @@ impl Studio {
         }
     }
     pub fn has_unsaved_changes(&self) -> bool {
-        self.doc.dirty() || self.rack.pending() || self.live.recording()
+        self.doc.dirty() || self.rack.pending() || self.live.recording() || self.live.unplaced()
     }
     pub fn writes_pending(&self) -> bool {
         self.files.pending.is_some()

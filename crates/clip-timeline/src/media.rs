@@ -22,11 +22,18 @@ impl Session {
         }
     }
 
-    pub fn append(&mut self, audio: Audio, name: &str, start: f64, row: Option<Id>) -> Id {
+    pub fn append(
+        &mut self,
+        audio: impl Into<Arc<Audio>>,
+        name: &str,
+        start: f64,
+        row: Option<Id>,
+    ) -> Id {
+        let audio = audio.into();
         let source = self.project.allocate();
         let id = self.project.allocate();
         let duration = audio.duration();
-        self.media.insert(source, Arc::new(audio));
+        self.media.insert(source, audio);
         let target = row
             .filter(|&i| self.project.track(i).is_some_and(|t| t.kind == Kind::Audio))
             .unwrap_or_else(|| self.project.add_track(Kind::Audio, name));

@@ -56,6 +56,9 @@ impl Studio {
             .collapsible(false)
             .vscroll(true)
             .show(ctx, |ui| {
+                if self.live.unplaced() {
+                    self.retry_take(ui, ink);
+                }
                 let session = self.doc.snapshot();
                 let p = &session.project;
                 let row = self
@@ -93,6 +96,26 @@ impl Studio {
                 }
             });
         self.live.shown = shown;
+    }
+    fn retry_take(&mut self, ui: &mut Ui, ink: Ink) {
+        ui.colored_label(
+            ink.warm,
+            "Last take is in memory only. It isn’t in saved files yet.",
+        );
+        ui.horizontal(|ui| {
+            if ui.button("Try placing again").clicked()
+                && let Some(take) = self.live.held.take()
+            {
+                self.place_take(take);
+            }
+            ui.menu_button("Discard…", |ui| {
+                if ui.button("Permanently discard take").clicked() {
+                    self.live.held = None;
+                    ui.close();
+                }
+            });
+        });
+        ui.separator();
     }
     fn live_status(&mut self, ui: &mut Ui, ink: Ink) {
         // Keep Record and Stop under the same pointer as the meters appear.

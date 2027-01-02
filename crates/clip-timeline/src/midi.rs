@@ -9,7 +9,7 @@ mod expression;
 mod read;
 mod write;
 
-pub use read::{Capture, InputMode, import};
+pub use read::{Capture, InputMode, RecordedPart, import};
 pub use write::export;
 
 const FILE_LIMIT: usize = 32 * 1024 * 1024;
