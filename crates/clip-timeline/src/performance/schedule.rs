@@ -126,6 +126,19 @@ impl Schedule {
             changes: vec![],
         })
     }
+    /// Reuse a running instrument after a graph edit. A fader move or a
+    /// change to a future note must not retrigger already sounding voices.
+    pub fn resume(&mut self, previous: &Self, old: &Slot, slot: &Slot) {
+        self.params.resume(&previous.params, old, slot);
+        if let Some(at) = previous.next {
+            let past = |events: &[Timed]| events.partition_point(|e| e.0 < at);
+            if previous.notes[..past(&previous.notes)] == self.notes[..past(&self.notes)] {
+                self.next = Some(at);
+            } else {
+                self.reset();
+            }
+        }
+    }
     /// Force a new stream (or loop) to restore controllers and held notes.
     pub fn reset(&mut self) {
         self.next = Some(i64::MIN);
@@ -140,7 +153,7 @@ impl Schedule {
         let reset = self.next != Some(start);
         self.midi.clear();
         let idx = self.notes.partition_point(|e| e.0 < start);
-        if reset && !self.notes.is_empty() {
+        if reset && (!self.notes.is_empty() || self.next == Some(i64::MIN)) {
             Chase::prepare(&mut self.midi, &self.notes[..idx], self.next.is_some())?;
         }
         for &(at, [status, a, b]) in self.notes[idx..].iter().take_while(|e| e.0 < end) {
@@ -181,6 +194,30 @@ mod tests {
             "CLAP".into(),
             "".into(),
         )
+    }
+    #[test]
+    fn revisions_keep_held_notes_and_release_even_the_last_deleted_voice() {
+        let mut t = Track::new(1, Kind::Instrument, "");
+        let mut device = slot();
+        t.sequence.notes.push(Note::new(2, 0., 1., 60, 1.));
+        let build = |row: &Track, s: &Slot| Schedule::new(row, s, &Clock::default(), 1000).unwrap();
+        let mut first = build(&t, &device);
+        first.prepare(0, 64).unwrap();
+        t.sequence.notes.push(Note::new(3, 8., 1., 61, 1.));
+        let mut second = build(&t, &device);
+        second.resume(&first, &device, &device);
+        second.prepare(64, 64).unwrap();
+        assert!(second.midi.is_empty());
+        t.sequence.notes.clear();
+        let old = device.clone();
+        device.values.insert(3, 0.123);
+        let mut next = build(&t, &device);
+        next.resume(&second, &old, &device);
+        next.prepare(128, 64).unwrap();
+        assert_eq!(next.changes, [(0, 3, 0.123)]);
+        assert!(next.midi.contains(&(0, 0xb0, 123, 0)));
+        next.prepare(192, 64).unwrap();
+        assert!(next.changes.is_empty() && next.midi.is_empty());
     }
     #[test]
     fn locked_controls_return_to_held_values_then_to_the_curve_at_exact_offsets() {

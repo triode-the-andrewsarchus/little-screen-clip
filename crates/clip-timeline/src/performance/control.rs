@@ -53,7 +53,7 @@ impl Control {
         rate: f64,
         reset: bool,
     ) -> Result<(), String> {
-        if reset {
+        if reset || self.last.is_none() {
             self.last = None;
             self.emit(out, start, start, rate)?;
         }
@@ -154,6 +154,26 @@ impl Controls {
             });
         }
         Ok(Self(controls))
+    }
+    pub fn resume(&mut self, previous: &Self, old: &Slot, slot: &Slot) {
+        let ids: BTreeSet<_> = self.0.iter().map(|c| c.id).collect();
+        for p in &slot.device.parameters {
+            if !ids.contains(&p.id)
+                && (old.value(p) != slot.value(p)
+                    || previous.0.iter().any(|c| {
+                        c.id == p.id && (!c.events.is_empty() || !c.envelope.points.is_empty())
+                    }))
+            {
+                self.0.push(Control {
+                    id: p.id,
+                    default: slot.value(p),
+                    limits: (p.min, p.max),
+                    envelope: Curve::default(),
+                    events: vec![],
+                    last: None,
+                });
+            }
+        }
     }
     pub fn changes(
         &mut self,
