@@ -5,6 +5,8 @@ pub mod audacity;
 pub mod stretch;
 pub mod wave;
 
+mod ara;
+pub use ara::RegionRender;
 mod automation;
 mod device;
 mod edit;

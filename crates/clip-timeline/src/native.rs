@@ -44,6 +44,7 @@ impl Project {
                     .map(|c| c.source)
                     .chain(t.sequence.layers.iter().map(|l| l.source))
             })
+            .flat_map(|id| std::iter::once(id).chain(self.renders.get(&id).map(|r| r.original)))
             .collect()
     }
 }
@@ -65,10 +66,9 @@ impl Index {
                 }
             })
             .collect();
-        let index = Self {
-            project: s.project.clone(),
-            assets,
-        };
+        let mut project = s.project.clone();
+        project.retain_renders();
+        let index = Self { project, assets };
         index.validate()?;
         Ok(index)
     }
@@ -258,6 +258,50 @@ mod tests {
             },
             &false.into(),
         )
+    }
+    #[test]
+    fn rendered_splits_share_one_archive_and_survive_pasting_after_the_original_is_gone() {
+        let mut s = Session::new("Document", 48000);
+        let audio = |v| Audio::planar(48000, vec![vec![v; 4800]]).unwrap();
+        let id = s.append(audio(0.25), "Region", 0., None);
+        let original = s.project.clip(id).unwrap().source;
+        let info = crate::RegionRender {
+            original,
+            name: "Offline test".into(),
+            fingerprint: "a".repeat(64),
+            archive: "YWJj".into(),
+            first: 0,
+            frames: 4800,
+            position: 0,
+            tempo: 110.,
+        };
+        s.apply_render(id, info, audio(0.125)).unwrap();
+        let next = s.project.split(id, 0.05).unwrap();
+        let mut bytes = vec![];
+        save(&s, &mut bytes, &false.into()).unwrap();
+        let mut copy = open(bytes).unwrap();
+        assert_eq!(copy.project.renders.len(), 1);
+        let span = crate::Section::clip(Arc::new(copy.clone()), next).unwrap();
+        copy.project.tracks[0].clips.clear();
+        copy.release_unused_media();
+        assert!(copy.media.is_empty() && copy.project.renders.is_empty());
+        let mut pasted = span.paste(&copy, 1., false, None).unwrap();
+        let p = &mut pasted.session.project;
+        let clip = pasted.clips[0];
+        let source = p.clip(clip).unwrap().source;
+        let entry = p.render_for(source).unwrap();
+        assert_eq!(&*entry.archive, "YWJj");
+        assert_ne!(entry.original, original);
+        assert_eq!(pasted.session.media.len(), 2);
+        p.remove_render(clip).unwrap();
+        pasted.session.release_unused_media();
+        let dry = pasted.session.project.clip(clip).unwrap();
+        let mut out = [0.];
+        pasted.session.media[&dry.source]
+            .read(0, 0, &mut out)
+            .unwrap();
+        assert_eq!((out, dry.offset), ([0.25], 0.05));
+        assert_eq!(pasted.session.media.len(), 1);
     }
     #[test]
     fn media_once_integrity_and_deferred_reads() {

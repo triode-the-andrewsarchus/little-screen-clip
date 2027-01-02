@@ -89,8 +89,7 @@ impl Document {
             return Ok(());
         }
         let session = Arc::make_mut(&mut self.current.data);
-        let used = session.project.media_ids();
-        session.media.retain(|id, _| used.contains(id));
+        session.release_unused_media();
         if let Err(e) = session.validate() {
             self.current = old;
             return Err(e);

@@ -109,14 +109,7 @@ impl Section {
                     continue;
                 };
                 cut.start += shift;
-                let source = self
-                    .source
-                    .media
-                    .get(&c.source)
-                    .ok_or("Source audio unavailable")?;
-                cut.source = *sources
-                    .entry(c.source)
-                    .or_insert_with(|| dest.restore_audio(c.source, source));
+                cut.source = dest.restore_take(&self.source, c.source, &mut sources)?;
                 let row = if self.only.is_some() {
                     track.unwrap_or(t.id)
                 } else {
@@ -282,6 +275,25 @@ fn reset_lanes(track: &mut Track, time: &Range<f64>) {
 }
 
 impl Paste {
+    fn restore_take(
+        &mut self,
+        from: &Session,
+        id: Id,
+        ids: &mut BTreeMap<Id, Id>,
+    ) -> Result<Id, String> {
+        let mut restore = |this: &mut Self, key: Id| -> Result<Id, String> {
+            let source = from.media.get(&key).ok_or("Source audio unavailable")?;
+            Ok(*ids
+                .entry(key)
+                .or_insert_with(|| this.restore_audio(key, source)))
+        };
+        let new = restore(self, id)?;
+        if let Some(mut info) = from.project.render_for(id).cloned() {
+            info.original = restore(self, info.original)?;
+            self.session.project.renders.insert(new, info);
+        }
+        Ok(new)
+    }
     fn restore_audio(&mut self, id: Id, source: &Arc<crate::Audio>) -> Id {
         if self
             .session

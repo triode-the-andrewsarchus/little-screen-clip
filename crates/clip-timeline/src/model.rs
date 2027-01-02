@@ -249,6 +249,8 @@ pub struct Project {
     pub tags: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     pub offline_effects: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(crate) renders: std::collections::BTreeMap<Id, crate::RegionRender>,
     next: Id,
 }
 
@@ -268,6 +270,7 @@ impl Project {
             warnings: vec![],
             tags: Default::default(),
             offline_effects: vec![],
+            renders: Default::default(),
             next: 1,
         }
     }
@@ -348,6 +351,7 @@ impl Project {
         {
             return Err("Invalid label range".into());
         }
+        self.validate_renders()?;
         self.validate_tracks()?;
         self.render_order().map(drop)
     }
