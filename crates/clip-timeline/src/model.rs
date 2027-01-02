@@ -96,6 +96,8 @@ pub struct Track {
     pub eq: [f32; 3],
     #[serde(default)]
     pub effects: crate::effects::Rack,
+    #[serde(default)]
+    pub spectral: crate::spectral::Layer,
     pub mute: bool,
     pub solo: bool,
     /// Absolute timeline seconds. Multiplies the track fader.
@@ -120,6 +122,7 @@ impl Track {
             pan_law: PanLaw::EqualPower,
             eq: [0.; 3],
             effects: Default::default(),
+            spectral: Default::default(),
             mute: false,
             solo: false,
             volume: Curve {
@@ -145,7 +148,7 @@ impl Track {
     }
 
     fn validate(&self) -> Result<(), String> {
-        if !self.effects.valid() {
+        if !self.spectral.valid() || !self.effects.valid() {
             return Err("Invalid audio track effect chain".into());
         }
         if !crate::device::valid_chain(&self.rack) {
@@ -505,16 +508,38 @@ impl Project {
     /// Topological order for summing both direct outputs and auxiliary sends.
     /// No implicit feedback or reliance on the order of visual track rows.
     pub fn render_order(&self) -> Result<Vec<usize>, String> {
-        let buses: HashMap<_, _> = self
+        let indices: HashMap<_, _> = self
             .tracks
             .iter()
             .enumerate()
-            .filter(|(_, t)| t.kind == Kind::Bus)
             .map(|(i, t)| (t.id, i))
             .collect();
-        let mut incoming = vec![0; self.tracks.len()];
-        for id in self.tracks.iter().flat_map(Track::destinations) {
-            incoming[*buses.get(&id).ok_or("Output must refer to a bus")?] += 1;
+        let mut edges = vec![vec![]; self.tracks.len()];
+        let mut incoming = vec![0usize; self.tracks.len()];
+        let mut edge = |a: usize, b: usize| {
+            edges[a].push(b);
+            incoming[b] += 1;
+        };
+        let index = |id: &Id| {
+            indices
+                .get(id)
+                .copied()
+                .ok_or("Missing routing source or destination")
+        };
+        for (i, track) in self.tracks.iter().enumerate() {
+            for id in track.destinations() {
+                let bus = index(&id)?;
+                if self.tracks[bus].kind != Kind::Bus {
+                    return Err("Output must refer to a bus".into());
+                }
+                edge(i, bus);
+            }
+            if let Some(source) = track.effects.key {
+                edge(index(&source)?, i);
+            }
+        }
+        if let Some(source) = self.master_effects.key {
+            index(&source)?;
         }
         let mut order: Vec<_> = incoming
             .iter()
@@ -523,8 +548,7 @@ impl Project {
             .collect();
         let mut cursor = 0;
         while cursor < order.len() {
-            for id in self.tracks[order[cursor]].destinations() {
-                let i = buses[&id];
+            for &i in &edges[order[cursor]] {
                 incoming[i] -= 1;
                 if incoming[i] == 0 {
                     order.push(i);

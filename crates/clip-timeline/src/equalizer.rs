@@ -2,6 +2,7 @@
 //! Filter frequencies are in Hz, slopes in dB/octave, and gain in dB.
 pub mod filter;
 pub mod linear;
+pub mod selective;
 pub use filter::{Design, Shape};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::FRAC_1_SQRT_2;

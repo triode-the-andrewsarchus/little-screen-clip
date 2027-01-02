@@ -18,6 +18,9 @@ pub const MAX_LINKS: usize = 128;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Rack {
     pub active: bool,
+    /// Optional pre-fader signal used by external detectors.
+    #[serde(default)]
+    pub key: Option<crate::Id>,
     pub sources: Vec<Source>,
     pub entries: Vec<Insert>,
 }
@@ -26,6 +29,7 @@ impl Default for Rack {
     fn default() -> Self {
         Self {
             active: true,
+            key: None,
             sources: vec![],
             entries: vec![],
         }
@@ -138,6 +142,8 @@ impl Unit {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Insert {
     pub active: bool,
+    #[serde(default)]
+    pub external: bool,
     pub unit: Unit,
     pub links: Vec<Link>,
     /// Retain the Audacity spelling and defaults for an unmodified recipe.
@@ -149,6 +155,7 @@ impl Insert {
         Self {
             active: true,
             unit,
+            external: false,
             links: vec![],
             recipe: None,
         }

@@ -1,7 +1,7 @@
 //! The input path can run with the timeline stopped. Keep only the armed
 //! source and its downstream buses. Their inserts and sends use the same
 //! processing order as a bounce, without replaying the score or automation.
-use super::{Graph, Id, Kind, Monitor, Racks, Renderer, Session};
+use super::{Graph, Id, Kind, Monitor, Renderer, Session};
 use crate::{Curve, Point, midi::InputMode};
 use std::collections::HashSet;
 
@@ -26,14 +26,14 @@ impl Session {
         {
             return Err("Select an instrument to monitor".into());
         }
-        let graph = Graph::build(project, &Racks::new())?;
+        let (order, active) = Graph::input_path(project)?;
         let mut path = HashSet::from([id]);
         let mut muted = HashSet::new();
-        for &i in &graph.order {
+        for i in order {
             let track = &project.tracks[i];
             if path.contains(&track.id) {
                 path.extend(track.destinations());
-                if !graph.active[i] {
+                if !active[i] {
                     muted.insert(track.id);
                 }
             }
@@ -41,10 +41,22 @@ impl Session {
         let mut s = self.clone();
         s.project.tracks.retain(|t| path.contains(&t.id));
         s.project.renders.clear();
+        s.project.master_effects.key = s
+            .project
+            .master_effects
+            .key
+            .filter(|key| path.contains(key));
         for t in &mut s.project.tracks {
             t.mute = muted.contains(&t.id);
             t.solo = false;
             t.clips.clear();
+            t.effects.key = t.effects.key.filter(|key| path.contains(key));
+            t.spectral.edits.clear();
+            for source in &mut t.effects.sources {
+                if let crate::effects::modulation::Source::Envelope(curve) = source {
+                    hold(curve, at);
+                }
+            }
             t.sequence.notes.clear();
             t.sequence.events.clear();
             hold(&mut t.volume, at);

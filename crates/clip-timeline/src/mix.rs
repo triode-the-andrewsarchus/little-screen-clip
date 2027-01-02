@@ -8,6 +8,8 @@ pub use chain::Chain;
 mod regions;
 mod routing;
 mod sampler;
+mod strip;
+pub use strip::{Observation, Observer};
 mod voice;
 
 use crate::{Id, Kind, Session, Track};
@@ -49,6 +51,16 @@ pub type Racks = HashMap<Id, Box<dyn Processor>>;
 /// Host-supplied compatibility DSP. A single isolated worker can service a
 /// complete render, without exposing the source database or any audio paths.
 pub trait AudacityEngine: Send {
+    fn process(
+        &mut self,
+        setup: &AudacityInsert,
+        frames: &mut [Frame],
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
+        let _ = (setup, frames, cancel);
+        Err("Missing Audacity processor".into())
+    }
+
     fn pitch(
         &mut self,
         clip: &crate::Clip,
@@ -59,6 +71,14 @@ pub trait AudacityEngine: Send {
     ) -> Result<(), String>;
 
     fn finish(&mut self, cancel: &AtomicBool) -> Result<(), String>;
+}
+
+pub struct AudacityInsert {
+    pub id: usize,
+    pub effect: crate::audacity::Effect,
+    pub channels: usize,
+    pub rate: u32,
+    pub latency: usize,
 }
 
 fn check(cancel: &AtomicBool) -> Result<(), String> {
@@ -92,6 +112,8 @@ struct Row {
     tone: Tone,
     rack: Option<Box<dyn Processor>>,
     incoming: usize,
+    channels: usize,
+    spectral: Option<crate::spectral::Editor>,
     peak: Frame,
     regions: regions::Regions,
 }
@@ -101,7 +123,7 @@ impl Row {
         s: &Session,
         rate: f64,
         rack: Option<Box<dyn Processor>>,
-        delay: usize,
+        build: &mut strip::Build<'_>,
     ) -> Result<Self, String> {
         let instrument = rack.as_ref().is_some_and(|p| p.instrument());
         let monitor = track.kind == Kind::Instrument
@@ -112,17 +134,37 @@ impl Row {
                 .clips
                 .iter()
                 .all(|c| s.media[&c.source].channels() == 1);
-        let incoming = delay - rack.as_ref().map_or(0, |p| p.latency());
+        if rack.as_ref().is_some_and(|r| r.latency() > 4_000_000) {
+            return Err("The effect chain reports excessive delay".into());
+        }
+        let layer = &track.spectral;
+        let spectral = if layer.latency() == 0 {
+            None
+        } else {
+            build.charge(layer.window * (128 + 4 * layer.edits.len()))?;
+            Some(crate::spectral::Editor::new(
+                &layer.edits,
+                build.rate,
+                layer.window,
+            )?)
+        };
         Ok(Self {
             live: None,
             voices: Voices::new(&track.sequence, &s.project.clock, rate, monitor)?,
             pan: pan(track, mono),
             tone: Tone::new(rate, track.eq),
             rack,
-            incoming,
+            incoming: 0,
+            channels: if mono && track.rack.is_empty() { 1 } else { 2 },
+            spectral,
             peak: [0.; 2],
             regions: regions::Regions::new(track, &s.media, rate)?,
         })
+    }
+
+    fn latency(&self) -> usize {
+        self.rack.as_ref().map_or(0, |p| p.latency())
+            + self.spectral.as_ref().map_or(0, |s| s.latency())
     }
 
     fn sources(
@@ -146,10 +188,14 @@ impl Row {
         if let Some(live) = &mut self.live {
             live.mix(&s.media, out)?;
         }
-        if let Some(processor) = self.rack.as_mut() {
-            processor.process(w.at - self.incoming as i64, out, cancel)?;
+        let mut at = w.at - self.incoming as i64;
+        if let Some(spectral) = &mut self.spectral {
+            spectral.process(at, out)?;
+            at -= spectral.latency() as i64;
         }
-        self.tone.process(out);
+        if let Some(processor) = self.rack.as_mut() {
+            processor.process(at, out, cancel)?;
+        }
         Ok(())
     }
 
@@ -170,6 +216,7 @@ pub struct Renderer {
     rows: Vec<Row>,
     graph: Graph,
     reader: AudioReader,
+    observer: Option<Box<dyn Observer>>,
     inputs: Vec<Vec<Frame>>,
     w: Window,
     skip: usize,
@@ -184,23 +231,38 @@ impl Renderer {
         session: Session,
         rate: u32,
         start: f64,
+        racks: Racks,
+    ) -> Result<Self, String> {
+        Self::build(session, rate, start, racks, &false.into())
+    }
+
+    pub fn build(
+        session: Session,
+        rate: u32,
+        start: f64,
         mut racks: Racks,
+        cancel: &AtomicBool,
     ) -> Result<Self, String> {
         session.validate()?;
         if !(1000..=768000).contains(&rate) || !start.is_finite() || start.abs() > crate::MAX_TIME {
             return Err("Invalid playback rate or start position".into());
         }
-        let graph = Graph::build(&session.project, &racks)?;
+        let mut build = strip::Build::new(rate, cancel);
         let rate = rate as f64;
-        let mut rows = Vec::with_capacity(graph.order.len());
-        for (i, t) in session.project.tracks.iter().enumerate() {
+        let mut rows = Vec::with_capacity(session.project.tracks.len());
+        for t in &session.project.tracks {
+            check(cancel)?;
             rows.push(Row::new(
                 t,
                 &session,
                 rate,
                 racks.remove(&t.id),
-                graph.delay[i],
+                &mut build,
             )?);
+        }
+        let graph = Graph::build(&session.project, &rows, &mut build)?;
+        for (r, &at) in rows.iter_mut().zip(&graph.inputs) {
+            r.incoming = at;
         }
         let inputs = vec![vec![[0.; 2]; BLOCK]; rows.len() + 1];
         let w = Window {
@@ -221,8 +283,9 @@ impl Renderer {
         Ok(Self {
             session,
             rows,
-            end,
-            skip: graph.master,
+            end: end + graph.tail(),
+            skip: graph.latency(),
+            observer: None,
             graph,
             reader: AudioReader::default(),
             inputs,
@@ -233,15 +296,28 @@ impl Renderer {
     pub fn use_audacity(&mut self, engine: Box<dyn AudacityEngine>) {
         self.reader.engine = Some(engine);
     }
-    /// End of the arrangement including unchoked sample tails, in output frames.
+    pub fn observe(&mut self, tap: Box<dyn Observer>) {
+        self.observer = Some(tap);
+    }
+
+    /// Monitoring only. The user's spectral edits remain unmodified.
+    pub fn listen_removed(&mut self, track: Id) {
+        for (row, t) in self.rows.iter_mut().zip(&self.session.project.tracks) {
+            if let Some(s) = &mut row.spectral {
+                s.set_audition_removed(t.id == track);
+            }
+        }
+    }
+
+    /// End of the arrangement including sample and effect tails, in output frames.
     pub fn end_frame(&self) -> i64 {
         self.end
     }
     pub fn latency(&self) -> usize {
-        self.graph.master
+        self.graph.latency()
     }
     pub fn frame(&self) -> i64 {
-        self.w.at - (self.graph.master - self.skip) as i64
+        self.w.at - (self.graph.latency() - self.skip) as i64
     }
     pub fn rate(&self) -> u32 {
         self.w.rate as u32
@@ -311,34 +387,69 @@ impl Renderer {
         Ok(())
     }
 
+    fn render_track(
+        &mut self,
+        i: usize,
+        data: &mut [Frame],
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
+        let track = &self.session.project.tracks[i];
+        let row = &mut self.rows[i];
+        row.sources(track, &self.session, &mut self.reader, self.w, data, cancel)?;
+        let mut state = strip::Render {
+            clock: &self.session.project.clock,
+            engine: &mut self.reader.engine,
+            observer: &mut self.observer,
+            cancel,
+        };
+        self.graph
+            .process(i, &track.effects, self.w.at, data, &mut state)?;
+        row.tone.process(data);
+        self.graph.distribute(i, data);
+        if !self.graph.active[i] {
+            return Ok(());
+        }
+        let edges = &mut self.graph.routes[i];
+        for edge in edges.iter_mut().filter(|e| e.pre) {
+            edge.sum(data, &mut self.inputs[edge.to]);
+        }
+        row.fader(track, self.w, self.graph.delay[i], data);
+        for edge in edges.iter_mut().filter(|e| !e.pre) {
+            edge.sum(data, &mut self.inputs[edge.to]);
+        }
+        Ok(())
+    }
+
     fn block(&mut self, n: usize, cancel: &AtomicBool) -> Result<(), String> {
         check(cancel)?;
         self.w.n = n;
         for input in &mut self.inputs {
             input[..n].fill([0.; 2]);
         }
-        for &i in &self.graph.order {
-            if !self.graph.active[i] {
+        for index in 0..self.graph.order.len() {
+            let i = self.graph.order[index];
+            if !self.graph.needed(i) {
                 continue;
             }
-            let t = &self.session.project.tracks[i];
-            let row = &mut self.rows[i];
             let mut buf = std::mem::take(&mut self.inputs[i]);
-            let data = &mut buf[..n];
-            let result = row.sources(t, &self.session, &mut self.reader, self.w, data, cancel);
-            if result.is_ok() {
-                let edges = &mut self.graph.routes[i];
-                for edge in edges.iter_mut().filter(|e| e.pre) {
-                    edge.sum(data, &mut self.inputs[edge.to]);
-                }
-                row.fader(t, self.w, self.graph.delay[i], data);
-                for edge in edges.iter_mut().filter(|e| !e.pre) {
-                    edge.sum(data, &mut self.inputs[edge.to]);
-                }
-            }
+            let result = self.render_track(i, &mut buf[..n], cancel);
             self.inputs[i] = buf;
             result?;
         }
+        let master = self.rows.len();
+        let mut state = strip::Render {
+            clock: &self.session.project.clock,
+            engine: &mut self.reader.engine,
+            observer: &mut self.observer,
+            cancel,
+        };
+        self.graph.process(
+            master,
+            &self.session.project.master_effects,
+            self.w.at,
+            &mut self.inputs[master][..n],
+            &mut state,
+        )?;
         self.w.at += n as i64;
         Ok(())
     }

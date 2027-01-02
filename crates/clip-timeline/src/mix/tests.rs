@@ -342,3 +342,5 @@ fn trimmed_pitch_is_cached_by_audible_region_and_envelope_stays_in_source_second
     r.read(&mut block, &false.into()).unwrap();
     assert_eq!(block, [[1.; 2], [0.25; 2], [-0.5; 2], [0.25; 2]]);
 }
+
+mod effects;

@@ -127,6 +127,9 @@ impl Rack {
     }
 
     pub(crate) fn audacity(&self, rate: u32) -> Result<EffectChain, String> {
+        if self.key.is_some() {
+            return Err("Sidechain routing needs a native timeline copy".into());
+        }
         let entries: Option<Vec<_>> = self
             .entries
             .iter()

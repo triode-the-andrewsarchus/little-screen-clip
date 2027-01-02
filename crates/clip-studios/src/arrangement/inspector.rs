@@ -145,10 +145,17 @@ impl Studio {
         }
     }
     fn remove_track(&mut self, id: Id) {
-        let rows = &mut self.doc.edit().project.tracks;
+        let p = &mut self.doc.edit().project;
+        if p.master_effects.key == Some(id) {
+            p.master_effects.key = None;
+        }
+        let rows = &mut p.tracks;
         rows.retain(|t| t.id != id);
         for row in rows {
             row.sends.retain(|s| s.bus != id);
+            if row.effects.key == Some(id) {
+                row.effects.key = None;
+            }
             if row.output == Some(id) {
                 row.output = None;
             }

@@ -31,10 +31,10 @@ impl Playback {
                 crate::ui_ext::shared_output_period().ok_or("No audio output device available")?;
             let (count, capacity) = buffering(period, rate);
             let (tx, reader) = audio_queue(rate, status.clone(), capacity);
-            let mut renderer = input_renderer(&plan, arm, rate, None)?;
+            let mut renderer = input_renderer(&plan, arm, rate, None, cancel)?;
             pump(tx, reader, 0, cancel, || {
                 if let Some(update) = status.revision()? {
-                    renderer = input_renderer(&update, arm, rate, Some(&mut renderer))?;
+                    renderer = input_renderer(&update, arm, rate, Some(&mut renderer), cancel)?;
                 }
                 if !tap.drain(|bytes| renderer.push_input(arm.track, bytes))? {
                     return Ok(None);
@@ -64,6 +64,7 @@ fn input_renderer(
     arm: Arm,
     rate: u32,
     mut old: Option<&mut Renderer>,
+    cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<Renderer, String> {
     let cursor = plan.range.0;
     let path = plan.session.input_path(arm.track, cursor)?;
@@ -72,9 +73,9 @@ fn input_renderer(
         .filter(|r| r.same_input(&path, arm.track) && r.audible(arm.track))
         .map(Renderer::take_racks)
         .unwrap_or_default();
-    let mut renderer = plan
-        .runtime
-        .renderer(path, rate, cursor, Mode::Input(arm), running)?;
+    let mut renderer =
+        plan.runtime
+            .prepare(path, rate, cursor, Mode::Input(arm), running, cancel)?;
     if let Some(old) = old {
         renderer.inherit_input(old, arm.track)?;
     }
@@ -109,7 +110,7 @@ mod tests {
             mode: InputMode::Lower,
             range: 48,
         };
-        let mut r = input_renderer(&studio.plan(), arm, 48000, None).unwrap();
+        let mut r = input_renderer(&studio.plan(), arm, 48000, None, &false.into()).unwrap();
         r.push_input(arm.track, &[0x91, 65, 120]).unwrap();
         let mut out = [[0.; 2]; 256];
         r.read(&mut out, &false.into()).unwrap();
@@ -120,7 +121,7 @@ mod tests {
             .track_mut(arm.track)
             .unwrap()
             .pan = -1.;
-        r = input_renderer(&plan, arm, 48000, Some(&mut r)).unwrap();
+        r = input_renderer(&plan, arm, 48000, Some(&mut r), &false.into()).unwrap();
         r.read(&mut out, &false.into()).unwrap();
         assert!(out.iter().any(|v| v[0] != 0.));
         assert!(out.iter().all(|v| v[1] == 0.));

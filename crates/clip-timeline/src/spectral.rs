@@ -21,6 +21,43 @@ pub enum Action {
     Repair,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Layer {
+    pub window: usize,
+    pub edits: Vec<Edit>,
+}
+
+impl Default for Layer {
+    fn default() -> Self {
+        Self {
+            window: 2048,
+            edits: vec![],
+        }
+    }
+}
+
+impl Layer {
+    pub fn valid(&self) -> bool {
+        (64..=32768).contains(&self.window)
+            && self.window.is_power_of_two()
+            && self.edits.len() <= MAX_EDITS
+            && self.edits.iter().all(|e| {
+                e.valid()
+                    && e.start.abs() <= crate::MAX_TIME
+                    && e.end.abs() <= crate::MAX_TIME
+                    && e.high_hz <= 384000.
+            })
+    }
+
+    pub fn latency(&self) -> usize {
+        if self.edits.iter().any(|e| e.enabled) {
+            self.window
+        } else {
+            0
+        }
+    }
+}
+
 /// A rectangle in absolute project seconds and Hertz.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Edit {

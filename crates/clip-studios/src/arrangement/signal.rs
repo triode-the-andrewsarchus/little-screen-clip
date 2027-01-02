@@ -49,7 +49,18 @@ impl Runtime {
         rate: u32,
         start: f64,
         mode: Mode,
+        running: Racks,
+    ) -> Result<Renderer, String> {
+        self.prepare(session, rate, start, mode, running, &false.into())
+    }
+    pub fn prepare(
+        &self,
+        session: Session,
+        rate: u32,
+        start: f64,
+        mode: Mode,
         mut running: Racks,
+        cancel: &AtomicBool,
     ) -> Result<Renderer, String> {
         let clock = &session.project.clock;
         let time = Arc::new(Transport::new(clock, rate, mode, start));
@@ -81,7 +92,7 @@ impl Runtime {
                 racks.insert(t.id, Box::new(Chain::new(slots, &mut remaining)?));
             }
         }
-        let mut renderer = Renderer::with_racks(session, rate, start, racks)?;
+        let mut renderer = Renderer::build(session, rate, start, racks, cancel)?;
         renderer.use_audacity(Box::<super::bridge::audacity::Engine>::default());
         if let Mode::Input(arm) = mode {
             renderer.arm(arm.track, arm.mode, arm.range)?;

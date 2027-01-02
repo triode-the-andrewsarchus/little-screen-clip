@@ -54,7 +54,7 @@ impl Plan {
         if cancel.load(Ordering::Relaxed) {
             return Err("Playback stopped".into());
         }
-        self.runtime.renderer(
+        self.runtime.prepare(
             (*self.session).clone(),
             rate,
             start as f64 / rate as f64,
@@ -64,6 +64,7 @@ impl Plan {
                 Mode::Monitor(self.repeat.then_some(self.range))
             },
             running,
+            cancel,
         )
     }
 }
