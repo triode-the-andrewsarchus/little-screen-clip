@@ -3,6 +3,7 @@
 mod binary;
 mod index;
 mod samples;
+pub mod write;
 pub use index::{Block, Index, Part, Source, index};
 pub use samples::{load, load_legacy};
 

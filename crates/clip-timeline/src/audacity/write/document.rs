@@ -1,0 +1,368 @@
+// Binary XML field numbers and widths follow Audacity's ProjectSerializer.cpp.
+// WaveTrack.cpp, WaveClip.cpp and Sequence.cpp describe the project tags.
+use std::{collections::HashMap, sync::atomic::AtomicBool};
+
+use crate::{Audio, Clip, Label, Project, Session};
+
+use super::{
+    Result,
+    blocks::{BLOCK_FRAMES, BlockRef, FLOAT32, SampleBlocks},
+    check_cancel,
+    validation::{TrackPlan, source},
+};
+
+use Field::{Bool, Int, Long, LongLong, Number, Size, Text};
+
+pub(super) fn encode(
+    session: &Session,
+    tracks: &[TrackPlan<'_>],
+    format: u8,
+    blocks: &mut SampleBlocks<'_>,
+    cancel: &AtomicBool,
+) -> Result<(Vec<u8>, Vec<u8>)> {
+    let mut writer = Document::new();
+    writer.element("project", |writer| {
+        project_attributes(writer, &session.project, format)?;
+        for track in tracks {
+            for channel in 0..track.channels {
+                check_cancel(cancel)?;
+                writer.element("wavetrack", |writer| {
+                    track_attributes(writer, track, channel)?;
+                    for clip in &track.clips {
+                        check_cancel(cancel)?;
+                        let audio = source(session, clip.source)?;
+                        clip_element(
+                            writer,
+                            clip,
+                            audio,
+                            blocks.channel(clip.source, audio, channel)?,
+                            session.project.clock.bpm,
+                            format,
+                            cancel,
+                        )?;
+                    }
+                    Ok(())
+                })?;
+            }
+        }
+        labels(writer, &session.project.labels, cancel)
+    })?;
+    Ok((writer.dictionary, writer.body))
+}
+
+fn project_attributes(writer: &mut Document, project: &Project, format: u8) -> Result<()> {
+    let (version, app) = if format == 3 {
+        ("1.3.0", "3.7.9")
+    } else {
+        ("2.0.0", "4.0.2")
+    };
+    let zoom = (900. / project.end().max(1.)).clamp(0.001, 4000.);
+    writer.attrs([
+        ("xmlns", Text("http://audacity.sourceforge.net/xml/")),
+        ("version", Text(version)),
+        ("audacityversion", Text(app)),
+        ("rate", Number(f64::from(project.rate))),
+        ("time_signature_tempo", Number(project.clock.bpm)),
+        ("time_signature_upper", Int(project.clock.meter[0].into())),
+        ("time_signature_lower", Int(project.clock.meter[1].into())),
+        ("zoom", Number(zoom)),
+        ("selectionformat", Text("hh:mm:ss + milliseconds")),
+    ])?;
+    if format == 4 {
+        writer.attrs([("viewstate_zoom", Number(zoom))])?;
+    }
+    if !project.title.is_empty() {
+        // Audacity derives the window title from the filename. Keep the
+        // project title available in the document as standard title metadata.
+        writer.element("tags", |writer| {
+            writer.element("tag", |writer| {
+                writer.attrs([("name", Text("TITLE")), ("value", Text(&project.title))])
+            })
+        })?;
+    }
+    Ok(())
+}
+
+fn track_attributes(writer: &mut Document, plan: &TrackPlan<'_>, channel: usize) -> Result<()> {
+    let track = plan.track;
+    writer.attrs([
+        ("name", Text(&track.name)),
+        ("channel", Int(channel as i32)),
+        (
+            "linked",
+            Int(if plan.channels == 2 && channel == 0 {
+                3
+            } else {
+                0
+            }),
+        ),
+        ("height", Int(150)),
+        ("rate", Number(f64::from(plan.rate))),
+        ("sampleformat", Long(FLOAT32)),
+        ("mute", Bool(track.mute)),
+        ("solo", Bool(track.solo)),
+        ("gain", Number(plan.gain)),
+        ("pan", Number(plan.pan)),
+    ])?;
+    writer.color(track.color)
+}
+
+fn clip_element(
+    writer: &mut Document,
+    clip: &Clip,
+    audio: &Audio,
+    blocks: &[BlockRef],
+    bpm: f64,
+    format: u8,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let trim_left = clip.offset * clip.stretch;
+    let full_duration = audio.frames() as f64 / f64::from(audio.rate) * clip.stretch;
+    let trim_right = (full_duration - trim_left - clip.duration).max(0.);
+    writer.element("waveclip", |writer| {
+        writer.attrs([
+            ("name", Text(&clip.name)),
+            ("offset", Number(clip.start - trim_left)),
+            ("trimLeft", Number(trim_left)),
+            ("trimRight", Number(trim_right)),
+            ("centShift", Int(clip.cents as i32)),
+            ("pitchAndSpeedPreset", Long(0)),
+            ("clipStretchRatio", Number(clip.stretch)),
+            ("rawAudioTempo", Number(bpm)),
+        ])?;
+        if format == 4 {
+            writer.attrs([
+                ("clipStretchToMatchTempo", Bool(false)),
+                ("groupId", Long(clip.group.map_or(-1, |id| id as i32))),
+            ])?;
+        }
+        writer.color(clip.color)?;
+        sequence(writer, audio, blocks, cancel)?;
+        envelope(writer, clip, cancel)
+    })
+}
+
+fn sequence(
+    writer: &mut Document,
+    audio: &Audio,
+    blocks: &[BlockRef],
+    cancel: &AtomicBool,
+) -> Result<()> {
+    writer.element("sequence", |writer| {
+        writer.attrs([
+            ("maxsamples", Size(BLOCK_FRAMES as u32)),
+            ("sampleformat", Size(FLOAT32 as u32)),
+            ("effectivesampleformat", Size(FLOAT32 as u32)),
+            ("numsamples", LongLong(audio.frames() as i64)),
+        ])?;
+        for block in blocks {
+            check_cancel(cancel)?;
+            writer.element("waveblock", |writer| {
+                writer.attrs([
+                    ("start", LongLong(block.start as i64)),
+                    ("length", LongLong(block.frames as i64)),
+                    ("blockid", LongLong(block.row)),
+                ])
+            })?;
+        }
+        Ok(())
+    })
+}
+
+fn envelope(writer: &mut Document, clip: &Clip, cancel: &AtomicBool) -> Result<()> {
+    let curve = &clip.envelope.points;
+    let constant = curve.is_empty() && clip.gain != 1.;
+    writer.element("envelope", |writer| {
+        writer.attrs([("numpoints", Size(curve.len() as u32 + u32::from(constant)))])?;
+        let gain = f64::from(clip.gain);
+        if constant {
+            control_point(writer, 0., gain)?;
+        }
+        for point in curve {
+            check_cancel(cancel)?;
+            control_point(
+                writer,
+                point.time * clip.stretch,
+                f64::from(point.value) * gain,
+            )?;
+        }
+        Ok(())
+    })
+}
+
+fn control_point(writer: &mut Document, time: f64, gain: f64) -> Result<()> {
+    writer.element("controlpoint", |writer| {
+        writer.attrs([("t", Number(time)), ("val", Number(gain))])
+    })
+}
+
+fn labels(writer: &mut Document, labels: &[Label], cancel: &AtomicBool) -> Result<()> {
+    let mut lane_indices = HashMap::<&str, usize>::new();
+    let mut lanes: Vec<(&str, Vec<&Label>)> = Vec::new();
+    for label in labels {
+        check_cancel(cancel)?;
+        let lane = *lane_indices.entry(&label.lane).or_insert_with(|| {
+            let next = lanes.len();
+            lanes.push((&label.lane, Vec::new()));
+            next
+        });
+        lanes[lane].1.push(label);
+    }
+    for (name, mut lane) in lanes {
+        lane.sort_by(|a, b| a.start.total_cmp(&b.start));
+        writer.element("labeltrack", |writer| {
+            writer.attrs([
+                ("name", Text(name)),
+                ("height", Int(73)),
+                ("numlabels", Int(lane.len() as i32)),
+            ])?;
+            for label in lane {
+                check_cancel(cancel)?;
+                writer.element("label", |writer| {
+                    writer.attrs([
+                        ("t", Number(label.start)),
+                        ("t1", Number(label.end)),
+                        ("title", Text(&label.title)),
+                    ])
+                })?;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+enum Field<'a> {
+    Text(&'a str),
+    Int(i32),
+    Bool(bool),
+    Long(i32),
+    LongLong(i64),
+    Size(u32),
+    Number(f64),
+}
+
+impl Field<'_> {
+    fn tag(&self) -> u8 {
+        match self {
+            Text(_) => 3,
+            Int(_) => 4,
+            Bool(_) => 5,
+            Long(_) => 6,
+            LongLong(_) => 7,
+            Size(_) => 8,
+            Number(_) => 10,
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Text(value) => 4 + value.len(),
+            Int(_) | Long(_) | Size(_) => 4,
+            Bool(_) => 1,
+            LongLong(_) => 8,
+            Number(_) => 12,
+        }
+    }
+
+    fn append(self, output: &mut Vec<u8>) {
+        match self {
+            Text(value) => {
+                output.extend_from_slice(&(value.len() as u32).to_le_bytes());
+                output.extend_from_slice(value.as_bytes());
+            }
+            Int(value) | Long(value) => output.extend_from_slice(&value.to_le_bytes()),
+            Bool(value) => output.push(u8::from(value)),
+            LongLong(value) => output.extend_from_slice(&value.to_le_bytes()),
+            Size(value) => output.extend_from_slice(&value.to_le_bytes()),
+            Number(value) => {
+                output.extend_from_slice(&value.to_le_bytes());
+                output.extend_from_slice(&12_i32.to_le_bytes());
+            }
+        }
+    }
+}
+
+struct Document {
+    names: HashMap<&'static str, u16>,
+    dictionary: Vec<u8>,
+    body: Vec<u8>,
+    nodes: usize,
+}
+
+impl Document {
+    fn new() -> Self {
+        Self {
+            names: HashMap::new(),
+            dictionary: vec![0, 1], // Character-size record, UTF-8.
+            body: Vec::new(),
+            nodes: 0,
+        }
+    }
+
+    fn name(&mut self, name: &'static str) -> u16 {
+        let next = self.names.len() as u16;
+        *self.names.entry(name).or_insert_with(|| {
+            self.dictionary.push(15);
+            self.dictionary.extend_from_slice(&next.to_le_bytes());
+            self.dictionary
+                .extend_from_slice(&(name.len() as u16).to_le_bytes());
+            self.dictionary.extend_from_slice(name.as_bytes());
+            next
+        })
+    }
+
+    fn reserve(&self, bytes: usize) -> Result<()> {
+        if self
+            .body
+            .len()
+            .saturating_add(self.dictionary.len())
+            .saturating_add(bytes)
+            > crate::audacity::DOCUMENT_LIMIT
+        {
+            return Err("Audacity copy document exceeds the 24 MiB limit".into());
+        }
+        Ok(())
+    }
+
+    fn element(
+        &mut self,
+        name: &'static str,
+        f: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
+        self.nodes += 1;
+        if self.nodes > crate::audacity::MAX_NODES {
+            return Err("Audacity copy has too many document nodes".into());
+        }
+        let id = self.name(name).to_le_bytes();
+        self.reserve(3)?;
+        self.body.push(1);
+        self.body.extend_from_slice(&id);
+        f(self)?;
+        self.reserve(3)?;
+        self.body.push(2);
+        self.body.extend_from_slice(&id);
+        Ok(())
+    }
+
+    fn attrs<'a>(
+        &mut self,
+        pairs: impl IntoIterator<Item = (&'static str, Field<'a>)>,
+    ) -> Result<()> {
+        for (name, value) in pairs {
+            let id = self.name(name).to_le_bytes();
+            self.reserve(3 + value.len())?;
+            self.body.push(value.tag());
+            self.body.extend_from_slice(&id);
+            value.append(&mut self.body);
+        }
+        Ok(())
+    }
+
+    fn color(&mut self, color: Option<[u8; 3]>) -> Result<()> {
+        if let Some([r, g, b]) = color {
+            self.attrs([("color", Text(&format!("#{r:02x}{g:02x}{b:02x}")))])?;
+        }
+        Ok(())
+    }
+}
