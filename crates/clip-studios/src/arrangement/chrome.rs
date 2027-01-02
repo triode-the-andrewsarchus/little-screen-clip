@@ -409,6 +409,9 @@ impl Studio {
             if let Some(w)=&self.warning{
                 clear=ink.icon(ui,Icon::Close,"Dismiss",false,true).clicked();
                 ui.add(egui::Label::new(RichText::new(w).color(ink.warm)).truncate()).on_hover_text(w);
+            }else if self.files.ara.is_some(){
+                ui.spinner();ui.label("Rendering ARA2 region…");
+                if ui.button("Cancel render").clicked(){self.files.ara=None;self.status.clear();}
             }else if let Some(p)=self.files.pending.as_ref(){
                 ui.spinner();let done=p.progress.load(std::sync::atomic::Ordering::Relaxed);ui.label(format!("Saving… {done}%"));
             }else{

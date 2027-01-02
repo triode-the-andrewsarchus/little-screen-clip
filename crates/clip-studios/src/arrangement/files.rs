@@ -27,12 +27,14 @@ pub(super) struct Files {
     pub waiting: Option<Destination>,
     pub dialog: Option<Dialog>,
     import: Option<AsyncSlot<Target, Result<Import, String>>>,
+    pub ara: Option<AsyncSlot<u64, Result<clip_timeline::Session, String>>>,
 }
 #[derive(Clone, Copy)]
 pub(super) enum Purpose {
     Save(Format),
     Import(Target),
     Device(Choose),
+    Ara(clip_timeline::Id),
 }
 pub(super) struct Dialog {
     purpose: Purpose,
@@ -62,11 +64,13 @@ impl Files {
             waiting: None,
             dialog: None,
             import: None,
+            ara: None,
         }
     }
     pub fn busy(&self) -> bool {
         self.pending.is_some()
             || self.import.is_some()
+            || self.ara.is_some()
             || self.dialog.as_ref().is_some_and(|d| d.picker.is_some())
     }
 }
@@ -95,6 +99,8 @@ impl Studio {
         }
         if let Purpose::Device(device) = purpose {
             path = device.start_path();
+        } else if matches!(purpose, Purpose::Ara(_)) {
+            path = "/usr/lib/clap".into();
         }
         self.files.dialog = Some(Dialog {
             purpose,
@@ -107,7 +113,7 @@ impl Studio {
         });
     }
     pub(super) fn save(&mut self) {
-        if self.writes_pending() {
+        if self.files.pending.is_some() || self.files.waiting.is_some() || self.live.recording() {
             return;
         }
         if let Some(source) = self.files.replace.clone() {
@@ -150,7 +156,39 @@ impl Studio {
         ));
     }
 
+    fn apply_ara(&mut self, path: PathBuf, clip: clip_timeline::Id) {
+        let data = self.doc.snapshot();
+        self.warning = None;
+        self.status = "Rendering ARA region…".into();
+        self.files.ara = Some(AsyncSlot::new(
+            self.doc.id(),
+            Task::start_unbounded(BackgroundJobs::global(), move |cancel| {
+                super::bridge::ara::render(&data, clip, &path, cancel)
+            }),
+        ));
+    }
+    fn poll_ara(&mut self) {
+        let Some((revision, result)) = AsyncSlot::take_ready(&mut self.files.ara) else {
+            return;
+        };
+        self.status.clear();
+        match result.map_err(|e| e.to_string()).and_then(|r| r) {
+            Err(e) => self.warning = Some(e),
+            Ok(_) if self.doc.id() != revision => {
+                self.warning = Some("The timeline changed. Run the ARA render again.".into())
+            }
+            Ok(session) => {
+                self.doc.replace(session);
+                if let Err(e) = self.doc.finish() {
+                    self.warning = Some(e);
+                } else {
+                    self.status = "ARA render ready. The dry source stays in the project.".into();
+                }
+            }
+        }
+    }
     pub(super) fn poll_files(&mut self) {
+        self.poll_ara();
         if !self.rack.pending()
             && let Some(dest) = self.files.waiting.take()
         {
@@ -242,6 +280,7 @@ impl Studio {
                 }),
                 Purpose::Import(target) => self.import(dialog.path, target),
                 Purpose::Device(target) => self.probe_plugin(dialog.path, target),
+                Purpose::Ara(clip) => self.apply_ara(dialog.path, clip),
             }
         } else if !response.should_close() {
             self.files.dialog = Some(dialog);
@@ -298,6 +337,7 @@ impl Dialog {
                     ButtonRole::Primary.button(
                         match self.purpose {
                             Purpose::Device(_) => "Load plug-in",
+                            Purpose::Ara(_) => "Render region",
                             Purpose::Save(_) => "Save copy",
                             Purpose::Import(_) => "Import",
                         },
@@ -321,6 +361,7 @@ impl Dialog {
             Purpose::Import(_) => "Import into timeline",
             Purpose::Device(d) if d.windows => "Windows plug-in · yabridge",
             Purpose::Device(_) => "Linux plug-in",
+            Purpose::Ara(_) => "ARA2 · Offline region",
         });
         ui.add_space(8.);
         if let Purpose::Save(format) = &mut self.purpose {
@@ -337,6 +378,9 @@ impl Dialog {
                 self.text = self.path.to_string_lossy().into_owned();
             }
             output_settings(ui, *format, &mut self.rate, &mut self.selected, selection);
+        } else if let Purpose::Ara(_) = self.purpose {
+            ui.label("Choose a Linux ARA2 .clap file. The isolated worker gets the full mono or stereo source and returns the selected range.");
+            ui.small("Constant tempo, up to 64 MiB. Save as a timeline project to retain the original and the ARA document.");
         } else if let Purpose::Device(device) = self.purpose {
             ui.label(device.help());
             ui.small("Runs the selected code in isolated workers. Reconnect it explicitly after reopening the project.");

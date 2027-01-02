@@ -97,7 +97,11 @@ impl Channel {
             process,
             reader: BufReader::new(stdout),
             line: Vec::new(),
-            response_seconds: if module.windows { 20 } else { 10 },
+            response_seconds: match mode {
+                "--ara" => 120,
+                _ if module.windows => 20,
+                _ => 10,
+            },
             _display: display,
         };
         channel.send(init, &deadline)?;

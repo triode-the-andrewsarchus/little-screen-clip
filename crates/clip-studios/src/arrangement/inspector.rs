@@ -368,6 +368,7 @@ impl Studio {
                 }
             }
         });
+        self.region_render(ui, c, ink);
         if c.link.is_some() && ui.small_button("Unlink gain, pitch and envelope").clicked() {
             edit.link = None;
         }
@@ -376,6 +377,51 @@ impl Studio {
             if let Some(dest) = p.clip_mut(c.id) {
                 *dest = edit;
                 p.propagate(c.id);
+            }
+        }
+    }
+    fn region_render(&mut self, ui: &mut Ui, c: &Clip, ink: Ink) {
+        let p = self.doc.snapshot();
+        let info = p.project.render_for(c.source);
+        ui.horizontal_wrapped(|ui| {
+            let action = if info.is_some() {
+                "Re-render ARA2…"
+            } else {
+                "ARA2…"
+            };
+            if ui
+                .add_enabled(self.files.ara.is_none(), egui::Button::new(action))
+                .on_hover_text(
+                    "Process this region with a CLAP playback renderer. Keeps the dry source.",
+                )
+                .clicked()
+            {
+                self.open_dialog(super::files::Purpose::Ara(c.id));
+            }
+            if info.is_some()
+                && ui.button("Use original").clicked()
+                && let Err(e) = self.doc.edit().project.remove_render(c.id)
+            {
+                self.warning = Some(e);
+            }
+        });
+        if let Some(render) = info {
+            let rate = p.media[&c.source].rate as f64;
+            let at = render.position as f64 / rate;
+            let delta = c.offset - render.first as f64 / rate;
+            let moved = (at + delta - c.start).abs() > 1. / rate
+                || delta < -1. / rate
+                || delta + c.duration / c.stretch > (render.frames as f64 + 1.) / rate;
+            let color = if moved { ink.warm } else { ink.soft };
+            ui.colored_label(
+                color,
+                format!("{}   ·   {:.2} BPM", render.name, render.tempo),
+            )
+            .on_hover_text(
+                "Playback uses the saved render. Select its module again to update the document.",
+            );
+            if moved {
+                ui.small("Timing changed since render.");
             }
         }
     }

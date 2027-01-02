@@ -1,6 +1,7 @@
 //! Linux device runtime. Probe only an explicitly selected module.
 //! All operations including finalization belong on the owning background
 //! thread. The bundled helper and its private display die with that thread.
+pub(super) mod ara;
 mod channel;
 mod sandbox;
 mod snapshot;
