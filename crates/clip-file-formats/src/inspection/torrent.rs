@@ -65,21 +65,20 @@ fn metadata(report: &mut Report, top: &Dict, info: &Dict) -> Result<()> {
     trackers(report, top)
 }
 
+fn tracker_origin(value: &Value) -> Option<String> {
+    // A path or query can be an account-specific passkey. Never publish it.
+    let uri = url::Url::parse(&value.text().ok()?).ok()?;
+    let host = uri.host()?;
+    let port = uri.port().map(|p| format!(":{p}")).unwrap_or_default();
+    Some(format!("{}://{host}{port}", uri.scheme()))
+}
+
 fn trackers(report: &mut Report, top: &Dict) -> Result<()> {
     let mut seen = BTreeSet::new();
     let mut tracker = |v: &Value, tier: usize| {
-        // Trackers often embed account-specific passkeys in paths.
-        let Ok(uri) = v
-            .text()
-            .and_then(|s| url::Url::parse(&s).map_err(|e| e.to_string()))
-        else {
+        let Some(origin) = tracker_origin(v) else {
             return;
         };
-        let Some(host) = uri.host() else {
-            return;
-        };
-        let port = uri.port().map(|p| format!(":{p}")).unwrap_or_default();
-        let origin = format!("{}://{host}{port}", uri.scheme());
         if seen.insert(origin.clone()) {
             let label = if tier == 0 {
                 "Primary announce".into()
@@ -251,15 +250,80 @@ impl Inventory {
     }
 }
 
-/// Number of regular payload files and their declared size. Ignore padding,
-/// tracker URLs and per-piece hashes, and never contact any peers.
-pub fn totals(file: &mut File, cancel: &AtomicBool) -> Result<(usize, u64)> {
+/// Saved torrent metadata. Payload sizes exclude alignment padding,
+/// while piece counts include it. No tracker or content is contacted.
+pub struct Metainfo {
+    pub name: String,
+    pub kind: &'static str,
+    pub files: usize,
+    pub size: u64,
+    pub piece: u64,
+    pub pieces: u64,
+    pub sha1: Option<String>,
+    pub sha256: Option<String>,
+    pub tracker: Option<String>,
+    pub tiers: usize,
+    pub created: Option<chrono::DateTime<chrono::Utc>>,
+    pub client: Option<String>,
+    pub private: Option<bool>,
+}
+
+pub fn metainfo(file: &mut File, cancel: &AtomicBool) -> Result<Metainfo> {
+    use sha1::Digest as _;
+    use sha2::Digest as _;
     let raw = bytes(file, 4 << 20)?;
     let source = bencode::parse(&raw, cancel)?;
-    let info = get(source.dict()?, "info")?.dict()?;
+    let top = source.dict()?;
+    let Value::Dict(info, data) = get(top, "info")? else {
+        return Err("Expected torrent info dictionary".into());
+    };
     let name = component(get(info, "name")?.bytes()?)?;
-    let (list, _) = inventory(info, &name)?;
-    Ok((list.count, list.total))
+    let (list, kind) = inventory(info, &name)?;
+    let tiers = get(top, "announce-list")
+        .and_then(Value::list)
+        .unwrap_or_default();
+    let tracker = get(top, "announce")
+        .ok()
+        .and_then(tracker_origin)
+        .or_else(|| {
+            tiers
+                .iter()
+                .take(64)
+                .filter_map(|v| v.list().ok())
+                .flat_map(|tier| tier.iter().take(32))
+                .find_map(tracker_origin)
+        });
+    let private = match info.get(b"private".as_slice()) {
+        None | Some(Value::Integer(0)) => Some(false),
+        Some(Value::Integer(1)) => Some(true),
+        _ => None,
+    };
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Torrent preview cancelled".into());
+    }
+    Ok(Metainfo {
+        files: list.count,
+        size: list.total,
+        piece: list.piece,
+        pieces: list.cursor.div_ceil(list.piece),
+        sha1: info
+            .contains_key(b"pieces".as_slice())
+            .then(|| hex::encode(sha1::Sha1::digest(data))),
+        sha256: get(info, "meta version")
+            .and_then(Value::integer)
+            .is_ok_and(|v| v == 2)
+            .then(|| hex::encode(sha2::Sha256::digest(data))),
+        name,
+        kind,
+        tracker,
+        tiers: tiers.len(),
+        created: get(top, "creation date")
+            .and_then(Value::integer)
+            .ok()
+            .and_then(|t| chrono::DateTime::from_timestamp(t, 0)),
+        client: get(top, "created by").and_then(Value::text).ok(),
+        private,
+    })
 }
 
 fn decode(raw: &[u8], cancel: &AtomicBool) -> Result<Report> {
@@ -317,8 +381,9 @@ fn inventory(info: &Dict, name: &str) -> Result<(Inventory, &'static str)> {
         aligned: version == 2 && !hybrid,
         ..Default::default()
     };
-    if list.aligned {
+    let kind = if list.aligned {
         list.v2("", get(info, "file tree")?.dict()?)?;
+        "v2"
     } else {
         list.v1(info, name)?;
         if hybrid {
@@ -331,18 +396,14 @@ fn inventory(info: &Dict, name: &str) -> Result<(Inventory, &'static str)> {
             if list.files != v2.files {
                 return Err("Hybrid torrent inventories disagree".into());
             }
+            "hybrid v1/v2"
+        } else {
+            "v1"
         }
-    }
+    };
     if list.count == 0 {
         return Err("Empty torrent inventory".into());
     }
-    let kind = if hybrid {
-        "hybrid v1/v2"
-    } else if version == 2 {
-        "v2"
-    } else {
-        "v1"
-    };
     Ok((list, kind))
 }
 
@@ -403,6 +464,11 @@ mod tests {
             "x".repeat(20)
         );
         assert!(inspect(&hybrid).unwrap().title.contains("hybrid"));
+        let mut file = tempfile::tempfile().unwrap();
+        std::os::unix::fs::FileExt::write_all_at(&file, hybrid.as_bytes(), 0).unwrap();
+        let meta = metainfo(&mut file, &false.into()).unwrap();
+        assert!(meta.sha1.is_some() && meta.sha256.is_some());
+        assert_eq!(meta.files, 1);
         assert!(inspect(&hybrid.replace("e6:lengthi3e", "e6:lengthi4e")).is_err());
     }
 

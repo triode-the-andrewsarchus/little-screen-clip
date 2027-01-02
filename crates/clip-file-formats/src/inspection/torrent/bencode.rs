@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 
 pub(super) type Dict<'a> = BTreeMap<&'a [u8], Value<'a>>;
 pub(super) enum Value<'a> {
-    Dict(Dict<'a>),
+    // Preserve the original encoding, including dictionary key order, for
+    // the BitTorrent info hashes. Re-encoding the sorted map can change them.
+    Dict(Dict<'a>, &'a [u8]),
     List(Vec<Value<'a>>),
     Bytes(&'a [u8]),
     Integer(i64),
@@ -13,7 +15,7 @@ pub(super) enum Value<'a> {
 
 impl<'a> Value<'a> {
     pub fn dict(&self) -> Result<&Dict<'a>> {
-        if let Self::Dict(m) = self {
+        if let Self::Dict(m, _) = self {
             Ok(m)
         } else {
             Err("Expected dictionary".into())
@@ -87,6 +89,7 @@ impl<'a> Parser<'a, '_> {
         self.remaining -= 1;
         match self.rest.first() {
             Some(b'd') => {
+                let start = self.rest;
                 self.rest = &self.rest[1..];
                 let mut map = Dict::new();
                 while !self.rest.starts_with(b"e") {
@@ -96,7 +99,7 @@ impl<'a> Parser<'a, '_> {
                     }
                 }
                 self.rest = &self.rest[1..];
-                Ok(Value::Dict(map))
+                Ok(Value::Dict(map, &start[..start.len() - self.rest.len()]))
             }
             Some(b'l') => {
                 self.rest = &self.rest[1..];

@@ -344,7 +344,7 @@ fn named_family(ext: &str) -> Option<Category> {
         "s19" | "s28" | "s37" | "srec" | "uf2" | "dtsi" | "dtb" | "svd" => C::Firmware,
         "buildinfo" | "pkginfo" | "install" => C::Application,
         "sfzi" => C::Multisample,
-        "torrent" => C::Archive,
+        "torrent" => C::Torrent,
         "blocks" | "sb3" => C::Workflow,
         "iso" | "squashfs" | "sqfs" | "dmg" | "chd" => C::Disk,
         "vdi" | "vmdk" | "qcow2" => C::VirtualDisk,
@@ -718,6 +718,7 @@ mod tests {
             (C::Component, "kicad_mod kicad_sym"),
             (C::Circuit, "cir sp spice"),
             (C::Archive, "tar.xz zip gz cpio lha LZH"),
+            (C::Torrent, "torrent"),
         ];
         for (group, extensions) in examples {
             for ext in extensions.split_whitespace() {

@@ -127,6 +127,7 @@ categories! {
     VirtualDisk => "Virtual disks" [Capacity, BlockSize, MediaFormat, Allocated, Allocation, Version, HardwareVersion, Snapshots],
     Vm => "VM definitions" [Title, Guest, Cpus, Memory, Systems, HardwareVersion, Snapshots],
     Archive => "Archives" [PackageCount, Unpacked, Ratio],
+    Torrent => "Torrents" [ContentName, Payload, PackageCount, PieceSize, Pieces, MediaFormat, TrackerOrigin, TrackerTiers, Private, TorrentCreated, SavedWith, InfoSha1, InfoSha256],
     Binary => "Binary files" [],
     Other => "Other files" [],
     System => "System interfaces" [],

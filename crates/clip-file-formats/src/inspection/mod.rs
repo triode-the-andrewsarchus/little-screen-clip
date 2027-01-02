@@ -31,7 +31,7 @@ pub use special_raster::raster_dimensions;
 pub mod storage;
 pub(crate) mod streaming;
 mod torrent;
-pub use torrent::totals as torrent_totals;
+pub use torrent::{Metainfo as TorrentInfo, metainfo as torrent_info};
 mod virtual_disk;
 pub mod visual;
 pub mod voxel;

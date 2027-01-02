@@ -194,9 +194,11 @@ fn read_tags(
         | Category::Spreadsheet
         | Category::Notebook => records::read(input, out),
         Category::Model | Category::Database | Category::Table => data::read(input, out),
-        Category::Vm | Category::Disk | Category::VirtualDisk | Category::Archive => {
-            storage::read(input, out)
-        }
+        Category::Vm
+        | Category::Disk
+        | Category::VirtualDisk
+        | Category::Archive
+        | Category::Torrent => storage::read(input, out),
         Category::Embroidery => graphics::embroidery(input, out),
         Category::Chess => games::chess(input, out),
         Category::World | Category::Level | Category::GameResource => games::read(input, out),
@@ -2485,6 +2487,47 @@ RW 4096 FLAT "no-such-file" 0"#,
         );
         assert_eq!(ovf.cell(Field::HardwareVersion), "vmx-13");
         assert!(ovf.count(Field::Snapshots).is_none());
+    }
+
+    #[test]
+    fn torrent_fields_hash_exact_info_bytes_and_hide_tracker_secrets() {
+        let info =
+            "d6:lengthi3e4:name1:a12:piece lengthi4e6:pieces20:xxxxxxxxxxxxxxxxxxxx7:privatei1ee";
+        let url = "https://user:key@example.org:8080/private/passkey?token=fake";
+        let raw = format!(
+            "d8:announce{}:{url}13:announce-listll{}:{url}el{}:{url}ee10:created by4:Demo13:creation datei1e4:info{info}e",
+            url.len(),
+            url.len(),
+            url.len()
+        );
+        let s = record("meta.torrent", &raw);
+        assert_eq!(s.cell(Field::ContentName), "a");
+        assert_eq!(
+            s.cell(Field::InfoSha1),
+            "98aee37d3cc9be892549c1555e74500775551e02"
+        );
+        assert!(s.value(Field::InfoSha256).is_none());
+        assert_eq!(s.cell(Field::TrackerOrigin), "https://example.org:8080");
+        assert_eq!(s.count(Field::TrackerTiers), Some(2));
+        assert_eq!(s.cell(Field::TorrentCreated), "1970-01-01 00:00:01 UTC");
+        assert_eq!(s.cell(Field::SavedWith), "Demo");
+        assert_eq!(s.cell(Field::Private), "Yes");
+        assert_eq!(s.count(Field::PieceSize), Some(4));
+        assert_eq!(s.count(Field::Payload), Some(3));
+        assert_eq!(s.count(Field::PackageCount), Some(1));
+        assert_eq!(s.count(Field::Pieces), Some(1));
+        let data = format!(
+            "d4:infod9:file treed1:ad0:d6:lengthi3e11:pieces root32:{}eee12:meta versioni2e4:name1:a12:piece lengthi16384eee",
+            "r".repeat(32)
+        );
+        let v2 = record("public.torrent", &data);
+        assert_eq!(
+            v2.cell(Field::InfoSha256),
+            "a1fd7a277a63275e05b3339544853d3ae0a7099f6614465b21a019e7042746d1"
+        );
+        assert!(v2.value(Field::InfoSha1).is_none());
+        assert_eq!(v2.cell(Field::Private), "No");
+        assert!(v2.value(Field::TrackerOrigin).is_none());
     }
 
     #[test]

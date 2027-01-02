@@ -22,6 +22,8 @@ rusqlite.workspace = true
 rustix.workspace = true
 serde_json.workspace = true
 serde-saphyr = { workspace = true, features = ["deserialize"] }
+hex = "0.4"
+sha1 = "0.11"
 sha2 = "0.10"
 md-5 = "0.10"
 midly = "0.5"

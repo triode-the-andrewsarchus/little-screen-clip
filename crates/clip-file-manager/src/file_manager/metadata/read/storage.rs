@@ -1,24 +1,20 @@
 //! Archive totals and saved disk/VM structure. Ignore host paths, guest
 //! devices, media attachments, and external extents.
 use super::*;
-use clip_file_formats::inspection::{appliance, storage, torrent_totals};
+use clip_file_formats::inspection::{appliance, storage, torrent_info};
 
 pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     match input.family {
+        Category::Torrent => torrent(input, out)?,
         Category::Archive => {
-            let torrent = input.ext == "torrent";
-            let (count, size) = if torrent {
-                torrent_totals(input.file, input.cancel)?
-            } else {
-                super::super::super::container_preview::inventory::totals(
-                    input.file,
-                    &input.entry.path,
-                    input.cancel,
-                )?
-            };
+            let (count, size) = super::super::super::container_preview::inventory::totals(
+                input.file,
+                &input.entry.path,
+                input.cancel,
+            )?;
             out.number(Field::PackageCount, count);
             out.bytes(Field::Unpacked, size);
-            if !torrent && input.entry.size_bytes > 0 {
+            if input.entry.size_bytes > 0 {
                 let ratio = size as f64 / input.entry.size_bytes as f64;
                 out.measurement(Field::Ratio, ratio, format!("{ratio:.2}×"));
             }
@@ -81,6 +77,34 @@ fn disk(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     }
     if let Some(n) = disk.unit {
         out.bytes(Field::BlockSize, n)
+    }
+    Ok(())
+}
+
+fn torrent(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
+    let info = torrent_info(input.file, input.cancel)?;
+    out.text(Field::ContentName, info.name);
+    out.text(Field::MediaFormat, info.kind);
+    out.number(Field::PackageCount, info.files);
+    out.bytes(Field::Payload, info.size);
+    out.bytes(Field::PieceSize, info.piece);
+    out.number(Field::Pieces, info.pieces);
+    out.number(Field::TrackerTiers, info.tiers);
+    for (field, text) in [
+        (Field::InfoSha1, info.sha1),
+        (Field::InfoSha256, info.sha256),
+        (Field::TrackerOrigin, info.tracker),
+        (Field::SavedWith, info.client),
+    ] {
+        if let Some(value) = text {
+            out.text(field, value);
+        }
+    }
+    if let Some(date) = info.created {
+        out.timestamp(Field::TorrentCreated, date);
+    }
+    if let Some(private) = info.private {
+        out.flag(Field::Private, private);
     }
     Ok(())
 }

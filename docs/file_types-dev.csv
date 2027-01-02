@@ -110,7 +110,6 @@ Archives,.tar.zst,TRUE,TRUE,TRUE,TRUE,FALSE,0.538,1.215,TAR member inventories a
 Archives,.tbz,TRUE,TRUE,TRUE,TRUE,FALSE,0.87,1.837,TAR member inventories and previews.,,Archive
 Archives,.tbz2,TRUE,TRUE,TRUE,TRUE,FALSE,0.915,2.192,TAR member inventories and previews.,,Archive
 Archives,.tgz,TRUE,TRUE,TRUE,TRUE,FALSE,,,TAR member inventories and previews.,,Archive
-Archives,.torrent,TRUE,TRUE,TRUE,TRUE,N/A,0.823,0.823,"Offline BitTorrent v1, v2 and hybrid inventories. File sizes, piece ranges and alignment padding are kept separate. Name, piece length and count, tracker origins, creation time, creator and comment. Omit tracker credentials, paths and queries.",,Archive
 Archives,.txz,TRUE,TRUE,TRUE,TRUE,FALSE,0.565,1.2,TAR member inventories and previews.,,Archive
 Archives,.tzst,TRUE,TRUE,TRUE,TRUE,FALSE,0.618,1.258,TAR member inventories and previews.,,Archive
 Archives,.xz,TRUE,TRUE,TRUE,TRUE,FALSE,0.592,0.913,Standalone compressed-stream previews.,,Archive
@@ -1684,6 +1683,7 @@ Text & code,WORKSPACE,FALSE,FALSE,FALSE,FALSE,FALSE,,,,"Bazel build rules, targe
 Text & code,yarn.lock,FALSE,FALSE,FALSE,FALSE,N/A,,,,"Pnpm, Yarn, and Bun package lockfiles (resolved package trees, version specs, and integrity checksums).",Dependency manifest
 Text & code,zprofile,FALSE,FALSE,FALSE,FALSE,FALSE,,,,"Shell initialization scripts, environment variable exports, aliases, and shell options.",System configuration
 Text & code,zshrc,FALSE,FALSE,FALSE,FALSE,FALSE,,,,"Shell initialization scripts, environment variable exports, aliases, and shell options.",System configuration
+Torrents,.torrent,TRUE,TRUE,TRUE,TRUE,N/A,0.823,0.823,"Offline BitTorrent v1, v2 and hybrid inventories. File sizes, piece ranges and alignment padding are kept separate. Name, piece length and count, tracker origins, creation time, creator and comment. Omit tracker credentials, paths and queries.",,Archive
 Transport,.000,FALSE,FALSE,FALSE,FALSE,N/A,,,S-57 and S-101 (https://iho.int/en/iho-s-101-to-s-199) electronic charts and recorded AIS / NMEA traffic.,"Browse chart features, supplied depths, buoys and vessel tracks.",Transport
 Transport,.ais,FALSE,FALSE,FALSE,FALSE,N/A,,,S-57 and S-101 (https://iho.int/en/iho-s-101-to-s-199) electronic charts and recorded AIS / NMEA traffic.,"Browse chart features, supplied depths, buoys and vessel tracks.",Transport
 Transport,.nmea,FALSE,FALSE,FALSE,FALSE,N/A,,,S-57 and S-101 (https://iho.int/en/iho-s-101-to-s-199) electronic charts and recorded AIS / NMEA traffic.,"Browse chart features, supplied depths, buoys and vessel tracks.",Transport

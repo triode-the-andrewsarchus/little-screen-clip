@@ -831,18 +831,18 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Virtual CPU count, memory and number of systems
     - [x] Virtual hardware revision Current VirtualBox Hardware version, first OVF hardware family or saved VMware revision.
     - [x] Snapshot count / Parent snapshot chain depth Internal QCOW2 snapshots and VirtualBox snapshot records only.
-  - [ ] BitTorrent Metainfo Files (Torrent)
-    - [ ] Content name
+  - [x] BitTorrent Metainfo Files (Torrent)
+    - [x] Content name The Torrents group reads up to 4 MiB of local metainfo. No payload lookup, DNS or peer connection.
     - [x] Total payload size (cumulative size of all torrent files)
     - [x] File count in torrent
-    - [ ] Piece size (KB / MB)
-    - [ ] Total piece count
-    - [ ] Info hash (SHA-1 / BitTorrent v1, SHA-256 / BitTorrent v2)
-    - [ ] Primary tracker URL
-    - [ ] Tracker announce tier count
-    - [ ] Creation date
-    - [ ] Created by client software
-    - [ ] Private torrent flag
+    - [x] Piece size (KB / MB)
+    - [x] Total piece count Counts respect v2 file alignment. Padding is excluded from payload bytes and file count.
+    - [x] Info hash (SHA-1 / BitTorrent v1, SHA-256 / BitTorrent v2) Hashes cover the original encoded info dictionary per [BEP 3](https://www.bittorrent.org/beps/bep_0003.html) and [BEP 52](https://www.bittorrent.org/beps/bep_0052.html). Hybrid files show both.
+    - [x] Primary tracker URL Origin only, falling back to the first usable tier entry. Credentials, paths and queries stay hidden.
+    - [x] Tracker announce tier count Number of declared announce-list groups.
+    - [x] Creation date
+    - [x] Created by client software
+    - [x] Private torrent flag
 
 - [ ] Archives and Compressed Containers
   - [x] Compressed archive size

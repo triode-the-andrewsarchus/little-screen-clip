@@ -765,6 +765,16 @@ fields! {
     ElTorito => "El Torito",
     PartitionTable => "Partition table" [148.0],
     EfiPartition => "EFI partition" [132.0],
+    ContentName => "Content name" [175.0],
+    Payload => "Payload" [110.0],
+    PieceSize => "Piece size" [111.0],
+    Pieces => "Pieces",
+    InfoSha1 => "v1 info hash" [171.0],
+    InfoSha256 => "v2 info hash" [171.0],
+    TrackerOrigin => "Tracker origin" [180.0],
+    TrackerTiers => "Tracker tiers" [136.0],
+    TorrentCreated => "Torrent created" [189.0],
+    Private => "Private",
     Filename => "Filename",
 }
 
