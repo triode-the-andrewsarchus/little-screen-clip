@@ -41,7 +41,7 @@ pub(super) fn with_choices(entry: &Entry, choices: &Choices, cancel: &AtomicBool
     }
     check_revision(&entry.path, entry.revision)?;
     let out = if entry.directory {
-        package(entry, cancel)?
+        package(entry, choices, cancel)?
     } else {
         regular(entry, choices, cancel)?
     };
@@ -52,7 +52,7 @@ pub(super) fn with_choices(entry: &Entry, choices: &Choices, cancel: &AtomicBool
     Ok(out)
 }
 
-fn package(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
+fn package(entry: &Entry, choices: &Choices, cancel: &AtomicBool) -> ResultSummary {
     if entry.minecraft_world.is_some() {
         return games::world(entry, cancel);
     }
@@ -73,7 +73,9 @@ fn package(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
             graphics::layers(&mut file, ext, cancel, &mut out)?;
         }
         Category::Array => science::datasets(&file, "zarr", Some(&root), cancel, &mut out)?,
-        Category::Medical => science::volume(&mut file, "dcm", Some(&root), cancel, &mut out)?,
+        Category::Medical => {
+            science::volume(&mut file, "dcm", Some(&root), cancel, choices, &mut out)?
+        }
         Category::Sensor => science::recording(&mut file, "ros2-directory", cancel, &mut out)?,
         _ => {}
     }
@@ -1296,6 +1298,30 @@ def Shader "Paint" {
         let row = load(&entry(&path), &false.into()).unwrap();
         assert_eq!(row.count(Field::Lines), None);
         assert_eq!(row.count(Field::LogEntries), None);
+    }
+
+    #[test]
+    fn dicom_descriptive_fields_are_off_by_default_and_individually_requested() {
+        let mut bytes =
+            include_bytes!("../../../../clip-file-formats/tests/fixtures/phantom.dcm").to_vec();
+        let at = bytes
+            .windows(6)
+            .position(|b| b == b"\x18\0\x50\0DS")
+            .unwrap();
+        bytes.splice(at..at,b"\x08\0\x70\0LO\x04\0Test\x10\0\x20\0LO\x04\0P001\x10\0\x40\0CS\x02\0F \x10\0\x10\x10AS\x04\x00003W\x18\0\x10\0LO\x04\0None".iter().copied());
+        let r = requested("scan.dcm", &bytes, Category::Medical, Field::PatientId);
+        assert_eq!(r.cell(Field::Modality), "OT");
+        assert_eq!(r.cell(Field::Thickness), "1.5 mm");
+        assert_eq!(r.cell(Field::ScannerMaker), "Test");
+        assert_eq!(r.cell(Field::PatientId), "P001");
+        for f in [Field::PatientAge, Field::PatientSex, Field::Contrast] {
+            assert!(r.value(f).is_none());
+        }
+        let r = requested("scan.dcm", &bytes, Category::Medical, Field::PatientAge);
+        assert_eq!(r.cell(Field::PatientAge), "3 wk");
+        assert!(r.value(Field::PatientId).is_none());
+        let r = requested("scan.dcm", &bytes, Category::Medical, Field::Contrast);
+        assert_eq!(r.cell(Field::Contrast), "No");
     }
 
     fn requested(name: &str, bytes: &[u8], family: Category, field: Field) -> Summary {

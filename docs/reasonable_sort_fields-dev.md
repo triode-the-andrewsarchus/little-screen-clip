@@ -712,22 +712,22 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
   - [x] Weather forecast time, variable, atmospheric level and grid dimensions for the first field
   - [x] Optical format, resolution, wavelength, pixel pitch and exposure count
   - [x] Sensor recording start time, duration, topic count and message count
-  - [ ] Medical imaging (DICOM, NIfTI, NRRD)
-    - [ ] Modality (CT, MRI, Ultrasound, X-Ray, PET, Mammography)
-    - [ ] Patient identifier / Anonymized ID
-    - [ ] Patient sex and age
-    - [ ] Study date and time
-    - [ ] Study description / Reason for exam
-    - [ ] Series description
-    - [ ] Body part examined (Head, Chest, Abdomen, Pelvis, Spine, Extremity)
+  - [x] Medical imaging (DICOM, NIfTI, NRRD)
+    - [x] Modality (CT, MRI, Ultrasound, X-Ray, PET, Mammography) Per DICOM file or the first slice of the viewer’s primary series.
+    - [x] Patient identifier / Anonymized ID Patient and descriptive fields are individually opt-in across folders. Files does not infer identifiers or read names.
+    - [x] Patient sex and age [Saved age units](https://dicom.nema.org/medical/dicom/current/output/chtml/part05/sect_6.2.html) are preserved. Ordering uses mean Gregorian month and year lengths.
+    - [x] Study date and time Separate date and wall-time columns preserve the recorded time precision.
+    - [x] Study description / Reason for exam
+    - [x] Series description
+    - [x] Body part examined (Head, Chest, Abdomen, Pelvis, Spine, Extremity)
     - [x] Slice count in the volume
-    - [ ] Slice thickness (mm)
+    - [x] Slice thickness (mm)
     - [x] Voxel spacing in mm, sorted by voxel volume
     - [x] Width, height and frames
-    - [ ] Scanner manufacturer and model (Siemens, GE, Philips, Canon)
-    - [ ] Magnetic field strength (Tesla e.g. 1.5T, 3.0T for MRI)
-    - [ ] KVP and X-ray tube current (for CT / X-Ray)
-    - [ ] Contrast agent used (boolean)
+    - [x] Scanner manufacturer and model (Siemens, GE, Philips, Canon)
+    - [x] Magnetic field strength (Tesla e.g. 1.5T, 3.0T for MRI)
+    - [x] KVP and X-ray tube current (for CT / X-Ray)
+    - [x] Contrast agent used (boolean) Only when a contrast bolus agent tag supplies a value. A missing or empty tag stays unknown.
   - [ ] Machine Learning & AI Weights (GGUF, Safetensors, ONNX, Checkpoints)
     - [x] Parameter count
     - [x] Stored tensor types, including quantized weights

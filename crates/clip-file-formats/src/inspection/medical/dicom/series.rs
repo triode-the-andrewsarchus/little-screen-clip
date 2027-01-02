@@ -31,6 +31,19 @@ impl Member {
             image,
         })
     }
+    /// Reopen only the selected slice for extra fields. Other members of the
+    /// group never need their descriptive tags read.
+    pub(super) fn attributes(
+        &self,
+        root: &DocumentResources,
+        columns: &[super::DicomColumn],
+    ) -> Result<super::header::Attributes, String> {
+        let f = self.open(root)?;
+        let attributes = super::header::read(&f, columns)?;
+        self.source.check_file(&f)?;
+        Ok(attributes)
+    }
+
     fn open(&self, root: &DocumentResources) -> Result<File, String> {
         let f = root
             .open_reference_no_links(&self.name)

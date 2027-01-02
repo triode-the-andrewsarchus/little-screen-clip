@@ -161,7 +161,14 @@ pub(super) struct Image {
 
 impl Image {
     pub fn read(file: &File) -> Result<Self, String> {
-        let a = super::header::read(file)?;
+        Self::with_columns(file, &[])
+    }
+
+    pub(super) fn with_columns(
+        file: &File,
+        columns: &[super::DicomColumn],
+    ) -> Result<Self, String> {
+        let a = super::header::read(file, columns)?;
         let format = Format::parse(&a)?;
         let frames = a.number(tags::NUMBER_OF_FRAMES).unwrap_or(1);
         if !(1..=65536).contains(&frames) {

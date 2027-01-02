@@ -18,6 +18,8 @@ For audio and video, select an analysis column to sample up to the first 30 seco
 
 When the headings don’t all fit, use the arrows beside **Columns**. For example, **1–4 / 8** means the first four of eight fields are visible. Paging keeps the current sort. If its heading is on another page, the group title shows the field and direction.
 
+DICOM files show scanner information when available. In a folder of scans, Files uses the first slice of the same series shown in the preview. Patient ID, age, sex, study date and time, study and series descriptions, body part and contrast are off by default. Enabling one of these columns shows that field in **every folder**. It may identify someone. Turn it off before sharing your screen.
+
 For files with multiple datasets, **Datasets** counts them and **Dimensions**, **Elements** and **Data type** describe the first one listed. Weather columns use the first forecast field. In **Medical imaging**, **Voxel spacing** shows the three distances in millimeters and sorts by the volume of one voxel. Spreadsheet row, column and formula counts refer to the first visible sheet. Missing values can mean the file lacks that information or that reading it would require a larger scan.
 
 ![List showing a timetable, text file and photograph](screen:files-list)

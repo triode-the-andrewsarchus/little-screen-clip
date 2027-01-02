@@ -1,7 +1,9 @@
 //! Bounded volume previews for visual inspection. Pixels and geometry stay
-//! local to the recording. Patient and other free-form tags are not retained.
+//! local to the recording. Previews never retain patient or free-form tags.
+//! Only the explicit DICOM inventory can request individual descriptive fields.
 mod data;
 mod dicom;
+pub use dicom::{DicomColumn, DicomInfo, inventory as dicom_inventory};
 mod grid;
 mod mask;
 pub use mask::Mask;
@@ -45,7 +47,7 @@ pub fn geometry(
 ) -> Result<Geometry, String> {
     check(token)?;
     let layout = match ext {
-        "dcm" => return dicom::geometry(file, root, token),
+        "dcm" => return Ok(dicom_inventory(file, root, token, &[])?.geometry),
         "nrrd" => nrrd::layout(file)?,
         "nii" | "nii.gz" => nifti::layout(file)?,
         _ => return Err("Unsupported volume".into()),

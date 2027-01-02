@@ -83,8 +83,8 @@ impl Attributes {
     }
 }
 
-/// Never keep free-form demographics, comments, private tags, overlays, or
-/// referenced file names. UID strings are used only for local grouping.
+/// Image reads never request demographics or free text. Only explicit
+/// inventory columns can extend this list. UIDs are for local grouping.
 const KEEP: &[Tag] = &[
     tags::MODALITY,
     tags::SOP_INSTANCE_UID,
@@ -218,7 +218,7 @@ fn guess(first: [u8; 8]) -> Syntax {
     }
 }
 
-pub(super) fn read(file: &File) -> Result<Attributes, String> {
+pub(super) fn read(file: &File, columns: &[super::DicomColumn]) -> Result<Attributes, String> {
     let mut prefix = [0; 4];
     let marker = file.read_exact_at(&mut prefix, 128).is_ok() && prefix == *b"DICM";
     let mut reader = Reader {
@@ -244,7 +244,9 @@ pub(super) fn read(file: &File) -> Result<Attributes, String> {
                 fields,
             });
         }
-        if KEEP.contains(&h.tag) && (h.len.0 <= 512 || h.tag == tags::GRID_FRAME_OFFSET_VECTOR) {
+        if (KEEP.contains(&h.tag) || columns.iter().any(|c| c.0 == h.tag))
+            && (h.len.0 <= 512 || h.tag == tags::GRID_FRAME_OFFSET_VECTOR)
+        {
             let v = reader.value(h.len.0)?;
             if fields.insert(h.tag, v).is_some() {
                 return Err("Duplicate DICOM image attribute".into());

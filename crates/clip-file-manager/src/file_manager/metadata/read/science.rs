@@ -1,4 +1,5 @@
 //! Use source sizes and the viewer's default dataset, never a reduced preview.
+mod dicom;
 mod sky;
 use super::*;
 use clip_file_formats::inspection::{arrays, astronomy};
@@ -9,7 +10,7 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
         .or_else(|| lowercase_extension(&input.entry.path))
         .unwrap_or_default();
     match input.family {
-        Category::Medical => volume(input.file, &ext, None, input.cancel, out),
+        Category::Medical => volume(input.file, &ext, None, input.cancel, input.choices, out),
         Category::Sensor => recording(input.file, &ext, input.cancel, out),
         Category::Optical => optical(input.file, &ext, input.entry.size_bytes, out),
         Category::Astronomy => observation(input.file, &ext, input.cancel, out),
@@ -246,9 +247,14 @@ pub(super) fn volume(
     ext: &str,
     root: Option<&DocumentResources>,
     token: &AtomicBool,
+    choices: &Choices,
     out: &mut Summary,
 ) -> Result<(), String> {
-    let geometry = clip_file_formats::inspection::medical::geometry(file, ext, root, token)?;
+    let geometry = if ext == "dcm" {
+        dicom::read(file, root, token, choices, out)?
+    } else {
+        clip_file_formats::inspection::medical::geometry(file, ext, root, token)?
+    };
     let [w, h, z] = geometry.size;
     out.number(Field::Width, w);
     out.number(Field::Height, h);

@@ -37,27 +37,81 @@ pub(super) fn read(
     })
 }
 
-pub(super) fn geometry(
+/// The caller selects individual attributes from a closed set. There is
+/// deliberately no raw-tag or private-element query.
+#[derive(Clone, Copy, PartialEq, Eq, Ord, PartialOrd)]
+pub struct DicomColumn(Tag);
+
+impl DicomColumn {
+    pub const MODALITY: Self = Self(tags::MODALITY);
+    pub const THICKNESS: Self = Self(tags::SLICE_THICKNESS);
+    pub const MAKER: Self = Self(tags::MANUFACTURER);
+    pub const MODEL: Self = Self(tags::MANUFACTURER_MODEL_NAME);
+    pub const FIELD_STRENGTH: Self = Self(tags::MAGNETIC_FIELD_STRENGTH);
+    pub const KVP: Self = Self(tags::KVP);
+    pub const TUBE_CURRENT: Self = Self(tags::X_RAY_TUBE_CURRENT);
+    pub const PATIENT_ID: Self = Self(tags::PATIENT_ID);
+    pub const SEX: Self = Self(tags::PATIENT_SEX);
+    pub const AGE: Self = Self(tags::PATIENT_AGE);
+    pub const STUDY_DATE: Self = Self(tags::STUDY_DATE);
+    pub const STUDY_TIME: Self = Self(tags::STUDY_TIME);
+    pub const STUDY: Self = Self(tags::STUDY_DESCRIPTION);
+    pub const SERIES: Self = Self(tags::SERIES_DESCRIPTION);
+    pub const BODY_PART: Self = Self(tags::BODY_PART_EXAMINED);
+    pub const CONTRAST: Self = Self(tags::CONTRAST_BOLUS_AGENT);
+}
+
+/// Header-only inventory of the same first series selected by the viewer.
+/// May contain identifying information when explicitly requested.
+pub struct DicomInfo {
+    pub geometry: super::Geometry,
+    values: std::collections::BTreeMap<DicomColumn, String>,
+}
+
+impl DicomInfo {
+    pub fn get(&self, column: DicomColumn) -> Option<&str> {
+        self.values.get(&column).map(String::as_str)
+    }
+}
+
+pub fn inventory(
     file: &File,
     root: Option<&DocumentResources>,
     cancel: &AtomicBool,
-) -> Result<super::Geometry, String> {
-    let image;
-    let mut groups;
-    let info = if let Some(root) = root {
-        groups = series::groups(root, cancel)?.0;
+    columns: &[DicomColumn],
+) -> Result<DicomInfo, String> {
+    check(cancel)?;
+    let (geometry, a) = if let Some(root) = root {
+        let mut groups = series::groups(root, cancel)?.0;
         let group = groups.first_mut().ok_or("No readable DICOM series")?;
-        if group.len() > 1
+        let geometry = if group.len() > 1
             && let Ok(space) = series::order(group)
         {
             let f = group[0].image.format;
-            return super::Geometry::new([f.width, f.height, group.len()], 1, space);
+            super::Geometry::new([f.width, f.height, group.len()], 1, space)?
+        } else {
+            single_geometry(&group[0].image)?
+        };
+        if columns.is_empty() {
+            return Ok(DicomInfo {
+                geometry,
+                values: Default::default(),
+            });
         }
-        &group[0].image
+        check(cancel)?;
+        (geometry, group[0].attributes(root, columns)?)
     } else {
-        image = Image::read(file)?;
-        &image
+        let image = Image::with_columns(file, columns)?;
+        (single_geometry(&image)?, image.a)
     };
+    let values = columns
+        .iter()
+        .filter_map(|&column| Some((column, a.text(column.0)?.to_owned())))
+        .collect();
+    Ok(DicomInfo { geometry, values })
+}
+
+fn single_geometry(info: &Image) -> Result<super::Geometry, String> {
     let (size, time, stack) = dimensions(info);
     super::Geometry::new(size, time, stack.unwrap_or(info.space))
 }

@@ -241,6 +241,16 @@ fn dicom_stacks_use_spatial_order_only_within_the_same_series_and_open_the_selec
         assert_eq!(v.value([0, 0, z], 0), Some(4. * z as f32 - 15.));
     }
     let selected = File::open(dir.path().join("b.DCM")).unwrap();
+    let catalog = dicom_inventory(
+        &selected,
+        Some(&root),
+        &false.into(),
+        &[DicomColumn::MODALITY],
+    )
+    .unwrap();
+    assert_eq!(catalog.geometry.size, [64, 48, 3]);
+    assert_eq!(catalog.get(DicomColumn::MODALITY), Some("OT"));
+    assert!(catalog.get(DicomColumn::THICKNESS).is_none());
     let selected_study = dicom::read(&selected, Some(&root), false, &false.into()).unwrap();
     assert_eq!(selected_study.volumes[0].start[2], 2);
     assert_eq!(

@@ -149,6 +149,7 @@ impl Metadata {
                 }
                 if field.optional_analysis() {
                     response.on_hover_text(match family{
+                        Category::Medical=>"Off by default. Shows the selected DICOM field in all folders. It may contain identifying information.",
                         Category::IqCapture=>"Estimates power in the strongest narrow tone relative to the rest of the spectrum over the first 8,192 I/Q pairs. Includes interference in the noise.",
                         Category::Audio|Category::Video=>"Optional estimate from up to the first 30 seconds. Decodes a small sample on a background worker.",
                         Category::Book=>"Checks the first 32 PDF or DjVu pages for extractable text without OCR. A longer file stays unknown if the sample is blank.",

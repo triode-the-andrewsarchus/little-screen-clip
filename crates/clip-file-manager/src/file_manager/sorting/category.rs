@@ -94,7 +94,7 @@ categories! {
     Astronomy => "Astronomical images" [Target, Exposure, Filter, Telescope, Captured, Width, Height, Resolution, RightAscension, Declination, Integration, StackCount, Focal, FNumber, Instrument, SensorTemp, CameraGain, CameraOffset, ElectronGain, Binning, PixelScale, Wcs],
     Optical => "Optical data" [OpticKind, Width, Height, Wavelength, Pitch, Exposures, Resolution],
     Sensor => "Sensor recordings" [Duration, TrackStart, Topics, Messages],
-    Medical => "Medical imaging" [Width, Height, Slices, Spacing, Frames],
+    Medical => "Medical imaging" [Width, Height, Slices, Spacing, Frames, Modality, Thickness, ScannerMaker, ScannerModel, MagnetStrength, Kvp, TubeCurrent, PatientId, PatientSex, PatientAge, StudyDate, StudyTime, StudyDescription, SeriesDescription, BodyPart, Contrast],
     Spreadsheet => "Spreadsheets" [Sheets, Rows, Columns, Formulas, Website, Title, Author, Language, SavedWith, Subject, Keywords, Authored, Saved, Revision, EditTime, Encrypted, SignaturePart, SheetNames, FilledCells, WorkbookCells, Charts, Delimiter, HeaderHint],
     Table => "Tabular datasets" [Rows, Columns, Batches],
     Database => "Databases" [Tables, Indexes, Views, Rows],
