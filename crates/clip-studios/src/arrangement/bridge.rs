@@ -3,6 +3,7 @@
 //! thread. The bundled helper and its private display die with that thread.
 pub(super) mod ara;
 mod channel;
+mod feed;
 mod sandbox;
 mod snapshot;
 mod touch;
@@ -26,6 +27,7 @@ use std::{
 pub struct Authorized {
     module: Arc<Module>,
     touch: Arc<touch::Surface>,
+    feed: Arc<feed::Feed>,
     device: Arc<Device>,
 }
 
@@ -58,6 +60,7 @@ fn describe(module: Module, rate: u32, cancel: &AtomicBool) -> Result<Authorized
     Ok(Authorized {
         module: Arc::new(module),
         touch: Arc::default(),
+        feed: Arc::default(),
         device: Arc::new(device),
     })
 }
@@ -137,12 +140,13 @@ impl Authorized {
         let channel = self.open("--editor", slot, rate, 0, 120., cancel)?;
         Ok(Editor {
             channel,
+            monitor: self.feed.listen(slot.id),
             device: self.device.clone(),
         })
     }
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Debug, Serialize)]
 pub struct Location {
     pub frame: i64,
     pub beat: f64,
@@ -218,6 +222,7 @@ impl Stream {
 
 pub struct Editor {
     channel: Channel,
+    monitor: feed::Monitor,
     device: Arc<Device>,
 }
 
@@ -273,6 +278,8 @@ impl Editor {
             events: &'a [[u32; 3]],
             capture: bool,
             snapshot: bool,
+            #[serde(skip_serializing_if = "Vec::is_empty")]
+            blocks: Vec<feed::Block<'a>>,
         }
         if events.len() > 1024 {
             return Err("Too many editor events".into());
@@ -284,6 +291,7 @@ impl Editor {
                     events,
                     capture,
                     snapshot,
+                    blocks: self.monitor.take(),
                 },
                 deadline,
             )?;

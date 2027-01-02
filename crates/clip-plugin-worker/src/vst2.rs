@@ -34,26 +34,46 @@ pub fn process(stream: &mut Stream<'_>) -> Result<()> {
         latency: 0,
     };
     reply.configure(req, |id, v| Ok(plugin.set_parameter(id as usize, v)?))?;
-    if req.mode == crate::Mode::Editor {
-        return crate::editor::run(
-            stream,
-            &reply.parameters,
-            crate::editor::Instance::Legacy(&mut plugin),
-        );
-    }
     plugin.activate(layout, req.rate.into(), BLOCK)?;
-    let result = render(&mut plugin, stream, reply);
+    let result = if req.mode == crate::Mode::Editor {
+        crate::editor::run(stream, &reply, crate::editor::Instance::Legacy(&mut plugin))
+    } else {
+        let bus = Bus::new(req.rate, &reply);
+        stream.render(reply, |block, start, messages, locks, transport| {
+            for &(_, id, value) in locks {
+                plugin.set_parameter(id as usize, value)?;
+            }
+            bus.process(&mut plugin, block, start, messages, transport)
+        })
+    };
     plugin.deactivate();
     result
 }
 
-fn render(plugin: &mut Vst2Plugin, stream: &mut Stream<'_>, reply: Reply) -> Result<()> {
-    let req = stream.req;
-    let (inputs, outputs) = (reply.inputs, reply.outputs);
-    stream.render(reply, |block, start, messages, locks, transport| {
-        for &(_, id, value) in locks {
-            plugin.set_parameter(id as usize, value)?;
+pub struct Bus {
+    rate: u32,
+    inputs: usize,
+    outputs: usize,
+}
+
+impl Bus {
+    pub fn new(rate: u32, reply: &Reply) -> Self {
+        Self {
+            rate,
+            inputs: reply.inputs,
+            outputs: reply.outputs,
         }
+    }
+
+    pub fn process(
+        &self,
+        plugin: &mut Vst2Plugin,
+        block: &mut manguebyte_core::AudioBuffer<f32>,
+        start: u32,
+        messages: &[Message],
+        transport: &manguebyte_dsp::Transport,
+    ) -> Result<u32> {
+        let (inputs, outputs) = (self.inputs, self.outputs);
         let events = midi_events(start, messages)?;
         let n = block.num_frames();
         let (left, right) = block.channel_pair_mut(0, 1);
@@ -71,7 +91,7 @@ fn render(plugin: &mut Vst2Plugin, stream: &mut Stream<'_>, reply: Reply) -> Res
             &ob,
         );
         let mut context = ProcessContext {
-            sample_rate: req.rate.into(),
+            sample_rate: self.rate.into(),
             max_block_size: BLOCK,
             transport: Some(TransportInfo {
                 song_position_samples: transport.position_samples,
@@ -89,7 +109,7 @@ fn render(plugin: &mut Vst2Plugin, stream: &mut Stream<'_>, reply: Reply) -> Res
         left.copy_from_slice(&l[..n]);
         right.copy_from_slice(&r[..n]);
         Ok(plugin.latency_samples())
-    })
+    }
 }
 
 fn midi_events(start: u32, messages: &[Message]) -> Result<EventList> {

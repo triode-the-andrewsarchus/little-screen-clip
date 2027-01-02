@@ -25,11 +25,7 @@ pub fn process(lib: &Library, stream: &mut Stream<'_>) -> Result<()> {
     let mut reply = describe(lib, &plugin, req.frames);
     reply.configure(req, |id, v| Ok(plugin.set_param(ParamId(id), v)?))?;
     if req.mode == crate::Mode::Editor {
-        return crate::editor::run(
-            stream,
-            &reply.parameters,
-            crate::editor::Instance::Native(&mut plugin),
-        );
+        return crate::editor::run(stream, &reply, crate::editor::Instance::Native(&mut plugin));
     }
     let mut processor = plugin.activate(req.rate.into(), BLOCK)?;
     let mut events = EventBuffer::with_capacity(BLOCK);
@@ -50,7 +46,11 @@ pub fn process(lib: &Library, stream: &mut Stream<'_>) -> Result<()> {
     result
 }
 
-fn prepare_events(events: &mut EventBuffer, start: u32, messages: &[Message]) -> Result<()> {
+pub(crate) fn prepare_events(
+    events: &mut EventBuffer,
+    start: u32,
+    messages: &[Message],
+) -> Result<()> {
     events.clear();
     for &(pos, status, a, b) in messages {
         let msg = MidiMessage::from_bytes(&[status, a, b]).context("Invalid MIDI message")?;
@@ -246,7 +246,7 @@ struct Packet {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Location {
+pub(crate) struct Location {
     frame: i64,
     beat: f64,
     bar: i64,
@@ -258,7 +258,7 @@ struct Location {
 }
 
 impl Location {
-    fn set(&self, t: &mut Transport, rate: u32) -> Result<()> {
+    pub(crate) fn set(&self, t: &mut Transport, rate: u32) -> Result<()> {
         let valid = |v: f64| v.abs() < 1e9;
         ensure!(
             valid(self.beat)
@@ -368,7 +368,7 @@ fn parts<'a>(
     })
 }
 
-fn unpack(data: &[u8], block: &mut AudioBuffer<f32>, inputs: usize) -> Result<()> {
+pub(crate) fn unpack(data: &[u8], block: &mut AudioBuffer<f32>, inputs: usize) -> Result<()> {
     let (left, right) = block.channel_pair_mut(0, 1);
     for (i, frame) in data.as_chunks::<8>().0.iter().enumerate() {
         let l = f32::from_le_bytes(frame[..4].try_into()?);

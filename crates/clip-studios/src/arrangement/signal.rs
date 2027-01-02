@@ -152,6 +152,16 @@ impl Node {
         if let Some(live) = &mut self.input {
             live.flush(&mut self.schedule.midi)?;
         }
+        if !matches!(self.time.mode, Mode::Bounce) {
+            self.auth.preview_input(
+                self.slot.id,
+                self.time.rate,
+                frames,
+                &self.schedule.midi,
+                location,
+                tempo,
+            );
+        }
         let stream = match &mut self.stream {
             Some(s) => s,
             None => self.stream.insert(self.auth.stream(
@@ -291,6 +301,35 @@ mod tests {
         let mut runtime = Runtime::default();
         runtime.approved.insert(id, chosen);
         Ok((session, runtime))
+    }
+
+    #[test]
+    #[ignore = "requires bwrap, Weston, Xwayland, clip-plugin-worker and ZaMaximX2"]
+    fn native_panel_meters_move_for_playback_without_mutating_the_controls() -> Result<(), String> {
+        let cancel = &AtomicBool::new(false);
+        let (s, runtime) = effect_session(cancel, vec![vec![1.5; 32768]; 2])?;
+        let slot = &s.project.tracks[0].rack[0];
+        let mut editor = runtime.approved[&slot.id].editor(slot, 48000, cancel)?;
+        let mut playing = runtime.renderer(s, 48000, 0., Mode::Monitor(None), Racks::new())?;
+        editor.poll(0, &[], true, true, cancel)?;
+        let before = editor.poll(0, &[], true, false, cancel)?;
+        let mut distance = 0;
+        for _ in 0..6 {
+            playing.read(&mut [[0.; 2]; 4096], cancel)?;
+            std::thread::sleep(std::time::Duration::from_millis(32));
+            let next = editor.poll(0, &[], true, false, cancel)?;
+            assert_eq!(next.parameters, before.parameters);
+            distance = distance.max(
+                next.bgrx
+                    .iter()
+                    .zip(&before.bgrx)
+                    .filter(|(x, y)| x != y)
+                    .count(),
+            );
+        }
+        assert!(distance > 64, "Only {distance} channels changed");
+        playing.finish(cancel)?;
+        editor.finish(cancel)
     }
 
     #[test]

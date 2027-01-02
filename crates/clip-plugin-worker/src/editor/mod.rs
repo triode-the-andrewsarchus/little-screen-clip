@@ -2,6 +2,8 @@
 //! The caller owns an isolated X server with no other clients.
 mod display;
 mod instance;
+mod monitor;
+use monitor::Monitor;
 
 use crate::{Parameter, STATE_LIMIT, audio::Stream};
 use anyhow::{Result, ensure};
@@ -23,6 +25,8 @@ struct Poll {
     events: Vec<[u32; 3]>,
     capture: bool,
     snapshot: bool,
+    #[serde(default)]
+    blocks: Vec<monitor::Block>,
 }
 
 #[derive(Serialize)]
@@ -35,38 +39,22 @@ struct Frame {
     state: Option<String>,
 }
 
-pub fn run(stream: &mut Stream<'_>, params: &[Parameter], mut plugin: Instance<'_>) -> Result<()> {
+pub fn run(stream: &mut Stream<'_>, reply: &crate::Reply, mut plugin: Instance<'_>) -> Result<()> {
     use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
     fcntl_setfl(io::stdin(), fcntl_getfl(io::stdin())? | OFlags::NONBLOCK)?;
     let mut display = Display::new()?;
-    // Some editors exchange their parameter changes via the processor.
-    // Run silent blocks on this thread and never open a real audio device.
-    let mut processor = match &mut plugin {
-        Instance::Native(p) => Some(p.activate(stream.req.rate.into(), crate::BLOCK)?),
-        Instance::Legacy(_) => None,
-    };
-    let mut silence = manguebyte_core::AudioBuffer::new(2, crate::BLOCK);
-    let interval = Duration::from_secs_f64(crate::BLOCK as f64 / f64::from(stream.req.rate));
-    let mut next = Instant::now();
+    let mut monitor = Monitor::new(&mut plugin, stream.req, reply)?;
     let natural = plugin.open(display.window)?;
     let result = serve(
         stream,
-        params,
+        &reply.parameters,
         &mut plugin,
         &mut display,
         natural,
-        |force| {
-            if let Some(dsp) = &mut processor
-                && (force || Instant::now() >= next)
-            {
-                silence.clear();
-                dsp.process(&mut silence);
-                next = Instant::now() + interval;
-            }
-        },
+        &mut monitor,
     );
     plugin.close();
-    drop(processor);
+    drop(monitor);
     if let Instance::Native(p) = plugin {
         p.deactivate()?;
     }
@@ -79,13 +67,13 @@ fn serve(
     plugin: &mut Instance<'_>,
     display: &mut Display,
     natural: EditorSize,
-    mut tick: impl FnMut(bool),
+    monitor: &mut Monitor,
 ) -> Result<()> {
     display.resize(natural)?;
     let mut last_width = 0;
     let mut settle = Instant::now() + Duration::from_millis(48);
     while let Some(poll) = read_poll(stream.input, || {
-        tick(false);
+        monitor.tick(plugin, false)?;
         plugin.pump(display)
     })? {
         if last_width != poll.width {
@@ -98,25 +86,39 @@ fn serve(
             plugin.resize(display, EditorSize::new(width, height))?;
             last_width = poll.width;
         }
+        monitor.update(plugin, &poll.blocks)?;
         display.events(&poll.events)?;
-        // Native widgets typically commit edits on their next timer tick.
-        // Let those callbacks run before taking state, even if the final
-        // snapshot request arrives in the same write as a button release.
-        if !poll.events.is_empty() {
-            settle = Instant::now() + Duration::from_millis(48);
-        }
-        if poll.snapshot {
-            while Instant::now() < settle {
-                plugin.pump(display)?;
-                tick(false);
-                thread::sleep(Duration::from_millis(4));
-            }
-            tick(true);
-        }
+        poll.flush(plugin, display, monitor, &mut settle)?;
         plugin.pump(display)?;
         respond(stream, params, display, plugin, &poll)?;
     }
     Ok(())
+}
+
+impl Poll {
+    /// Native widgets typically commit edits on their next timer tick.
+    /// Allow callbacks to finish even if the snapshot and button release
+    /// arrive in the same write.
+    fn flush(
+        &self,
+        plugin: &mut Instance<'_>,
+        display: &mut Display,
+        monitor: &mut Monitor,
+        settle: &mut Instant,
+    ) -> Result<()> {
+        if !self.events.is_empty() {
+            *settle = Instant::now() + Duration::from_millis(48);
+        }
+        if self.snapshot {
+            while Instant::now() < *settle {
+                plugin.pump(display)?;
+                monitor.tick(plugin, false)?;
+                thread::sleep(Duration::from_millis(4));
+            }
+            monitor.tick(plugin, true)?;
+        }
+        Ok(())
+    }
 }
 
 fn read_poll(
@@ -126,14 +128,17 @@ fn read_poll(
     let mut line = Vec::new();
     loop {
         pump()?;
+        let before = line.len();
         match (&mut *input)
-            .take(65536 - line.len() as u64)
+            .take((512 << 10) - line.len() as u64)
             .read_until(b'\n', &mut line)
         {
             Ok(0) if line.is_empty() => return Ok(None),
             Ok(_) => break,
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(4))
+                if line.len() == before {
+                    thread::sleep(Duration::from_millis(4));
+                }
             }
             Err(e) => return Err(e.into()),
         }
