@@ -2,12 +2,12 @@
 //! See the [spectral dynamics workflow](https://www.fabfilter.com/help/pro-q/using/spectral-dynamics)
 //! for the distinction between frequency-selective and whole-band dynamics.
 
-use std::{f32::consts::FRAC_1_SQRT_2, f64::consts::PI, sync::Arc};
+use std::{f32::consts::FRAC_1_SQRT_2, sync::Arc};
 
 use realfft::{RealFftPlanner, RealToComplex};
 
 use super::{Band, Channel, Design, MAX_BANDS, Shape};
-use crate::spectral::{Complex32, Stft};
+use crate::spectral::{Complex32, Stft, analysis::window_value};
 
 /// Applies additional, frequency-selective gain to audio after static EQ.
 /// Detection uses the input spectrum before any of these dynamic bands.
@@ -196,10 +196,6 @@ fn validate_block(
         return Err("Spectral EQ input exceeds the finite processing range".into());
     }
     Ok((end, bound))
-}
-
-fn window_value(index: usize, window: usize) -> f32 {
-    (PI * index as f64 / window as f64).sin() as f32
 }
 
 #[derive(Clone, Copy, Default)]

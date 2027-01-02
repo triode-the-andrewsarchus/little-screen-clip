@@ -13,6 +13,15 @@ pub struct Analyzer {
     power: Vec<f32>,
 }
 
+/// Periodic Hann shared by the plot, spectral editing, denoiser and EQ key.
+pub(crate) fn window_value(i: usize, window: usize) -> f32 {
+    (std::f64::consts::PI * i as f64 / window as f64)
+        .sin()
+        .powi(2) as f32
+}
+/// Mean squared weight of a periodic Hann window.
+pub(super) const WINDOW_POWER: f64 = 3. / 8.;
+
 impl Analyzer {
     pub fn new(window: usize) -> Result<Self, String> {
         if !(64..=32768).contains(&window) || !window.is_power_of_two() {
@@ -20,10 +29,7 @@ impl Analyzer {
         }
         let fft = RealFftPlanner::<f32>::new().plan_fft_forward(window);
         let taper = (0..window)
-            .map(|i| {
-                let a = std::f32::consts::TAU * i as f32 / window as f32;
-                (1. - a.cos()) * (2. / window as f32)
-            })
+            .map(|i| window_value(i, window) * (4. / window as f32))
             .collect();
         Ok(Self {
             data: fft.make_input_vec(),

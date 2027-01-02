@@ -113,7 +113,7 @@ impl Layers {
                 let [l, r] = &mut self.scratch;
                 for (m, &enabled) in masks.iter().zip(&self.selected) {
                     if enabled {
-                        m.apply(l, r);
+                        m.apply(l, r, start + out.window() as f64 * 0.5 - 0.5);
                     }
                 }
                 out.add(&mut self.scratch, span.clone(), |i| {

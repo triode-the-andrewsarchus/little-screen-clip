@@ -30,18 +30,21 @@ fn draft_resize_and_move_are_frequency_accurate_in_both_axes() {
         let draft = Drag::new(p, b, None).value(p, a).unwrap();
         assert!(draft.start.abs() < 1e-6 && (draft.end - 0.75).abs() < 1e-6);
         assert!((draft.low_hz - 220.).abs() < 0.01 && (draft.high_hz - 5500.).abs() < 0.01);
-        let e = Drag::new(p, b, Some(draft))
+        let e = Drag::new(p, b, Some(draft.clone()))
             .value(p, b + vec2(20., -4.))
             .unwrap();
         assert!((e.end - 0.85).abs() < 1e-6 && e.high_hz > draft.high_hz);
         assert_eq!(e.low_hz, draft.low_hz);
-        let mid = p.rect(e).center();
-        let moved = Drag::new(p, mid, Some(e))
+        let mid = p.rect(&e).center();
+        let moved = Drag::new(p, mid, Some(e.clone()))
             .value(p, mid + vec2(100., -500.))
             .unwrap();
         assert!((moved.high_hz - 24000.).abs() < 0.05);
         assert!((moved.start - 0.5).abs() < 1e-6);
-        assert_eq!(p.hit(&[draft, e, moved], p.rect(moved).center()), Some(2));
+        assert_eq!(
+            p.hit(&[draft, e, moved.clone()], p.rect(&moved).center()),
+            Some(2)
+        );
     }
 }
 
@@ -50,7 +53,7 @@ fn reopen_label_modify_then_undo_and_recall_to_another_track() {
     let mut s = Studio::blank(Default::default());
     s.recall_band(0.5, 3., [Some(300.), None]);
     assert!(s.spectrum.open);
-    assert_eq!(s.spectrum.draft.unwrap().high_hz, 24000.);
+    assert_eq!(s.spectrum.draft.as_ref().unwrap().high_hz, 24000.);
     s.apply_mask(Action::Delete);
     s.doc.finish().unwrap();
     s.apply_mask(Action::Repair);
@@ -85,6 +88,7 @@ fn moving_wider_than_current_nyquist_is_bounded_and_valid() {
         high_hz: 96000.,
         fade_ms: 0.,
         feather_hz: 3.,
+        brush: Default::default(),
         action: Action::Delete,
         enabled: true,
     };

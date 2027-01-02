@@ -1,6 +1,10 @@
 //! Time and frequency selections for native spectral processing.
 pub mod analysis;
+mod brush;
 mod layers;
+mod mask;
+pub use brush::{Band, Brush, MAX_PARTIALS, MAX_POINTS};
+use mask::Mask;
 pub mod noise;
 mod stft;
 
@@ -99,8 +103,8 @@ impl Layer {
     }
 }
 
-/// A rectangle in absolute project seconds and Hertz.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+/// A spectral selection bounded in absolute project seconds and Hertz.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Edit {
     pub start: f64,
     pub end: f64,
@@ -111,6 +115,8 @@ pub struct Edit {
     /// Width of each transition inside the time selection.
     pub fade_ms: f32,
     pub action: Action,
+    #[serde(default, skip_serializing_if = "Brush::plain")]
+    pub brush: Brush,
     pub enabled: bool,
 }
 
@@ -126,6 +132,7 @@ impl Edit {
             && self.feather_hz >= 0.
             && self.fade_ms.is_finite()
             && self.fade_ms >= 0.
+            && self.brush.valid()
             && match self.action {
                 Action::Gain(db) => (-120. ..=48.).contains(&db),
                 _ => true,
@@ -214,145 +221,6 @@ impl Editor {
             },
         )
     }
-}
-
-#[derive(Clone, Copy)]
-enum Coefficients {
-    Gain(f32),
-    Isolate,
-    Repair,
-}
-
-struct Mask {
-    start: f64,
-    end: f64,
-    fade: f64,
-    bin_hz: f64,
-    low: f64,
-    high: f64,
-    feather: f64,
-    first: usize,
-    past_last: usize,
-    mode: Coefficients,
-}
-
-impl Mask {
-    fn new(edit: &Edit, rate: u32, window: usize) -> Result<Option<Self>, String> {
-        let start = edit.start * f64::from(rate);
-        let end = edit.end * f64::from(rate);
-        let max_time = (i64::MAX / 2) as f64;
-        if !edit.valid() || start >= end || start < -max_time || end > max_time {
-            return Err("Invalid spectral edit time, band, fade or gain".into());
-        }
-        if !edit.enabled || edit.action == Action::Gain(0.) {
-            return Ok(None);
-        }
-        let mode = match edit.action {
-            Action::Gain(db) => Coefficients::Gain(10_f32.powf(db / 20.)),
-            Action::Delete => Coefficients::Gain(0.),
-            Action::Isolate => Coefficients::Isolate,
-            Action::Repair => Coefficients::Repair,
-        };
-        let bin_hz = f64::from(rate) / window as f64;
-        let low = f64::from(edit.low_hz);
-        let high = f64::from(edit.high_hz);
-        let feather = f64::from(edit.feather_hz);
-        let bins = window / 2 + 1;
-        let first = (((low - feather) / bin_hz).ceil() as usize).min(bins);
-        let past_last = (((high + feather) / bin_hz).floor() as usize)
-            .saturating_add(1)
-            .min(bins);
-        let fade = (f64::from(edit.fade_ms) * f64::from(rate) / 1000.).min((end - start) * 0.5);
-        Ok(Some(Self {
-            start,
-            end,
-            fade,
-            bin_hz,
-            low,
-            high,
-            feather,
-            first,
-            past_last,
-            mode,
-        }))
-    }
-
-    fn amount(&self, position: f64) -> f32 {
-        if position < self.start || position >= self.end {
-            return 0.;
-        }
-        if self.fade == 0. {
-            return 1.;
-        }
-        let edge = (position - self.start).min(self.end - position);
-        smooth((edge / self.fade) as f32)
-    }
-
-    fn overlaps(&self, center: i64, half: f64) -> bool {
-        let center = center as f64;
-        center + half > self.start && center - half < self.end
-    }
-
-    fn weight(&self, bin: usize) -> f32 {
-        let hz = bin as f64 * self.bin_hz;
-        let distance = (self.low - hz).max(hz - self.high);
-        if distance <= 0. {
-            1.
-        } else if self.feather == 0. {
-            0.
-        } else {
-            smooth((1. - distance / self.feather) as f32)
-        }
-    }
-
-    fn apply(&self, left: &mut [Complex32], right: &mut [Complex32]) {
-        match self.mode {
-            Coefficients::Isolate => {
-                let selection = self.first..self.past_last;
-                for bins in [left, right] {
-                    bins[..selection.start].fill(Complex32::default());
-                    bins[selection.end..].fill(Complex32::default());
-                    for i in selection.clone() {
-                        bins[i] *= self.weight(i);
-                    }
-                }
-            }
-            Coefficients::Gain(level) => {
-                for i in self.first..self.past_last {
-                    let gain = 1. + (level - 1.) * self.weight(i);
-                    left[i] *= gain;
-                    right[i] *= gain;
-                }
-            }
-            Coefficients::Repair => {
-                self.repair(left);
-                self.repair(right);
-            }
-        }
-    }
-
-    fn repair(&self, bins: &mut [Complex32]) {
-        const NEIGHBORS: usize = 4;
-        let before = mean_magnitude(&bins[self.first.saturating_sub(NEIGHBORS)..self.first]);
-        let after =
-            mean_magnitude(&bins[self.past_last..(self.past_last + NEIGHBORS).min(bins.len())]);
-        let low = before.or(after).unwrap_or(0.);
-        let high = after.or(before).unwrap_or(0.);
-        let span = self.past_last.saturating_sub(self.first).max(1) as f32;
-        for (offset, bin) in bins[self.first..self.past_last].iter_mut().enumerate() {
-            let magnitude = bin.norm();
-            if magnitude > 0. {
-                let t = (offset as f32 + 0.5) / span;
-                let estimate = low + (high - low) * t;
-                let weight = self.weight(self.first + offset);
-                *bin = *bin * (1. - weight) + (*bin / magnitude) * (weight * estimate);
-            }
-        }
-    }
-}
-
-fn mean_magnitude(bins: &[Complex32]) -> Option<f32> {
-    (!bins.is_empty()).then(|| bins.iter().map(|bin| bin.norm()).sum::<f32>() / bins.len() as f32)
 }
 
 fn smooth(amount: f32) -> f32 {

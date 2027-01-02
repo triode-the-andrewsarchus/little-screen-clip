@@ -2,8 +2,9 @@
 //! The power subtraction follows the approach of
 //! [Boll (1979)](https://course.ece.cmu.edu/~ece491/homework/Boll79.pdf).
 
+use super::analysis::WINDOW_POWER;
 use serde::{Deserialize, Deserializer, Serialize, de};
-use std::{f64::consts::PI, fmt};
+use std::fmt;
 
 use super::{Complex32, Stft};
 
@@ -214,9 +215,9 @@ impl Learner {
         let window = self.stft.window();
         let rate = self.stft.rate();
         let energy = if self.estimate.full_windows > 0 {
-            self.estimate.full_windows as f64 * window as f64 * 0.5
+            self.estimate.full_windows as f64 * window as f64 * WINDOW_POWER
         } else if let Some(missing) = self.estimate.missing {
-            remaining_window_energy(window, missing)
+            self.stft.energy_after(missing)
         } else {
             return Err("Select at least one analysis window of room tone".into());
         };
@@ -258,20 +259,11 @@ impl Estimate {
     }
 }
 
-fn remaining_window_energy(window: usize, missing: usize) -> f64 {
-    // The analysis taper in Stft is a periodic sine. Subtract the energy
-    // of its zero-padded prefix from the full window's energy (N / 2).
-    let phase = PI / window as f64;
-    let n = missing as f64;
-    let cosine_sum = (n * phase).sin() * ((n - 1.0) * phase).cos() / phase.sin();
-    0.5 * (window as f64 - n + cosine_sum)
-}
-
 /// Reusable, stereo-linked spectral gain bank. All storage is allocated by
 /// [Self::new]. Apply before other edits in the same [Stft] callback.
 pub struct Reduction {
     bins: Vec<Bin>,
-    target: Vec<f32>,
+    target: Vec<Target>,
     last: Option<i64>,
     hop: i64,
     floor: f32,
@@ -279,6 +271,11 @@ pub struct Reduction {
     power_response: f64,
     opening: f32,
     closing: f32,
+}
+
+struct Target {
+    weight: f64,
+    gain: f32,
 }
 
 struct Bin {
@@ -302,9 +299,9 @@ impl Reduction {
         let response = |ms: f64| -(-delta / ms).exp_m1();
         let reference = f64::from(rate)
             * window as f64
-            * 0.5
+            * WINDOW_POWER
             * 10.0_f64.powf(f64::from(settings.sensitivity) / 10.0);
-        let bins = (0..=window / 2)
+        let bins: Vec<_> = (0..=window / 2)
             .map(|bin| {
                 let [l, r] = profile.bin_power(bin, rate, window);
                 Bin {
@@ -315,8 +312,16 @@ impl Reduction {
             })
             .collect();
         Ok(Self {
+            // Weight smoothing by the learned noise amplitude. Averaging in
+            // unweighted silent bins would let a narrow hum through again.
+            target: bins
+                .iter()
+                .map(|bin| Target {
+                    weight: bin.noise.sqrt(),
+                    gain: 1.,
+                })
+                .collect(),
             bins,
-            target: vec![1.0; window / 2 + 1],
             last: None,
             hop: hop as i64,
             floor: 10.0_f32.powf(-settings.reduction_db / 20.0),
@@ -350,7 +355,7 @@ impl Reduction {
     }
 
     fn detect(&mut self, left: &[Complex32], right: &[Complex32]) {
-        for (((bin, gain), &l), &r) in self
+        for (((bin, target), &l), &r) in self
             .bins
             .iter_mut()
             .zip(&mut self.target)
@@ -362,30 +367,36 @@ impl Reduction {
             // Allow prominent onsets through before the average can catch up.
             let observed = bin.observed.max(power * 0.42).max(1e-38);
             let clean = (1.0 - bin.noise / observed).max(0.0).sqrt() as f32;
-            *gain = self.floor + (1.0 - self.floor) * clean;
+            target.gain = self.floor + (1.0 - self.floor) * clean;
         }
     }
 
     fn apply_gains(&mut self, left: &mut [Complex32], right: &mut [Complex32]) {
-        let mut sum = 0.0;
+        let (mut sum, mut total) = (0.0, 0.0);
         let mut begin = 0;
         let mut end = 0;
         for (index, ((bin, l), r)) in self.bins.iter_mut().zip(left).zip(right).enumerate() {
             let next_begin = index.saturating_sub(self.radius);
             let next_end = (index + self.radius + 1).min(self.target.len());
-            for &gain in &self.target[end..next_end] {
-                sum += f64::from(gain);
+            for t in &self.target[end..next_end] {
+                sum += f64::from(t.gain) * t.weight;
+                total += t.weight;
             }
-            for &gain in &self.target[begin..next_begin] {
-                sum -= f64::from(gain);
+            for t in &self.target[begin..next_begin] {
+                sum -= f64::from(t.gain) * t.weight;
+                total -= t.weight;
             }
             begin = next_begin;
             end = next_end;
             if bin.noise == 0.0 {
                 continue;
             }
-            let raw = self.target[index];
-            let smooth = (sum / (end - begin) as f64) as f32;
+            let raw = self.target[index].gain;
+            let smooth = if total >= self.target[index].weight * 0.5 {
+                (sum / total) as f32
+            } else {
+                raw
+            };
             // Protect a clearly audible tone from neighboring noise bins.
             let protection = ((raw - 0.85) / 0.15).clamp(0.0, 1.0);
             let target = (smooth + (raw - smooth) * protection).clamp(self.floor, 1.0);

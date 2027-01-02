@@ -1,5 +1,6 @@
+use super::analysis::{WINDOW_POWER, window_value};
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex, num_complex::Complex32};
-use std::{f64::consts::PI, sync::Arc};
+use std::sync::Arc;
 
 type Frame = [f32; 2];
 pub(super) type Spectra = [Vec<Complex32>; 2];
@@ -35,12 +36,10 @@ impl Stft {
         if !(64..=32_768).contains(&window) || !window.is_power_of_two() {
             return Err("Spectral windows must be powers of two from 64 to 32768 frames".into());
         }
-        // A periodic sine is the square root of a Hann window. Four evenly
-        // staggered squared windows sum to two at every sample.
-        let analysis: Vec<_> = (0..window)
-            .map(|i| (PI * i as f64 / window as f64).sin() as f32)
-            .collect();
-        let synthesis = analysis.iter().map(|x| x * (0.5 / window as f32)).collect();
+        // Four squared Hann windows at quarter-hop spacing sum to 3/2.
+        let analysis: Vec<_> = (0..window).map(|i| window_value(i, window)).collect();
+        let scale = (OVERLAP as f64 * WINDOW_POWER * window as f64).recip() as f32;
+        let synthesis = analysis.iter().map(|v| v * scale).collect();
         let mut planner = RealFftPlanner::new();
         let forward = planner.plan_fft_forward(window);
         let inverse = planner.plan_fft_inverse(window);
@@ -59,6 +58,13 @@ impl Stft {
             forward,
             inverse,
         })
+    }
+
+    pub(super) fn energy_after(&self, start: usize) -> f64 {
+        self.analysis[start..]
+            .iter()
+            .map(|&v| f64::from(v).powi(2))
+            .sum()
     }
 
     pub fn rate(&self) -> u32 {

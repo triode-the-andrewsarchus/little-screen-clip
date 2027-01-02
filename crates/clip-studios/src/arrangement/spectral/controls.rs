@@ -19,7 +19,7 @@ impl Studio {
                 return;
             }
             if let Some(edit) = self.spectrum.current(t) {
-                self.mask_actions(ui, t, edit);
+                self.mask_actions(ui, t, &edit);
                 self.mask_audition(ui, ink);
                 ui.separator();
                 self.mask_details(ui, t, edit);
@@ -58,7 +58,7 @@ impl Studio {
         });
     }
 
-    fn mask_actions(&mut self, ui: &mut Ui, t: &Track, e: Edit) {
+    fn mask_actions(&mut self, ui: &mut Ui, t: &Track, e: &Edit) {
         let applied = self.spectrum.selected.is_some();
         let mut db = if let Action::Gain(g) = e.action {
             g
@@ -89,7 +89,7 @@ impl Studio {
                     t,
                     Edit {
                         action: Action::Gain(db),
-                        ..e
+                        ..e.clone()
                     },
                 );
             }
@@ -128,7 +128,7 @@ impl Studio {
                         t.id,
                         Edit {
                             enabled: !e.enabled,
-                            ..e
+                            ..e.clone()
                         },
                     );
                 }
@@ -142,7 +142,7 @@ impl Studio {
             }
             if ui
                 .button("Label")
-                .on_hover_text("Keep this selection as a spectral label")
+                .on_hover_text("Save the time and frequency bounds as a rectangular Audacity label")
                 .clicked()
             {
                 self.new_band_label(e);
@@ -202,7 +202,7 @@ impl Studio {
     }
 
     fn mask_details(&mut self, ui: &mut Ui, t: &Track, original: Edit) {
-        let mut e = original;
+        let mut e = original.clone();
         let max = clip_timeline::MAX_TIME;
         let top = self.doc.project().rate as f32 / 2.;
         egui::Grid::new("selection edges")

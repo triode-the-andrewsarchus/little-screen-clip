@@ -182,16 +182,19 @@ fn range_carries_spectral_masks_and_signed_track_and_master_modulation() {
     use crate::spectral::Action;
     let mut s = (*example()).clone();
     let t = &mut s.project.tracks[0];
-    t.spectral.edits.push(Edit {
-        start: 0.1,
-        end: 1.75,
-        low_hz: 223.,
-        high_hz: 466.,
-        fade_ms: 2.,
-        feather_hz: 5.,
-        action: Action::Gain(-4.),
-        enabled: true,
-    });
+    let mut stroke = Edit::stroke(
+        &[
+            Point::new(0.1, 300.),
+            Point::new(1., 700.),
+            Point::new(1.75, 300.),
+        ],
+        90.,
+        24000.,
+    )
+    .unwrap();
+    stroke.action = Action::Gain(-4.);
+    stroke.brush.partials = 3;
+    t.spectral.edits.push(stroke.clone());
     let mut lane = Curve::default();
     lane.set(Point::new(0., -1.));
     lane.set(Point::new(2., 1.));
@@ -209,6 +212,13 @@ fn range_carries_spectral_masks_and_signed_track_and_master_modulation() {
     assert_eq!((masks[0].end, masks[1].start), (0.5, 1.5));
     assert_eq!((masks[2].start, masks[2].end), (5., 6.));
     assert_eq!(masks[2].action, Action::Gain(-4.));
+    for (e, shift) in masks.iter().zip([0., 0., 4.5]) {
+        assert_eq!(e.brush.partials, 3);
+        for i in 0..=12 {
+            let t = e.start + (e.end - e.start) * f64::from(i) / 12.;
+            assert!((e.band_at(t).center() - stroke.band_at(t - shift).center()).abs() < 0.001);
+        }
+    }
     for rack in [&row.effects, &paste.project.master_effects] {
         let Source::Envelope(ref c) = rack.sources[0] else {
             panic!()

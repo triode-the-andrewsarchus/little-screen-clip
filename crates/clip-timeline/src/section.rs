@@ -219,9 +219,14 @@ impl Section {
     fn automation(&self, row: &mut Track, original: &Track, shift: f64) -> Result<(), String> {
         self.transfer_sources(shift, &mut row.effects, &original.effects)?;
         let edits = original.spectral.edits.iter().filter_map(|e| {
-            let start = e.start.max(self.time.start) + shift;
-            let end = e.end.min(self.time.end) + shift;
-            (start < end).then_some(Edit { start, end, ..*e })
+            let start = e.start.max(self.time.start);
+            let end = e.end.min(self.time.end);
+            (start < end).then(|| {
+                let mut result = e.fragment(start, end);
+                result.start += shift;
+                result.end += shift;
+                result
+            })
         });
         if !original.spectral.edits.is_empty() {
             let span = (self.time.start + shift)..(self.time.end + shift);
@@ -329,22 +334,16 @@ fn exclude(edits: &mut Vec<Edit>, time: &Range<f64>) -> Result<(), String> {
         return Ok(());
     }
     let mut kept = Vec::with_capacity(edits.len());
-    for &e in edits.iter() {
+    for e in edits.iter() {
         if e.end <= time.start || e.start >= time.end {
-            kept.push(e);
+            kept.push(e.clone());
             continue;
         }
         if e.start < time.start {
-            kept.push(Edit {
-                end: time.start,
-                ..e
-            });
+            kept.push(e.fragment(e.start, time.start));
         }
         if e.end > time.end {
-            kept.push(Edit {
-                start: time.end,
-                ..e
-            });
+            kept.push(e.fragment(time.end, e.end));
         }
     }
     if kept.len() > MAX_EDITS {

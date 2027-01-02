@@ -68,8 +68,8 @@ impl Spectrum {
     }
     fn current(&self, t: &Track) -> Option<Edit> {
         self.selected
-            .and_then(|i| t.spectral.edits.get(i).copied())
-            .or(self.draft)
+            .and_then(|i| t.spectral.edits.get(i).cloned())
+            .or_else(|| self.draft.clone())
     }
     fn select(&mut self, index: Option<usize>) {
         self.draft = None;
@@ -138,16 +138,12 @@ impl Studio {
             return;
         };
         let high = self.doc.project().rate as f32 / 2.;
-        let edit = Edit {
+        let edit = Edit::rectangle(
             start,
             end,
-            low_hz: band[0].unwrap_or_default() as f32,
-            high_hz: band[1].map_or(high, |v| v as f32).min(high),
-            action: Action::Gain(-9.),
-            fade_ms: 6.,
-            feather_hz: 12.,
-            enabled: true,
-        };
+            band[0].unwrap_or_default() as f32,
+            band[1].map_or(high, |v| v as f32).min(high),
+        );
         if !edit.valid() {
             return;
         }
@@ -170,7 +166,11 @@ impl Studio {
 
     pub(super) fn spectrum_keys(&mut self, ctx: &Context) {
         let key = |k| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, k));
-        if key(Key::Delete) || key(Key::Backspace) {
+        let delete = key(Key::Delete) || key(Key::Backspace);
+        if self.spectrum.reduction.open || self.spectrum.drag.is_some() {
+            return;
+        }
+        if delete {
             if self.spectrum.selected.is_some() {
                 self.remove_mask();
             } else {
@@ -238,10 +238,10 @@ impl Studio {
             .cache
             .draw(ui, plane.axis, plane.scale, source, ink);
         self.mask_gestures(ui, plane, t, ink);
-        for (i, &edit) in t.spectral.edits.iter().enumerate() {
+        for (i, edit) in t.spectral.edits.iter().enumerate() {
             plane.draw(ui, edit, self.spectrum.selected == Some(i), false, ink);
         }
-        if let Some(draft) = self.spectrum.draft {
+        if let Some(draft) = &self.spectrum.draft {
             plane.draw(ui, draft, true, true, ink);
         }
         let time = self.audition.as_ref().map_or(self.cursor, Playback::cursor);
@@ -347,11 +347,11 @@ impl Studio {
             }
             self.spectrum.drag = Some(drag);
         }
-        if let Some(drag) = self.spectrum.drag
+        if let Some(drag) = &self.spectrum.drag
             && let Some(edit) = drag.value(p, pos)
         {
             if let Some(i) = self.spectrum.selected {
-                if t.spectral.edits.get(i).is_some_and(|&v| v != edit) {
+                if t.spectral.edits.get(i).is_some_and(|v| *v != edit) {
                     self.put_mask(t.id, edit);
                 }
             } else {
@@ -420,6 +420,7 @@ impl Studio {
         };
         let edit = self.spectrum.current(track);
         let range = edit
+            .as_ref()
             .map(|e| (e.start, e.end))
             .or(self.selection)
             .unwrap_or_else(|| {
@@ -471,7 +472,9 @@ impl Studio {
                     return;
                 };
                 if matches!(mode, Listen::Band) {
-                    e.action = Action::Isolate;
+                    // Listen to what a deletion removes. This also silences
+                    // the unselected channel and respects both edge fades.
+                    e.action = Action::Delete;
                 }
                 if matches!(mode, Listen::Removed) && e.action == Action::Gain(0.) {
                     return;
@@ -483,7 +486,7 @@ impl Studio {
         p.time_warp = None;
         source.release_unused_media();
         let mut runtime = super::signal::Runtime::default();
-        if matches!(mode, Listen::Removed | Listen::Noise) {
+        if matches!(mode, Listen::Band | Listen::Removed | Listen::Noise) {
             runtime.removed = Some(id);
         }
         let plan = Plan {

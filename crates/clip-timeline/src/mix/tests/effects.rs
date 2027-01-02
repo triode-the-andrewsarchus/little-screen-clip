@@ -135,6 +135,7 @@ fn gain_and_removed_audition_use_identical_timing_and_leave_other_regions_alone(
         low_hz: 1400.,
         high_hz: 1600.,
         fade_ms: 4.,
+        brush: Default::default(),
         feather_hz: 25.,
         action: Action::Delete,
         enabled: true,

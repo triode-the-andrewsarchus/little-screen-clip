@@ -25,7 +25,7 @@ impl Plane {
             .hz(((r.bottom() - y) / r.height()).clamp(0., 1.))
             .clamp(0., self.rate as f32 * 0.5)
     }
-    pub fn rect(self, e: Edit) -> Rect {
+    pub fn rect(self, e: &Edit) -> Rect {
         Rect::from_min_max(
             pos2(self.axis.x(e.start), self.y(e.high_hz)),
             pos2(self.axis.x(e.end), self.y(e.low_hz)),
@@ -34,7 +34,7 @@ impl Plane {
     pub fn hit(self, edits: &[Edit], p: Pos2) -> Option<usize> {
         edits
             .iter()
-            .rposition(|e| self.rect(*e).expand(4.).contains(p))
+            .rposition(|e| self.rect(e).expand(4.).contains(p))
     }
     pub fn grid(self, ui: &Ui, ink: Ink) {
         let r = self.axis.rect;
@@ -62,7 +62,7 @@ impl Plane {
             super::surface::scale_label(&painter, r, y, label, ink);
         }
     }
-    pub fn draw(self, ui: &Ui, edit: Edit, active: bool, draft: bool, ink: Ink) {
+    pub fn draw(self, ui: &Ui, edit: &Edit, active: bool, draft: bool, ink: Ink) {
         let r = self.rect(edit);
         let rect = r.intersect(self.axis.rect);
         if !rect.is_positive() {
@@ -132,7 +132,6 @@ impl Plane {
     }
 }
 
-#[derive(Clone, Copy)]
 pub(super) struct Drag {
     start: Pos2,
     initial: Option<Edit>,
@@ -140,9 +139,9 @@ pub(super) struct Drag {
 }
 impl Drag {
     pub fn new(p: Plane, start: Pos2, edit: Option<Edit>) -> Self {
-        let initial = edit.filter(|e| p.rect(*e).expand(5.).contains(start));
+        let initial = edit.filter(|e| p.rect(e).expand(5.).contains(start));
         let mut sides = [false; 4];
-        if let Some(e) = initial {
+        if let Some(e) = &initial {
             let r = p.rect(e);
             let (x, y) = (start.x, start.y);
             sides = [
@@ -158,7 +157,7 @@ impl Drag {
             sides,
         }
     }
-    pub fn cursor(self) -> CursorIcon {
+    pub fn cursor(&self) -> CursorIcon {
         if self.initial.is_none() {
             return CursorIcon::Crosshair;
         }
@@ -171,9 +170,9 @@ impl Drag {
             _ => CursorIcon::Grab,
         }
     }
-    pub fn value(self, p: Plane, pos: Pos2) -> Option<Edit> {
+    pub fn value(&self, p: Plane, pos: Pos2) -> Option<Edit> {
         let (x, y) = (p.t(pos.x), p.hz(pos.y));
-        let mut e = if let Some(e) = self.initial {
+        let mut e = if let Some(e) = self.initial.clone() {
             if self.sides.contains(&true) {
                 let [left, right, top, bottom] = self.sides;
                 Edit {
@@ -187,16 +186,7 @@ impl Drag {
                 self.shift(p, pos, e)
             }
         } else {
-            Edit {
-                start: p.t(self.start.x),
-                end: x,
-                low_hz: p.hz(self.start.y),
-                high_hz: y,
-                action: Action::Gain(-9.),
-                fade_ms: 6.,
-                feather_hz: 12.,
-                enabled: true,
-            }
+            Edit::rectangle(p.t(self.start.x), x, p.hz(self.start.y), y)
         };
         if e.start > e.end {
             std::mem::swap(&mut e.start, &mut e.end);
@@ -207,7 +197,7 @@ impl Drag {
         (e.valid() && e.end - e.start >= 1. / p.rate as f64 && e.high_hz - e.low_hz >= 1.)
             .then_some(e)
     }
-    fn shift(self, p: Plane, pos: Pos2, mut e: Edit) -> Edit {
+    fn shift(&self, p: Plane, pos: Pos2, mut e: Edit) -> Edit {
         let dt = p.t(pos.x) - p.t(self.start.x);
         e.start += dt;
         e.end += dt;

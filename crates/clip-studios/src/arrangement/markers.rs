@@ -351,7 +351,7 @@ impl Studio {
         self.marker = Some(Draft::new(self.doc.project(), a, b, vec![]));
     }
 
-    pub(super) fn new_band_label(&mut self, e: clip_timeline::spectral::Edit) {
+    pub(super) fn new_band_label(&mut self, e: &clip_timeline::spectral::Edit) {
         let mut draft = Draft::new(self.doc.project(), e.start, e.end, vec![]);
         draft.label.band = [Some(e.low_hz.into()), Some(e.high_hz.into())];
         self.marker = Some(draft);
