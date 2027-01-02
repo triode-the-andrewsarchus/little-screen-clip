@@ -1,6 +1,6 @@
 //! Track settings follow the selection. The same strip continues into
 //! instruments, inserts, gain and bus routing, in signal order.
-use super::{Ink, Studio};
+use super::{Automation, Ink, Studio};
 use crate::icons::Icon;
 use clip_timeline::{Anchor, Clip, Id, Kind, PanLaw, Send, Shape, Track};
 use egui::{ComboBox, DragValue, Rect, RichText, ScrollArea, Sense, Ui, UiBuilder};
@@ -212,8 +212,13 @@ impl Studio {
             }
         });
         ui.horizontal_wrapped(|ui| {
-            ui.toggle_value(&mut self.automation, "Volume points")
-                .on_hover_text("Click to add, drag to move, right-click to delete");
+            if ui
+                .selectable_label(self.automation == Automation::Volume, "Volume points")
+                .on_hover_text("Click to add, drag to move, right-click to delete")
+                .clicked()
+            {
+                self.automation.toggle(Automation::Volume);
+            }
             let mut shape = t.volume.shape;
             ComboBox::from_id_salt("volume_shape")
                 .width(82.)
@@ -415,6 +420,12 @@ impl Studio {
         let p = self.doc.snapshot();
         let info = p.project.render_for(c.source);
         ui.horizontal_wrapped(|ui| {
+            let lane = Automation::Region(c.id);
+            if ui.selectable_label(self.automation == lane, "Clip envelope")
+                .on_hover_text("Draw gain on this waveform. Points stay with the sound through trimming, stretching and reversing. Alt bypasses snap. Right-click deletes a point.")
+                .clicked() {
+                self.automation.toggle(lane);
+            }
             let action = if info.is_some() {
                 "Re-render ARA2…"
             } else {

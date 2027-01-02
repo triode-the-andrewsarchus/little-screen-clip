@@ -167,7 +167,7 @@ impl Studio {
             self.roll.focus(id, &t.sequence);
             self.track = Some(id);
             self.clip = None;
-            self.automation = false;
+            self.automation = super::Automation::Off;
             self.selection = None;
             self.status.clear();
         }

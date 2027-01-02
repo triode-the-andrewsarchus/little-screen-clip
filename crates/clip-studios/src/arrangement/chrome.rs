@@ -1,5 +1,5 @@
 use super::{
-    Studio,
+    Automation, Studio,
     files::Purpose,
     input::Target,
     output::Format,
@@ -37,7 +37,7 @@ impl Studio {
             self.view.toggle_snap();
         }
         if key(none, Key::A) {
-            self.automation = !self.automation;
+            self.automation.toggle_draw();
         }
         if let Some(track) = self.roll.active() {
             self.note_keys(ctx, track);
@@ -380,18 +380,11 @@ impl Studio {
             self.duplicate(ui.input(|i| i.modifiers.shift));
         }
         if ui
-            .selectable_label(
-                self.automation,
-                if self.rack.lane.is_some() {
-                    "Parameter"
-                } else {
-                    "Volume"
-                },
-            )
-            .on_hover_text("Draw track automation  ·  A. Click to return to volume.")
+            .selectable_label(self.automation != Automation::Off, self.automation.label())
+            .on_hover_text("Toggle automation  ·  A. Choose a region or a device in the inspector to draw its own curve.")
             .clicked()
         {
-            self.automation = self.rack.lane.take().is_some() || !self.automation;
+            self.automation.toggle_draw();
         }
         if ink
             .icon(ui, Icon::ZoomFit, "Fit all  ·  F", false, true)

@@ -212,7 +212,10 @@ impl Clip {
             cents: 0.,
             reverse: false,
             gain: 1.,
-            envelope: Curve::default(),
+            envelope: Curve {
+                shape: crate::Shape::Log,
+                points: Vec::new(),
+            },
             fade_in: 0.,
             fade_out: 0.,
             fade_skip: [0.; 2],

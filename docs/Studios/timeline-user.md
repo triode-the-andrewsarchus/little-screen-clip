@@ -47,7 +47,8 @@ Choose the external send track separately in **I/O**. Program changes and contro
 ## Shape the sound
 
 - In **Sample pads**, drop audio on a pad or double-click it. Tap near the top to hit harder. Add layers and choose **Split velocity evenly**, or set each layer's key and velocity ranges. Use the same nonzero choke group for sounds that cut each other off. Drag pads to swap sounds while leaving the pattern in place.
-- Choose **Volume** or press **A** for automation. Add or drag points on the track. Right-click removes a point. The inspector sets interpolation, EQ, level, pan and the output bus. A pre-fader send ignores changes to the track fader. A post-fader send follows them.
+- Select a region and choose **Clip envelope** to draw gain on its waveform. Drag a point to move it, hold **Alt** for free timing, or right-click to remove it. The points follow the sound through trimming, stretching, and reversing. Linked copies share the edits. Press **A** to finish.
+- Choose **Volume** or press **A** for track automation. Add or drag points on the track. Right-click removes a point. The inspector sets interpolation, EQ, level, pan and the output bus. A pre-fader send ignores changes to the track fader. A post-fader send follows them.
 - Choose **+ Plug-in** to add a device. Instruments can overlap in key or velocity. Effects process audio down the strip. Drag the strip boundary to resize it. Pop out an editor, pin it to keep it visible across track changes, or choose **Dock**. A parameter lock overrides the value for the selected notes and releases it at the end of the gate.
 
 ## Save and export

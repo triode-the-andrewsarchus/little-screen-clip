@@ -23,6 +23,7 @@ mod transfer;
 pub use input::{Opened, open, project_path};
 
 use crate::file_source::FileSource;
+use arrange::Automation;
 use clip_timeline::{Id, Kind, Session};
 use document::Document;
 use egui::{Context, Ui};
@@ -44,7 +45,7 @@ pub struct Studio {
     track: Option<Id>,
     clip: Option<Id>,
     cut_choice: Option<(Id, usize)>,
-    automation: bool,
+    automation: Automation,
     cursor: f64,
     home: f64,
     selection: Option<(f64, f64)>,
@@ -92,7 +93,7 @@ impl Studio {
             track,
             clip: None,
             cut_choice: None,
-            automation: false,
+            automation: Automation::Off,
             cursor,
             home: cursor,
             selection: None,
@@ -288,6 +289,9 @@ impl Studio {
             self.track = p.tracks.first().map(|t| t.id);
         }
         self.clip = self.clip.filter(|id| p.clip(*id).is_some());
+        if !self.automation.available(p, self.clip) {
+            self.automation = Automation::Off;
+        }
     }
     fn select_track(&mut self, id: Id) {
         if self.track != Some(id) {

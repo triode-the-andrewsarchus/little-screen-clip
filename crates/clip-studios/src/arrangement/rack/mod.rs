@@ -17,7 +17,6 @@ pub(super) struct Rack {
     tiles: BTreeMap<Id, Tile>,
     focus: BTreeMap<Id, Id>,
     center: Option<Id>,
-    pub(super) lane: Option<(Id, Id, u32)>,
     probe: Option<load::Probe>,
 }
 

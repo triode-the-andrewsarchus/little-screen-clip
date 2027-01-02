@@ -1,6 +1,7 @@
 //! The generic panel is available for every device, including devices
 //! without an embeddable window. Parameter values stay in the native units.
 use super::{Id, Ink, Slot, Studio, Track};
+use crate::arrangement::Automation;
 use clip_timeline::{Lock, Parameter, Point};
 use egui::{ComboBox, DragValue, Slider, Ui};
 use std::collections::BTreeSet;
@@ -129,7 +130,7 @@ impl Studio {
         {
             return;
         }
-        let active = self.rack.lane == Some((t.id, s.id, p.id));
+        let lane = Automation::Parameter(t.id, s.id, p.id);
         let cursor = self.cursor;
         let curve = s.automation.get(&p.id);
         if let Some(c) = curve.filter(|c| !c.points.is_empty()) {
@@ -141,14 +142,13 @@ impl Studio {
         }
         ui.horizontal_wrapped(|ui| {
             if ui
-                .selectable_label(self.automation && active, "Draw")
+                .selectable_label(self.automation == lane, "Draw")
                 .on_hover_text(
                     "Edit this parameter on the track. Right-click a breakpoint to delete it.",
                 )
                 .clicked()
             {
-                self.automation = !active || !self.automation;
-                self.rack.lane = self.automation.then_some((t.id, s.id, p.id));
+                self.automation.toggle(lane);
             }
             if ui
                 .small_button("+ Point")
@@ -161,8 +161,7 @@ impl Studio {
                         .or_default()
                         .set(Point::new(cursor, value as f32))
                 });
-                self.automation = true;
-                self.rack.lane = Some((t.id, s.id, p.id));
+                self.automation = lane;
             }
             if curve.is_some() && ui.small_button("Clear lane").clicked() {
                 self.change_slot(t.id, s.id, |v| {

@@ -11,6 +11,7 @@ use clip_timeline::{Id, Kind, Track};
 use egui::{
     Align, Align2, Layout, PointerButton, Rect, RichText, Sense, Ui, UiBuilder, pos2, vec2,
 };
+pub(super) use envelope::Automation;
 pub(super) use gestures::Drag;
 
 pub(super) const RULER: f32 = 55.;

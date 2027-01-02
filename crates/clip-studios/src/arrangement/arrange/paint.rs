@@ -1,4 +1,4 @@
-use super::{Axis, Ink, Studio, text};
+use super::{Automation, Axis, Ink, Studio, envelope::Lane, text, timecode};
 use clip_timeline::{Audio, Clip, Kind, Session, Track};
 use egui::{Align2, Color32, Mesh, Rect, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 
@@ -31,7 +31,9 @@ impl Studio {
         if t.kind == Kind::Instrument {
             notes(ui, lane, session, t, tint, ink, &self.live);
         }
-        let alpha = if self.automation { 0.32 } else { 1. };
+        let active = self.automation != Automation::Off;
+        let curve = self.automation.lane(t);
+        let alpha = if active && curve.is_some() { 0.32 } else { 1. };
         for c in &t.clips {
             if c.end() < lane.left || c.start > lane.right() {
                 continue;
@@ -44,67 +46,81 @@ impl Studio {
             let muted = c.muted || t.mute;
             let color = if muted { ink.dim } else { shade }.gamma_multiply(alpha);
             region(ui, lane, c, picked, color, ink);
-            waveform(ui, lane, c, audio, color);
-            if !self.automation && !c.cuts.is_empty() {
+            waveform(ui, lane, c, audio, color, !active);
+            if !active && !c.cuts.is_empty() {
                 super::super::cuts::markers(ui, lane, c, ink);
             }
         }
-        if self.automation || !t.volume.points.is_empty() {
-            self.draw_envelope(ui, lane, t, ink);
-        }
-    }
-    fn draw_envelope(&self, ui: &Ui, lane: Axis, t: &Track, ink: Ink) {
-        let p = ui.painter();
-        let control = self.envelope(t);
-        let bright = self.automation && self.track == Some(t.id);
-        let color = ink
-            .warm
-            .gamma_multiply(if self.automation { 1. } else { 0.45 });
-        if self.automation {
-            let y = control.mapping.y(lane.rect, control.base);
-            p.hline(lane.rect.x_range(), y, (1., ink.text.gamma_multiply(0.28)));
-            text(
-                ui,
-                Rect::from_min_size(
-                    pos2(lane.rect.left() + 4., y - 16.),
-                    vec2(lane.rect.width() - 8., 16.),
-                ),
-                Align2::LEFT_CENTER,
-                control.label,
-                11.,
-                ink.soft,
-            );
-        }
-        let points = (0..=lane.rect.width().ceil() as usize)
-            .step_by(2)
-            .map(|i| {
-                let x = lane.rect.left() + i as f32;
-                pos2(
-                    x,
-                    control
-                        .mapping
-                        .y(lane.rect, control.curve.at(lane.time(x), control.base)),
-                )
-            })
-            .collect();
-        p.add(Shape::line(
-            points,
-            Stroke::new(if bright { 2. } else { 1.25 }, color),
-        ));
-        if self.automation {
-            for point in control
-                .curve
-                .points
-                .iter()
-                .filter(|p| p.time >= lane.left && p.time <= lane.right())
-            {
-                let pos = pos2(
-                    lane.x(point.time),
-                    control.mapping.y(lane.rect, point.value),
-                );
-                p.circle(pos, 4., color, Stroke::new(1., ink.panel));
+        if let Some(control) = curve {
+            let bounds = control.bounds(lane);
+            if bounds.is_positive() {
+                let bright = active && self.track == Some(t.id);
+                draw_envelope(ui, lane, &control, ink, active, bright);
             }
         }
+    }
+}
+
+fn draw_envelope(ui: &Ui, lane: Axis, control: &Lane<'_>, ink: Ink, active: bool, bright: bool) {
+    let p = ui.painter();
+    let bounds = control.bounds(lane);
+    let color = ink.warm.gamma_multiply(if active { 1. } else { 0.45 });
+    if active {
+        let y = control.mapping.y(lane.rect, control.base);
+        p.hline(bounds.x_range(), y, (1., ink.text.gamma_multiply(0.28)));
+        text(
+            ui,
+            Rect::from_min_size(
+                pos2(bounds.left() + 4., (y - 25.).max(bounds.top())),
+                vec2(bounds.width() - 8., 16.),
+            ),
+            Align2::LEFT_CENTER,
+            control.label,
+            11.,
+            ink.soft,
+        );
+    }
+    let points = (0..=bounds.width().ceil() as usize)
+        .map(|i| {
+            let x = (bounds.left() + i as f32).min(bounds.right());
+            let value = control.curve.at(control.local(lane.time(x)), control.base);
+            pos2(x, control.mapping.y(lane.rect, value))
+        })
+        .collect();
+    p.add(Shape::line(
+        points,
+        Stroke::new(if bright { 2. } else { 1.25 }, color),
+    ));
+    if !active {
+        return;
+    }
+    for i in control.visible(lane) {
+        let pos = control.position(lane, control.curve.points[i]);
+        p.circle(pos, 4., color, Stroke::new(1., ink.panel));
+    }
+    if let Some(pos) = ui
+        .input(|i| i.pointer.hover_pos())
+        .filter(|pos| bounds.contains(*pos))
+    {
+        let (at, value) = if let Some(i) = control.nearest(lane, pos) {
+            let point = control.curve.points[i];
+            (control.timeline(point.time), point.value)
+        } else {
+            (lane.time(pos.x), control.mapping.value(lane.rect, pos.y))
+        };
+        let label = format!("{}   {}", timecode(at), control.mapping.describe(value));
+        let size = vec2(159., 18.);
+        let center = if pos.x < lane.rect.center().x {
+            pos.x + 94.
+        } else {
+            pos.x - 94.
+        };
+        let hint = Rect::from_center_size(
+            pos2(center, pos.y.clamp(bounds.top() + 9., bounds.bottom() - 9.)),
+            size,
+        );
+        p.rect_filled(hint, 3, ink.panel);
+        text(ui, hint, Align2::CENTER_CENTER, label, 12., ink.text);
     }
 }
 
@@ -159,7 +175,7 @@ fn region(ui: &Ui, lane: Axis, c: &Clip, picked: bool, color: Color32, ink: Ink)
     }
 }
 
-fn waveform(ui: &Ui, lane: Axis, c: &Clip, audio: &Audio, color: Color32) {
+fn waveform(ui: &Ui, lane: Axis, c: &Clip, audio: &Audio, color: Color32, show_gain: bool) {
     let mut bounds = lane.range(c.start, c.end());
     bounds.min.y += 22.;
     bounds.max.y -= 3.;
@@ -177,7 +193,7 @@ fn waveform(ui: &Ui, lane: Axis, c: &Clip, audio: &Audio, color: Color32) {
         let a = (c.source_time(time) * rate).max(0.);
         let b = (c.source_time(lane.time(x as f32 + 1.).clamp(c.start, c.end())) * rate).max(0.);
         let gain = c.fades(time) * c.gain * c.envelope.at(a / rate, 1.);
-        if c.fade_in + c.fade_out > 0. || !c.envelope.points.is_empty() {
+        if show_gain && (c.fade_in + c.fade_out > 0. || !c.envelope.points.is_empty()) {
             envelope.push(pos2(
                 x as f32,
                 bounds.bottom() - bounds.height() * gain.min(1.),

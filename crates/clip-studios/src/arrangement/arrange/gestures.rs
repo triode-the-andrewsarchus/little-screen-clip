@@ -1,4 +1,4 @@
-use super::{Rows, Studio, envelope::Mapping};
+use super::{Automation, Rows, Studio, envelope};
 use crate::arrangement::{cuts, input::Target};
 use clip_timeline::{Clip, Id, Kind, Point, Track};
 use egui::{CursorIcon, PointerButton, Pos2, Response, Ui};
@@ -12,7 +12,7 @@ pub(in crate::arrangement) enum Drag {
         from: f64,
     },
     Envelope {
-        mapping: Mapping,
+        mode: Automation,
         track: Id,
         index: usize,
     },
@@ -93,8 +93,16 @@ impl Studio {
         let row = rows.row(pos.y);
         let track = row.and_then(|i| self.doc.project().tracks.get(i));
         let shift = ui.input(|i| i.modifiers.shift);
-        let cursor = if self.automation {
-            CursorIcon::Crosshair
+        let cursor = if self.automation != Automation::Off {
+            if row.zip(track).is_some_and(|(i, t)| {
+                self.automation
+                    .lane(t)
+                    .is_some_and(|c| c.bounds(rows.lane(i)).contains(pos))
+            }) {
+                CursorIcon::Crosshair
+            } else {
+                CursorIcon::Default
+            }
         } else if let (Some(i), Some(c)) = (row, track.and_then(|t| clip_at(t, time))) {
             if cuts::hit(c, rows.lane(i), pos).is_some() {
                 CursorIcon::PointingHand
@@ -114,19 +122,29 @@ impl Studio {
         }
     }
 
-    fn click_lane(&mut self, ui: &Ui, r: &Response, rows: Rows, pos: Pos2) {
-        let at = rows.axis.time(pos.x);
-        let time = self.snap(ui, at);
-        let from_body = rows.axis.rect.top() - pos.y;
-        if (0. ..=22.).contains(&from_body)
+    fn click_label_lane(
+        &mut self,
+        ui: &Ui,
+        r: &Response,
+        axis: super::Axis,
+        pos: Pos2,
+        time: f64,
+    ) -> bool {
+        let from_body = axis.rect.top() - pos.y;
+        (0. ..=22.).contains(&from_body)
             && self.marker_click(
                 ui,
-                rows.axis,
+                axis,
                 pos.x,
                 time,
                 r.secondary_clicked() || r.double_clicked(),
             )
-        {
+    }
+
+    fn click_lane(&mut self, ui: &Ui, r: &Response, rows: Rows, pos: Pos2) {
+        let at = rows.axis.time(pos.x);
+        let time = self.snap(ui, at);
+        if self.click_label_lane(ui, r, rows.axis, pos, time) {
             return;
         }
         let Some((index, track)) = rows
@@ -144,8 +162,15 @@ impl Studio {
         let cut = clip.and_then(|c| cuts::hit(c, rows.lane(index), pos));
         let instrument = track.kind == Kind::Instrument;
         self.select_track(id);
-        if self.automation {
-            self.envelope_edit(ui, pos, rows, index, r.secondary_clicked());
+        if self.automation != Automation::Off {
+            if !self.envelope_edit(ui, pos, rows, index, r.secondary_clicked())
+                && matches!(self.automation, Automation::Region(_))
+                && r.clicked()
+            {
+                self.clip = hit;
+                self.automation = hit.map_or(Automation::Off, Automation::Region);
+                self.seek(time);
+            }
             self.drag = None;
             return;
         }
@@ -183,7 +208,7 @@ impl Studio {
             self.select_track(id);
         }
         if let (Some(index), Some(_)) = (row, id)
-            && self.automation
+            && self.automation != Automation::Off
         {
             self.envelope_edit(ui, pos, rows, index, false);
             return;
@@ -209,38 +234,79 @@ impl Studio {
         }
     }
 
-    fn envelope_edit(&mut self, ui: &Ui, pos: Pos2, rows: Rows, index: usize, remove: bool) {
+    fn envelope_edit(
+        &mut self,
+        ui: &Ui,
+        pos: Pos2,
+        rows: Rows,
+        index: usize,
+        remove: bool,
+    ) -> bool {
         let lane = rows.lane(index);
-        let at = self.snap(ui, lane.time(pos.x));
         let t = &self.doc.project().tracks[index];
         let track = t.id;
-        let control = self.envelope(t);
-        let mapping = control.mapping;
-        let near = control.curve.points.iter().position(|p| {
-            (lane.x(p.time) - pos.x).abs() < 8.
-                && (mapping.y(lane.rect, p.value) - pos.y).abs() < 8.
-        });
-        if remove && near.is_none() {
-            return;
-        }
-        let Some(volume) = mapping.edit(&mut self.doc.edit().project.tracks[index]) else {
-            return;
+        let mode = self.automation;
+        let Some(control) = mode.lane(t) else {
+            return false;
         };
+        if !control
+            .bounds(lane)
+            .expand2(egui::vec2(4., 0.))
+            .contains(pos)
+        {
+            return false;
+        }
+        let near = control.nearest(lane, pos);
         if remove {
             if let Some(i) = near {
-                volume.points.remove(i);
+                mode.edit(&mut self.doc.edit().project, track, |curve| {
+                    curve.points.remove(i)
+                });
             }
-        } else {
-            let index = near.unwrap_or_else(|| {
-                volume.set(Point::new(at, mapping.value(lane.rect, pos.y)));
-                volume.points.partition_point(|p| p.time < at)
-            });
-            self.drag = Some(Drag::Envelope {
-                track,
-                index,
-                mapping,
-            });
+            return true;
         }
+        let point = Point::new(
+            control.local(self.snap(ui, lane.time(pos.x))),
+            control.mapping.value(lane.rect, pos.y),
+        );
+        let i = near.or_else(|| {
+            mode.edit(&mut self.doc.edit().project, track, |curve| {
+                envelope::place(curve, point)
+            })
+        });
+        self.drag = i.map(|index| Drag::Envelope { track, mode, index });
+        true
+    }
+
+    fn draw_point(
+        &mut self,
+        rows: Rows,
+        mode: Automation,
+        track: Id,
+        index: usize,
+        time: f64,
+        y: f32,
+    ) {
+        let Some((i, t)) = self
+            .doc
+            .project()
+            .tracks
+            .iter()
+            .enumerate()
+            .find(|(_, t)| t.id == track)
+        else {
+            return;
+        };
+        let Some(control) = mode.lane(t) else {
+            return;
+        };
+        let point = Point::new(
+            control.local(time),
+            control.mapping.value(rows.lane(i).rect, y),
+        );
+        mode.edit(&mut self.doc.edit().project, track, |curve| {
+            envelope::move_point(&mut curve.points, index, point)
+        });
     }
     fn change_edit(&mut self, ui: &Ui, pos: Pos2, rows: Rows) {
         let Some(drag) = self.drag.take() else { return };
@@ -266,32 +332,8 @@ impl Studio {
                     .map_or(*row, |t| t.id);
                 self.move_clip(ui, original, *mode, target, at - *from);
             }
-            Drag::Envelope {
-                track,
-                index,
-                mapping,
-            } => {
-                if let Some(row) = self
-                    .doc
-                    .project()
-                    .tracks
-                    .iter()
-                    .position(|t| t.id == *track)
-                {
-                    let lane = rows.lane(row);
-                    let Some(curve) = mapping.edit(&mut self.doc.edit().project.tracks[row]) else {
-                        return;
-                    };
-                    let points = &mut curve.points;
-                    if *index < points.len() {
-                        let a = index
-                            .checked_sub(1)
-                            .map_or(f64::NEG_INFINITY, |k| points[k].time);
-                        let b = points.get(*index + 1).map_or(f64::INFINITY, |p| p.time);
-                        points[*index] =
-                            Point::new(time.clamp(a, b), mapping.value(lane.rect, pos.y));
-                    }
-                }
+            Drag::Envelope { track, index, mode } => {
+                self.draw_point(rows, *mode, *track, *index, time, pos.y);
             }
         }
         self.drag = Some(drag);
