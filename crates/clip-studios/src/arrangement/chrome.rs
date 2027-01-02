@@ -60,17 +60,8 @@ impl Studio {
         if key(Modifiers::NONE, Key::S) || key(Modifiers::COMMAND, Key::E) {
             self.split();
         }
-        if key(Modifiers::COMMAND | Modifiers::SHIFT, Key::D) {
-            self.duplicate(true);
-        } else if key(Modifiers::COMMAND, Key::D) {
-            self.duplicate(false);
-        }
-        if key(Modifiers::NONE, Key::Delete)
-            && let Some(id) = self.clip.take()
-        {
-            for t in &mut self.doc.edit().project.tracks {
-                t.clips.retain(|c| c.id != id);
-            }
+        if let Some(action) = super::transfer::Transfer::shortcut(ctx) {
+            self.transfer(action);
         }
     }
     fn escape(&mut self, close: &mut bool) {
@@ -99,17 +90,6 @@ impl Studio {
             self.clip = Some(right);
         } else {
             self.warning = Some("Place the playhead inside the region to cut.".into());
-        }
-    }
-    fn duplicate(&mut self, linked: bool) {
-        if let Some((a, b)) = self.selection {
-            self.doc.edit().project.repeat_range(a, b, b, linked);
-            self.selection = Some((b, b + (b - a)));
-        } else if let Some(id) = self.clip
-            && let Some(c) = self.doc.project().clip(id)
-        {
-            let to = c.end();
-            self.clip = self.doc.edit().project.duplicate(id, to, linked);
         }
     }
     fn toggle_loop(&mut self) {
@@ -248,6 +228,7 @@ impl Studio {
     }
     fn file_menu(&mut self, ui: &mut Ui) {
         ui.menu_button("Timeline", |ui| {
+            ui.menu_button("Edit arrangement", |ui| self.transfer_menu(ui));
             if ui.button("Import audio or MIDI…     Ctrl I").clicked() {
                 self.import_dialog();
                 ui.close();

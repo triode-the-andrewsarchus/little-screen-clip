@@ -57,12 +57,19 @@ impl Document {
         !self.redo.is_empty()
     }
 
-    /// Call only after an interaction changes something. A single pointer
-    /// drag is a single undo step, even across many display frames.
-    pub fn edit(&mut self) -> &mut Session {
+    fn begin(&mut self) {
         self.gesture.get_or_insert_with(|| self.current.clone());
         self.current.id = self.next;
         self.next += 1;
+    }
+    /// A whole gesture is one undo step. Prepared revisions can be moved
+    /// in without a second copy of all the prior note and clip metadata.
+    pub fn replace(&mut self, next: Session) {
+        self.begin();
+        self.current.data = Arc::new(next);
+    }
+    pub fn edit(&mut self) -> &mut Session {
+        self.begin();
         Arc::make_mut(&mut self.current.data)
     }
     pub fn track(&mut self, id: Id) -> Option<&mut clip_timeline::Track> {

@@ -12,6 +12,8 @@ pub use device::{Device, Parameter, Slot};
 pub mod performance;
 pub mod pitch;
 pub mod rhythm;
+mod section;
+pub use section::Section;
 mod sequence;
 pub use sequence::*;
 mod media;

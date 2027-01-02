@@ -1,6 +1,7 @@
 use super::{Id, Note, Studio};
+use crate::arrangement::transfer::Transfer;
 use clip_timeline::{Track, rhythm::Pulse};
-use egui::{Context, Event, Key, Modifiers, Ui};
+use egui::{Context, Key, Modifiers, Ui};
 
 #[derive(Clone, Copy)]
 enum Command {
@@ -22,12 +23,6 @@ impl Command {
         let none = Modifiers::NONE;
         let keyboard = [
             (cmd, Key::A, Self::Select),
-            (cmd, Key::D, Self::Duplicate),
-            (cmd, Key::C, Self::Copy),
-            (cmd, Key::X, Self::Cut),
-            (cmd, Key::V, Self::Paste),
-            (none, Key::Delete, Self::Delete),
-            (none, Key::Backspace, Self::Delete),
             (none, Key::Q, Self::Quantize),
             (cmd, Key::ArrowUp, Self::Transpose(1, true)),
             (cmd, Key::ArrowDown, Self::Transpose(-1, true)),
@@ -36,18 +31,19 @@ impl Command {
             (none, Key::ArrowLeft, Self::Nudge(-1)),
             (none, Key::ArrowRight, Self::Nudge(1)),
         ];
+        if let Some(action) = Transfer::shortcut(ctx) {
+            return Some(match action {
+                Transfer::Copy => Self::Copy,
+                Transfer::Cut => Self::Cut,
+                Transfer::Paste(_) => Self::Paste,
+                Transfer::Duplicate(_) => Self::Duplicate,
+                Transfer::Delete => Self::Delete,
+            });
+        }
         ctx.input_mut(|i| {
-            for (mods, key, action) in keyboard {
-                if i.consume_key(mods, key) {
-                    return Some(action);
-                }
-            }
-            i.events.iter().find_map(|event| match event {
-                Event::Copy => Some(Self::Copy),
-                Event::Cut => Some(Self::Cut),
-                Event::Paste(_) => Some(Self::Paste),
-                _ => None,
-            })
+            keyboard
+                .into_iter()
+                .find_map(|(mods, key, action)| i.consume_key(mods, key).then_some(action))
         })
     }
 }

@@ -68,11 +68,40 @@ impl Curve {
         if start.time >= end.time {
             return;
         }
-        let a = self.points.partition_point(|p| p.time < start.time);
-        let b = self.points.partition_point(|p| p.time <= end.time);
-        let incoming = Point::new(start.time, self.interpolate(a, start.time, default));
-        let outgoing = Point::new(end.time, self.interpolate(b, end.time, default));
-        self.points.splice(a..b, [incoming, start, end, outgoing]);
+        self.splice(start.time, end.time, [start, end], default);
+    }
+
+    /// Segment with explicit interior endpoint values. Keep jumps at the
+    /// edges on the side they belong to, including a held value at the cut.
+    pub(crate) fn segment(&self, start: f64, end: f64) -> Self {
+        if self.points.is_empty() || end <= start {
+            return Self::default();
+        }
+        let a = self.points.partition_point(|p| p.time <= start);
+        let b = self.points.partition_point(|p| p.time < end);
+        let mut points = Vec::with_capacity(b - a + 2);
+        points.push(Point::new(start, self.interpolate(a, start, 0.)));
+        points.extend_from_slice(&self.points[a..b]);
+        points.push(Point::new(end, self.interpolate(b, end, 0.)));
+        Self {
+            shape: self.shape,
+            points,
+        }
+    }
+
+    pub(crate) fn splice(
+        &mut self,
+        start: f64,
+        end: f64,
+        points: impl IntoIterator<Item = Point>,
+        default: f32,
+    ) {
+        let a = self.points.partition_point(|p| p.time < start);
+        let b = self.points.partition_point(|p| p.time <= end);
+        let incoming = Point::new(start, self.interpolate(a, start, default));
+        let outgoing = Point::new(end, self.interpolate(b, end, default));
+        let section = std::iter::once(incoming).chain(points).chain([outgoing]);
+        self.points.splice(a..b, section);
     }
 
     pub fn valid(&self, bounds: std::ops::RangeInclusive<f32>) -> bool {

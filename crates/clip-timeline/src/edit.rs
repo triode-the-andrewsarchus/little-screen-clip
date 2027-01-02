@@ -140,43 +140,6 @@ impl Project {
             }
         }
     }
-
-    /// Duplicate a time range in place across all rows. Only the intersecting
-    /// portions are copied. A region does not exist in a separate launcher.
-    pub fn repeat_range(&mut self, start: f64, end: f64, at: f64, linked: bool) -> Vec<Id> {
-        if end <= start {
-            return vec![];
-        }
-        let targets: Vec<_> = self
-            .tracks
-            .iter()
-            .flat_map(|t| &t.clips)
-            .filter(|c| c.start < end && c.end() > start)
-            .map(|c| (c.id, c.start))
-            .collect();
-        let mut copies = Vec::new();
-        for (id, old_start) in targets {
-            let Some(new) = self.duplicate(id, old_start, linked) else {
-                continue;
-            };
-            let c = self.clip_mut(new).unwrap();
-            c.trim(c.start.max(start), c.end().min(end), c.source_end());
-            c.start += at - start;
-            copies.push(new);
-        }
-        let labels: Vec<_> = self
-            .labels
-            .iter()
-            .filter(|l| l.start >= start && l.start < end)
-            .cloned()
-            .collect();
-        self.labels.extend(labels.into_iter().map(|mut l| {
-            l.start += at - start;
-            l.end = l.end.min(end) + at - start;
-            l
-        }));
-        copies
-    }
 }
 
 #[cfg(test)]
@@ -217,7 +180,8 @@ mod tests {
         let mut p = project();
         let original = p.tracks[0].clips[0].id;
         let detached = p.duplicate(original, 8., false).unwrap();
-        let copy = p.repeat_range(2., 3., 5., true)[0];
+        let copy = p.duplicate(original, 5., true).unwrap();
+        p.clip_mut(copy).unwrap().trim(6., 7., 4.);
         p.clip_mut(copy).unwrap().gain = 0.25;
         p.propagate(copy);
         assert!(p.relocate(copy, p.tracks[1].id, 6.));

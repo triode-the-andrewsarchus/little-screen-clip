@@ -43,6 +43,32 @@ impl Note {
     pub fn detune(&self, beat: f64) -> f64 {
         f64::from(self.cents + self.pitch.at(self.phase(beat), 0.))
     }
+    /// Crop a performed gate, interpolating each expression lane at the two
+    /// cuts instead of shrinking the whole original gesture into the new gate.
+    pub fn fragment(&self, start: f64, end: f64) -> Option<Self> {
+        let start = self.beat.max(start);
+        let end = self.end().min(end);
+        if end - start < 1e-9 {
+            return None;
+        }
+        let (a, b) = (self.phase(start), self.phase(end));
+        let crop = |curve: &Curve| {
+            let mut result = curve.segment(a, b);
+            for p in &mut result.points {
+                p.time = ((p.time - a) / (b - a)).clamp(0., 1.);
+            }
+            result
+        };
+        Some(Self {
+            beat: start,
+            length: end - start,
+            pitch: crop(&self.pitch),
+            pressure: crop(&self.pressure),
+            timbre: crop(&self.timbre),
+            locks: self.locks.clone(),
+            ..*self
+        })
+    }
     pub fn expressive(&self) -> bool {
         self.cents != 0.
             || [&self.pitch, &self.pressure, &self.timbre]

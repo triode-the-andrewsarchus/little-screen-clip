@@ -14,6 +14,7 @@ mod rack;
 mod roll;
 mod signal;
 mod surface;
+mod transfer;
 pub use input::{Opened, open, project_path};
 
 use crate::file_source::FileSource;
@@ -41,6 +42,7 @@ pub struct Studio {
     cursor: f64,
     home: f64,
     selection: Option<(f64, f64)>,
+    clipboard: Option<clip_timeline::Section>,
     repeat: bool,
     follow: bool,
     player: Option<Playback>,
@@ -85,6 +87,7 @@ impl Studio {
             cursor,
             home: cursor,
             selection: None,
+            clipboard: None,
             repeat: false,
             follow: true,
             player: None,
