@@ -9,7 +9,18 @@ pub struct Tempo {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MeterChange {
+    pub beat: f64,
+    pub meter: [u8; 2],
+}
+
+fn valid_meter(meter: [u8; 2]) -> bool {
+    (1..=64).contains(&meter[0]) && meter[1].is_power_of_two() && meter[1] <= 64
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Clock {
+    pub meters: Vec<MeterChange>,
     pub bpm: f64,
     pub meter: [u8; 2],
     pub changes: Vec<Tempo>,
@@ -20,6 +31,7 @@ impl Default for Clock {
         Self {
             bpm: 120.,
             meter: [4, 4],
+            meters: Vec::new(),
             changes: Vec::new(),
         }
     }
@@ -27,6 +39,24 @@ impl Default for Clock {
 impl Clock {
     pub fn bar(&self) -> f64 {
         self.meter[0] as f64 * 4. / self.meter[1] as f64
+    }
+    pub fn bar_at(&self, beat: f64) -> (f64, f64) {
+        let i = self.meters.partition_point(|m| m.beat <= beat);
+        let (start, len) = if i == 0 {
+            (0., self.bar())
+        } else {
+            let change = &self.meters[i - 1];
+            (
+                change.beat,
+                change.meter[0] as f64 * 4. / change.meter[1] as f64,
+            )
+        };
+        let lo = start + ((beat - start) / len).floor() * len;
+        let hi = self
+            .meters
+            .get(i)
+            .map_or(lo + len, |m| m.beat.min(lo + len));
+        (lo, hi)
     }
     pub fn seconds(&self, beat: f64) -> f64 {
         self.convert(beat, false)
@@ -59,9 +89,13 @@ impl Clock {
     pub fn valid(&self) -> bool {
         let range = 1.0..=2000.;
         range.contains(&self.bpm)
-            && (1..=64).contains(&self.meter[0])
-            && self.meter[1].is_power_of_two()
-            && self.meter[1] <= 64
+            && valid_meter(self.meter)
+            && self.meters.len() <= 4096
+            && self
+                .meters
+                .iter()
+                .all(|m| m.beat.is_finite() && m.beat > 0. && valid_meter(m.meter))
+            && self.meters.windows(2).all(|w| w[0].beat < w[1].beat)
             && self.changes.len() <= 4096
             && self
                 .changes

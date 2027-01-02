@@ -23,8 +23,8 @@ pub(super) fn prepare<'a>(
         return Err("Unsupported Audacity copy format".into());
     }
     session.project.validate()?;
-    if !session.project.clock.changes.is_empty() {
-        return Err("Audacity copies support a single project tempo".into());
+    if !session.project.clock.changes.is_empty() || !session.project.clock.meters.is_empty() {
+        return Err("Audacity copies support a single project tempo and meter".into());
     }
     session
         .project

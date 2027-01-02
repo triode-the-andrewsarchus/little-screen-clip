@@ -40,6 +40,11 @@ impl Session {
 
     pub fn validate(&self) -> Result<(), String> {
         self.project.validate()?;
+        for layer in self.project.tracks.iter().flat_map(|t| &t.sequence.layers) {
+            if !self.media.contains_key(&layer.source) {
+                return Err(format!("Missing sample for {}", layer.name));
+            }
+        }
         for c in self.project.tracks.iter().flat_map(|t| &t.clips) {
             let a = self
                 .media

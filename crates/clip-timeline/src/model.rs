@@ -56,6 +56,7 @@ pub struct Track {
     /// None routes to the master.
     pub output: Option<Id>,
     pub sends: Vec<Send>,
+    pub sequence: crate::Sequence,
 }
 
 impl Track {
@@ -74,6 +75,7 @@ impl Track {
             clips: vec![],
             output: None,
             sends: vec![],
+            sequence: Default::default(),
         }
     }
 
@@ -88,6 +90,9 @@ impl Track {
     }
 
     fn validate(&self) -> Result<(), String> {
+        if !self.sequence.valid() || (self.kind != Kind::Instrument && !self.sequence.is_empty()) {
+            return Err("Invalid MIDI events, layers or tuning on this row".into());
+        }
         if !(0.0..=64.).contains(&self.gain)
             || !(-1.0..=1.).contains(&self.pan)
             || !self.volume.valid(0.0..=64.)
@@ -285,13 +290,18 @@ impl Project {
         self.tracks
             .iter()
             .flat_map(|t| t.clips.iter().map(|c| c.start))
+            .chain(
+                self.tracks
+                    .iter()
+                    .map(|t| self.clock.seconds(t.sequence.start())),
+            )
             .chain(self.labels.iter().map(|l| l.start))
             .fold(0., f64::min)
     }
     pub fn end(&self) -> f64 {
         self.tracks
             .iter()
-            .map(Track::end)
+            .map(|t| t.end().max(self.clock.seconds(t.sequence.end())))
             .chain(self.labels.iter().map(|l| l.end))
             .fold(0., f64::max)
     }
@@ -338,6 +348,18 @@ impl Project {
         for track in &self.tracks {
             claim(track.id)?;
             track.validate()?;
+            if !valid_time(self.clock.seconds(track.sequence.end())) {
+                return Err("Sequence exceeds timeline limits".into());
+            }
+            for id in track
+                .sequence
+                .notes
+                .iter()
+                .map(|n| n.id)
+                .chain(track.sequence.layers.iter().map(|l| l.id))
+            {
+                claim(id)?;
+            }
             for clip in &track.clips {
                 claim(clip.id)?;
                 if !self.allocated(clip.source) {
