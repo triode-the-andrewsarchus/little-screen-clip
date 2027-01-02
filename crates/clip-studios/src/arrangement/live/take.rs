@@ -255,7 +255,7 @@ mod tests {
         assert!(studio.has_unsaved_changes() && studio.writes_pending());
         let plan = studio.plan();
         assert_eq!(plan.range, (2., 2.5));
-        assert!(!plan.repeat && !plan.include_tails);
+        assert!(plan.recording && !plan.repeat && !plan.include_tails);
         studio.stop();
         assert!(!studio.writes_pending() && !studio.has_unsaved_changes());
     }

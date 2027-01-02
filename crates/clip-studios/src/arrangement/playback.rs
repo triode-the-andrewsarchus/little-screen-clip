@@ -1,5 +1,6 @@
 //! The display, render and device clocks are independent. Only the consumer
 //! moves the playhead. A late worker yields silence, never a blocking wait.
+mod listen;
 mod midi;
 use super::ports::OutputLease;
 use super::signal::{Mode, Runtime};
@@ -26,6 +27,7 @@ pub(super) struct Plan {
     pub runtime: Runtime,
     pub range: (f64, f64),
     pub repeat: bool,
+    pub recording: bool,
     pub include_tails: bool,
 }
 impl Plan {
@@ -56,7 +58,11 @@ impl Plan {
             (*self.session).clone(),
             rate,
             start as f64 / rate as f64,
-            Mode::Monitor(self.repeat.then_some(self.range)),
+            if self.recording {
+                Mode::Record
+            } else {
+                Mode::Monitor(self.repeat.then_some(self.range))
+            },
             running,
         )
     }
@@ -95,6 +101,12 @@ impl Meter {
             .load(Ordering::Acquire)
             .checked_sub(1)
             .map(|ns| self.epoch + Duration::from_nanos(ns))
+    }
+    fn revision(&self) -> Result<Option<Plan>, String> {
+        self.update
+            .lock()
+            .map_err(|_| "Playback command failed".to_string())
+            .map(|mut update| update.take())
     }
     fn measure(&self, renderer: &Renderer) {
         for (id, [a, b]) in renderer.peaks() {
@@ -220,11 +232,20 @@ impl Playback {
         let output = external.as_ref().map(|(_, lease)| lease.clone());
         let rate = plan.session.project.rate.clamp(8000, 192000);
         let frame = (start * rate as f64).round() as i64;
-        let clock = Arc::new(Meter::new(&plan.session, frame));
-        let status = clock.clone();
-        let job = Task::start_unbounded(&MIX, move |cancel| {
+        let clock = Meter::new(&plan.session, frame);
+        Self::start(clock, rate, output, move |status, cancel| {
             produce(plan, status, rate, frame, cancel, external)
-        });
+        })
+    }
+    fn start(
+        meter: Meter,
+        rate: u32,
+        output: Option<OutputLease>,
+        render: impl FnOnce(Arc<Meter>, &AtomicBool) -> Result<(), String> + Send + 'static,
+    ) -> Self {
+        let clock = Arc::new(meter);
+        let status = clock.clone();
+        let job = Task::start_unbounded(&MIX, move |cancel| render(status, cancel));
         Self {
             clock,
             rate,
@@ -270,8 +291,8 @@ impl Drop for Playback {
     }
 }
 
-fn audio_queue(rate: u32, status: Arc<Meter>) -> (Producer<Block>, Reader) {
-    let (tx, stream) = RingBuffer::new(6);
+fn audio_queue(rate: u32, status: Arc<Meter>, capacity: usize) -> (Producer<Block>, Reader) {
+    let (tx, stream) = RingBuffer::new(capacity);
     (
         tx,
         Reader {
@@ -320,12 +341,7 @@ impl ClockedRender {
         status: &Meter,
         cancel: &AtomicBool,
     ) -> Result<Option<(Block, bool)>, String> {
-        let update = status
-            .update
-            .lock()
-            .map_err(|_| "Playback command failed")?
-            .take();
-        if let Some(revised) = update {
+        if let Some(revised) = status.revision()? {
             self.renderer =
                 revised.renderer(self.rate, self.pos, self.renderer.take_racks(), cancel)?;
             self.plan = revised;
@@ -354,30 +370,45 @@ fn produce(
     cancel: &AtomicBool,
     external: Option<(Id, OutputLease)>,
 ) -> Result<(), String> {
-    let (mut tx, mut reader) = audio_queue(rate, status.clone());
+    let (tx, mut reader) = audio_queue(rate, status.clone(), 6);
     let mut midi = external
         .map(|(id, lease)| midi::Send::open(id, lease, rate, &mut reader))
         .transpose()?;
-    let mut attach = Some(reader);
     let mut playback = ClockedRender {
         renderer: plan.renderer(rate, pos, Racks::new(), cancel)?,
         plan,
         rate,
         pos,
     };
+    pump(tx, reader, 3, cancel, || {
+        let next = playback.next(&status, cancel)?;
+        if let (Some(m), Some((block, _))) = (&mut midi, &next) {
+            m.prepare(&playback, block)?;
+        }
+        Ok(next)
+    })
+}
+
+// Prime the consumer before publishing to the shared mixer. A short range
+// can complete before the normal threshold and still needs to be audible.
+fn pump(
+    mut tx: Producer<Block>,
+    reader: Reader,
+    free_at_start: usize,
+    cancel: &AtomicBool,
+    mut render: impl FnMut() -> Result<Option<(Block, bool)>, String>,
+) -> Result<(), String> {
+    let mut attach = Some(reader);
     while !cancel.load(Ordering::Relaxed) && !tx.is_abandoned() {
         if tx.slots() == 0 {
-            std::thread::sleep(Duration::from_millis(1));
+            std::thread::sleep(Duration::from_micros(500));
             continue;
         }
-        let Some((block, boundary)) = playback.next(&status, cancel)? else {
+        let Some((block, boundary)) = render()? else {
             break;
         };
-        if let Some(m) = &mut midi {
-            m.prepare(&playback, &block)?;
-        }
         tx.push(block).map_err(|_| "Playback buffer overflow")?;
-        if (tx.slots() <= 3 || boundary)
+        if (tx.slots() <= free_at_start || boundary)
             && let Some(source) = attach.take()
         {
             crate::ui_ext::connect_shared_audio_source(source)
@@ -393,7 +424,7 @@ mod tests {
     #[test]
     fn device_starvation_preserves_time_and_packet_channel_order() {
         let meter = Arc::new(Meter::new(&Session::new("", 48000), 7));
-        let (mut tx, mut source) = audio_queue(48000, meter.clone());
+        let (mut tx, mut source) = audio_queue(48000, meter.clone(), 6);
         assert_eq!(source.by_ref().take(12).sum::<f32>(), 0.);
         assert!(meter.started().is_none());
         assert_eq!(meter.frame.load(Ordering::Relaxed), 7);

@@ -26,6 +26,8 @@ pub(super) struct Live {
     scan: Option<capture::Discovery>,
     devices: Vec<capture::Device>,
     armed: Option<Id>,
+    hear: bool,
+    monitor: Option<Listening>,
     pass: Option<Pass>,
     event: events::Editor,
 }
@@ -44,13 +46,70 @@ impl Default for Live {
             scan: None,
             devices: vec![],
             armed: None,
+            hear: true,
+            monitor: None,
             pass: None,
             event: Default::default(),
         }
     }
 }
 
+struct Listening {
+    arm: super::signal::Arm,
+    port: usize,
+    revision: u64,
+    player: Playback,
+}
+
 impl Live {
+    pub fn monitoring(&self) -> Option<&Playback> {
+        self.monitor.as_ref().map(|m| &m.player)
+    }
+    fn listen(&mut self, plan: impl FnOnce() -> Plan, doc: &Document) -> Result<(), String> {
+        let track = self.armed.filter(|&id| {
+            self.hear
+                && doc
+                    .project()
+                    .track(id)
+                    .is_some_and(|t| t.kind == Kind::Instrument)
+        });
+        let connection = self
+            .ports
+            .as_ref()
+            .and_then(|p| p.input_revision().map(|revision| (p, revision)));
+        let Some((track, (ports, port))) = track.zip(connection) else {
+            self.monitor = None;
+            return Ok(());
+        };
+        let arm = super::signal::Arm {
+            track,
+            mode: self.mode,
+            range: self.bend,
+        };
+        if let Some(m) = self
+            .monitor
+            .as_mut()
+            .filter(|m| m.arm == arm && m.port == port)
+        {
+            if !m.player.playing()? {
+                return Err("Input monitor stopped. Re-enable Monitor to resume.".into());
+            }
+            if !doc.editing() && m.revision != doc.id() {
+                m.player.refresh(plan());
+                m.revision = doc.id();
+            }
+        } else {
+            self.monitor = None;
+            let tap = ports.monitor_tap()?;
+            self.monitor = Some(Listening {
+                arm,
+                port,
+                revision: doc.id(),
+                player: Playback::listen(plan(), arm, tap),
+            });
+        }
+        Ok(())
+    }
     pub fn recording(&self) -> bool {
         self.pass.is_some()
     }
@@ -60,6 +119,7 @@ impl Live {
         {
             plan.range = pass.span;
             plan.repeat = false;
+            plan.recording = true;
             plan.include_tails = false;
         }
     }
@@ -108,9 +168,25 @@ impl Studio {
             }
         }
         self.poll_audio();
-        if self.live.recording() || self.live.shown || self.live.scan.is_some() {
+        let make = || Plan::input(self.doc.snapshot(), self.runtime.clone(), self.cursor);
+        if let Err(error) = self.live.listen(make, &self.doc) {
+            self.live.hear = false;
+            self.live.monitor = None;
+            self.warning = Some(error);
+        }
+        if self.live.recording()
+            || self.live.shown
+            || self.live.scan.is_some()
+            || self.live.monitor.is_some()
+        {
             ctx.request_repaint_after(Duration::from_millis(16));
-        } else if self.live.ports.is_some() {
+        } else if self
+            .live
+            .ports
+            .as_ref()
+            .and_then(Ports::input_revision)
+            .is_some()
+        {
             ctx.request_repaint_after(Duration::from_millis(120));
         }
     }

@@ -154,6 +154,9 @@ impl Live {
                         .on_hover_text("Member channel pitch bend range");
                 }
             });
+            ui.checkbox(&mut self.hear, "Monitor armed instrument").on_hover_text(
+                "Play incoming MIDI or OSC through the instrument, inserts and buses, even with the transport stopped."
+            );
         }
     }
     fn audio_source(&mut self, ui: &mut Ui) {
@@ -200,10 +203,12 @@ impl Live {
             }
             if ui
                 .button("Panic")
-                .on_hover_text("Silence external notes and stop sending until the next playback")
+                .on_hover_text("Silence external notes and switch off instrument monitoring")
                 .clicked()
             {
                 ports.silence();
+                self.hear = false;
+                self.monitor = None;
             }
             Ok::<(), String>(())
         })

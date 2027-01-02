@@ -147,6 +147,8 @@ pub struct Location {
     pub meter: [u8; 2],
     pub cycle: Option<(f64, f64)>,
     pub recording: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub playing: Option<bool>,
 }
 
 pub struct Stream(Channel);

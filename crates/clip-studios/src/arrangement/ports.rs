@@ -2,7 +2,9 @@
 //! owns I/O. The shared state holds only requests, deadlines and status.
 mod clock;
 mod osc;
+mod tap;
 pub(super) use clock::Packets;
+pub(super) use tap::MonitorTap;
 mod worker;
 
 #[cfg(test)]
@@ -99,6 +101,7 @@ impl State {
 struct Shared {
     state: Mutex<State>,
     input_revision: AtomicUsize,
+    monitor: Mutex<Option<tap::Writer>>,
     schedule_revision: AtomicUsize,
     // The low bit enables SysEx. A fresh revision prevents an event from
     // inheriting permission after approval is revoked and granted again.
@@ -351,19 +354,29 @@ impl InputSink {
         if self.shared.input_revision.load(Ordering::Acquire) != self.revision {
             return;
         }
-        if bytes.len() > MAX_MESSAGE
-            || valid_message(bytes)
-                && matches!(
-                    self.tx.try_send((
-                        self.revision,
-                        InputEvent {
-                            at,
-                            bytes: bytes.to_vec(),
-                        },
-                    )),
-                    Err(TrySendError::Full(_))
-                )
+        if bytes.len() > MAX_MESSAGE {
+            self.dropped();
+            return;
+        }
+        if !valid_message(bytes) {
+            return;
+        }
+        // The monitor and recorder have independent lifetimes and queues.
+        // A stalled UI must never delay a note played into an instrument.
+        if bytes[0] < 0xf0
+            && let Ok(mut slot) = self.shared.monitor.try_lock()
+            && let Some(tap) = slot.as_mut()
         {
+            tap.receive(self.revision, bytes);
+        }
+        let event = InputEvent {
+            at,
+            bytes: bytes.to_vec(),
+        };
+        if matches!(
+            self.tx.try_send((self.revision, event)),
+            Err(TrySendError::Full(_))
+        ) {
             self.dropped();
         }
     }

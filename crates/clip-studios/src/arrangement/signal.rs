@@ -5,7 +5,7 @@ use super::bridge::{Authorized, Location, Stream};
 use clip_timeline::{
     Clock, Id, Session, Slot, Track,
     mix::{Chain, Frame, Processor, Racks, Renderer},
-    performance::Schedule,
+    performance::{LiveNotes, Schedule},
 };
 use std::{
     collections::BTreeMap,
@@ -19,8 +19,18 @@ pub(super) struct Runtime {
     pub low_latency: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Arm {
+    pub track: Id,
+    pub mode: clip_timeline::midi::InputMode,
+    pub range: u8,
+}
+
+#[derive(Clone, Copy)]
 pub(super) enum Mode {
     Monitor(Option<(f64, f64)>),
+    Record,
+    Input(Arm),
     Bounce,
 }
 
@@ -39,12 +49,8 @@ impl Runtime {
         mode: Mode,
         mut running: Racks,
     ) -> Result<Renderer, String> {
-        let cycle = match mode {
-            Mode::Monitor(cycle) => cycle,
-            Mode::Bounce => None,
-        };
         let clock = &session.project.clock;
-        let time = Arc::new(Transport::new(clock, rate, cycle));
+        let time = Arc::new(Transport::new(clock, rate, mode, start));
         let mut racks = Racks::new();
         let mut remaining = 8_000_000;
         for t in &session.project.tracks {
@@ -63,7 +69,7 @@ impl Runtime {
                     }
                     continue;
                 };
-                if matches!(mode, Mode::Monitor(_)) && self.skip(s, rate) {
+                if !matches!(mode, Mode::Bounce) && self.skip(s, rate) {
                     continue;
                 }
                 let node = Node::new(t, s, auth, clock, time.clone(), old.remove(&s.id))?;
@@ -73,7 +79,11 @@ impl Runtime {
                 racks.insert(t.id, Box::new(Chain::new(slots, &mut remaining)?));
             }
         }
-        Renderer::with_racks(session, rate, start, racks)
+        let mut renderer = Renderer::with_racks(session, rate, start, racks)?;
+        if let Mode::Input(arm) = mode {
+            renderer.arm(arm.track, arm.mode, arm.range)?;
+        }
+        Ok(renderer)
     }
 }
 
@@ -83,6 +93,7 @@ struct Node {
     time: Arc<Transport>,
     schedule: Schedule,
     stream: Option<Stream>,
+    input: Option<Box<LiveNotes>>,
 }
 
 impl Node {
@@ -95,13 +106,24 @@ impl Node {
         old: Option<Self>,
     ) -> Result<Self, String> {
         let mut schedule = Schedule::new(t, slot, clock, time.rate)?;
+        let mut input = match time.mode {
+            Mode::Input(arm) if t.id == arm.track && slot.device.midi => Some(Box::new(
+                LiveNotes::new(&t.sequence, slot, arm.mode, arm.range)?,
+            )),
+            _ => None,
+        };
         let stream = old
             .filter(|p| {
-                p.time.rate == time.rate && auth.matches(&p.slot) && p.slot.state == slot.state
+                let zones = p.slot.keys == slot.keys && p.slot.velocity == slot.velocity;
+                p.time.rate == time.rate
+                    && auth.matches(&p.slot)
+                    && p.slot.state == slot.state
+                    && (input.is_none() || zones)
             })
             .and_then(|p| {
                 let stream = p.stream?;
                 schedule.resume(&p.schedule, &p.slot, slot);
+                input = p.input;
                 Some(stream)
             });
         Ok(Self {
@@ -109,6 +131,7 @@ impl Node {
             slot: slot.clone(),
             time,
             schedule,
+            input,
             stream,
         })
     }
@@ -120,6 +143,9 @@ impl Node {
         cancel: &AtomicBool,
     ) -> Result<(), String> {
         self.schedule.prepare(location.frame, frames.len())?;
+        if let Some(live) = &mut self.input {
+            live.flush(&mut self.schedule.midi)?;
+        }
         let stream = match &mut self.stream {
             Some(s) => s,
             None => self.stream.insert(self.auth.stream(
@@ -142,6 +168,12 @@ impl Node {
 }
 
 impl Processor for Node {
+    fn input(&mut self, message: &[u8]) -> Result<(), String> {
+        if let Some(live) = &mut self.input {
+            live.push(message)?;
+        }
+        Ok(())
+    }
     fn latency(&self) -> usize {
         self.slot.device.latency as usize
     }

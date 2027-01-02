@@ -470,6 +470,7 @@ impl Studio {
                 range: (0., 0.36),
                 repeat: false,
                 include_tails: false,
+                recording: false,
             },
             0.,
         ));

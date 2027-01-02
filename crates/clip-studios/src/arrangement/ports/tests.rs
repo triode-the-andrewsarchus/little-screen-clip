@@ -253,3 +253,44 @@ fn render_ahead_waits_for_device_then_spaces_offsets_and_revokes_pending_sysex()
     assert_eq!(&*state.pop_due(due).unwrap().bytes, &pc);
     assert!(state.schedule.is_empty());
 }
+
+#[test]
+fn monitoring_is_independent_revocable_and_does_not_feed_sysex() {
+    let (ports, tx) = idle_ports();
+    ports.shared.state.lock().unwrap().status.input = Some(InputPort::Osc(9127));
+    let sink = InputSink {
+        shared: ports.shared.clone(),
+        tx,
+        revision: 0,
+    };
+    let mut first = ports.monitor_tap().unwrap();
+    let at = Instant::now();
+    sink.receive(at, &[0xc1, 17]);
+    sink.receive(at, &[0xf0, 0x03, 0xf7]);
+    sink.receive(at, &[0x91, 66, 127]);
+    let mut received = vec![];
+    assert!(
+        first
+            .drain(|msg| {
+                received.push(msg.to_vec());
+                Ok(())
+            })
+            .unwrap()
+    );
+    assert_eq!(received, [vec![0xc1, 17], vec![0x91, 66, 127]]);
+    assert_eq!(ports.drain_input().len(), 3);
+    sink.receive(at, &[0x81, 66, 0]);
+    let mut next = ports.monitor_tap().unwrap();
+    assert!(!first.drain(|_| panic!("stale arm")).unwrap());
+    assert!(next.drain(|_| panic!("event from previous track")).unwrap());
+    for _ in 0..=INPUT_CAPACITY {
+        sink.receive(at, &[0xb1, 1, 0]);
+        ports.drain_input();
+    }
+    assert!(next.drain(|_| panic!("queue lost data")).is_err());
+    assert_eq!(ports.take_dropped_input(), 0);
+    let mut last = ports.monitor_tap().unwrap();
+    sink.receive(at, &[0x92, 60, 73]);
+    ports.set_input(None).unwrap();
+    assert!(!last.drain(|_| panic!("stale port")).unwrap());
+}

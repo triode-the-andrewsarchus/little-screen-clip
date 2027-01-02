@@ -156,6 +156,7 @@ impl Studio {
             runtime: self.runtime.clone(),
             range: self.selection.unwrap_or_else(|| self.duration()),
             repeat: self.repeat,
+            recording: false,
             include_tails: self.selection.is_none(),
         };
         self.live.adjust(&mut plan);
@@ -197,18 +198,37 @@ impl Studio {
                 return;
             }
         }
-        for id in self.doc.project().tracks.iter().map(|t| t.id).chain([0]) {
-            let level = self.peaks.entry(id).or_default();
-            *level = (*level * 0.87).max(player.peak((id != 0).then_some(id)));
-        }
         if self.playing_revision != self.doc.id() && self.drag.is_none() && !self.doc.editing() {
             self.playing_revision = self.doc.id();
-            self.refresh_playback();
+            if let Some(player) = &self.player {
+                player.refresh(self.plan());
+            }
         }
     }
     fn refresh_playback(&self) {
         if let Some(player) = self.player.as_ref() {
             player.refresh(self.plan());
+        }
+        if let Some(player) = self.live.monitoring() {
+            player.refresh(Plan::input(
+                self.doc.snapshot(),
+                self.runtime.clone(),
+                self.cursor,
+            ));
+        }
+    }
+    fn tick_peaks(&mut self) {
+        let monitor = self.live.monitoring();
+        if self.player.is_none() && monitor.is_none() {
+            self.peaks.clear();
+            return;
+        }
+        for id in self.doc.project().tracks.iter().map(|t| t.id).chain([0]) {
+            let level = self.peaks.entry(id).or_default();
+            let peak = |p: &Playback| p.peak((id != 0).then_some(id));
+            *level = (*level * 0.87)
+                .max(self.player.as_ref().map_or(0., peak))
+                .max(monitor.map_or(0., peak));
         }
     }
     pub fn tick(&mut self, ctx: &Context) {
@@ -216,6 +236,7 @@ impl Studio {
         self.tick_rack(ctx);
         self.tick_live(ctx);
         self.tick_player();
+        self.tick_peaks();
         self.tick_audition();
         if self.player.is_some() || self.audition.is_some() || self.files.busy() {
             ctx.request_repaint_after(Duration::from_millis(16));
