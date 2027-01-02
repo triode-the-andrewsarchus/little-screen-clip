@@ -164,63 +164,68 @@ impl Stream<'_> {
             pack(data, block.channel(0), block.channel(outputs - 1))?;
             Ok::<u32, anyhow::Error>(latency)
         };
+        let mut render = Render {
+            run,
+            reply,
+            bytes: [0; BLOCK * 8],
+            transport: req.transport(),
+        };
         if req.mode == crate::Mode::Stream {
-            self.packets(&reply, run)
+            render.packets(self)
         } else {
-            self.one_shot(reply, run)
+            render.one_shot(self)
         }
     }
+}
 
-    fn packets(
-        &mut self,
-        reply: &Reply,
-        mut run: impl FnMut(&mut [u8], &Part<'_>, &mut Transport) -> Result<u32>,
-    ) -> Result<()> {
-        let req = self.req;
-        let mut bytes = [0; BLOCK * 8];
-        let mut transport = req.transport();
+struct Render<F> {
+    run: F,
+    reply: Reply,
+    bytes: [u8; BLOCK * 8],
+    transport: Transport,
+}
+
+impl<F> Render<F>
+where
+    F: FnMut(&mut [u8], &Part<'_>, &mut Transport) -> Result<u32>,
+{
+    fn packets(&mut self, stream: &mut Stream<'_>) -> Result<()> {
         let mut line = Vec::new();
-        while let Some(packet) = Packet::read(self.input, &mut line)? {
-            packet.prepare(reply, &mut transport, req.rate)?;
-            let data = &mut bytes[..packet.frames * 8];
-            self.input.read_exact(data)?;
+        while let Some(packet) = Packet::read(stream.input, &mut line)? {
+            packet.prepare(&self.reply, &mut self.transport, stream.req.rate)?;
+            let data = &mut self.bytes[..packet.frames * 8];
+            stream.input.read_exact(data)?;
             for part in parts(packet.frames, &packet.midi, &packet.locks) {
                 let offset = part.start as usize * 8;
-                run(
+                (self.run)(
                     &mut data[offset..offset + part.len * 8],
                     &part,
-                    &mut transport,
+                    &mut self.transport,
                 )?;
             }
             // A rejected sub-block must not leak a partial packet.
-            self.out.write_all(data)?;
-            self.out.flush()?;
+            stream.out.write_all(data)?;
+            stream.out.flush()?;
         }
         Ok(())
     }
 
-    fn one_shot(
-        &mut self,
-        mut reply: Reply,
-        mut run: impl FnMut(&mut [u8], &Part<'_>, &mut Transport) -> Result<u32>,
-    ) -> Result<()> {
-        let req = self.req;
-        let mut bytes = [0; BLOCK * 8];
-        let mut transport = req.transport();
+    fn one_shot(&mut self, stream: &mut Stream<'_>) -> Result<()> {
+        let req = stream.req;
         let probe = req.frames == 0;
         let total = if probe { BLOCK } else { req.frames };
         for part in parts(total, &req.midi, &req.locks) {
-            let data = &mut bytes[..part.len * 8];
+            let data = &mut self.bytes[..part.len * 8];
             if !probe {
-                self.input.read_exact(data)?;
+                stream.input.read_exact(data)?;
             }
-            let latency = run(data, &part, &mut transport)?;
+            let latency = (self.run)(data, &part, &mut self.transport)?;
             if part.start == 0 {
-                reply.latency = latency;
-                self.header(&reply, HEADER_BYTES)?;
+                self.reply.latency = latency;
+                stream.header(&self.reply, HEADER_BYTES)?;
             }
             if !probe {
-                self.out.write_all(data)?;
+                stream.out.write_all(data)?;
             }
         }
         Ok(())
