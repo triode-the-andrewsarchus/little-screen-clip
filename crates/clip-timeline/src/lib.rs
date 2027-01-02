@@ -6,7 +6,9 @@ pub mod stretch;
 pub mod wave;
 
 mod automation;
+mod device;
 mod edit;
+pub use device::{Device, Parameter, Slot};
 pub mod performance;
 pub mod pitch;
 pub mod rhythm;
@@ -16,6 +18,7 @@ mod media;
 pub mod midi;
 pub mod mix;
 mod model;
+pub mod native;
 pub use media::{Audio, Bank, Page, PageCache, Peak, STRIDE, Session};
 mod time;
 pub use automation::{Curve, Point, Shape};

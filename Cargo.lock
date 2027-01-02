@@ -2499,6 +2499,7 @@ name = "clip-timeline"
 version = "0.1.0"
 dependencies = [
  "audio-stretch",
+ "crc32fast",
  "midly",
  "roxmltree 0.21.2",
  "rusqlite",

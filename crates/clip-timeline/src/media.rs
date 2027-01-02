@@ -70,7 +70,7 @@ impl Peak {
             hi: a.hi.max(b.hi),
         }
     }
-    fn of(samples: &[f32]) -> Self {
+    pub(crate) fn of(samples: &[f32]) -> Self {
         samples
             .iter()
             .map(|&v| Self { lo: v, hi: v })

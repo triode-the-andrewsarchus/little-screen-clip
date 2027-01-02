@@ -58,6 +58,7 @@ pub struct Track {
     pub output: Option<Id>,
     pub sends: Vec<Send>,
     pub sequence: crate::Sequence,
+    pub rack: Vec<crate::Slot>,
 }
 
 impl Track {
@@ -78,6 +79,7 @@ impl Track {
             output: None,
             sends: vec![],
             sequence: Default::default(),
+            rack: Vec::new(),
         }
     }
 
@@ -92,6 +94,9 @@ impl Track {
     }
 
     fn validate(&self) -> Result<(), String> {
+        if !crate::device::valid_chain(&self.rack) {
+            return Err("Invalid device parameters or an instrument below effects".into());
+        }
         if !self.eq.iter().all(|db| (-24.0..=24.).contains(db)) {
             return Err("Invalid EQ band".into());
         }
@@ -362,6 +367,7 @@ impl Project {
                 .iter()
                 .map(|n| n.id)
                 .chain(track.sequence.layers.iter().map(|l| l.id))
+                .chain(track.rack.iter().map(|s| s.id))
             {
                 claim(id)?;
             }

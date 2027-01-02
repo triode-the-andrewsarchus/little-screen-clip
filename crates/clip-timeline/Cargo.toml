@@ -10,7 +10,8 @@ audio-stretch = "0.1.0"
 midly = "0.5"
 roxmltree.workspace = true
 rusqlite.workspace = true
-serde.workspace = true
+serde = { workspace = true, features = ["rc"] }
+crc32fast = "1"
 serde_json.workspace = true
 
 [lints]
