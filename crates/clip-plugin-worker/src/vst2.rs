@@ -1,4 +1,4 @@
-use crate::{BLOCK, PARAM_LIMIT, Parameter, Reply, audio::Stream, label};
+use crate::{BLOCK, Message, PARAM_LIMIT, Parameter, Reply, audio::Stream, label};
 use anyhow::{Context, Result, ensure};
 use effekt::{
     core::{
@@ -52,19 +52,7 @@ pub fn process(stream: &mut Stream<'_>) -> Result<()> {
         for &(_, id, value) in locks {
             plugin.set_parameter(id as usize, value)?;
         }
-        // Effekt VST2 0.1.0 has a fixed 64-entry MIDI buffer.
-        ensure!(messages.len() <= 64, "Too many VST2 events in block");
-        let mut events = EventList::new();
-        for &(pos, status, a, b) in messages {
-            let len = if (0xc0..0xe0).contains(&status) { 2 } else { 3 };
-            events.push(Event {
-                sample_offset: pos - start,
-                body: EventBody::Midi(MidiData::Raw {
-                    len,
-                    data: [status, a, b, 0, 0, 0, 0, 0],
-                }),
-            });
-        }
+        let events = midi_events(start, messages)?;
         let n = block.num_frames();
         let (left, right) = block.channel_pair_mut(0, 1);
         let mut l = [0.; BLOCK];
@@ -103,4 +91,21 @@ pub fn process(stream: &mut Stream<'_>) -> Result<()> {
     });
     plugin.deactivate();
     result
+}
+
+fn midi_events(start: u32, messages: &[Message]) -> Result<EventList> {
+    // Effekt VST2 0.1.0 has a fixed 64-entry MIDI buffer.
+    ensure!(messages.len() <= 64, "Too many VST2 events in block");
+    let mut events = EventList::new();
+    for &(pos, status, a, b) in messages {
+        let len = if (0xc0..0xe0).contains(&status) { 2 } else { 3 };
+        events.push(Event {
+            sample_offset: pos - start,
+            body: EventBody::Midi(MidiData::Raw {
+                len,
+                data: [status, a, b, 0, 0, 0, 0, 0],
+            }),
+        });
+    }
+    Ok(events)
 }

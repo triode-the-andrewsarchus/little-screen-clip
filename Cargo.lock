@@ -886,6 +886,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "audio-stretch"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5b9fab2b161fa3a85779c713d61c137f24e9af9d30e61e72dc110601ae423248"
+dependencies = [
+ "num-complex",
+ "num-traits",
+ "rustfft",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2319,7 +2330,9 @@ name = "clip-plugin-worker"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "effekt",
+ "libc",
  "manguebyte-core",
  "manguebyte-dsp",
  "manguebyte-host",
@@ -2327,6 +2340,7 @@ dependencies = [
  "rustix 1.1.6",
  "serde",
  "serde_json",
+ "x11rb",
 ]
 
 [[package]]
@@ -2483,6 +2497,7 @@ dependencies = [
 name = "clip-timeline"
 version = "0.1.0"
 dependencies = [
+ "audio-stretch",
  "roxmltree 0.21.2",
  "rusqlite",
  "serde",

@@ -6,6 +6,7 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+audio-stretch = "0.1.0"
 roxmltree.workspace = true
 rusqlite.workspace = true
 serde.workspace = true

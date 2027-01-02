@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod audacity;
+pub mod stretch;
 
 mod automation;
 mod edit;

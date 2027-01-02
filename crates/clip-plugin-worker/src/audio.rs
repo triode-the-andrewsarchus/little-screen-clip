@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use manguebyte_core::{AudioBuffer, ParamId};
 use manguebyte_dsp::{ProcessContext, Transport, event::EventBuffer};
-use manguebyte_host::any::{Library, Notice};
+use manguebyte_host::any::{Library, Notice, Plugin};
 use manguebyte_midi::MidiMessage;
 use std::io::{Read, Write};
 
@@ -18,45 +18,7 @@ pub fn process(lib: &Library, stream: &mut Stream<'_>) -> Result<()> {
     let req = stream.req;
     let entry = lib.plugins().first().context("No loadable plug-in found")?;
     let mut plugin = lib.create(&entry.id)?;
-    let ara = entry
-        .categories
-        .iter()
-        .any(|s| matches!(s.as_str(), "ara:supported" | "ara:required"))
-        || lib.as_vst3().is_some_and(|module| {
-            module
-                .classes()
-                .iter()
-                .any(|c| c.category == "ARA Main Factory Class" && c.name == entry.name)
-        });
-    // Only main audio is routed. The adapter silences sidechains and discards auxiliary outputs.
-    let mut reply = Reply {
-        name: label(&entry.name),
-        midi: plugin.takes_notes(),
-        ara,
-        inputs: plugin
-            .audio_inputs()
-            .first()
-            .map_or(0, |bus| bus.channels as usize),
-        outputs: plugin
-            .audio_outputs()
-            .first()
-            .map_or(0, |bus| bus.channels as usize),
-        parameters: plugin
-            .params()
-            .into_iter()
-            .filter(|p| !p.read_only && !p.hidden)
-            .take(crate::PARAM_LIMIT)
-            .map(|p| Parameter {
-                id: p.id.0,
-                name: label(&p.name),
-                min: p.min,
-                max: p.max,
-                default: p.default,
-            })
-            .collect(),
-        frames: req.frames,
-        latency: 0,
-    };
+    let mut reply = describe(lib, &plugin, req.frames);
     reply.configure(req, |id, v| Ok(plugin.set_param(ParamId(id), v)?))?;
     let mut processor = plugin.activate(req.rate.into(), BLOCK)?;
     let mut events = EventBuffer::with_capacity(BLOCK);
@@ -100,6 +62,49 @@ pub fn process(lib: &Library, stream: &mut Stream<'_>) -> Result<()> {
     drop(processor);
     plugin.deactivate()?;
     result
+}
+
+fn describe(lib: &Library, plugin: &Plugin, frames: usize) -> Reply {
+    let entry = plugin.entry();
+    let ara = entry
+        .categories
+        .iter()
+        .any(|s| matches!(s.as_str(), "ara:supported" | "ara:required"))
+        || lib.as_vst3().is_some_and(|module| {
+            module
+                .classes()
+                .iter()
+                .any(|c| c.category == "ARA Main Factory Class" && c.name == entry.name)
+        });
+    // Only main audio is routed. The adapter silences sidechains and discards auxiliary outputs.
+    Reply {
+        name: label(&entry.name),
+        midi: plugin.takes_notes(),
+        ara,
+        inputs: plugin
+            .audio_inputs()
+            .first()
+            .map_or(0, |bus| bus.channels as usize),
+        outputs: plugin
+            .audio_outputs()
+            .first()
+            .map_or(0, |bus| bus.channels as usize),
+        parameters: plugin
+            .params()
+            .into_iter()
+            .filter(|p| !p.read_only && !p.hidden)
+            .take(crate::PARAM_LIMIT)
+            .map(|p| Parameter {
+                id: p.id.0,
+                name: label(&p.name),
+                min: p.min,
+                max: p.max,
+                default: p.default,
+            })
+            .collect(),
+        frames,
+        latency: 0,
+    }
 }
 
 impl Stream<'_> {

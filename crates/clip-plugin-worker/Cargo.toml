@@ -8,6 +8,9 @@ publish = false
 
 [dependencies]
 anyhow = "1"
+base64.workspace = true
+x11rb = { workspace = true, features = ["xtest"] }
+libc = "0.2"
 # Keep native module loaders out of the desktop applications. Only legacy
 # VST2 uses Effekt. The other formats share one bus and MIDI adapter.
 effekt = { version = "=0.1.0", default-features = false, features = ["vst2"] }
