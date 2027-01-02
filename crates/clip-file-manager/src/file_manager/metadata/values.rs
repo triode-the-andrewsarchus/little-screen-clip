@@ -206,14 +206,18 @@ impl Summary {
         );
     }
 
-    pub fn dimensions(&mut self, width: u32, height: u32) {
-        if width > 0 && height > 0 {
+    pub fn dimensions(&mut self, width: impl TryInto<u64>, height: impl TryInto<u64>) {
+        if let (Ok(width), Ok(height)) = (width.try_into(), height.try_into())
+            && width > 0
+            && height > 0
+        {
             self.number(Field::Width, width);
             self.number(Field::Height, height);
-            let area = u64::from(width) * u64::from(height);
-            self.number(Field::Pixels, area);
-            self.amount(Field::Resolution, area, format!("{width} × {height}"));
-            self.aspect(Field::Aspect, width, height);
+            if let Some(area) = width.checked_mul(height) {
+                self.number(Field::Pixels, area);
+                self.amount(Field::Resolution, area, format!("{width} × {height}"));
+            }
+            self.fraction(Field::Aspect, width, height);
             self.text(
                 Field::Orientation,
                 match width.cmp(&height) {

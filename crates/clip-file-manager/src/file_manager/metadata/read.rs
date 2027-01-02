@@ -1681,6 +1681,9 @@ fn should_work() {
         std::fs::write(&path, bytes).unwrap();
         let image = load(&entry(&path), &false.into()).unwrap();
         assert_eq!(image.cell(Field::RightAscension), "187.500000°");
+        assert_eq!(image.cell(Field::Resolution), "100 × 80");
+        assert_eq!(image.count(Field::Pixels), Some(8000));
+        assert_eq!(image.cell(Field::Orientation), "Landscape");
         assert_eq!(image.cell(Field::Focal), "800.0 mm");
         assert_eq!(image.cell(Field::FNumber), "f/5.00");
         assert_eq!(image.cell(Field::ElectronGain), "1.2 e⁻/ADU");
@@ -1701,6 +1704,7 @@ fn should_work() {
             "OBJCTRA = '12:30:00'",
             "OBJCTDEC= '-00 30 00'",
             "INSTRUME= 'Sensor A'",
+            "DATE-OBS= '2026-10-10T20:16:00'",
             "TOTEXP  = 600",
             "NCOMBINE= 48",
             "F-RATIO = 5",
@@ -1724,6 +1728,9 @@ fn should_work() {
         let image = record("night.fits", &format!("{header:<2880}{:2880}", " "));
         assert_eq!(image.cell(Field::Telescope), "West / 2");
         assert_eq!(image.count(Field::StackCount), Some(48));
+        assert!(image.value(Field::Captured).is_some());
+        assert_eq!(image.count(Field::Resolution), Some(1));
+        assert_eq!(image.cell(Field::Aspect), "1:1");
         assert_eq!(image.cell(Field::RightAscension), "187.500000°");
         assert_eq!(image.cell(Field::Declination), "-0.500000°");
         assert_eq!(image.cell(Field::SensorTemp), "-14.6 °C");

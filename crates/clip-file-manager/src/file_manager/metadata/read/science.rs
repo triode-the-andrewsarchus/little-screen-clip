@@ -183,8 +183,7 @@ fn observation(
 ) -> Result<(), String> {
     let (report, size) = astronomy::headers(file, ext, cancel)?;
     if let Some([w, h]) = size {
-        out.number(Field::Width, w);
-        out.number(Field::Height, h);
+        out.dimensions(w, h);
     }
     sky::fields(&report, out);
     Ok(())
