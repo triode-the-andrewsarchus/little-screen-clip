@@ -2,3 +2,11 @@
 #![forbid(unsafe_code)]
 
 pub mod audacity;
+
+mod automation;
+mod edit;
+mod model;
+mod time;
+pub use automation::{Curve, Point, Shape};
+pub use model::*;
+pub use time::{Clock, Tempo};

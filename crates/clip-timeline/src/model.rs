@@ -1,0 +1,411 @@
+//! A project is a single arrangement. An audio region is a mapping from
+//! timeline time to immutable source time. Edits never mutate sample storage.
+use crate::{Clock, Curve};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+
+pub type Id = u64;
+pub const MAX_TIME: f64 = 30. * 86400.;
+pub const MAX_TRACKS: usize = 512;
+pub const MAX_CHANNELS: usize = 32;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Label {
+    pub start: f64,
+    pub end: f64,
+    pub title: String,
+    pub lane: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PanLaw {
+    /// Audacity duplicates mono at center and attenuates the far channel.
+    Balance,
+    /// For mono the centered signal is -3 dB on each side.
+    EqualPower,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Send {
+    pub bus: Id,
+    pub gain: f32,
+    pub pre_fader: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Kind {
+    Audio,
+    Instrument,
+    Bus,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Track {
+    pub id: Id,
+    pub name: String,
+    pub kind: Kind,
+    pub color: Option<[u8; 3]>,
+    pub gain: f32,
+    pub pan: f32,
+    pub pan_law: PanLaw,
+    pub mute: bool,
+    pub solo: bool,
+    /// Absolute timeline seconds. Multiplies the track fader.
+    pub volume: Curve,
+    pub clips: Vec<Clip>,
+    /// None routes to the master.
+    pub output: Option<Id>,
+    pub sends: Vec<Send>,
+}
+
+impl Track {
+    pub fn new(id: Id, kind: Kind, name: impl Into<String>) -> Self {
+        Self {
+            id,
+            kind,
+            name: name.into(),
+            color: None,
+            gain: 1.,
+            pan: 0.,
+            pan_law: PanLaw::EqualPower,
+            mute: false,
+            solo: false,
+            volume: Curve::default(),
+            clips: vec![],
+            output: None,
+            sends: vec![],
+        }
+    }
+
+    pub fn end(&self) -> f64 {
+        self.clips.iter().map(Clip::end).fold(0., f64::max)
+    }
+
+    pub fn destinations(&self) -> impl Iterator<Item = Id> + '_ {
+        self.output
+            .into_iter()
+            .chain(self.sends.iter().map(|s| s.bus))
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        if !(0.0..=64.).contains(&self.gain)
+            || !(-1.0..=1.).contains(&self.pan)
+            || !self.volume.valid(0.0..=64.)
+        {
+            return Err(format!("Invalid mixer settings on {}", self.name));
+        }
+        if self.sends.len() > 64 || self.sends.iter().any(|s| !(0.0..=16.).contains(&s.gain)) {
+            return Err("Invalid send level or too many sends".into());
+        }
+        if self.kind == Kind::Bus && !self.clips.is_empty() {
+            return Err("A bus cannot hold audio regions".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Clip {
+    pub id: Id,
+    pub source: Id,
+    pub name: String,
+    pub start: f64,
+    pub duration: f64,
+    /// Earliest audible source position, even when reversed, in seconds.
+    pub offset: f64,
+    pub stretch: f64,
+    pub cents: f64,
+    pub reverse: bool,
+    pub gain: f32,
+    /// Points are anchored to source seconds so trims, splits, reverse and
+    /// stretch need no envelope rewrite.
+    pub envelope: Curve,
+    pub fade_in: f64,
+    pub fade_out: f64,
+    /// Elapsed and remaining fade time beyond trimmed edges, preserving the
+    /// gain trajectory through cuts inside a fade.
+    pub(crate) fade_skip: [f64; 2],
+    pub muted: bool,
+    pub color: Option<[u8; 3]>,
+    pub link: Option<Id>,
+    pub group: Option<Id>,
+}
+impl Clip {
+    pub fn new(id: Id, source: Id, name: impl Into<String>, start: f64, duration: f64) -> Self {
+        Self {
+            id,
+            source,
+            name: name.into(),
+            start,
+            duration,
+            offset: 0.,
+            stretch: 1.,
+            cents: 0.,
+            reverse: false,
+            gain: 1.,
+            envelope: Curve::default(),
+            fade_in: 0.,
+            fade_out: 0.,
+            fade_skip: [0.; 2],
+            muted: false,
+            color: None,
+            link: None,
+            group: None,
+        }
+    }
+    pub fn end(&self) -> f64 {
+        self.start + self.duration
+    }
+    pub fn source_end(&self) -> f64 {
+        self.offset + self.duration / self.stretch
+    }
+    pub fn source_time(&self, at: f64) -> f64 {
+        self.offset
+            + if self.reverse {
+                self.end() - at
+            } else {
+                at - self.start
+            } / self.stretch
+    }
+    pub fn timeline_time(&self, source: f64) -> f64 {
+        let elapsed = (source - self.offset) * self.stretch;
+        if self.reverse {
+            self.end() - elapsed
+        } else {
+            self.start + elapsed
+        }
+    }
+    pub fn fades(&self, at: f64) -> f32 {
+        let a = if self.fade_in > 0. {
+            ((at - self.start + self.fade_skip[0]) / self.fade_in).min(1.)
+        } else {
+            1.
+        };
+        let b = if self.fade_out > 0. {
+            ((self.end() - at + self.fade_skip[1]) / self.fade_out).min(1.)
+        } else {
+            1.
+        };
+        (a * b).max(0.) as f32
+    }
+    pub fn transformed(&self) -> bool {
+        (self.stretch - 1.).abs() > 1e-10 || self.cents.abs() > 1e-8
+    }
+    fn validate(&self) -> Result<(), String> {
+        if !valid_time(self.start)
+            || !valid_time(self.end())
+            || self.duration <= 0.
+            || !(0.0..=MAX_TIME).contains(&self.offset)
+            || !(0.125..=8.).contains(&self.stretch)
+            || !(-4800.0..=4800.).contains(&self.cents)
+        {
+            return Err(format!(
+                "Unsupported region timing or pitch for {}",
+                self.name
+            ));
+        }
+        if !(0.0..=64.).contains(&self.gain)
+            || !self.envelope.valid(0.0..=64.)
+            || ![
+                self.fade_in,
+                self.fade_out,
+                self.fade_skip[0],
+                self.fade_skip[1],
+            ]
+            .iter()
+            .all(|f| (0.0..=MAX_TIME).contains(f))
+        {
+            return Err(format!("Invalid level on {}", self.name));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Project {
+    pub title: String,
+    pub rate: u32,
+    pub clock: Clock,
+    pub tracks: Vec<Track>,
+    pub labels: Vec<Label>,
+    pub master: f32,
+    pub warnings: Vec<String>,
+    next: Id,
+}
+
+fn valid_time(t: f64) -> bool {
+    (-MAX_TIME..=MAX_TIME).contains(&t)
+}
+
+impl Project {
+    pub fn new(title: impl Into<String>, rate: u32) -> Self {
+        Self {
+            title: title.into(),
+            rate,
+            clock: Clock::default(),
+            tracks: vec![],
+            labels: vec![],
+            master: 1.,
+            warnings: vec![],
+            next: 1,
+        }
+    }
+    pub fn allocate(&mut self) -> Id {
+        let id = self.next;
+        self.next += 1;
+        id
+    }
+    pub fn allocated(&self, id: Id) -> bool {
+        id != 0 && id < self.next
+    }
+    pub fn add_track(&mut self, kind: Kind, name: impl Into<String>) -> Id {
+        let id = self.allocate();
+        self.tracks.push(Track::new(id, kind, name));
+        id
+    }
+    pub fn track(&self, id: Id) -> Option<&Track> {
+        self.tracks.iter().find(|t| t.id == id)
+    }
+    pub fn track_mut(&mut self, id: Id) -> Option<&mut Track> {
+        self.tracks.iter_mut().find(|t| t.id == id)
+    }
+    pub fn clip(&self, id: Id) -> Option<&Clip> {
+        self.tracks
+            .iter()
+            .flat_map(|t| &t.clips)
+            .find(|c| c.id == id)
+    }
+    pub fn clip_mut(&mut self, id: Id) -> Option<&mut Clip> {
+        self.tracks
+            .iter_mut()
+            .flat_map(|t| &mut t.clips)
+            .find(|c| c.id == id)
+    }
+    pub fn start(&self) -> f64 {
+        self.tracks
+            .iter()
+            .flat_map(|t| t.clips.iter().map(|c| c.start))
+            .chain(self.labels.iter().map(|l| l.start))
+            .fold(0., f64::min)
+    }
+    pub fn end(&self) -> f64 {
+        self.tracks
+            .iter()
+            .map(Track::end)
+            .chain(self.labels.iter().map(|l| l.end))
+            .fold(0., f64::max)
+    }
+    pub fn warn(&mut self, text: impl Into<String>) {
+        let text = text.into();
+        if self.warnings.len() < 64 && !self.warnings.contains(&text) {
+            self.warnings.push(text);
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if !(1000..=768000).contains(&self.rate)
+            || !self.clock.valid()
+            || !(0.0..=64.).contains(&self.master)
+        {
+            return Err("Invalid sample rate, meter, tempo or master level".into());
+        }
+        if !(1..=1 << 60).contains(&self.next)
+            || self.tracks.len() > MAX_TRACKS
+            || self.labels.len() > 200_000
+        {
+            return Err("Timeline exceeds project limits".into());
+        }
+        if self
+            .labels
+            .iter()
+            .any(|l| !valid_time(l.start) || !valid_time(l.end) || l.end < l.start)
+        {
+            return Err("Invalid label range".into());
+        }
+        self.validate_tracks()?;
+        self.render_order().map(drop)
+    }
+
+    fn validate_tracks(&self) -> Result<(), String> {
+        let mut ids = HashSet::new();
+        let mut claim = |id| {
+            if self.allocated(id) && ids.insert(id) && ids.len() <= 200_000 {
+                Ok(())
+            } else {
+                Err("Duplicate or invalid timeline object identifier")
+            }
+        };
+        for track in &self.tracks {
+            claim(track.id)?;
+            track.validate()?;
+            for clip in &track.clips {
+                claim(clip.id)?;
+                if !self.allocated(clip.source) {
+                    return Err("Invalid media reference".into());
+                }
+                clip.validate()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Topological order for summing both direct outputs and auxiliary sends.
+    /// No implicit feedback or reliance on the order of visual track rows.
+    pub fn render_order(&self) -> Result<Vec<usize>, String> {
+        let buses: HashMap<_, _> = self
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.kind == Kind::Bus)
+            .map(|(i, t)| (t.id, i))
+            .collect();
+        let mut incoming = vec![0; self.tracks.len()];
+        for id in self.tracks.iter().flat_map(Track::destinations) {
+            incoming[*buses.get(&id).ok_or("Output must refer to a bus")?] += 1;
+        }
+        let mut order: Vec<_> = incoming
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &n)| (n == 0).then_some(i))
+            .collect();
+        let mut cursor = 0;
+        while cursor < order.len() {
+            for id in self.tracks[order[cursor]].destinations() {
+                let i = buses[&id];
+                incoming[i] -= 1;
+                if incoming[i] == 0 {
+                    order.push(i);
+                }
+            }
+            cursor += 1;
+        }
+        if order.len() != self.tracks.len() {
+            return Err("This routing would create a feedback loop".into());
+        }
+        Ok(order)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn auxiliary_routing_must_be_acyclic() {
+        let mut p = Project::new("", 48000);
+        let a = p.add_track(Kind::Bus, "A");
+        let b = p.add_track(Kind::Bus, "B");
+        let track = p.add_track(Kind::Audio, "In");
+        p.track_mut(track).unwrap().output = Some(b);
+        p.track_mut(b).unwrap().sends.push(Send {
+            bus: a,
+            gain: 1.,
+            pre_fader: true,
+        });
+        assert_eq!(p.render_order().unwrap(), vec![2, 1, 0]);
+        assert!(p.validate().is_ok());
+        p.track_mut(a).unwrap().output = Some(b);
+        assert!(p.validate().is_err());
+        p.track_mut(a).unwrap().output = Some(track);
+        assert!(p.validate().is_err());
+    }
+}
