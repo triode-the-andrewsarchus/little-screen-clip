@@ -66,6 +66,12 @@ impl Studio {
             height: self.view.height,
         };
         self.interact_rows(ui, &response, rows);
+        if let Some(pos) = response
+            .hover_pos()
+            .filter(|pos| (0. ..=22.).contains(&(body.rect.top() - pos.y)))
+        {
+            response.on_hover_ui(|tip| self.label_tip(tip, body, pos.x));
+        }
         let mut header = rect;
         header.max = body.rect.left_top();
         self.corner(ui, header, ink);
@@ -334,30 +340,6 @@ impl Studio {
             last = x;
         }
         self.markers(ui, axis, ink);
-    }
-    fn markers(&self, ui: &Ui, axis: Axis, ink: Ink) {
-        let r = axis.child(axis.rect.top() + 33., 21.).rect;
-        let p = ui.painter().with_clip_rect(r);
-        for label in &self.doc.project().labels {
-            let x = axis.x(label.start);
-            if axis.x(label.end) < r.left() - 200. || x > r.right() {
-                continue;
-            }
-            let end = axis.x(label.end).max(x + 5.);
-            p.rect_filled(
-                Rect::from_x_y_ranges(x..=end, r.y_range()),
-                2,
-                ink.warm.gamma_multiply(0.18),
-            );
-            p.vline(x, r.y_range(), (2., ink.warm));
-            p.text(
-                pos2(x + 5., r.center().y),
-                Align2::LEFT_CENTER,
-                &label.title,
-                egui::FontId::proportional(12.),
-                ink.warm,
-            );
-        }
     }
     pub(super) fn overlay(&self, ui: &Ui, axis: Axis, ink: Ink) {
         let p = ui.painter().with_clip_rect(axis.rect);

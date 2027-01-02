@@ -9,6 +9,7 @@ pub(crate) mod handoff;
 pub(crate) mod input;
 mod inspector;
 mod live;
+mod markers;
 mod output;
 mod pads;
 mod playback;
@@ -45,6 +46,7 @@ pub struct Studio {
     cursor: f64,
     home: f64,
     selection: Option<(f64, f64)>,
+    marker: Option<markers::Draft>,
     clipboard: Option<clip_timeline::Section>,
     repeat: bool,
     follow: bool,
@@ -91,6 +93,7 @@ impl Studio {
             cursor,
             home: cursor,
             selection: None,
+            marker: None,
             clipboard: None,
             repeat: false,
             follow: true,
@@ -245,7 +248,8 @@ impl Studio {
     pub fn render(&mut self, ui: &mut Ui, palette: &AppPalette, close: &mut bool) {
         let ink = Ink::new(palette);
         let ctx = ui.ctx().clone();
-        if self.files.dialog.is_none() && !ctx.egui_wants_keyboard_input() {
+        if self.marker.is_none() && self.files.dialog.is_none() && !ctx.egui_wants_keyboard_input()
+        {
             self.shortcuts(&ctx, close);
         }
         self.chrome(ui, palette, ink, close);
@@ -262,6 +266,7 @@ impl Studio {
         self.device_windows(&ctx, ink);
         self.io_window(&ctx, ink);
         self.file_dialog(ui, palette);
+        self.label_dialog(ui, ink);
         if !ui.input(|i| i.pointer.any_down()) {
             self.drag = None;
             self.roll.release();

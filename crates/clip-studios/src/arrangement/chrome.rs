@@ -58,6 +58,9 @@ impl Studio {
         } else if key(cmd, Key::S) {
             self.save();
         }
+        if key(cmd, Key::B) {
+            self.new_label(self.cursor);
+        }
         if key(cmd, Key::I) {
             self.import_dialog();
         }
@@ -433,6 +436,15 @@ impl Studio {
                     self.add_track(kind);
                     ui.close();
                 }
+            }
+            ui.separator();
+            if ui
+                .button("Add label…   Ctrl+B")
+                .on_hover_text("Mark the selection or current playhead")
+                .clicked()
+            {
+                self.new_label(self.cursor);
+                ui.close();
             }
         });
     }

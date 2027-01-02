@@ -113,6 +113,18 @@ impl Studio {
     fn click_lane(&mut self, ui: &Ui, r: &Response, rows: Rows, pos: Pos2) {
         let at = rows.axis.time(pos.x);
         let time = self.snap(ui, at);
+        let from_body = rows.axis.rect.top() - pos.y;
+        if (0. ..=22.).contains(&from_body)
+            && self.marker_click(
+                ui,
+                rows.axis,
+                pos.x,
+                time,
+                r.secondary_clicked() || r.double_clicked(),
+            )
+        {
+            return;
+        }
         let Some((index, track)) = rows
             .row(pos.y)
             .and_then(|i| Some((i, self.doc.project().tracks.get(i)?)))
