@@ -118,9 +118,12 @@ impl Schedule {
         };
         let rate = rate as f64;
         let mut notes = Vec::new();
+        let mut master = t.sequence.mpe;
         if s.device.midi {
+            let part = filtered(t, accept)?;
+            master |= part.zone;
             let mut elapsed = clock.ordered_seconds();
-            for event in filtered(t, accept)? {
+            for event in part.events {
                 if let Some(data) = channel(&event.data) {
                     let frame = (elapsed(event.beat) * rate).round() as i64;
                     notes.push((frame, data));
@@ -134,7 +137,7 @@ impl Schedule {
             rate,
         )?;
         Ok(Self {
-            master: t.sequence.mpe,
+            master,
             rate,
             notes,
             params,

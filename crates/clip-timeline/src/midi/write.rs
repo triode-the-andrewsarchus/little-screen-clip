@@ -12,7 +12,8 @@ const MAX_DELTA: u64 = 0x0fff_ffff;
 
 /// Exports instrument tracks, the tempo and meter maps, and point markers as
 /// a format 1 Standard MIDI File. MIDI message generation is shared with
-/// instrument playback.
+/// instrument playback. Independent MPE zones carry both device name and
+/// MIDI port metadata. A player must honor the routing for separate bends.
 ///
 /// # Errors
 ///
@@ -37,25 +38,33 @@ pub fn export(project: &Project, cancel: &AtomicBool) -> Result<Vec<u8>, String>
         .filter(|track| track.kind == Kind::Instrument)
     {
         check_cancel(cancel)?;
-        let events = performance::messages(track)?;
-        count += events.len() + 2;
-        bytes = events
+        let part = performance::filtered(track, |_| true)?;
+        count += part.events.len() + 2;
+        bytes = part
+            .events
             .iter()
             .fold(bytes.saturating_add(track.name.len()), |bytes, event| {
                 bytes.saturating_add(event.data.len())
             });
         check_budget(count, bytes)?;
-        messages.push((&track.name, events));
+        messages.push((track.name.as_str(), part));
     }
 
+    let ports = assign_ports(&messages)?;
+    for port in ports.iter().flatten() {
+        count += 2;
+        bytes += port.name.len();
+    }
+    check_budget(count, bytes)?;
     let mut smf = Smf::new(Header::new(
         Format::Parallel,
         Timing::Metrical(u15::new(PPQ)),
     ));
     smf.tracks.push(conductor(project, cancel)?);
-    for (name, events) in &messages {
+    for ((name, part), port) in messages.iter().zip(&ports) {
         check_cancel(cancel)?;
-        smf.tracks.push(instrument(name, events, cancel)?);
+        smf.tracks
+            .push(instrument(name, &part.events, port.as_ref(), cancel)?);
     }
     let mut writer = BoundedWriter {
         data: Vec::new(),
@@ -65,6 +74,44 @@ pub fn export(project: &Project, cancel: &AtomicBool) -> Result<Vec<u8>, String>
         .map_err(|e| format!("Could not write MIDI file: {e}"))?;
     check_cancel(cancel)?;
     Ok(writer.data)
+}
+
+struct Port {
+    index: u8,
+    name: String,
+}
+
+// A lower zone owns all 16 channels. Ordinary MIDI parts retain their shared
+// port and channel numbers. Leave single-device files exactly as they were.
+fn assign_ports(parts: &[(&str, performance::Performance)]) -> Result<Vec<Option<Port>>, String> {
+    let zones = parts.iter().filter(|(_, p)| p.zone).count();
+    let plain = parts.iter().any(|(_, p)| !p.zone && !p.events.is_empty());
+    let mut next = u8::from(plain);
+    let total = usize::from(next) + zones;
+    if total > 128 {
+        return Err(
+            "MIDI export needs more than 128 ports. Export fewer MPE tracks together.".into(),
+        );
+    }
+    Ok(parts
+        .iter()
+        .map(|(_, part)| {
+            if total <= 1 || part.events.is_empty() {
+                return None;
+            }
+            let index = if part.zone {
+                let index = next;
+                next += 1;
+                index
+            } else {
+                0
+            };
+            Some(Port {
+                index,
+                name: format!("Timeline port {}", index + 1),
+            })
+        })
+        .collect())
 }
 
 fn check_budget(count: usize, bytes: usize) -> Result<(), String> {
@@ -127,13 +174,24 @@ fn add_markers<'a>(
 fn instrument<'a>(
     name: &'a str,
     messages: &'a [Event],
+    port: Option<&'a Port>,
     cancel: &AtomicBool,
 ) -> Result<Vec<TrackEvent<'a>>, String> {
-    let mut events = Vec::with_capacity(messages.len() + 1);
+    let mut events = Vec::with_capacity(messages.len() + 1 + usize::from(port.is_some()) * 2);
     events.push((
         0,
         TrackEventKind::Meta(MetaMessage::TrackName(name.as_bytes())),
     ));
+    if let Some(port) = port {
+        events.push((
+            0,
+            TrackEventKind::Meta(MetaMessage::DeviceName(port.name.as_bytes())),
+        ));
+        events.push((
+            0,
+            TrackEventKind::Meta(MetaMessage::MidiPort(port.index.into())),
+        ));
+    }
     for (i, message) in messages.iter().enumerate() {
         if i.is_multiple_of(1024) {
             check_cancel(cancel)?;

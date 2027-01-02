@@ -125,9 +125,18 @@ impl Member {
 /// Emit a lower MPE zone on demand. Never steal a held note or send two
 /// different bends to one voice. A plain MIDI part retains its input channels.
 pub fn messages(track: &Track) -> Result<Vec<Event>, String> {
-    filtered(track, |_| true)
+    Ok(filtered(track, |_| true)?.events)
 }
-fn filtered(track: &Track, accepts: impl Fn(&Note) -> bool) -> Result<Vec<Event>, String> {
+
+pub(crate) struct Performance {
+    pub events: Vec<Event>,
+    pub zone: bool,
+}
+
+pub(crate) fn filtered(
+    track: &Track,
+    accepts: impl Fn(&Note) -> bool,
+) -> Result<Performance, String> {
     let s = &track.sequence;
     if !s.valid() {
         return Err("Invalid MIDI sequence".into());
@@ -141,7 +150,8 @@ fn filtered(track: &Track, accepts: impl Fn(&Note) -> bool) -> Result<Vec<Event>
     notes.sort_by(|(_, a), (_, b)| a.beat.total_cmp(&b.beat));
     let expressive = s.mpe || !s.tuning.standard() || notes.iter().any(|(_, n)| n.expressive());
     let mut stream = Stream::default();
-    if expressive && !notes.is_empty() {
+    let zone = expressive && !notes.is_empty();
+    if zone {
         members(&mut stream, s, notes)?;
     } else {
         stream.0.extend(s.events.iter().cloned());
@@ -150,7 +160,10 @@ fn filtered(track: &Track, accepts: impl Fn(&Note) -> bool) -> Result<Vec<Event>
         }
     }
     stream.0.sort_by(|a, b| a.beat.total_cmp(&b.beat));
-    Ok(stream.0)
+    Ok(Performance {
+        events: stream.0,
+        zone,
+    })
 }
 
 fn members(

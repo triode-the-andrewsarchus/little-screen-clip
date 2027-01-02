@@ -194,3 +194,57 @@ fn expressive_export_round_trips_a_zone_that_starts_after_beat_zero() {
     assert_eq!(first.pressure.at(0.0, 0.0), 1.0);
     assert!((first.timbre.at(0.0, 0.0) - 0.25).abs() < 0.01);
 }
+
+#[test]
+fn simultaneous_bends_route_before_the_first_zone_or_key_message() {
+    use midly::{MetaMessage, Smf};
+    let cancel = AtomicBool::new(false);
+    let mut project = Project::new("Ports", 48_000);
+    for cents in [50., 0., -25., 0.] {
+        let id = project.add_track(Kind::Instrument, "Lead");
+        let mut note = Note::new(project.allocate(), 0., 1., 60, 1.);
+        note.cents = cents;
+        project.track_mut(id).unwrap().sequence.notes.push(note);
+    }
+    let bytes = export(&project, &cancel).unwrap();
+    let song = Smf::parse(&bytes).unwrap();
+    assert_eq!(song.tracks.len(), 5);
+    for (track, expected) in song.tracks[1..].iter().zip([1_u8, 0, 2, 0]) {
+        let device = format!("Timeline port {}", expected + 1);
+        assert_eq!(
+            track[1].kind,
+            TrackEventKind::Meta(MetaMessage::DeviceName(device.as_bytes()))
+        );
+        assert_eq!(
+            track[2].kind,
+            TrackEventKind::Meta(MetaMessage::MidiPort(expected.into()))
+        );
+        assert!(track[..3].iter().all(|e| e.delta.as_int() == 0));
+        assert!(matches!(track[3].kind, TrackEventKind::Midi { .. }));
+    }
+    let decoded = import(&bytes, "Ports", &cancel).unwrap();
+    assert_eq!(decoded.tracks.len(), 4);
+    for (track, expected) in decoded.tracks.iter().zip([50., 0., -25., 0.]) {
+        assert!((track.sequence.notes[0].pitch.at(0., 0.) - expected).abs() < 0.5);
+    }
+}
+
+#[test]
+fn port_overflow_cannot_silently_share_channels_between_zones() {
+    let cancel = AtomicBool::new(false);
+    let mut project = Project::new("Ports", 48_000);
+    for _ in 0..129 {
+        let id = project.add_track(Kind::Instrument, "Lead");
+        let note = Note::new(project.allocate(), 0., 1., 60, 1.);
+        let sequence = &mut project.track_mut(id).unwrap().sequence;
+        sequence.mpe = true;
+        sequence.notes.push(note);
+    }
+    assert!(export(&project, &cancel).unwrap_err().contains("128 ports"));
+    project.tracks.pop();
+    let bytes = export(&project, &cancel).unwrap();
+    assert!(bytes.windows(4).any(|w| w == [255, 33, 1, 127]));
+    project.tracks.truncate(1);
+    let bytes = export(&project, &cancel).unwrap();
+    assert!(!bytes.windows(3).any(|w| w == [255, 33, 1]));
+}

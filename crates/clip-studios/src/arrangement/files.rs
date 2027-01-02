@@ -422,7 +422,7 @@ fn output_settings(
             ui.label("Editable Audacity copy. If edits can’t be represented, the export stops and explains why.");
         }
         Format::Midi => {
-            ui.label("Tempo, markers and note performance. Audio, effects and routing stay in the project.");
+            ui.label("Tempo, markers and note performance. Multiple MPE parts need a player that honors MIDI ports. Audio and effects stay in the project.");
         }
         Format::Wav(depth) => {
             ui.horizontal(|ui| {
