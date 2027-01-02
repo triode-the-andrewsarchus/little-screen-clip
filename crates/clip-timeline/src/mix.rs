@@ -156,6 +156,7 @@ pub struct Renderer {
     inputs: Vec<Vec<Frame>>,
     w: Window,
     skip: usize,
+    end: i64,
 }
 
 impl Renderer {
@@ -190,15 +191,30 @@ impl Renderer {
             rate,
             n: 0,
         };
+        let mut end = w.frame(session.project.end());
+        for (i, row) in rows.iter().enumerate().filter(|(i, _)| graph.active[*i]) {
+            let seq = &session.project.tracks[i].sequence;
+            if !seq.layers.is_empty() {
+                end = end.max(
+                    row.voices
+                        .tails(seq, &session.media, &session.project.clock, w)?,
+                );
+            }
+        }
         Ok(Self {
             session,
             rows,
+            end,
             skip: graph.master,
             graph,
             reader: AudioReader::default(),
             inputs,
             w,
         })
+    }
+    /// End of the arrangement including unchoked sample tails, in output frames.
+    pub fn end_frame(&self) -> i64 {
+        self.end
     }
     pub fn latency(&self) -> usize {
         self.graph.master

@@ -138,3 +138,60 @@ fn equal_power_and_balance_are_distinct_at_center() {
     s.project.tracks[0].pan = -1.;
     assert_eq!(mix(s)[0], [1., 0.]);
 }
+
+#[test]
+fn one_shots_ring_out_but_choked_and_gated_samples_end_early() {
+    use crate::{Layer, Note};
+    let mut s = input();
+    let source = s.project.tracks[0].clips[0].source;
+    let p = &mut s.project;
+    p.tracks.clear();
+    let id = p.add_track(Kind::Instrument, "Kit");
+    let n = Note::new(p.allocate(), 0., 1. / 24000., 60, 1.);
+    let l = Layer::pad(p.allocate(), source, "test".into(), 60);
+    let seq = &mut p.track_mut(id).unwrap().sequence;
+    seq.layers.push(l);
+    seq.notes.push(n);
+    let end = |s: &Session| Renderer::new(s.clone(), 48000, 0.).unwrap().end_frame();
+    assert_eq!(end(&s), 4);
+    s.project.tracks[0].sequence.layers[0].cents = -1200.;
+    assert_eq!(end(&s), 8);
+    s.project.tracks[0].sequence.layers[0].one_shot = false;
+    assert_eq!(end(&s), 1);
+}
+
+#[test]
+fn direct_seek_into_a_bent_sample_tracks_the_uninterrupted_voice() {
+    use crate::{Layer, Note, Tempo};
+    let rate = 48000;
+    let mut s = Session::new("", rate);
+    let p = &mut s.project;
+    let src = p.allocate();
+    let wave = (0..36000).map(|i| ((i as f32) * 0.04).sin()).collect();
+    s.media
+        .insert(src, Audio::planar(rate, vec![wave]).unwrap().into());
+    p.clock.changes.push(Tempo {
+        beat: 0.2,
+        bpm: 96.,
+    });
+    let id = p.add_track(Kind::Instrument, "one");
+    let mut note = Note::new(p.allocate(), 0., 0.6, 60, 1.);
+    note.pitch.set(Point::new(0., 0.));
+    note.pitch.set(Point::new(1., 700.));
+    let layer = Layer::pad(p.allocate(), src, "hit".into(), 60);
+    let part = &mut p.track_mut(id).unwrap().sequence;
+    part.notes.push(note);
+    part.layers.push(layer);
+    let mut all = Renderer::new(s.clone(), rate, 0.).unwrap();
+    let mut output = vec![[0.; 2]; all.end_frame() as usize];
+    all.read(&mut output, &false.into()).unwrap();
+    assert!(output.len() > 18_000 && output.len() < 36_000);
+    for i in [8192, 17408] {
+        let mut direct = Renderer::new(s.clone(), rate, i as f64 / rate as f64).unwrap();
+        let mut short = [[0.; 2]; BLOCK];
+        direct.read(&mut short, &false.into()).unwrap();
+        for (a, b) in short.iter().zip(&output[i..]) {
+            assert!((a[0] - b[0]).abs() < 5e-4, "{:?} vs {:?}", a, b);
+        }
+    }
+}

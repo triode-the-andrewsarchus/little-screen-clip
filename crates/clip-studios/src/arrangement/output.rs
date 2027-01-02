@@ -142,14 +142,16 @@ impl Destination {
                 .map_err(io_error),
             Format::Audacity(version) => database(file, session, version, &cancel),
             Format::Wav(depth) => {
-                let (a, b) = self
-                    .range
-                    .unwrap_or_else(|| (session.project.start(), session.project.end()));
-                let frames = ((b - a) * self.rate as f64).round() as u64;
+                let a = self.range.map_or_else(|| session.project.start(), |r| r.0);
+                let mut mix = make(session.clone(), self.rate, a, &cancel)?;
+                let end = self.range.map_or_else(
+                    || mix.end_frame(),
+                    |(_, b)| (b * self.rate as f64).round() as i64,
+                );
+                let frames = end.saturating_sub(mix.frame()).max(0) as u64;
                 if frames == 0 {
                     return Err("Select a nonempty range or add audio or notes".into());
                 }
-                let mut mix = make(session.clone(), self.rate, a, &cancel)?;
                 let levels = wave::export(&mut mix, frames, depth, file, &cancel, |done| {
                     progress.store(done * 100 / frames, Ordering::Relaxed)
                 })?;

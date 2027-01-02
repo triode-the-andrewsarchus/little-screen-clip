@@ -22,11 +22,17 @@ pub(super) struct Plan {
     pub session: Arc<Session>,
     pub range: (f64, f64),
     pub repeat: bool,
+    pub include_tails: bool,
 }
 impl Plan {
-    fn frames(&self, rate: u32) -> Result<(i64, i64), String> {
+    fn frames(&self, rate: u32, natural_end: i64) -> Result<(i64, i64), String> {
         let start = (self.range.0 * rate as f64).round() as i64;
         let end = (self.range.1 * rate as f64).round() as i64;
+        let end = if self.include_tails {
+            end.max(natural_end)
+        } else {
+            end
+        };
         if start >= end {
             return Err("Empty playback range".into());
         }
@@ -262,19 +268,16 @@ impl ClockedRender {
             .lock()
             .map_err(|_| "Playback command failed")?
             .take();
-        let mut restart = update.is_some();
         if let Some(revised) = update {
+            self.renderer = revised.renderer(self.rate, self.pos, cancel)?;
             self.plan = revised;
         }
-        let (start, end) = self.plan.frames(self.rate)?;
+        let (start, end) = self.plan.frames(self.rate, self.renderer.end_frame())?;
         if self.pos >= end {
             if !self.plan.repeat {
                 return Ok(None);
             }
             self.pos = start;
-            restart = true;
-        }
-        if restart {
             self.renderer = self.plan.renderer(self.rate, self.pos, cancel)?;
         }
         let block = render_block(&mut self.renderer, self.pos, end, status, cancel)?;

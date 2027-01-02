@@ -131,6 +131,7 @@ impl Studio {
             session: self.doc.snapshot(),
             range: self.selection.unwrap_or_else(|| self.duration()),
             repeat: self.repeat,
+            include_tails: self.selection.is_none(),
         }
     }
     fn play(&mut self) {

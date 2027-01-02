@@ -1,5 +1,6 @@
 //! A small velocity-sensitive sample rack plus a reference tone for an
 //! unassigned instrument. Drum mapping is independent of the notes on the roll.
+mod phase;
 use super::{BLOCK, Frame, Window, sampler::Sampler};
 use crate::{Bank, Clock, Layer, Note, Sequence, pitch::Bends};
 use std::f64::consts::TAU;
@@ -144,10 +145,11 @@ impl Voice {
         let layer = self.layer.map(|i| &ctx.seq.layers[i]);
         let source = layer.and_then(|l| media.get(&l.source));
         let rate = source.map_or(w.rate, |s| s.rate as f64);
-        let span = w.at + a as i64 - self.start;
-        let mut pos = self
-            .position
-            .unwrap_or_else(|| span as f64 * ctx.step(note, note.beat, layer, rate));
+        let mut pos = if let Some(phase) = self.position {
+            phase
+        } else {
+            self.position_at(ctx, w.at + a as i64, rate)?
+        };
         let mut phase = [0.; BLOCK];
         let mut values = [[0.; 2]; BLOCK];
         let mut levels = [0.; BLOCK];

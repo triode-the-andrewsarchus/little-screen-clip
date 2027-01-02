@@ -446,6 +446,7 @@ impl Studio {
                 session: Arc::new(s),
                 range: (0., 0.36),
                 repeat: false,
+                include_tails: false,
             },
             0.,
         ));
