@@ -51,7 +51,7 @@ impl Session {
             t.solo = false;
             t.clips.clear();
             t.effects.key = t.effects.key.filter(|key| path.contains(key));
-            t.spectral.edits.clear();
+            t.spectral = Default::default();
             for source in &mut t.effects.sources {
                 if let crate::effects::modulation::Source::Envelope(curve) = source {
                     hold(curve, at);

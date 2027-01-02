@@ -1,6 +1,7 @@
 //! Select and edit the actual source spectrum on the arrangement's time axis.
 mod controls;
 mod map;
+mod noise;
 mod selection;
 #[cfg(test)]
 mod tests;
@@ -27,6 +28,7 @@ pub(super) struct Spectrum {
     draft: Option<Edit>,
     drag: Option<Drag>,
     cache: map::Cache,
+    reduction: noise::Panel,
     log: bool,
     floor: i32,
     scope: Option<(f32, f32)>,
@@ -43,6 +45,7 @@ impl Default for Spectrum {
             draft: None,
             drag: None,
             cache: Default::default(),
+            reduction: Default::default(),
             log: true,
             floor: 90,
             scope: None,
@@ -59,6 +62,7 @@ impl Spectrum {
             self.draft = None;
             self.drag = None;
             self.scope = None;
+            self.reduction = Default::default();
             self.track = Some(id);
         }
     }
@@ -96,6 +100,9 @@ enum Listen {
     Band,
     Result,
     Removed,
+    Noise,
+    Clean,
+    Raw,
 }
 
 fn center(ui: &Ui, r: Rect, label: &str, color: Color32) {
@@ -156,6 +163,7 @@ impl Studio {
             self.spectrum.open = false;
             self.spectrum.drag = None;
             self.spectrum.cache = Default::default();
+            self.spectrum.reduction = Default::default();
             self.audition = None;
         }
     }
@@ -185,6 +193,7 @@ impl Studio {
             return self.arrangement(ui, rect, ink);
         };
         self.spectrum.focus(t.id);
+        self.poll_noise(ui, t);
         self.spectrum.selected = self
             .spectrum
             .selected
@@ -272,6 +281,8 @@ impl Studio {
                 let margin=(e.high_hz-e.low_hz).max(3.)*0.25;
                 self.spectrum.scope=Some(((e.low_hz-margin).max(0.),(e.high_hz+margin).min(self.doc.project().rate as f32/2.)));
             }
+            let noise=if t.spectral.noise.as_ref().is_some_and(|n|n.enabled){"Noise reduction •"}else{"Noise reduction"};
+            ui.toggle_value(&mut self.spectrum.reduction.open,noise).on_hover_text("Learn background noise and reduce it across this track");
             if ui.available_width()>170. {ui.small("Source before edits");}
         });
     }
@@ -407,9 +418,24 @@ impl Studio {
         else {
             return;
         };
-        let Some(mut e) = self.spectrum.current(track) else {
+        let edit = self.spectrum.current(track);
+        let range = edit
+            .map(|e| (e.start, e.end))
+            .or(self.selection)
+            .unwrap_or_else(|| {
+                (
+                    track
+                        .clips
+                        .iter()
+                        .map(|c| c.start)
+                        .min_by(f64::total_cmp)
+                        .unwrap_or(0.),
+                    track.end(),
+                )
+            });
+        if range.0 >= range.1 {
             return;
-        };
+        }
         let id = track.id;
         let mut source = self.doc.session().clone();
         let p = &mut source.project;
@@ -426,18 +452,38 @@ impl Studio {
         t.output = None;
         t.mute = false;
         t.eq = [0.; 3];
+        t.gain = 1.;
+        t.pan = 0.;
+        t.volume = Default::default();
         t.spectral.edits.clear();
-        if !matches!(mode, Listen::Source) {
-            if matches!(mode, Listen::Band) {
-                e.action = Action::Isolate;
+        if matches!(mode, Listen::Clean | Listen::Noise) {
+            let Some(n) = &mut t.spectral.noise else {
+                return;
+            };
+            n.enabled = true;
+            if n.settings.reduction_db == 0. && matches!(mode, Listen::Noise) {
+                return;
             }
-            e.enabled = true;
-            t.spectral.edits.push(e);
+        } else {
+            t.spectral.noise = None;
+            if !matches!(mode, Listen::Source | Listen::Raw) {
+                let Some(mut e) = edit else {
+                    return;
+                };
+                if matches!(mode, Listen::Band) {
+                    e.action = Action::Isolate;
+                }
+                if matches!(mode, Listen::Removed) && e.action == Action::Gain(0.) {
+                    return;
+                }
+                e.enabled = true;
+                t.spectral.edits.push(e);
+            }
         }
+        p.time_warp = None;
         source.release_unused_media();
-        let range = (e.start, e.end);
         let mut runtime = super::signal::Runtime::default();
-        if matches!(mode, Listen::Removed) {
+        if matches!(mode, Listen::Removed | Listen::Noise) {
             runtime.removed = Some(id);
         }
         let plan = Plan {

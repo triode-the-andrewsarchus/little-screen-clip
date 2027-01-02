@@ -10,8 +10,14 @@ impl Studio {
         );
         side.shrink_clip_rect(rect);
         side.spacing_mut().item_spacing.x = 4.;
+        side.spacing_mut().button_padding = egui::vec2(5., 3.);
+        side.spacing_mut().interact_size.y = 21.;
         ScrollArea::vertical().show(&mut side, |ui| {
             ui.add(Label::new(RichText::new(&t.name).strong()).truncate());
+            if self.spectrum.reduction.open {
+                self.noise_tools(ui, t, ink);
+                return;
+            }
             if let Some(edit) = self.spectrum.current(t) {
                 self.mask_actions(ui, t, edit);
                 self.mask_audition(ui, ink);
@@ -62,7 +68,7 @@ impl Studio {
         ui.horizontal_wrapped(|ui| {
             let gain = applied && matches!(e.action, Action::Gain(_));
             if ui
-                .selectable_label(gain, "Gain")
+                .add(Button::new(if applied { "Gain" } else { "Apply gain" }).selected(gain))
                 .on_hover_text("Set the gain of this frequency band")
                 .clicked()
             {
@@ -107,7 +113,7 @@ impl Studio {
                 ),
             ] {
                 if ui
-                    .selectable_label(applied && e.action == action, name)
+                    .add(Button::new(name).selected(applied && e.action == action))
                     .on_hover_text(hint)
                     .clicked()
                 {

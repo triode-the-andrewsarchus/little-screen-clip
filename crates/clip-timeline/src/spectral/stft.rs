@@ -2,6 +2,7 @@ use realfft::{ComplexToReal, RealFftPlanner, RealToComplex, num_complex::Complex
 use std::{f64::consts::PI, sync::Arc};
 
 type Frame = [f32; 2];
+pub(super) type Spectra = [Vec<Complex32>; 2];
 const OVERLAP: usize = 4;
 
 /// Streaming stereo short-time Fourier transform with one window of latency.
@@ -21,7 +22,7 @@ pub struct Stft {
     forward: Arc<dyn RealToComplex<f32>>,
     inverse: Arc<dyn ComplexToReal<f32>>,
     time: Vec<f32>,
-    spectrum: [Vec<Complex32>; 2],
+    spectrum: Spectra,
     scratch: Vec<Complex32>,
 }
 
@@ -92,9 +93,19 @@ impl Stft {
         &mut self,
         start: i64,
         block: &mut [[f32; 2]],
-        spectrum: impl FnMut(i64, &mut [Complex32], &mut [Complex32]),
+        mut spectrum: impl FnMut(i64, &mut [Complex32], &mut [Complex32]),
     ) -> Result<(), String> {
-        self.process_with_output(start, block, |_| true, spectrum, |_, _, wet| wet)
+        self.process_with_output(
+            start,
+            block,
+            |_| true,
+            |center, bins, out| {
+                let [l, r] = bins;
+                spectrum(center, l, r);
+                out.add(bins, 0..out.window(), |_| 1.)
+            },
+            |_, _, wet| wet,
+        )
     }
 
     pub(super) fn process_with_output(
@@ -102,7 +113,7 @@ impl Stft {
         start: i64,
         block: &mut [Frame],
         window_needed: impl Fn(i64) -> bool,
-        mut spectrum: impl FnMut(i64, &mut [Complex32], &mut [Complex32]),
+        mut spectrum: impl FnMut(i64, &mut Spectra, &mut Synthesis<'_>) -> Result<(), String>,
         mut mix: impl FnMut(i64, Frame, Frame) -> Frame,
     ) -> Result<(), String> {
         if block.is_empty() {
@@ -142,7 +153,7 @@ impl Stft {
         &mut self,
         first: usize,
         center: i64,
-        spectrum: &mut impl FnMut(i64, &mut [Complex32], &mut [Complex32]),
+        spectrum: &mut impl FnMut(i64, &mut Spectra, &mut Synthesis<'_>) -> Result<(), String>,
     ) -> Result<(), String> {
         let mask = self.window() - 1;
         for (channel, bins) in self.spectrum.iter_mut().enumerate() {
@@ -153,18 +164,50 @@ impl Stft {
                 .process_with_scratch(&mut self.time, bins, &mut self.scratch)
                 .map_err(|_| "Spectral FFT failed")?;
         }
-        let [left, right] = &mut self.spectrum;
-        spectrum(center, left, right);
-        for (channel, bins) in self.spectrum.iter_mut().enumerate() {
-            // DC and Nyquist of a real sequence have no imaginary component.
-            let last = bins.len() - 1;
+        let mut synthesis = Synthesis {
+            first,
+            output: &mut self.output,
+            inverse: &*self.inverse,
+            scale: &self.synthesis,
+            time: &mut self.time,
+            scratch: &mut self.scratch,
+        };
+        spectrum(center, &mut self.spectrum, &mut synthesis)
+    }
+}
+
+/// Multiple time selections can share one analysis window. Inverse spectra
+/// contribute only to the output samples for which that set of edits applies.
+pub(super) struct Synthesis<'a> {
+    first: usize,
+    output: &'a mut [Frame],
+    inverse: &'a dyn ComplexToReal<f32>,
+    scale: &'a [f32],
+    time: &'a mut [f32],
+    scratch: &'a mut [Complex32],
+}
+
+impl Synthesis<'_> {
+    pub fn window(&self) -> usize {
+        self.time.len()
+    }
+
+    pub fn add(
+        &mut self,
+        bins: &mut Spectra,
+        span: std::ops::Range<usize>,
+        weight: impl Fn(usize) -> f32,
+    ) -> Result<(), String> {
+        let mask = self.window() - 1;
+        for (channel, bins) in bins.iter_mut().enumerate() {
             bins[0].im = 0.;
-            bins[last].im = 0.;
+            bins.last_mut().unwrap().im = 0.;
             self.inverse
-                .process_with_scratch(bins, &mut self.time, &mut self.scratch)
+                .process_with_scratch(bins, self.time, self.scratch)
                 .map_err(|_| "Spectral inverse FFT failed")?;
-            for (i, (sample, scale)) in self.time.iter().zip(&self.synthesis).enumerate() {
-                self.output[(first + i) & mask][channel] += sample * scale;
+            for i in span.clone() {
+                self.output[(self.first + i) & mask][channel] +=
+                    self.time[i] * self.scale[i] * weight(i);
             }
         }
         Ok(())

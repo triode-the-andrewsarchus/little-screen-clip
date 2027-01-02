@@ -207,3 +207,78 @@ fn invalid_edits_and_stream_bounds_are_rejected() {
         assert!(engine.process(start, &mut [[0.; 2]], |_, _, _| {}).is_err());
     }
 }
+
+#[test]
+fn adjacent_time_masks_share_frequency_analysis_but_never_change_each_others_audio() {
+    let original = input(24000);
+    let left = Edit {
+        start: 0.19,
+        end: 0.2,
+        fade_ms: 0.,
+        low_hz: 0.,
+        high_hz: 24000.,
+        action: Action::Delete,
+        ..mask(Action::Delete)
+    };
+    let right = Edit {
+        start: 0.2,
+        end: 0.25,
+        fade_ms: 3.,
+        action: Action::Gain(6.0206),
+        ..left
+    };
+    let mut editor = Editor::new(&[left, right], RATE, WINDOW).unwrap();
+    let mut both = original.clone();
+    both.resize(both.len() + WINDOW, [0.; 2]);
+    editor.process(0, &mut both).unwrap();
+    let actual = &both[WINDOW..];
+    let solo = render(right, &original, false, 45);
+    assert_eq!(actual[..9120], original[..9120]);
+    assert!(actual[9120..9600].iter().flatten().all(|&v| v == 0.));
+    assert!(
+        actual[9600..]
+            .iter()
+            .zip(&solo[9600..])
+            .all(|(a, b)| a == b)
+    );
+}
+
+#[test]
+fn learned_noise_and_local_edits_share_one_window_and_recombine_with_the_difference() {
+    let source = input(24000);
+    let reference: Vec<_> = (0..8000).map(|i| [0.3 * sample(i, 375.); 2]).collect();
+    let profile = noise::Profile::learn(RATE, WINDOW, 0, &reference).unwrap();
+    let layer = Layer {
+        window: WINDOW,
+        edits: vec![mask(Action::Delete)],
+        noise: Some(RoomTone {
+            profile: profile.into(),
+            enabled: true,
+            settings: Default::default(),
+        }),
+    };
+    let layer: Layer = serde_json::from_slice(&serde_json::to_vec(&layer).unwrap()).unwrap();
+    assert!(layer.valid());
+    assert_eq!(layer.latency(), WINDOW);
+    let run = |audition| {
+        let mut processor = layer.processor(RATE).unwrap();
+        processor.set_audition_removed(audition);
+        let mut frames = source.clone();
+        frames.resize(source.len() + WINDOW, [0.; 2]);
+        processor.process(0, &mut frames).unwrap();
+        frames.split_off(WINDOW)
+    };
+    let wet = run(false);
+    let difference = run(true);
+    for ((a, b), dry) in wet
+        .iter()
+        .flatten()
+        .zip(difference.iter().flatten())
+        .zip(source.iter().flatten())
+    {
+        assert!((a + b - dry).abs() < 2e-6);
+    }
+    assert!(amplitude(&wet, 7500, 16500, 375., 0) < 0.16);
+    assert!(amplitude(&wet, 7500, 16500, 1500., 0) < 0.01);
+    assert!(amplitude(&wet, 19500, 23500, 1500., 0) > 0.25);
+}

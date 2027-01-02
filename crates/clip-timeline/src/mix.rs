@@ -145,12 +145,8 @@ impl Row {
         let spectral = if layer.latency() == 0 {
             None
         } else {
-            build.charge(layer.window * (128 + 4 * layer.edits.len()))?;
-            Some(crate::spectral::Editor::new(
-                &layer.edits,
-                build.rate,
-                layer.window,
-            )?)
+            build.charge(layer.window * (160 + 4 * layer.edits.len()))?;
+            Some(layer.processor(build.rate)?)
         };
         Ok(Self {
             live: None,

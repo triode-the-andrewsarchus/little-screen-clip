@@ -74,7 +74,7 @@ fn prepare_track<'a>(
     cancel: &AtomicBool,
 ) -> Result<TrackPlan<'a>> {
     check_cancel(cancel)?;
-    if !track.spectral.edits.is_empty() {
+    if !track.spectral.edits.is_empty() || track.spectral.noise.is_some() {
         return Err("Render spectral edits or keep a native timeline copy".into());
     }
     let effects = track.effects.audacity(session.project.rate)?;

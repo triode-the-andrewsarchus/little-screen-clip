@@ -1,5 +1,7 @@
 //! Time and frequency selections for native spectral processing.
 pub mod analysis;
+mod layers;
+pub mod noise;
 mod stft;
 
 pub use realfft::num_complex::Complex32;
@@ -26,6 +28,8 @@ pub enum Action {
 pub struct Layer {
     pub window: usize,
     pub edits: Vec<Edit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub noise: Option<RoomTone>,
 }
 
 impl Default for Layer {
@@ -33,14 +37,45 @@ impl Default for Layer {
         Self {
             window: 2048,
             edits: vec![],
+            noise: None,
         }
     }
 }
 
+/// A track-wide reduction and its learned reference. The sample media remain unchanged.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoomTone {
+    pub profile: std::sync::Arc<noise::Profile>,
+    pub settings: noise::Settings,
+    pub enabled: bool,
+}
+
 impl Layer {
+    pub fn processor(&self, rate: u32) -> Result<Editor, String> {
+        let mut editor = Editor::new(&self.edits, rate, self.window)?;
+        if let Some(n) = self.active_noise() {
+            editor.noise = Some(noise::Reduction::new(
+                &n.profile,
+                n.settings,
+                rate,
+                self.window,
+            )?);
+        }
+        Ok(editor)
+    }
+    fn active_noise(&self) -> Option<&RoomTone> {
+        self.noise
+            .as_ref()
+            .filter(|n| n.enabled && n.settings.reduction_db > 0.)
+    }
+
     pub fn valid(&self) -> bool {
         (64..=32768).contains(&self.window)
             && self.window.is_power_of_two()
+            && self
+                .noise
+                .as_ref()
+                .is_none_or(|n| n.profile.valid() && n.settings.valid())
             && self.edits.len() <= MAX_EDITS
             && self.edits.iter().all(|e| {
                 e.valid()
@@ -51,7 +86,12 @@ impl Layer {
     }
 
     pub fn latency(&self) -> usize {
-        if self.edits.iter().any(|e| e.enabled) {
+        if self
+            .edits
+            .iter()
+            .any(|e| e.enabled && e.action != Action::Gain(0.))
+            || self.active_noise().is_some()
+        {
             self.window
         } else {
             0
@@ -101,6 +141,8 @@ impl Edit {
 pub struct Editor {
     stft: Stft,
     masks: Vec<Mask>,
+    layers: layers::Layers,
+    noise: Option<noise::Reduction>,
     audition_removed: bool,
 }
 
@@ -119,6 +161,8 @@ impl Editor {
         Ok(Self {
             stft,
             masks,
+            layers: layers::Layers::new(window, edits.len()),
+            noise: None,
             audition_removed: false,
         })
     }
@@ -138,35 +182,35 @@ impl Editor {
         let masks = &self.masks;
         let half = self.stft.window() as f64 * 0.5;
         let audition = self.audition_removed;
+        let noise = &mut self.noise;
+        let denoise = noise.is_some();
         self.stft.process_with_output(
             start,
             block,
-            |center| masks.iter().any(|mask| mask.overlaps(center, half)),
-            |center, left, right| {
-                for mask in masks {
-                    if mask.overlaps(center, half) {
-                        mask.apply(left, right);
-                    }
+            |center| denoise || masks.iter().any(|m| m.overlaps(center, half)),
+            |center, bins, out| {
+                if let Some(noise) = noise {
+                    let [l, r] = bins;
+                    noise.apply(center, l, r);
                 }
+                self.layers.render(masks, center, bins, out, denoise)
             },
             |position, dry, wet| {
-                let t = position as f64 + 0.5;
-                let mut amount: f32 = 0.;
-                for mask in masks {
-                    amount = amount.max(mask.amount(t));
-                    if amount == 1. {
-                        break;
-                    }
-                }
-                if amount == 0. {
-                    if audition { [0.; 2] } else { dry }
-                } else if audition {
-                    std::array::from_fn(|c| (dry[c] - wet[c]) * amount)
-                } else if amount == 1. {
-                    wet
+                let amount = if denoise {
+                    1.
                 } else {
-                    std::array::from_fn(|c| dry[c] + (wet[c] - dry[c]) * amount)
-                }
+                    masks
+                        .iter()
+                        .map(|m| m.amount(position as f64 + 0.5))
+                        .fold(0., f32::max)
+                };
+                std::array::from_fn(|c| {
+                    if audition {
+                        dry[c] * amount - wet[c]
+                    } else {
+                        dry[c] * (1. - amount) + wet[c]
+                    }
+                })
             },
         )
     }
