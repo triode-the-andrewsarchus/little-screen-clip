@@ -143,6 +143,9 @@ pub(super) fn launch(module: &Module, mode: &str, display: Option<&Display>) -> 
         request = bind_dir(request, &server.sockets, "/tmp/.X11-unix", false)?
             .args(["--setenv", "DISPLAY", ":91"]);
     }
+    if module.windows {
+        request = super::wine::prepare(request)?;
+    }
     request = guest(
         module.mount(request)?.args(["--remount-ro", "/"]),
         &["/worker"],

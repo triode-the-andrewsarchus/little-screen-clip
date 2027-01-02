@@ -72,7 +72,7 @@ pub(super) struct Channel {
     process: Process,
     reader: BufReader<ChildStdout>,
     line: Vec<u8>,
-    first: bool,
+    response_seconds: u64,
     _display: Option<Display>,
 }
 
@@ -85,7 +85,7 @@ impl Channel {
     ) -> Result<Self> {
         let deadline = Deadline::new(cancel, 10);
         deadline.check()?;
-        let display = (mode == "--editor")
+        let display = (mode == "--editor" || module.windows)
             .then(|| Display::open(&deadline))
             .transpose()?;
         let mut process = sandbox::launch(module, mode, display.as_ref())?;
@@ -97,7 +97,7 @@ impl Channel {
             process,
             reader: BufReader::new(stdout),
             line: Vec::new(),
-            first: true,
+            response_seconds: if module.windows { 20 } else { 10 },
             _display: display,
         };
         channel.send(init, &deadline)?;
@@ -114,8 +114,7 @@ impl Channel {
         if self.process.0.is_none() {
             return Err("Plug-in worker stopped".into());
         }
-        let deadline = Deadline::new(cancel, if self.first { 10 } else { 2 });
-        self.first = false;
+        let deadline = Deadline::new(cancel, std::mem::replace(&mut self.response_seconds, 2));
         f(self, &deadline).map_err(|e| {
             self.process.terminate();
             self._display.take();

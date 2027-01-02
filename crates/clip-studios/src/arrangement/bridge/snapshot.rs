@@ -1,7 +1,7 @@
 //! Retain the bytes authorized by this user action. A digest of the original
 //! path would still allow edits between validation and dlopen (including
 //! edits to a bundle's other libraries or resources).
-use super::Deadline;
+use super::{Deadline, wine};
 use little_clip_core::{CommandRequest, file_source::FileSource, kernel_interface as guard};
 use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
 use sha2::{Digest, Sha256};
@@ -15,6 +15,7 @@ use std::{
 #[derive(Debug)]
 pub(super) struct Module {
     pub path: PathBuf,
+    pub windows: bool,
     pub format: &'static str,
     pub fingerprint: String,
     files: Vec<(PathBuf, File)>,
@@ -50,24 +51,31 @@ impl Module {
             Some(file) => mount.join(file),
             None => mount.join("module").with_extension(extension),
         };
-        let mut snapshot = Snapshot {
-            remaining: 512 << 20,
-            entries: 0,
-            digest: Sha256::new()
-                .chain_update(name.as_bytes())
-                .chain_update([0]),
-            files: Vec::new(),
-        };
+        let mut snapshot = Snapshot::new(name);
         snapshot.collect(pinned, &path, deadline)?;
         if snapshot.files.is_empty() {
             return Err(Error::other("Empty plug-in bundle"));
         }
-        Ok(Self {
-            path,
-            format,
-            fingerprint: format!("{:x}", snapshot.digest.finalize()),
-            files: snapshot.files,
-        })
+        Ok(snapshot.finish(path, format, false))
+    }
+
+    pub fn capture_windows(path: &Path, deadline: &Deadline<'_>) -> Result<Self> {
+        deadline.check()?;
+        let layout = wine::Layout::select(path)?;
+        let pinned = guard::pin(path, false)?;
+        if pinned.metadata()?.is_dir() {
+            return Err(Error::other(
+                "Choose the Windows module file directly. For VST3, look in Contents/x86_64-win",
+            ));
+        }
+        let mut snapshot = Snapshot::new(path.file_name().expect("Recognized extension"));
+        snapshot.copy_file(pinned, Path::new(layout.payload), deadline)?;
+        wine::validate(&snapshot.files[0].1)?;
+        let adapter = guard::pin(Path::new(layout.library), false).map_err(|e| {
+            Error::other(format!("Missing yabridge adapter {} ({e})", layout.library))
+        })?;
+        snapshot.copy_file(adapter, Path::new(layout.wrapper), deadline)?;
+        Ok(snapshot.finish(layout.entry.into(), layout.format, true))
     }
 
     pub fn mount(&self, mut request: CommandRequest) -> Result<CommandRequest> {
@@ -93,6 +101,27 @@ struct Snapshot {
 }
 
 impl Snapshot {
+    fn new(name: &std::ffi::OsStr) -> Self {
+        Self {
+            remaining: 512 << 20,
+            entries: 0,
+            digest: Sha256::new()
+                .chain_update(name.as_bytes())
+                .chain_update([0]),
+            files: Vec::new(),
+        }
+    }
+
+    fn finish(self, path: PathBuf, format: &'static str, windows: bool) -> Module {
+        Module {
+            path,
+            format,
+            windows,
+            fingerprint: format!("{:x}", self.digest.finalize()),
+            files: self.files,
+        }
+    }
+
     fn collect(&mut self, pinned: File, dest: &Path, deadline: &Deadline<'_>) -> Result<()> {
         deadline.check()?;
         if !pinned.metadata()?.is_dir() {

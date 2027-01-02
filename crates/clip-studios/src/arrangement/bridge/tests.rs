@@ -169,3 +169,39 @@ fn sealed_module_survives_replacement_and_idle_read_can_be_cancelled() -> Result
     });
     Ok(())
 }
+
+#[test]
+fn windows_import_is_explicit_and_rejects_invalid_payloads() {
+    use std::io::Write;
+    let mut image = [0u8; 128];
+    image[..2].copy_from_slice(b"MZ");
+    image[60] = 64;
+    image[64..68].copy_from_slice(b"PE\0\0");
+    image[68..70].copy_from_slice(&0x8664u16.to_le_bytes());
+    image[86..88].copy_from_slice(&0x2000u16.to_le_bytes());
+    image[88..90].copy_from_slice(&0x20bu16.to_le_bytes());
+    // Exercise only the loader's metadata check. Never execute this data.
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(&image).unwrap();
+    wine::validate(&file).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fixture.DLL");
+    let cancel = AtomicBool::new(false);
+    for byte in [0, 60, 64, 68, 87, 88] {
+        let mut broken = image;
+        broken[byte] = 0;
+        fs::write(&path, broken).unwrap();
+        assert!(
+            probe_windows(&path, 48000, &cancel)
+                .unwrap_err()
+                .contains("PE32+")
+        );
+    }
+    assert_eq!(wine::Layout::select(&path).unwrap().format, "Win VST2");
+    assert!(Module::capture(&path, &Deadline::new(&cancel, 1)).is_err());
+    assert!(wine::Layout::select(Path::new("wrapper.so")).is_err());
+    let clap = dir.path().join("effect.clap");
+    fs::write(&clap, image).unwrap();
+    let native = Module::capture(&clap, &Deadline::new(&cancel, 1)).unwrap();
+    assert!(!native.windows);
+}

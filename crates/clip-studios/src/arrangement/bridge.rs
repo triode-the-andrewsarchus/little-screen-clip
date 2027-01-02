@@ -1,9 +1,10 @@
-//! Linux native device runtime. Probe only an explicitly selected module.
+//! Linux device runtime. Probe only an explicitly selected module.
 //! All operations including finalization belong on the owning background
 //! thread. The bundled helper and its private display die with that thread.
 mod channel;
 mod sandbox;
 mod snapshot;
+mod wine;
 
 use base64::prelude::*;
 use channel::{Channel, Deadline};
@@ -26,6 +27,18 @@ pub struct Authorized {
 
 pub fn probe(path: &Path, rate: u32, cancel: &AtomicBool) -> Result<Authorized, String> {
     let module = Module::capture(path, &Deadline::new(cancel, 30)).map_err(|e| e.to_string())?;
+    describe(module, rate, cancel)
+}
+
+/// A separate import action is required to start Wine. A saved slot or a PE
+/// file accidentally selected through the native picker cannot opt in.
+pub fn probe_windows(path: &Path, rate: u32, cancel: &AtomicBool) -> Result<Authorized, String> {
+    let module =
+        Module::capture_windows(path, &Deadline::new(cancel, 30)).map_err(|e| e.to_string())?;
+    describe(module, rate, cancel)
+}
+
+fn describe(module: Module, rate: u32, cancel: &AtomicBool) -> Result<Authorized, String> {
     let mut channel = Channel::open(
         &module,
         "",
