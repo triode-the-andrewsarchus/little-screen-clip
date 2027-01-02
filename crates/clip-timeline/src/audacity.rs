@@ -1,6 +1,10 @@
 //! Audacity project data. The caller owns the read-only database and all file guards.
 //! The saved project and the recovery document are deliberately distinct.
 mod binary;
+mod index;
+mod samples;
+pub use index::{Block, Index, Part, Source, index};
+pub use samples::{load, load_legacy};
 
 use rusqlite::{Connection, OptionalExtension};
 use std::sync::{
@@ -204,7 +208,21 @@ mod tests {
             )
             .unwrap();
             let project = saved(&db, &false.into()).unwrap();
-            println!("{path:?} {project:?}");
+            let i = index(&project, "Test", &false.into()).unwrap();
+            println!(
+                "{path:?}: {} tracks, {} distinct sources, {} s",
+                i.project.tracks.len(),
+                i.sources.len(),
+                i.project.end()
+            );
+            let session = load(db, "Test", &false.into()).unwrap();
+            for source in session.media.values() {
+                let mut pcm = vec![0.; usize::try_from(source.frames().min(256_000)).unwrap()];
+                for channel in 0..source.channels() {
+                    source.read(channel, 0, &mut pcm).unwrap();
+                    assert!(pcm.iter().all(|x| x.is_finite()));
+                }
+            }
             n += 1;
         }
         assert!(n > 0);

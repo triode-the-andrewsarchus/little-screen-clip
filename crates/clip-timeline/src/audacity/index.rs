@@ -1,0 +1,446 @@
+//! Convert Audacity's per-channel XML tracks into timeline tracks. An index
+//! describes the media, and never dereferences paths or reads sample payloads.
+use super::{AtomicBool, Element, Result, check};
+use crate::{
+    Clip, Curve, Id, Kind, Label, MAX_TIME, MAX_TRACKS, PanLaw, Point, Project, Shape, Track,
+};
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+pub enum Block {
+    Database(i64),
+    Silence,
+    /// A single filename, never an alias to a user-selected external file.
+    Legacy(String),
+    Missing,
+}
+
+#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+pub struct Part {
+    pub frames: u64,
+    pub block: Block,
+}
+
+#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+pub struct Source {
+    pub frames: u64,
+    pub rate: u32,
+    pub channels: Vec<Vec<Part>>,
+}
+
+pub struct Index {
+    pub project: Project,
+    pub sources: HashMap<Source, Id>,
+}
+
+impl Element {
+    fn number(&self, key: &str, fallback: f64) -> Result<f64> {
+        self.attr(key).map_or(Ok(fallback), |s| {
+            s.parse::<f64>()
+                .ok()
+                .filter(|n| n.is_finite())
+                .ok_or_else(|| format!("Invalid {} {key}", self.tag))
+        })
+    }
+    fn integer(&self, key: &str) -> Result<i64> {
+        self.attr(key)
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(|| format!("Invalid {} {key}", self.tag))
+    }
+    fn flag(&self, key: &str) -> bool {
+        matches!(self.attr(key), Some("1" | "true" | "yes"))
+    }
+    fn color(&self) -> Option<[u8; 3]> {
+        let s = self.attr("color")?.strip_prefix('#')?;
+        if s.len() != 6 {
+            return None;
+        }
+        let rgb = u32::from_str_radix(s, 16).ok()?.to_be_bytes();
+        Some([rgb[1], rgb[2], rgb[3]])
+    }
+    fn rate(&self, default: u32) -> Result<u32> {
+        let rate = self.number("rate", default.into())?.round();
+        if !(1000.0..=768_000.).contains(&rate) {
+            return Err("Invalid Audacity sample rate".into());
+        }
+        Ok(rate as u32)
+    }
+    fn children_of(&self, name: &str) -> Vec<&Self> {
+        self.children()
+            .iter()
+            .filter(|c| c.tag.as_ref() == name)
+            .collect()
+    }
+    fn regions(&self) -> Vec<&Self> {
+        if self.named("sequence").next().is_some() {
+            vec![self]
+        } else {
+            self.children_of("waveclip")
+        }
+    }
+    fn effects(&self) -> impl Iterator<Item = &Self> {
+        self.named("effects").flat_map(|e| e.named("effect"))
+    }
+}
+
+fn block_ref(b: &Element, frames: u64) -> Result<Block> {
+    if b.attr("blockid").is_some() {
+        return match b.integer("blockid")? {
+            n if n > 0 => Ok(Block::Database(n)),
+            n if n < 0 && n.unsigned_abs() == frames => Ok(Block::Silence),
+            _ => Err("Broken Audacity silent block or block reference".into()),
+        };
+    }
+    let Some(data) = b.children().first() else {
+        return Ok(Block::Missing);
+    };
+    if data.tag.as_ref() == "silentblockfile" {
+        return Ok(Block::Silence);
+    }
+    // Do not follow external PCM aliases, compressed imports or paths that
+    // merely look like a block name. The legacy loader owns directory access.
+    let name = data.attr("filename").unwrap_or("");
+    if data.tag.as_ref() == "simpleblockfile"
+        && name.len() <= 64
+        && name.strip_suffix(".au").is_some_and(|s| {
+            !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        })
+    {
+        Ok(Block::Legacy(name.to_owned()))
+    } else {
+        Ok(Block::Missing)
+    }
+}
+
+fn sequence(node: &Element, rate: u32) -> Result<(u64, Vec<Part>)> {
+    let seq = node
+        .named("sequence")
+        .next()
+        .ok_or("Missing Audacity sequence")?;
+    let frames = seq.integer("numsamples")?;
+    if frames < 0 || frames as f64 > MAX_TIME * rate as f64 {
+        return Err("Invalid Audacity sequence length".into());
+    }
+    let mut end = frames;
+    let mut parts = Vec::new();
+    for b in seq.children_of("waveblock").into_iter().rev() {
+        let start = b.integer("start")?;
+        if start < 0 || start >= end {
+            return Err("Audacity block starts are out of sequence".into());
+        }
+        let count = (end - start) as u64;
+        parts.push(Part {
+            frames: count,
+            block: block_ref(b, count)?,
+        });
+        end = start;
+    }
+    if end != 0 {
+        return Err("Incomplete Audacity sample sequence".into());
+    }
+    parts.reverse();
+    Ok((frames as u64, parts))
+}
+
+fn stretch(node: &Element, bpm: f64, v4: bool) -> Result<f64> {
+    let tempo = if node.attr("clipTempo").is_some() {
+        Some(node.number("clipTempo", bpm)?)
+    } else if !v4 || node.flag("clipStretchToMatchTempo") {
+        Some(bpm)
+    } else {
+        None
+    };
+    let mut ratio = node.number("clipStretchRatio", 1.)?;
+    if let Some(t) = tempo
+        && node.attr("rawAudioTempo").is_some()
+    {
+        ratio *= node.number("rawAudioTempo", t)? / t;
+    }
+    if !(0.125..=8.).contains(&ratio) {
+        return Err("Unsupported Audacity stretch ratio".into());
+    }
+    Ok(ratio)
+}
+
+fn envelope(node: &Element, ratio: f64) -> Result<Curve> {
+    let mut points = Vec::new();
+    for key in node.named("envelope").flat_map(|e| e.named("controlpoint")) {
+        points.push(Point::new(
+            key.number("t", 0.)? / ratio,
+            key.number("val", 1.)? as f32,
+        ));
+    }
+    Ok(Curve {
+        shape: Shape::Log,
+        points,
+    })
+}
+
+fn track_config(id: Id, node: &Element) -> Result<Track> {
+    let mut track = Track::new(id, Kind::Audio, node.attr("name").unwrap_or("Audio"));
+    track.gain = node.number("gain", 1.)? as f32;
+    track.pan = node.number("pan", 0.)? as f32;
+    track.mute = node.flag("mute");
+    track.solo = node.flag("solo");
+    track.color = node.color();
+    track.pan_law = PanLaw::Balance;
+    Ok(track)
+}
+
+impl Source {
+    fn audio(node: &Element, right: Option<&Element>, rate: u32) -> Result<Self> {
+        let (frames, parts) = sequence(node, rate)?;
+        let mut channels = vec![parts];
+        if let Some(r) = right {
+            let (n, parts) = sequence(r, rate)?;
+            if n != frames {
+                return Err("Audacity stereo channels have unequal lengths".into());
+            }
+            channels.push(parts);
+        }
+        Ok(Self {
+            rate,
+            frames,
+            channels,
+        })
+    }
+
+    fn timing(&self, node: &Element, ratio: f64) -> Result<(f64, f64, f64)> {
+        let (frames, rate) = (self.frames, self.rate);
+        let left = node.number("trimLeft", 0.)?;
+        let right = node.number("trimRight", 0.)?;
+        let duration = frames as f64 / rate as f64 * ratio - left - right;
+        if left < 0. || right < 0. || duration < -1. / rate as f64 {
+            return Err("Inconsistent Audacity trims".into());
+        }
+        let start = ((node.number("offset", 0.)? + left) * rate as f64).round() / rate as f64;
+        Ok((start, duration, left / ratio))
+    }
+}
+
+struct Reader<'a> {
+    index: Index,
+    v4: bool,
+    cancel: &'a AtomicBool,
+    groups: HashMap<i64, Id>,
+}
+
+impl Reader<'_> {
+    fn labels(&mut self, node: &Element) -> Result<()> {
+        let lane = node.attr("name").unwrap_or("Labels");
+        for l in node.named("label") {
+            let start = l.number("t", 0.)?;
+            self.index.project.labels.push(Label {
+                start,
+                end: l.number("t1", start)?,
+                title: l.attr("title").unwrap_or("").into(),
+                lane: lane.to_owned(),
+            });
+        }
+        Ok(())
+    }
+
+    fn clip(
+        &mut self,
+        node: &Element,
+        right: Option<&Element>,
+        rate: u32,
+        name: &str,
+    ) -> Result<Option<Clip>> {
+        check(self.cancel)?;
+        let audio = Source::audio(node, right, rate)?;
+        let project = &mut self.index.project;
+        let ratio = stretch(node, project.clock.bpm, self.v4)?;
+        let (start, duration, offset) = audio.timing(node, ratio)?;
+        if duration <= 0. {
+            return Ok(None);
+        }
+        let source = *self
+            .index
+            .sources
+            .entry(audio)
+            .or_insert_with(|| project.allocate());
+        let mut clip = Clip::new(
+            project.allocate(),
+            source,
+            node.attr("name").unwrap_or(name),
+            start,
+            duration,
+        );
+        clip.offset = offset;
+        clip.stretch = ratio;
+        clip.cents = node.number("centShift", 0.)?;
+        clip.color = node.color();
+        clip.envelope = envelope(node, ratio)?;
+        if node.attr("groupId").is_some() {
+            let group = node.integer("groupId")?;
+            if group >= 0 {
+                clip.group = Some(
+                    *self
+                        .groups
+                        .entry(group)
+                        .or_insert_with(|| project.allocate()),
+                );
+            }
+        }
+        if node.named("waveclip").next().is_some() {
+            project.warn("Hidden Audacity cut lines stay in the original project.");
+        }
+        Ok(Some(clip))
+    }
+
+    fn audio(&mut self, node: &Element, partner: Option<&Element>) -> Result<()> {
+        let p = &mut self.index.project;
+        if p.tracks.len() >= MAX_TRACKS {
+            return Err("Audacity project has too many tracks".into());
+        }
+        let rate = node.rate(p.rate)?;
+        let mut track = track_config(p.allocate(), node)?;
+        let regions = node.regions();
+        let right = partner.map(Element::regions).unwrap_or_default();
+        if let Some(r) = partner
+            && (r.rate(rate)? != rate || regions.len() != right.len())
+        {
+            return Err(
+                "Audacity stereo tracks are not aligned. Split to mono in Audacity first.".into(),
+            );
+        }
+        for (i, left) in regions.into_iter().enumerate() {
+            let r = right.get(i).copied();
+            if let Some(r) = r {
+                check_pair(left, r, rate)?;
+            }
+            if let Some(clip) = self.clip(left, r, rate, &track.name)? {
+                track.clips.push(clip);
+            }
+        }
+        self.index.project.tracks.push(track);
+        Ok(())
+    }
+
+    fn read(&mut self, root: &Element) -> Result<()> {
+        let mut items = root.children().iter();
+        while let Some(node) = items.next() {
+            check(self.cancel)?;
+            match node.tag.as_ref(){
+                "wavetrack"=>{
+                    let linked=matches!(node.attr("linked"),Some("1"|"2"|"3"));
+                    let partner=if linked {Some(items.next().filter(|n|n.tag.as_ref()=="wavetrack")
+                        .ok_or("Missing right channel of Audacity stereo pair")?)}else{None};
+                    self.audio(node,partner)?;
+                }
+                "labeltrack"=>self.labels(node)?,
+                "timetrack"=>self.index.project.warn("Time tracks are retained only in the Audacity original. Playback uses the unwarped timeline."),
+                "notetrack"=>self.index.project.warn("This project contains Audacity note data."),
+                "import"=>self.index.project.warn("This legacy project references external media. Save a self-contained copy in Audacity."),
+                _=>(),
+            }
+        }
+        Ok(())
+    }
+}
+
+fn check_pair(left: &Element, right: &Element, rate: u32) -> Result<()> {
+    let tolerance = 0.51 / rate as f64;
+    for attr in [
+        "offset",
+        "trimLeft",
+        "trimRight",
+        "clipStretchRatio",
+        "centShift",
+    ] {
+        if (left.number(attr, 0.)? - right.number(attr, 0.)?).abs() > tolerance {
+            return Err(
+                "Audacity stereo regions are misaligned. Split to mono in Audacity first.".into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Build a shared-media arrangement without fetching any actual audio.
+pub fn index(root: &Element, title: &str, cancel: &AtomicBool) -> Result<Index> {
+    let mut project = Project::new(title, root.rate(44100)?);
+    project.clock.bpm = root.number("time_signature_tempo", 120.)?;
+    project.clock.meter = [
+        root.number("time_signature_upper", 4.)? as u8,
+        root.number("time_signature_lower", 4.)? as u8,
+    ];
+    if std::iter::once(root)
+        .chain(root.children())
+        .any(|n| n.effects().next().is_some())
+    {
+        project.warn(
+            "Audacity real-time effects are bypassed. The source project keeps their settings.",
+        );
+    }
+    let v4 = root.attr("version").is_some_and(|s| s.starts_with("2."))
+        || root
+            .attr("audacityversion")
+            .is_some_and(|s| s.starts_with("4."));
+    let mut reader = Reader {
+        index: Index {
+            project,
+            sources: HashMap::new(),
+        },
+        v4,
+        cancel,
+        groups: HashMap::new(),
+    };
+    reader.read(root)?;
+    reader.index.project.validate()?;
+    Ok(reader.index)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn read(xml: &str) -> Result<Index> {
+        index(
+            &super::super::legacy(xml.as_bytes(), &false.into())?,
+            "Test",
+            &false.into(),
+        )
+    }
+
+    #[test]
+    fn stretched_trims_and_nested_cut_lines() {
+        let xml = r#"<project rate="48000" version="2.0.0" time_signature_tempo="120">
+        <wavetrack rate="44100" gain="0.8" pan="-0.3" mute="1">
+        <waveclip offset="-0.5" trimLeft="0.25" trimRight="0.5" rawAudioTempo="100" clipTempo="50" centShift="-31">
+        <sequence numsamples="44100"><waveblock start="0" blockid="17"/></sequence>
+        <waveclip offset="1"><sequence numsamples="88200"/></waveclip>
+        <envelope><controlpoint t="0.6" val="0.25"/><controlpoint t="1.2" val="1"/></envelope>
+        </waveclip></wavetrack>
+        <labeltrack name="Verse"><label t="0.4" t1="0.7" title="Mark"/></labeltrack>
+        </project>"#;
+        let i = read(xml).unwrap();
+        let p = i.project;
+        assert_eq!(p.start(), -0.25);
+        assert_eq!(p.end(), 1.);
+        assert_eq!(p.tracks[0].clips.len(), 1);
+        assert!(p.tracks[0].mute);
+        assert_eq!(p.tracks[0].pan, -0.3);
+        let c = &p.tracks[0].clips[0];
+        assert_eq!(c.source_time(0.), 0.25);
+        assert_eq!(c.cents, -31.);
+        assert_eq!(c.envelope.at(0.45, 0.), 0.5);
+        assert_eq!(p.labels[0].lane, "Verse");
+        assert_eq!(p.labels[0].end, 0.7);
+        assert_eq!(i.sources.keys().next().unwrap().rate, 44100);
+        assert_eq!(p.warnings.len(), 1);
+    }
+
+    #[test]
+    fn silent_ranges_and_missing_stereo_partner() {
+        let xml = r#"<project><wavetrack><waveclip><sequence numsamples="2"><waveblock start="0" blockid="-2"/></sequence></waveclip></wavetrack></project>"#;
+        let i = read(xml).unwrap();
+        assert_eq!(
+            i.sources.keys().next().unwrap().channels[0][0].block,
+            Block::Silence
+        );
+        assert!(read(&xml.replace("-2", "-1")).is_err());
+        assert!(read(&xml.replace("<wavetrack>", r#"<wavetrack linked="3">"#)).is_err());
+        assert!(read(&xml.replace("<waveclip>", r#"<waveclip offset="NaN">"#)).is_err());
+    }
+}

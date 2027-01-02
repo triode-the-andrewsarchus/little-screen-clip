@@ -20,6 +20,13 @@ impl<'a> Input<'a> {
         self.take(N)?.try_into().map_err(|_| TRUNCATED.into())
     }
 
+    fn width(&mut self) -> Result<u8> {
+        match self.fixed::<1>()?[0] {
+            width @ (1 | 2 | 4) => Ok(width),
+            _ => Err(ENCODING.into()),
+        }
+    }
+
     fn id(&mut self) -> Result<u16> {
         Ok(u16::from_le_bytes(self.fixed()?))
     }
@@ -149,36 +156,39 @@ struct Decoder {
 }
 
 impl Decoder {
+    fn push_dictionary(&mut self) -> Result<()> {
+        if self.scopes.len() >= MAX_DEPTH {
+            return Err(STRUCTURE.into());
+        }
+        let local = Names {
+            width: self.names.width,
+            ..Names::default()
+        };
+        self.scopes.push(std::mem::replace(&mut self.names, local));
+        Ok(())
+    }
+
     fn field(&mut self, kind: u8, input: &mut Input<'_>) -> Result<()> {
         match kind {
-            0 => {
-                self.names.width = match input.fixed::<1>()?[0] {
-                    w @ (1 | 2 | 4) => w,
-                    _ => return Err(ENCODING.into()),
+            0 => self.names.width = input.width()?,
+            1 => return self.tree.start(self.names.get(input)?),
+            2 => return self.tree.end(&self.names.get(input)?),
+            3..=10 => {
+                return self
+                    .tree
+                    .attr(self.names.get(input)?, input.value(kind, self.names.width)?);
+            }
+            // XML header, character data and named, opaque AUP4 effect
+            // state are length-prefixed. Skip them without interpreting them.
+            11 | 12 | 16 => {
+                if kind == 16 {
+                    self.names.get(input)?;
                 }
-            }
-            1 => self.tree.start(self.names.get(input)?)?,
-            2 => self.tree.end(&self.names.get(input)?)?,
-            3..=10 => self
-                .tree
-                .attr(self.names.get(input)?, input.value(kind, self.names.width)?)?,
-            11 | 12 => {
                 input.blob()?;
-            } // XML header and character data
-            13 if self.scopes.len() < MAX_DEPTH => {
-                let next = Names {
-                    width: self.names.width,
-                    ..Names::default()
-                };
-                self.scopes.push(std::mem::replace(&mut self.names, next));
             }
+            13 => return self.push_dictionary(),
             14 => self.names = self.scopes.pop().ok_or(STRUCTURE)?,
-            15 => self.names.define(input)?,
-            16 => {
-                // Opaque effect state in AUP4 is never executed or decoded.
-                self.names.get(input)?;
-                input.blob()?;
-            }
+            15 => return self.names.define(input),
             _ => {
                 return Err(format!(
                     "Unexpected binary field {kind} in Audacity project"

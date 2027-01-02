@@ -6,7 +6,9 @@ pub mod stretch;
 
 mod automation;
 mod edit;
+mod media;
 mod model;
+pub use media::{Audio, Bank, Page, PageCache, Peak, STRIDE, Session};
 mod time;
 pub use automation::{Curve, Point, Shape};
 pub use model::*;
