@@ -1,5 +1,7 @@
 //! Bind inert timeline slots to user-selected, immutable local plug-ins.
 //! DSP, process startup, graph replacement and teardown run on a producer.
+#[cfg(test)]
+mod references;
 mod time;
 use super::bridge::{Authorized, Location, Stream};
 use clip_timeline::{
@@ -80,6 +82,7 @@ impl Runtime {
             }
         }
         let mut renderer = Renderer::with_racks(session, rate, start, racks)?;
+        renderer.use_audacity(Box::<super::bridge::audacity::Engine>::default());
         if let Mode::Input(arm) = mode {
             renderer.arm(arm.track, arm.mode, arm.range)?;
         }

@@ -46,6 +46,21 @@ pub trait Processor: Send + std::any::Any {
 }
 pub type Racks = HashMap<Id, Box<dyn Processor>>;
 
+/// Host-supplied compatibility DSP. A single isolated worker can service a
+/// complete render, without exposing the source database or any audio paths.
+pub trait AudacityEngine: Send {
+    fn pitch(
+        &mut self,
+        clip: &crate::Clip,
+        rate: u32,
+        input: &[Vec<f32>],
+        output: &mut [Vec<f32>],
+        cancel: &AtomicBool,
+    ) -> Result<(), String>;
+
+    fn finish(&mut self, cancel: &AtomicBool) -> Result<(), String>;
+}
+
 fn check(cancel: &AtomicBool) -> Result<(), String> {
     if cancel.load(Ordering::Relaxed) {
         Err("Audio render cancelled".into())
@@ -214,6 +229,10 @@ impl Renderer {
             w,
         })
     }
+    /// Install before the first read, on the render thread.
+    pub fn use_audacity(&mut self, engine: Box<dyn AudacityEngine>) {
+        self.reader.engine = Some(engine);
+    }
     /// End of the arrangement including unchoked sample tails, in output frames.
     pub fn end_frame(&self) -> i64 {
         self.end
@@ -244,6 +263,9 @@ impl Renderer {
             if let Some(mut rack) = row.rack.take() {
                 rack.finish(cancel)?;
             }
+        }
+        if let Some(mut engine) = self.reader.engine.take() {
+            engine.finish(cancel)?;
         }
         Ok(())
     }

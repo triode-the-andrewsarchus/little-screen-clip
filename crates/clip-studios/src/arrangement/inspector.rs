@@ -403,6 +403,9 @@ impl Studio {
                 }
             }
         });
+        if edit.transformed() {
+            pitch_mode(ui, &mut edit);
+        }
         self.cut_controls(ui, c, ink);
         self.region_render(ui, c, ink);
         if c.link.is_some() && ui.small_button("Unlink gain, pitch and envelope").clicked() {
@@ -495,5 +498,23 @@ impl Studio {
                 ui.label(format!("{k}    {v}"));
             }
         });
+    }
+}
+
+fn pitch_mode(ui: &mut Ui, clip: &mut Clip) {
+    use clip_timeline::PitchMode;
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Pitch");
+        ui.selectable_value(&mut clip.pitch_mode, PitchMode::General, "Full take")
+            .on_hover_text("Keep transients aligned through cuts on the same take");
+        ui.selectable_value(&mut clip.pitch_mode, PitchMode::Music, "Music")
+            .on_hover_text("Audacity stretch on the trimmed region");
+        ui.selectable_value(&mut clip.pitch_mode, PitchMode::Voice, "Voice")
+            .on_hover_text("Audacity stretch optimized for speech");
+    });
+    if clip.pitch_mode != PitchMode::General
+        && (clip.cents.fract() != 0. || clip.cents.abs() > 1200.)
+    {
+        ui.small("Outside Audacity’s whole-cent octave range. Using Full take.");
     }
 }

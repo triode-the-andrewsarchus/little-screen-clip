@@ -306,3 +306,39 @@ fn logarithmic_gain_rounds_once_and_jumps_on_the_correct_frame() {
     assert_eq!(samples[2][0], (-a * (b / a).powf(2. / 3.)) as f32);
     assert_eq!(samples[3], [0.5; 2]);
 }
+
+#[test]
+fn trimmed_pitch_is_cached_by_audible_region_and_envelope_stays_in_source_seconds() {
+    struct Pass;
+    impl AudacityEngine for Pass {
+        fn pitch(
+            &mut self,
+            _: &crate::Clip,
+            _: u32,
+            pcm: &[Vec<f32>],
+            out: &mut [Vec<f32>],
+            _: &AtomicBool,
+        ) -> Result<(), String> {
+            assert_eq!(pcm[0].len(), 2);
+            out[0].copy_from_slice(&pcm[0]);
+            Ok(())
+        }
+        fn finish(&mut self, _: &AtomicBool) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    let mut s = input();
+    let clip = &mut s.project.tracks[0].clips[0];
+    let id = clip.id;
+    clip.cents = 507.;
+    clip.pitch_mode = crate::PitchMode::Voice;
+    s.project.split(id, 2. / 48_000.).unwrap();
+    let second = &mut s.project.tracks[0].clips[1];
+    second.envelope.set(Point::new(0., 1.));
+    second.envelope.set(Point::new(2. / 48_000., 0.5));
+    let mut r = Renderer::new(s, 48_000, 0.).unwrap();
+    r.use_audacity(Box::new(Pass));
+    let mut block = [[0.; 2]; 4];
+    r.read(&mut block, &false.into()).unwrap();
+    assert_eq!(block, [[1.; 2], [0.25; 2], [-0.5; 2], [0.25; 2]]);
+}

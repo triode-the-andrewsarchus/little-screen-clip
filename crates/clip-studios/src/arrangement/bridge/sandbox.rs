@@ -120,9 +120,8 @@ fn guest(req: CommandRequest, argv: &[&str]) -> CommandRequest {
         .args(argv.iter().copied())
 }
 
-pub(super) fn launch(module: &Module, mode: &str, display: Option<&Display>) -> Result<Process> {
+fn worker_request(name: &str) -> Result<CommandRequest> {
     let host = std::env::current_exe()?;
-    let name = "clip-plugin-worker";
     let mut path = bundled_worker(&host, name);
     if cfg!(test) && path.is_none() && host.parent().is_some_and(|p| p.ends_with("deps")) {
         path = host
@@ -131,14 +130,25 @@ pub(super) fn launch(module: &Module, mode: &str, display: Option<&Display>) -> 
             .and_then(|profile| bundled_worker(&profile.join(name), name));
     }
     let path = path.ok_or_else(|| {
-        Error::other("Missing or untrusted clip-plugin-worker beside the application")
+        Error::other(format!(
+            "Missing or untrusted {name} beside the application"
+        ))
     })?;
     let worker = kernel_interface::open_content(&path, false)?;
     let (request, fd) = isolated().inherit_handle(&worker)?;
-    let mut request = request
+    Ok(request
         .arg("--ro-bind-fd")
         .arg(fd.to_string())
-        .arg("/worker");
+        .arg("/worker"))
+}
+
+pub(super) fn audacity() -> Result<Process> {
+    let req = worker_request("clip-audacity-worker")?.args(["--remount-ro", "/"]);
+    Process::launch(guest(req, &["/worker"]), true)
+}
+
+pub(super) fn launch(module: &Module, mode: &str, display: Option<&Display>) -> Result<Process> {
+    let mut request = worker_request("clip-plugin-worker")?;
     if let Some(server) = display {
         request = bind_dir(request, &server.sockets, "/tmp/.X11-unix", false)?
             .args(["--setenv", "DISPLAY", ":91"]);

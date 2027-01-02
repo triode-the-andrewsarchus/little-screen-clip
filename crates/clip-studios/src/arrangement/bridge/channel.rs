@@ -88,24 +88,37 @@ impl Channel {
         let display = (mode == "--editor" || module.windows)
             .then(|| Display::open(&deadline))
             .transpose()?;
-        let mut process = sandbox::launch(module, mode, display.as_ref())?;
+        let process = sandbox::launch(module, mode, display.as_ref())?;
+        let timeout = match mode {
+            "--ara" => 120,
+            _ if module.windows => 20,
+            _ => 10,
+        };
+        let mut channel = Self::from_process(process, display, timeout)?;
+        channel.send(init, &deadline)?;
+        Ok(channel)
+    }
+
+    pub fn audacity() -> Result<Self> {
+        Self::from_process(sandbox::audacity()?, None, 10)
+    }
+
+    fn from_process(
+        mut process: Process,
+        display: Option<Display>,
+        response_seconds: u64,
+    ) -> Result<Self> {
         let child = process.child();
         nonblocking(child.stdin.as_ref().expect("Piped stdin"))?;
         let stdout = child.stdout.take().expect("Piped stdout");
         nonblocking(&stdout)?;
-        let mut channel = Self {
+        Ok(Self {
             process,
             reader: BufReader::new(stdout),
             line: Vec::new(),
-            response_seconds: match mode {
-                "--ara" => 120,
-                _ if module.windows => 20,
-                _ => 10,
-            },
+            response_seconds,
             _display: display,
-        };
-        channel.send(init, &deadline)?;
-        Ok(channel)
+        })
     }
 
     // The first response includes plug-in initialization. There is no
@@ -115,10 +128,20 @@ impl Channel {
         cancel: &AtomicBool,
         f: impl FnOnce(&mut Self, &Deadline<'_>) -> Result<T>,
     ) -> std::result::Result<T, String> {
+        let timeout = std::mem::replace(&mut self.response_seconds, 2);
+        self.exchange_for(cancel, timeout, f)
+    }
+
+    pub fn exchange_for<T>(
+        &mut self,
+        cancel: &AtomicBool,
+        seconds: u64,
+        f: impl FnOnce(&mut Self, &Deadline<'_>) -> Result<T>,
+    ) -> std::result::Result<T, String> {
         if self.process.0.is_none() {
-            return Err("Plug-in worker stopped".into());
+            return Err("Audio worker stopped".into());
         }
-        let deadline = Deadline::new(cancel, std::mem::replace(&mut self.response_seconds, 2));
+        let deadline = Deadline::new(cancel, seconds);
         f(self, &deadline).map_err(|e| {
             self.process.terminate();
             self._display.take();
