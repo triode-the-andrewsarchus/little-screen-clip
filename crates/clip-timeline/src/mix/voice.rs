@@ -74,7 +74,7 @@ impl Voices {
         Ok(Self {
             pending,
             active: Vec::new(),
-            bends: Bends::new(s),
+            bends: Bends::with_releases(s, &releases),
         })
     }
     pub fn add(

@@ -57,12 +57,13 @@ impl Stream {
         n: &Note,
         member: &Member,
         controls: &remap::Channel,
+        release: f64,
         remaining: &mut usize,
     ) -> Result<(), String> {
         let mut last = None;
         // Include every authored breakpoint and sample long ramps, with
         // identical quantized controller values suppressed.
-        for (beat, phase) in controls.samples(n, remaining)? {
+        for (beat, phase) in controls.samples(n, release, remaining)? {
             let sample = controls.sample(member, n, beat, phase)?;
             let ch = member.channel;
             if last.is_none_or(|v: State| v.bend != sample.bend) {
@@ -170,7 +171,7 @@ fn members(
         until[slot] = releases[i];
         let member = Member::new(slot as u8 + 1, n.key, &s.tuning, s.bend_range);
         let ctrl = &controls[usize::from(n.channel)];
-        stream.expression(n, &member, ctrl, &mut remaining)?;
+        stream.expression(n, &member, ctrl, releases[i], &mut remaining)?;
         ctrl.keys(stream, n, &member, releases[i])?;
     }
     Ok(())

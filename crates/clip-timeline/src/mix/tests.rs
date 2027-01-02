@@ -209,3 +209,43 @@ fn direct_seek_into_a_bent_sample_tracks_the_uninterrupted_voice() {
         }
     }
 }
+
+#[test]
+fn seeking_the_pedalled_part_of_a_pitch_bend_matches_playing_through_the_gate() {
+    use crate::{Event, Note};
+    let rate = 8000;
+    let mut s = Session::new("", rate);
+    let p = &mut s.project;
+    let id = p.add_track(Kind::Instrument, "Monitor");
+    let n = Note::new(p.allocate(), 0., 0.4, 60, 0.75);
+    let seq = &mut p.track_mut(id).unwrap().sequence;
+    seq.notes.push(n);
+    seq.events = vec![
+        Event {
+            beat: 0.,
+            data: vec![0xb0, 64, 127],
+        },
+        Event {
+            beat: 0.6,
+            data: vec![0xe0, 0, 96],
+        },
+        Event {
+            beat: 0.9,
+            data: vec![0xe0, 0, 32],
+        },
+        Event {
+            beat: 2.,
+            data: vec![0xb0, 64, 0],
+        },
+    ];
+    let mut full = Renderer::new(s.clone(), rate, 0.).unwrap();
+    let mut data = vec![[0.; 2]; 6000];
+    full.read(&mut data, &false.into()).unwrap();
+    assert!(data[4800..].iter().any(|x| x[0].abs() > 0.01));
+    let mut seek = Renderer::new(s, rate, 4800. / f64::from(rate)).unwrap();
+    let mut tail = [[0.; 2]; BLOCK];
+    seek.read(&mut tail, &false.into()).unwrap();
+    for (a, b) in tail.iter().zip(&data[4800..]) {
+        assert!((a[0] - b[0]).abs() < 5e-5, "{a:?} vs {b:?}");
+    }
+}

@@ -36,9 +36,11 @@ impl Voice {
         // Non-integral attacks can fall just before the first bend point.
         split(n.beat);
         split(n.end());
+        let release = ctx.bends.release(n);
+        split(release);
         for events in [changes, master] {
             let a = events.partition_point(|p| p.time <= n.beat);
-            for p in events[a..].iter().take_while(|p| p.time <= n.end()) {
+            for p in events[a..].iter().take_while(|p| p.time < release) {
                 split(p.time);
             }
         }
@@ -116,8 +118,9 @@ impl Voices {
             let n = &s.notes[v.note];
             let source = &media[&layer.source];
             let rate = source.rate as f64;
-            let gate = (clock.seconds(n.end()) * w.rate).ceil() as i64;
-            let step = ctx.step(n, n.end(), Some(layer), rate);
+            let release = self.bends.release(n);
+            let gate = (clock.seconds(release) * w.rate).ceil() as i64;
+            let step = ctx.step(n, release, Some(layer), rate);
             let remaining = source.frames() as f64 - v.position_at(&ctx, gate, rate)?;
             if remaining <= 1e-7 {
                 continue;

@@ -20,10 +20,11 @@ impl Guide {
         starts.sort_unstable_by(|(a, i), (b, j)| {
             a.total_cmp(b).then(notes[*i].id.cmp(&notes[*j].id))
         });
+        let releases = crate::performance::sustain::ends(sequence);
         Self {
-            bends: Bends::new(sequence),
+            bends: Bends::with_releases(sequence, &releases),
             placed,
-            changes: reference_changes(&crate::performance::sustain::ends(sequence), &starts),
+            changes: reference_changes(&releases, &starts),
             starts,
         }
     }

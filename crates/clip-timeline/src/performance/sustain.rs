@@ -72,6 +72,43 @@ pub(crate) fn ends(s: &Sequence) -> Vec<f64> {
 mod tests {
     use super::*;
     #[test]
+    fn a_held_reference_follows_both_wheels_until_pedal_up() {
+        use crate::{Kind, Track, pitch::Guide};
+        let mut track = Track::new(1, Kind::Instrument, "Pedal");
+        let seq = &mut track.sequence;
+        seq.mpe = true;
+        seq.bend_range = 2;
+        let mut n = Note::new(5, 0., 1., 60, 1.);
+        n.channel = 3;
+        seq.notes.push(n);
+        let event = |beat, data: [u8; 3]| Event {
+            beat,
+            data: data.to_vec(),
+        };
+        seq.events = vec![
+            event(0., [0xb0, 64, 127]),
+            event(1.25, [0xe0, 0, 96]),
+            event(1.5, [0xe3, 0, 80]),
+            event(2., [0xb0, 64, 0]),
+            event(2., [0xe0, 0, 64]),
+            event(2., [0xe3, 0, 64]),
+        ];
+        let guide = Guide::new(seq);
+        let pitch = |t| {
+            guide
+                .bends
+                .pitch(seq, &seq.notes[guide.sounding(t).unwrap()], t)
+        };
+        assert_eq!(pitch(1.), 60.);
+        assert_eq!(pitch(1.25), 61.);
+        assert_eq!(pitch(1.5), 61.5);
+        assert_eq!(pitch(5.), 61.5);
+        assert_eq!(seq.notes[0].end(), 1.);
+        let events = super::super::messages(&track).unwrap();
+        assert!(events.contains(&event(1., [0x81, 60, 0])));
+        assert!(events.contains(&event(1.5, [0xe1, 0, 80])));
+    }
+    #[test]
     fn releasing_one_of_two_pedals_keeps_the_voice_and_reset_drops_it() {
         let mut first = Note::new(2, 0., 1., 60, 1.);
         first.channel = 7;

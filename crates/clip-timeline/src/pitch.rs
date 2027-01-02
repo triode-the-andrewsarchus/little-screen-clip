@@ -48,14 +48,30 @@ impl Bend {
 
 /// A step curve per original MIDI channel. Tracks with native MPE note
 /// gestures also inherit master-channel pitch adjustments.
-pub struct Bends([Curve; 16]);
+pub struct Bends {
+    channels: [Curve; 16],
+    // Only holds beyond the authored gate consume an entry.
+    held: std::collections::HashMap<crate::Id, f64>,
+}
 
 impl Bends {
     pub fn new(s: &Sequence) -> Self {
-        let mut tracks = Self(std::array::from_fn(|_| Curve {
-            shape: Shape::Hold,
-            points: vec![],
-        }));
+        Self::with_releases(s, &crate::performance::sustain::ends(s))
+    }
+    pub(crate) fn with_releases(s: &Sequence, releases: &[f64]) -> Self {
+        let mut tracks = Self {
+            channels: std::array::from_fn(|_| Curve {
+                shape: Shape::Hold,
+                points: vec![],
+            }),
+            held: s
+                .notes
+                .iter()
+                .zip(releases)
+                .filter(|(n, at)| **at > n.end())
+                .map(|(n, &at)| (n.id, at))
+                .collect(),
+        };
         let mut state = [Bend::default(); 16];
         let mut ordered: Vec<_> = s.events.iter().filter(|e| e.data.len() == 3).collect();
         ordered.sort_by(|a, b| a.beat.total_cmp(&b.beat));
@@ -66,13 +82,15 @@ impl Bends {
             let ch = (cmd & 15) as usize;
             let bend = &mut state[ch];
             if let Some(cents) = bend.update(cmd & 0xf0, a, b) {
-                tracks.0[ch].points.push(Point::new(event.beat, cents));
+                tracks.channels[ch]
+                    .points
+                    .push(Point::new(event.beat, cents));
             }
         }
         tracks
     }
     fn value(&self, channel: u8, beat: f64) -> f64 {
-        let curve = &self.0[usize::from(channel & 15)];
+        let curve = &self.channels[usize::from(channel & 15)];
         if curve.points.first().is_none_or(|p| p.time > beat) {
             return 0.;
         }
@@ -83,12 +101,24 @@ impl Bends {
     pub fn entry_pitch(&self, s: &Sequence, key: u8, beat: f64) -> f64 {
         s.tuning.pitch(key) + self.value(0, beat) / 100.
     }
+    /// The release includes sustain without moving the gate's editing handle.
+    pub fn release(&self, n: &Note) -> f64 {
+        self.held
+            .get(&n.id)
+            .copied()
+            .unwrap_or_else(|| n.end())
+            .max(n.end())
+    }
     pub fn pitch(&self, s: &Sequence, n: &Note, beat: f64) -> f64 {
         let t = beat.clamp(n.beat, n.end());
-        // Channel messages at note-off (often a wheel reset, or the next
-        // attack's bend) belong to the following note. Its own expression
-        // curve still has an inclusive endpoint at the release handle.
-        let channel_time = t.min(n.end().next_down().max(n.beat));
+        // Voice expression reaches its endpoint at key-up. Channel and
+        // master wheels keep affecting a pedalled voice until pedal-up.
+        // A reset or new attack at the actual release belongs to the next voice.
+        let channel_time = if beat < n.end() {
+            t
+        } else {
+            beat.min(self.release(n).next_down().max(n.beat))
+        };
         let master = if s.mpe && n.channel != 0 {
             self.value(0, channel_time)
         } else {
@@ -97,7 +127,7 @@ impl Bends {
         s.tuning.pitch(n.key) + (n.detune(t) + master + self.value(n.channel, channel_time)) / 100.
     }
     pub fn breakpoints(&self, channel: u8) -> &[Point] {
-        &self.0[usize::from(channel & 15)].points
+        &self.channels[usize::from(channel & 15)].points
     }
 }
 

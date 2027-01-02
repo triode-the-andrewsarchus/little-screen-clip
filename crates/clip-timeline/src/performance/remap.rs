@@ -83,7 +83,12 @@ impl Channel {
         })
     }
 
-    pub fn samples(&self, n: &Note, remaining: &mut usize) -> Result<Vec<(f64, f64)>, String> {
+    pub fn samples(
+        &self,
+        n: &Note,
+        release: f64,
+        remaining: &mut usize,
+    ) -> Result<Vec<(f64, f64)>, String> {
         let mut times = vec![(n.beat, 0.)];
         for curve in [&n.pitch, &n.pressure, &n.timbre] {
             times.extend(
@@ -103,12 +108,12 @@ impl Channel {
                 times.push((n.beat + phase * n.length, phase));
             }
         }
-        steps(&mut times, n, &self.wheel);
+        steps(&mut times, n, release, &self.wheel);
         if n.pressure.points.is_empty() {
-            steps(&mut times, n, &self.pressure);
+            steps(&mut times, n, release, &self.pressure);
         }
         if n.timbre.points.is_empty() {
-            steps(&mut times, n, &self.timbre);
+            steps(&mut times, n, release, &self.timbre);
         }
         if times.len() > 65536 {
             return Err("Excessive MIDI expression points on a note".into());
@@ -118,18 +123,18 @@ impl Channel {
             .ok_or("MPE automation exceeds the MIDI render budget")?;
         times.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
         times.dedup_by(|a, b| a.0 == b.0);
-        // A wheel reset at note-off belongs to the next voice.
-        times.retain(|p| p.0 < n.end());
+        // Exclude the next attack's resets. The member remains reserved while held.
+        times.retain(|p| p.0 < release);
         Ok(times)
     }
 }
 
-fn steps<T>(times: &mut Vec<(f64, f64)>, n: &Note, events: &[(f64, T)]) {
+fn steps<T>(times: &mut Vec<(f64, f64)>, n: &Note, release: f64, events: &[(f64, T)]) {
     let i = events.partition_point(|e| e.0 <= n.beat);
     times.extend(
         events[i..]
             .iter()
-            .take_while(|e| e.0 < n.end())
+            .take_while(|e| e.0 < release)
             .take(65537usize.saturating_sub(times.len()))
             .map(|e| (e.0, n.phase(e.0))),
     );
