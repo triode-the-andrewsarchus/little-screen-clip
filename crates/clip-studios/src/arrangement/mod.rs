@@ -6,6 +6,7 @@ mod chrome;
 mod cuts;
 mod document;
 mod files;
+mod fx;
 pub(crate) mod handoff;
 pub(crate) mod input;
 mod inspector;
@@ -40,6 +41,7 @@ pub struct Studio {
     return_to: Option<&'static str>,
     runtime: signal::Runtime,
     rack: rack::Rack,
+    fx: fx::Editor,
     files: Files,
     view: View,
     status: String,
@@ -90,6 +92,7 @@ impl Studio {
             return_to: None,
             runtime: Default::default(),
             rack: Default::default(),
+            fx: Default::default(),
             files: Files::new(source, directory),
             view: View::default(),
             status: String::new(),
@@ -279,6 +282,7 @@ impl Studio {
         }
         self.footer(ui, ink);
         self.device_windows(&ctx, ink);
+        self.effect_window(&ctx, ink);
         self.io_window(&ctx, ink);
         self.file_dialog(ui, palette);
         self.label_dialog(ui, ink);

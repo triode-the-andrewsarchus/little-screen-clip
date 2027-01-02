@@ -10,6 +10,7 @@ pub(in crate::arrangement) enum Automation {
     Volume,
     Region(Id),
     Parameter(Id, Id, u32),
+    Modulator(Id, usize),
 }
 
 impl Automation {
@@ -28,12 +29,15 @@ impl Automation {
             Self::Off | Self::Volume => "Volume",
             Self::Region(_) => "Clip gain",
             Self::Parameter(..) => "Parameter",
+            Self::Modulator(..) => "Modulation",
         }
     }
     pub fn available(self, project: &Project, selected: Option<Id>) -> bool {
         match self {
             Self::Region(id) => selected == Some(id),
-            Self::Parameter(track, ..) => project.track(track).and_then(|t| self.lane(t)).is_some(),
+            Self::Parameter(track, ..) | Self::Modulator(track, _) => {
+                project.track(track).and_then(|t| self.lane(t)).is_some()
+            }
             _ => true,
         }
     }
@@ -48,6 +52,23 @@ impl Automation {
                     region: Some(c),
                     mapping: Mapping::Region,
                     base: 1.,
+                }
+            }
+            Self::Modulator(owner, index) => {
+                if owner != t.id {
+                    return None;
+                }
+                let clip_timeline::effects::modulation::Source::Envelope(curve) =
+                    t.effects.sources.get(index)?
+                else {
+                    return None;
+                };
+                Lane {
+                    label: "Mod · 0",
+                    curve,
+                    region: None,
+                    mapping: Mapping::Control { lo: -1., hi: 1. },
+                    base: 0.,
                 }
             }
             Self::Parameter(track, slot, id) => {
@@ -88,6 +109,14 @@ impl Automation {
                 let result = change(&mut c.envelope);
                 project.propagate(id);
                 Some(result)
+            }
+            Self::Modulator(owner, i) if owner == track => {
+                let clip_timeline::effects::modulation::Source::Envelope(curve) =
+                    t.effects.sources.get_mut(i)?
+                else {
+                    return None;
+                };
+                Some(change(curve))
             }
             Self::Parameter(target, slot, id) if target == track => {
                 let device = t.rack.iter_mut().find(|s| s.id == slot)?;
@@ -183,7 +212,7 @@ impl Lane<'_> {
 
 /// A single edit at a jump should change only one side. A newly placed
 /// point updates the outgoing value and keeps the incoming handle intact.
-pub(super) fn place(curve: &mut Curve, point: Point) -> usize {
+pub(in crate::arrangement) fn place(curve: &mut Curve, point: Point) -> usize {
     let i = curve.points.partition_point(|p| p.time <= point.time);
     if i > 0 && curve.points[i - 1].time == point.time {
         curve.points[i - 1] = point;
@@ -194,7 +223,7 @@ pub(super) fn place(curve: &mut Curve, point: Point) -> usize {
     }
 }
 
-pub(super) fn move_point(points: &mut [Point], index: usize, mut point: Point) {
+pub(in crate::arrangement) fn move_point(points: &mut [Point], index: usize, mut point: Point) {
     if index >= points.len() {
         return;
     }
@@ -217,6 +246,34 @@ pub(super) fn move_point(points: &mut [Point], index: usize, mut point: Point) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn modulator_edits_are_signed_and_specific_to_the_track_and_source() {
+        use clip_timeline::{Kind, effects::modulation::Source};
+        let mut p = Project::new("Envelope", 48000);
+        let a = p.add_track(Kind::Audio, "a");
+        let b = p.add_track(Kind::Audio, "b");
+        for row in &mut p.tracks {
+            row.effects.sources = vec![
+                Source::Oscillator(Default::default()),
+                Source::Envelope(Default::default()),
+            ];
+        }
+        let target = Automation::Modulator(a, 1);
+        assert!(target.available(&p, None));
+        assert!(!Automation::Modulator(a, 0).available(&p, None));
+        assert!(target.edit(&mut p, b, |_| panic!()).is_none());
+        target
+            .edit(&mut p, a, |c| c.set(Point::new(1., -0.65)))
+            .unwrap();
+        let t = p.track(a).unwrap();
+        let lane = target.lane(t).unwrap();
+        assert_eq!(lane.curve.at(1., 0.), -0.65);
+        assert!(t.volume.points.is_empty());
+        assert!(target.lane(p.track(b).unwrap()).is_none());
+        let rect = Rect::from_min_max(pos2(0., 0.), pos2(100., 100.));
+        assert_eq!(lane.mapping.y(rect, 0.), rect.center().y);
+    }
+
     #[test]
     fn first_fader_point_keeps_an_explicit_shape() {
         let mut project = Project::new("Test", 48000);

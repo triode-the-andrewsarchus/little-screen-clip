@@ -24,6 +24,9 @@ impl Studio {
         if key(none, Key::Escape) {
             self.escape(close);
         }
+        if self.fx.owns_keys(ctx) {
+            return;
+        }
         if key(none, Key::Home) {
             self.seek(self.duration().0);
         }
@@ -81,6 +84,9 @@ impl Studio {
         }
     }
     fn escape(&mut self, close: &mut bool) {
+        if self.fx.dismiss() {
+            return;
+        }
         if self.drag.take().is_some() {
             self.doc.cancel();
         } else if self.player.is_some() || self.live.recording() {

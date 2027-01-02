@@ -1,6 +1,6 @@
 //! A single time axis. The left column, ruler and editing surface share the
 //! same scroll transform. Rendering never opens media.
-mod envelope;
+pub(super) mod envelope;
 mod gestures;
 mod paint;
 use super::{

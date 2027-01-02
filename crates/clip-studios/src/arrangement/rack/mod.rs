@@ -117,6 +117,7 @@ impl Studio {
                 self.runtime.low_latency = !self.runtime.low_latency;
                 self.refresh_playback();
             }
+            self.fx_add(ui, t.id, "+ FX");
         });
     }
 

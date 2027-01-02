@@ -19,6 +19,7 @@ use time::Transport;
 pub(super) struct Runtime {
     pub approved: BTreeMap<Id, Authorized>,
     pub low_latency: bool,
+    pub feed: super::fx::monitor::Feed,
     pub removed: Option<Id>,
 }
 
@@ -95,10 +96,11 @@ impl Runtime {
         }
         let mut renderer = Renderer::build(session, rate, start, racks, cancel)?;
         renderer.use_audacity(Box::<super::bridge::audacity::Engine>::default());
-        if let Some(track) = self.removed
-            && !matches!(mode, Mode::Bounce)
-        {
-            renderer.listen_removed(track);
+        if !matches!(mode, Mode::Bounce) {
+            renderer.observe(Box::new(self.feed.clone()));
+            if let Some(track) = self.removed {
+                renderer.listen_removed(track);
+            }
         }
         if let Mode::Input(arm) = mode {
             renderer.arm(arm.track, arm.mode, arm.range)?;
