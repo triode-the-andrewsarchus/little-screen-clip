@@ -1830,6 +1830,62 @@ fn should_work() {
     }
 
     #[test]
+    fn vtf_frames_and_encoding_survive_large_resource_dictionaries() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("anim.vtf");
+        let mut bytes = vec![0u8; 160 + 3 * 8];
+        bytes[..4].copy_from_slice(b"VTF\0");
+        for (at, v) in [
+            (4, 7),
+            (8, 5),
+            (12, 160),
+            (16, 4),
+            (18, 4),
+            (24, 3),
+            (52, 13),
+            (56, 1),
+            (63, 1),
+            (68, 10),
+            (152, 48),
+            (156, 160),
+        ] {
+            bytes[at] = v;
+        }
+        std::fs::write(&path, bytes).unwrap();
+        let row = load(&entry(&path), &false.into()).unwrap();
+        assert_eq!(row.count(Field::Frames), Some(3));
+        assert!(row.cell(Field::TextureFormat).contains("BC1"));
+    }
+
+    #[test]
+    fn valve_map_headers_and_top_level_shader_values_drive_columns() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../clip-file-formats/tests/fixtures/valve");
+        for (path, engine, version) in [
+            ("atrium.vmf", "Hammer", "400"),
+            ("atrium.bsp", "Source", "20"),
+            ("courtyard.bsp", "GoldSrc", "30"),
+        ] {
+            let row = copy_summary(&root, path);
+            assert_eq!(row.cell(Field::Title), "Courtyard");
+            assert_eq!(row.cell(Field::GameEngine), engine);
+            assert_eq!(row.cell(Field::Version), version);
+        }
+        let row = record(
+            "a.vmt",
+            r#"LightmappedGeneric { "$SurfaceProp" "Metal" Proxies { "$surfaceprop" "other" } }"#,
+        );
+        assert_eq!(row.cell(Field::ShaderName), "LightmappedGeneric");
+        assert_eq!(row.cell(Field::SurfaceProp), "Metal");
+        let row = record(
+            "a.vmf",
+            r#"world { solid { side { "lightmapscale" "16" } side { "lightmapscale" "8" } } }"#,
+        );
+        assert_eq!(row.count(Field::LightmapScale), Some(8));
+        assert_eq!(row.count(Field::BrushCount), Some(1));
+    }
+
+    #[test]
     fn textures_sequences_and_special_images_report_the_display_size() {
         for (name, w, h) in [
             ("coast.bpg", 160, 96),

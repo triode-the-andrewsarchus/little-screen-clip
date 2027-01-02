@@ -29,7 +29,7 @@ fn name<'a>(input: &mut &'a [u8]) -> Result<&'a str> {
     std::str::from_utf8(path).map_err(|e| e.to_string())
 }
 
-fn header(file: &mut File, report: &mut Report) -> Result<(Vec<u8>, u64)> {
+fn header(file: &mut File, report: &mut Report) -> Result<(Vec<u8>, u64, u32)> {
     let size = file.metadata().map_err(|e| e.to_string())?.len();
     if u32::from_le_bytes(take(file)?) != 0x55aa1234 {
         return Err("Missing VPK signature".into());
@@ -53,7 +53,7 @@ fn header(file: &mut File, report: &mut Report) -> Result<(Vec<u8>, u64)> {
     if chunks > 0 {
         checksums(file, report, embedded, chunks)?;
     }
-    Ok((tree, embedded))
+    Ok((tree, embedded, version))
 }
 
 fn sections(file: &mut File, report: &mut Report, remaining: u64) -> Result<(u64, u64)> {
@@ -199,11 +199,12 @@ impl Tree {
 
 pub(super) fn inventory(file: &mut File, cancel: &AtomicBool) -> Result<super::Properties> {
     let mut report = Report::default();
-    let (dir, embedded) = header(file, &mut report)?;
+    let (dir, embedded, version) = header(file, &mut report)?;
     let mut tree = Tree::default();
     tree.read(&dir, embedded, &mut report, cancel)?;
     Ok(super::Properties {
         format: "VPK",
+        version: version.to_string(),
         resources: (!report.limited).then_some(tree.count),
         ..Default::default()
     })
@@ -211,7 +212,7 @@ pub(super) fn inventory(file: &mut File, cancel: &AtomicBool) -> Result<super::P
 
 pub(in crate::inspection) fn read_vpk(file: &mut File, cancel: &AtomicBool) -> Result<Inspection> {
     let mut report = Report::default();
-    let (bytes, embedded) = header(file, &mut report)?;
+    let (bytes, embedded, _) = header(file, &mut report)?;
     let first = report.rows.len();
     let mut tree = Tree::default();
     tree.read(&bytes, embedded, &mut report, cancel)?;

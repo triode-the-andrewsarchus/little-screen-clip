@@ -212,13 +212,7 @@ fn entities(file: &mut File, lump: &Lump, c: &mut Catalog<'_>) -> Result<(String
     for entity in &records {
         c.check()?;
         if entity.get("classname") == Some("worldspawn") {
-            title = entity
-                .get("message")
-                .or_else(|| entity.get("chaptertitle"))
-                .unwrap_or_default()
-                .chars()
-                .take(128)
-                .collect();
+            title = entity.title().chars().take(128).collect();
         }
         entity.entity(c);
     }
@@ -256,45 +250,136 @@ fn id_directory(data: &[u8], length: u64) -> Result<Vec<Lump>, String> {
     Ok(out)
 }
 
-pub(super) fn inventory(file: &mut File) -> Result<super::super::Properties, String> {
-    let (data, length) = header_data(file)?;
-    let (format, table, index, size) = if data.starts_with(b"IBSP") {
-        ("id Tech BSP", id_directory(&data, length)?, 10, 44)
-    } else {
-        let (_, source, _) = engine(&data)?;
-        (
-            if source { "Source BSP" } else { "GoldSrc BSP" },
-            directory(&data, source, length)?,
-            3,
-            12,
-        )
+impl Lump {
+    fn count(&self, stride: usize) -> Option<usize> {
+        (!self.compressed && self.size.is_multiple_of(stride)).then_some(self.size / stride)
+    }
+}
+
+// GoldSrc dmodel_t has one drawing tree followed by three collision
+// roots. Negative roots are terminal contents, not collision geometry.
+fn hulls(file: &mut File, table: &[Lump], c: &mut Catalog<'_>) -> Result<Option<usize>, String> {
+    let Some(count) = table[9].count(8) else {
+        return Ok(None);
     };
-    let count = |index: usize, size: usize| {
-        (!table[index].compressed && table[index].size.is_multiple_of(size))
-            .then_some(table[index].size / size)
-    };
-    let mut out = super::super::Properties {
-        format,
-        vertices: count(index, size),
-        faces: (index == 10).then(|| count(13, 104)).flatten(),
-        ..Default::default()
-    };
-    let items = &table[0];
-    if !items.compressed && items.size <= 1 << 20 {
-        let mut bytes = vec![0; items.size];
-        file.seek(SeekFrom::Start(items.offset))
-            .and_then(|_| file.read_exact(&mut bytes))
-            .map_err(|e| e.to_string())?;
-        let text = String::from_utf8_lossy(&bytes);
-        if let Ok(records) = sections(text.trim_end_matches('\0')) {
-            out.entities = Some(records.len());
-            out.title = records
-                .iter()
-                .find(|e| e.get("classname") == Some("worldspawn"))
-                .and_then(|e| e.get("message"))
-                .unwrap_or_default()
-                .to_owned()
+    let lump = &table[14];
+    if lump.count(64).is_none() || lump.size > 1 << 20 {
+        return Ok(None);
+    }
+    let data = body(file, lump, 1 << 20, c)?;
+    let mut hulls = 0;
+    for model in data.as_chunks::<64>().0 {
+        for i in [40, 44, 48] {
+            let root = u32_at(model, i) as i32;
+            if root >= 0 {
+                if root as usize >= count {
+                    return Ok(None);
+                }
+                hulls += 1;
+            }
         }
     }
+    Ok(Some(hulls))
+}
+
+// Source saves physics solids in per-model records. Skip the collision
+// blobs and KeyValues, and never instantiate a physics engine.
+fn physics_solids(
+    file: &File,
+    lump: &Lump,
+    token: &std::sync::atomic::AtomicBool,
+) -> Option<usize> {
+    use std::os::unix::fs::FileExt;
+    if lump.compressed {
+        return None;
+    }
+    if lump.size == 0 {
+        return Some(0);
+    }
+    let mut at = 0;
+    let mut solids = 0usize;
+    let mut h = [0u8; 16];
+    for _ in 0..4096 {
+        if at + 16 > lump.size || token.load(std::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
+        file.read_exact_at(&mut h, lump.offset + at as u64).ok()?;
+        if u32_at(&h, 0) == u32::MAX {
+            return Some(solids);
+        }
+        let len = u32_at(&h, 4) as usize;
+        let key_len = u32_at(&h, 8) as usize;
+        let n = u32_at(&h, 12) as usize;
+        if n > len {
+            return None;
+        }
+        solids = solids.checked_add(n)?;
+        at = at.checked_add(16)?.checked_add(len)?.checked_add(key_len)?;
+    }
+    None
+}
+
+fn map_details(
+    file: &mut File,
+    header: &[u8],
+    table: &[Lump],
+    c: &mut Catalog<'_>,
+) -> Result<super::super::Properties, String> {
+    let mut props = super::super::Properties::default();
+    if header.starts_with(b"IBSP") {
+        props.format = "id Tech BSP";
+        props.engine = "id Tech 3".into();
+        props.version = u32_at(header, 4).to_string();
+        props.vertices = table[10].count(44);
+        props.faces = table[13].count(104);
+        props.map.brushes = table[8].count(12);
+        props.map.baked = Some(table[14].size > 0);
+    } else {
+        let (name, source, version) = engine(header)?;
+        props.engine = name.into();
+        props.version = version.to_string();
+        props.vertices = table[3].count(12);
+        props.map.baked = Some(table[8].size > 0 || (source && table[53].size > 0));
+        if source {
+            props.format = "Source BSP";
+            props.map.brushes = table[18].count(12);
+            if version >= 19 && table[7].version <= 1 {
+                props.faces = table[7].count(56);
+            }
+            props.map.solids = physics_solids(file, &table[29], c.token);
+        } else {
+            props.format = "GoldSrc BSP";
+            props.faces = table[7].count(20);
+            props.map.hulls = hulls(file, table, c)?;
+        }
+    }
+    Ok(props)
+}
+
+pub(super) fn inventory(
+    file: &mut File,
+    token: &std::sync::atomic::AtomicBool,
+) -> Result<super::super::Properties, String> {
+    let (data, length) = header_data(file)?;
+    let table = if data.starts_with(b"IBSP") {
+        id_directory(&data, length)?
+    } else {
+        directory(&data, engine(&data)?.1, length)?
+    };
+    let mut c = super::super::catalog("bsp", token);
+    let mut out = map_details(file, &data, &table, &mut c)?;
+    let bytes = body(file, &table[0], 1 << 20, &mut c)?;
+    if !c.report.limited
+        && let Ok(records) = sections(String::from_utf8_lossy(&bytes).trim_end_matches('\0'))
+    {
+        out.entities = Some(records.len());
+        out.title = records
+            .iter()
+            .find(|e| e.get("classname") == Some("worldspawn"))
+            .map(Section::title)
+            .unwrap_or_default()
+            .into();
+    }
+    c.check()?;
     Ok(out)
 }

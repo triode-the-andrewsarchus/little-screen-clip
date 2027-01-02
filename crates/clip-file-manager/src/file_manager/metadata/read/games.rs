@@ -30,6 +30,16 @@ fn publish(info: levels::Properties, out: &mut Summary) {
     out.text(Field::MediaFormat, info.format);
     out.text(Field::Title, info.title);
     out.text(Field::Version, info.version);
+    out.text(Field::GameEngine, info.engine);
+    let map = info.map;
+    out.text(Field::ShaderName, map.shader);
+    out.text(Field::SurfaceProp, map.surface);
+    if let Some(scale) = map.lightmap_scale {
+        out.number(Field::LightmapScale, scale);
+    }
+    if let Some(lit) = map.baked {
+        out.flag(Field::BakedLights, lit);
+    }
     let mc = info.minecraft;
     out.text(Field::GameMode, mc.mode);
     out.text(Field::Generator, mc.generator);
@@ -48,6 +58,9 @@ fn publish(info: levels::Properties, out: &mut Summary) {
         (Field::Regions, info.regions),
         (Field::Chunks, info.chunks),
         (Field::Maps, info.maps),
+        (Field::BrushCount, map.brushes),
+        (Field::PhysicsSolids, map.solids),
+        (Field::CollisionHulls, map.hulls),
         (Field::BlockPalette, mc.palette),
         (Field::BlockVolume, mc.blocks),
         (Field::BlockEntities, mc.block_entities),

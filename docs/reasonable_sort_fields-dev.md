@@ -756,22 +756,22 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Minimum engine version (for Bedrock packs)
     - [x] Pack UUID and pack version Reads a root manifest or a single unambiguous nested manifest or pack (up to 4 MiB), without opening external resources.
   - [ ] Valve Source / GoldSrc Assets (VPK, VTF, VMT, VMF, MDL, DEM, BSP)
-    - [ ] Map / Level title (BSP, DEM)
-    - [ ] Target game / Engine version (Source Engine, GoldSrc)
+    - [x] Map / Level title (BSP, DEM) BSP world message or chapter title, and VMF world title.
+    - [x] Target game / Engine version (Source Engine, GoldSrc) Compiled BSP engine and version, Hammer editor version or VPK archive version.
     - [x] Archive contained item count (VPK)
     - [x] Texture width and height for VTF
-    - [ ] VTF pixel format
-    - [ ] Texture frame count (animated VTF)
-    - [ ] Shader name and surface property (VMT)
-    - [ ] World brush / Geometry count (VMF, BSP)
+    - [x] VTF pixel format Names recognized pixel encodings and retains the numeric code for other VTF layouts.
+    - [x] Texture frame count (animated VTF)
+    - [x] Shader name and surface property (VMT)
+    - [x] World brush / Geometry count (VMF, BSP) VMF solids including entity brushes, Source and id Tech 3 brush directories, plus face and vertex counts where layouts are known.
     - [x] Entity count in level data
     - [ ] Bone / Skeleton count (MDL)
     - [ ] Hitbox / Bodypart count (MDL)
     - [ ] Gameplay duration / Recorded tick count (DEM)
     - [ ] Demo player name / Server name (DEM)
-    - [ ] Lightmap resolution / Baked lighting presence
+    - [x] Lightmap resolution / Baked lighting presence Finest explicit lightmap scale in VMF units per luxel, or presence of compiled lighting data.
     - [ ] NavMesh / Navigation surface area
-    - [ ] Physics collision hull count
+    - [x] Physics collision hull count [GoldSrc](https://github.com/ValveSoftware/halflife/blob/master/utils/common/bspfile.h) collision roots per model and [Source](https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/public/bspfile.h) physics solids have distinct columns. Skips compressed physics data.
   - [ ] Game Engine Projects & Scene Packages (Godot, Unity, Unreal Engine, Roblox)
     - [ ] Target engine version (Unreal 5.x, Godot 4.x, Unity 202x)
     - [ ] Scene node / GameObject count

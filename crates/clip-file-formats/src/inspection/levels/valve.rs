@@ -68,6 +68,11 @@ impl<'a> Section<'a> {
             .iter()
             .find_map(|&(k, v)| k.eq_ignore_ascii_case(key).then_some(v))
     }
+    fn title(&self) -> &'a str {
+        self.get("message")
+            .or_else(|| self.get("chaptertitle"))
+            .unwrap_or_default()
+    }
     fn entity(&self, c: &mut Catalog<'_>) {
         let class = self.get("classname").unwrap_or(self.kind);
         let name = self
@@ -129,39 +134,88 @@ fn sections(text: &str) -> Result<Vec<Section<'_>>, String> {
 #[cfg(test)]
 mod tests;
 
-pub(super) fn inventory(file: &mut File, ext: &str) -> Result<super::Properties, String> {
+pub(super) fn inventory(
+    file: &mut File,
+    ext: &str,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<super::Properties, String> {
     if ext == "bsp" {
-        return bsp::inventory(file);
+        return bsp::inventory(file, cancel);
     }
     let input = crate::inspection::bytes(file, 4 << 20)?;
     let text = String::from_utf8_lossy(&input);
+    let roots = sections(&text)?;
     if ext == "vmt" {
-        let parsed = tokens(&text)?;
-        let [shader, "{", body @ .., "}"] = parsed.as_slice() else {
+        let [material] = roots.as_slice() else {
             return Err("Malformed material".into());
         };
         return Ok(super::Properties {
             format: "VMT",
-            title: shader.to_string(),
-            resources: Some(body.iter().filter(|s| s.starts_with('$')).count()),
+            title: material.kind.into(),
+            resources: Some(
+                material
+                    .values
+                    .iter()
+                    .filter(|(k, _)| k.starts_with('$'))
+                    .count(),
+            ),
+            map: super::MapDetails {
+                shader: material.kind.into(),
+                surface: material.get("$surfaceprop").unwrap_or_default().into(),
+                ..Default::default()
+            },
             ..Default::default()
         });
     }
-    let roots = sections(&text)?;
+    Ok(vmf_inventory(&roots))
+}
+
+fn vmf_inventory(roots: &[Section<'_>]) -> super::Properties {
+    let mut brushes = 0;
+    let mut lightmap_scale: Option<u32> = None;
     let mut stack = roots.iter().collect::<Vec<_>>();
     let (mut entities, mut sides) = (0, 0);
     while let Some(node) = stack.pop() {
         match node.kind {
             "entity" => entities += 1,
-            "side" => sides += 1,
+            "solid" => brushes += 1,
+            "side" => {
+                sides += 1;
+                if let Some(scale) = node
+                    .get("lightmapscale")
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .filter(|n| *n > 0)
+                {
+                    lightmap_scale =
+                        Some(lightmap_scale.map_or(scale, |current| current.min(scale)));
+                }
+            }
             _ => {}
         }
         stack.extend(&node.children);
     }
-    Ok(super::Properties {
+    super::Properties {
         format: "Hammer VMF",
+        title: roots
+            .iter()
+            .find(|s| s.kind == "world")
+            .map(Section::title)
+            .unwrap_or_default()
+            .into(),
+        engine: "Hammer".into(),
+        version: roots
+            .iter()
+            .find(|s| s.kind == "versioninfo")
+            .and_then(|s| s.get("editorversion"))
+            .unwrap_or_default()
+            .into(),
+        map: super::MapDetails {
+            brushes: Some(brushes),
+            lightmap_scale,
+            ..Default::default()
+        },
         entities: Some(entities),
         faces: Some(sides),
         ..Default::default()
-    })
+    }
 }

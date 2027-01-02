@@ -19,6 +19,19 @@ pub struct Properties {
     pub maps: Option<usize>,
     pub unpacked: Option<u64>,
     pub minecraft: Minecraft,
+    pub engine: String,
+    pub map: MapDetails,
+}
+
+#[derive(Default)]
+pub struct MapDetails {
+    pub shader: String,
+    pub surface: String,
+    pub brushes: Option<usize>,
+    pub lightmap_scale: Option<u32>,
+    pub baked: Option<bool>,
+    pub hulls: Option<usize>,
+    pub solids: Option<usize>,
 }
 
 #[derive(Default)]
@@ -46,7 +59,7 @@ pub fn inventory(file: &mut File, ext: &str, cancel: &AtomicBool) -> Result<Prop
         "pk3" | "pk4" | "mcworld" | "mctemplate" | "mcpack" | "mcaddon" => {
             package(file, ext, cancel)
         }
-        "vmf" | "bsp" | "vmt" => valve::inventory(file, ext),
+        "vmf" | "bsp" | "vmt" => valve::inventory(file, ext, cancel),
         "wad" => wad::inventory(file, cancel),
         "vpk" => vpk::inventory(file, cancel),
         "tscn" | "tres" | "godot" => godot(&bytes(file, 4 << 20)?, ext),

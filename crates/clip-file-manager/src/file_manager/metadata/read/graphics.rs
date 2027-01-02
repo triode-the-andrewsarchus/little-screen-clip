@@ -56,7 +56,13 @@ pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
 fn image(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     let (w, h) = match input.ext {
         "ktx" | "ktx2" | "vtf" | "dds" => {
-            let info = visual::Texture::inventory(&prefix(input.file, 148)?, input.ext)?;
+            // A VTF resource directory can span 4096 eight-byte entries.
+            let limit = if input.ext == "vtf" {
+                80 + 4096 * 8
+            } else {
+                148
+            };
+            let info = visual::Texture::inventory(&prefix(input.file, limit)?, input.ext)?;
             photo::texture(&Default::default(), &input.entry.path, out);
             out.number(Field::Mipmaps, info.levels);
             out.text(Field::TextureFormat, info.encoding);

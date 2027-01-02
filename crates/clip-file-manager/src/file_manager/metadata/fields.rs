@@ -726,6 +726,13 @@ fields! {
     MinEngine => "Min engine" [114.0],
     PackId => "Pack UUID" [164.0],
     PackVersion => "Pack version" [126.0],
+    GameEngine => "Engine" [124.0],
+    ShaderName => "Shader" [150.0],
+    SurfaceProp => "Surface property" [153.0],
+    LightmapScale => "Lightmap scale" [132.0],
+    BakedLights => "Baked lighting" [136.0],
+    CollisionHulls => "Collision hulls" [138.0],
+    PhysicsSolids => "Physics solids" [132.0],
     Filename => "Filename",
 }
 
