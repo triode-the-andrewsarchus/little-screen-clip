@@ -230,10 +230,10 @@ impl Studio {
             }
         }
         if let Some(n) = self.roll.primary(seq) {
-            let (key, vel) = (n.key, n.velocity);
-            self.roll.key = key;
+            self.roll.key = n.key;
             if dk != 0 {
-                self.audition_key(t.id, key, vel);
+                let strike = self.roll.preview_note(t.id, seq, n, n.beat);
+                self.audition_note(t.id, strike);
             }
         }
     }

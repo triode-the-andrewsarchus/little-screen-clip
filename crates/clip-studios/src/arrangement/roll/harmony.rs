@@ -80,6 +80,9 @@ impl Harmony {
             }
         }
     }
+    pub fn bends(&self, id: Id) -> Option<&clip_timeline::pitch::Bends> {
+        self.indexes.get(&id).map(|g| &g.bends)
+    }
     pub fn layer<'a>(&'a self, p: &'a Project, id: Id) -> Option<Layer<'a>> {
         Some(Layer {
             seq: &p.track(id)?.sequence,

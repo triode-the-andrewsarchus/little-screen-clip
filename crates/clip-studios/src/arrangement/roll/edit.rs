@@ -4,7 +4,7 @@ use super::{
     harmony::{self, Context},
 };
 use crate::arrangement::{Plan, Playback};
-use clip_timeline::{Project, Session};
+use clip_timeline::{Point, Project, Session};
 use egui::{CursorIcon, Modifiers, Pos2, Rect, Response, StrokeKind, Ui};
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -181,6 +181,30 @@ impl Motion {
 }
 
 impl Roll {
+    fn preview_note(&self, id: Id, seq: &Sequence, n: &Note, beat: f64) -> Note {
+        let bends = self.harmony.bends(id);
+        let phase = n.phase(beat);
+        let mut strike = Note::new(0, 0., 0.42, n.key, n.velocity);
+        // Preview the sound of the clicked position. Keep the original key
+        // for velocity layers and the tuning table for microtonal mappings.
+        let offset = bends.map_or_else(
+            || n.detune(beat),
+            |bends| 100. * (bends.pitch(seq, n, beat) - seq.tuning.pitch(n.key)),
+        );
+        strike.cents = offset.clamp(-9600., 9600.) as f32;
+        strike.channel = n.channel;
+        strike.release = n.release;
+        strike.locks.clone_from(&n.locks);
+        for (curve, point) in [
+            (&n.pressure, &mut strike.pressure),
+            (&n.timbre, &mut strike.timbre),
+        ] {
+            if !curve.points.is_empty() {
+                point.set(Point::new(0., curve.at(phase, 0.)));
+            }
+        }
+        strike
+    }
     fn proposal(&self, b: Board<'_>, seq: &Sequence, pos: Pos2, free: bool) -> Note {
         let key = b.key(pos.y);
         let beat = b.beat(pos.x);
@@ -336,7 +360,8 @@ impl Studio {
             self.roll.key = note.key;
             (note.clone(), vec![note], Grip::Draw)
         };
-        self.audition_key(b.id, focus.key, focus.velocity);
+        let strike = self.roll.preview_note(b.id, seq, &focus, b.beat(pos.x));
+        self.audition_note(b.id, strike);
         self.roll.drag = Some(if grip == Grip::Draw && self.roll.paint {
             Gesture::Paint {
                 last: (focus.beat, focus.key),
@@ -370,7 +395,9 @@ impl Studio {
         let mut stops = s.grid.stops(lo, hi, b.step, Some(key));
         stops.retain(|&t| t >= lo - 1e-9 && t <= hi + 1e-9);
         self.fill_notes(b.id, key, &stops, false);
-        self.audition_key(b.id, key, self.roll.velocity);
+        let entry = Note::new(0, a, z - a, key, self.roll.velocity);
+        let strike = self.roll.preview_note(b.id, s, &entry, b.beat(pos.x));
+        self.audition_note(b.id, strike);
         *last = (a, key);
     }
     fn move_notes(&mut self, b: Board<'_>, s: &Sequence, m: &mut Motion, pos: Pos2, free: bool) {
@@ -393,7 +420,11 @@ impl Studio {
         let key = (i16::from(m.focus.key) + dk) as u8;
         if key != self.roll.key {
             self.roll.key = key;
-            self.audition_key(b.id, key, m.focus.velocity);
+            let mut moved = m.focus.clone();
+            moved.beat += dt;
+            moved.key = key;
+            let strike = self.roll.preview_note(b.id, s, &moved, b.beat(pos.x));
+            self.audition_note(b.id, strike);
         }
     }
     fn select_inside(&mut self, b: Board<'_>, p: &Project, r: Rect, prior: &BTreeSet<Id>) {
@@ -436,6 +467,15 @@ impl Studio {
     }
 
     pub(in crate::arrangement) fn audition_key(&mut self, id: Id, key: u8, velocity: f32) {
+        let project = self.doc.project();
+        let Some(t) = project.track(id) else {
+            return;
+        };
+        let at = project.clock.beat(self.cursor);
+        let note = Note::new(0, at, 1., key, velocity);
+        self.audition_note(id, self.roll.preview_note(id, &t.sequence, &note, at));
+    }
+    fn audition_note(&mut self, id: Id, mut strike: Note) {
         if !self.roll.listen {
             return;
         }
@@ -456,12 +496,12 @@ impl Studio {
         let track = s
             .project
             .add_track(clip_timeline::Kind::Instrument, "Audition");
-        let id = s.project.allocate();
+        strike.id = s.project.allocate();
         let mut runtime = super::super::signal::Runtime {
             low_latency: self.runtime.low_latency,
             ..Default::default()
         };
-        let rack = t
+        let rack: Vec<_> = t
             .rack
             .iter()
             .map(|slot| {
@@ -474,6 +514,11 @@ impl Studio {
                 copy
             })
             .collect();
+        for lock in &mut strike.locks {
+            if let Some(i) = t.rack.iter().position(|slot| slot.id == lock.slot) {
+                lock.slot = rack[i].id;
+            }
+        }
         let row = s.project.track_mut(track).unwrap();
         row.rack = rack;
         row.eq = t.eq;
@@ -483,9 +528,7 @@ impl Studio {
         row.sequence.tuning = t.sequence.tuning.clone();
         row.sequence.layers = layers;
         row.gain = t.gain.min(1.);
-        row.sequence
-            .notes
-            .push(Note::new(id, 0., 0.42, key, velocity));
+        row.sequence.notes.push(strike);
         self.audition = Some(Playback::play(
             Plan {
                 session: Arc::new(s),
@@ -571,6 +614,38 @@ mod tests {
         let n = studio.enter(b, seq, pos, false);
         hint.id = n.id;
         assert_eq!(hint, n);
+    }
+
+    #[test]
+    fn audition_freezes_both_levels_of_pitch_and_expression_at_the_click() {
+        let mut studio = Studio::blank(Default::default());
+        let p = &mut studio.doc.edit().project;
+        let id = p.tracks[1].id;
+        let mut n = Note::new(p.allocate(), -1., 3., 61, 0.8);
+        n.cents = 7.;
+        n.channel = 3;
+        n.pitch.set(Point::new(0., 0.));
+        n.pitch.set(Point::new(1., 200.));
+        n.pressure.set(Point::new(0., 0.25));
+        n.pressure.set(Point::new(1., 0.75));
+        n.timbre.set(Point::new(0., 0.8));
+        let seq = &mut p.track_mut(id).unwrap().sequence;
+        seq.mpe = true;
+        seq.tuning = clip_timeline::Tuning::equal(19);
+        seq.events.push(clip_timeline::Event {
+            beat: 0.,
+            data: vec![0xe0, 0, 96],
+        });
+        seq.notes.push(n.clone());
+        studio.doc.finish().unwrap();
+        let p = studio.doc.project();
+        studio.roll.harmony.refresh(p, id, studio.doc.id());
+        let seq = &p.track(id).unwrap().sequence;
+        let strike = studio.roll.preview_note(id, seq, &n, 0.5);
+        assert_eq!(strike.cents, 207.);
+        assert_eq!(strike.key, 61);
+        assert_eq!(strike.pressure.at(0., 0.), 0.5);
+        assert_eq!(strike.timbre.at(1., 0.), 0.8);
     }
 
     #[test]
