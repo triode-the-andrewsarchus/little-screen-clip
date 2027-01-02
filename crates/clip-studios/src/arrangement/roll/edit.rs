@@ -522,6 +522,8 @@ impl Studio {
         let row = s.project.track_mut(track).unwrap();
         row.rack = rack;
         row.eq = t.eq;
+        row.effects = t.effects.clone();
+        row.effects.key = None;
         row.pan = t.pan;
         row.sequence.mpe = t.sequence.mpe;
         row.sequence.bend_range = t.sequence.bend_range;

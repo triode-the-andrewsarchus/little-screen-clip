@@ -18,6 +18,7 @@ mod ports;
 mod rack;
 mod roll;
 mod signal;
+mod spectral;
 mod surface;
 mod transfer;
 pub use input::{Opened, open, project_path};
@@ -59,6 +60,7 @@ pub struct Studio {
     peaks: std::collections::HashMap<Id, f32>,
     drag: Option<arrange::Drag>,
     roll: roll::Roll,
+    spectrum: spectral::Spectrum,
     pads: pads::Pads,
     audition: Option<Playback>,
 }
@@ -107,6 +109,7 @@ impl Studio {
             peaks: Default::default(),
             drag: None,
             roll: Default::default(),
+            spectrum: Default::default(),
             pads: Default::default(),
             audition: None,
         }
@@ -184,7 +187,7 @@ impl Studio {
         ));
     }
     fn toggle_play(&mut self) {
-        if self.player.is_some() || self.live.recording() {
+        if self.player.is_some() || self.live.recording() || self.audition.is_some() {
             self.stop()
         } else {
             self.play()
@@ -265,7 +268,11 @@ impl Studio {
         if self.view.inspector && rect.width() > 516. {
             rect = self.inspector(ui, rect, ink, palette);
         }
-        self.arrange_and_roll(ui, rect, ink);
+        if self.spectrum.open && rect.height() >= 230. {
+            self.spectrum_view(ui, rect, ink);
+        } else {
+            self.arrange_and_roll(ui, rect, ink);
+        }
         self.footer(ui, ink);
         self.device_windows(&ctx, ink);
         self.io_window(&ctx, ink);

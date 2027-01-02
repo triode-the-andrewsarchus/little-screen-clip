@@ -222,6 +222,54 @@ pub(super) fn gutter(width: f32) -> f32 {
     (width * 0.25).clamp(120., 202.).min(width * 0.46)
 }
 
+impl super::Studio {
+    /// Editors share the arrangement's ruler and visible range.
+    pub(super) fn split_lane(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        ink: Ink,
+        split: &mut (f32, bool),
+    ) -> Rect {
+        let h = rect.height();
+        let top = if split.1 || h < 450. {
+            super::arrange::RULER + 5.
+        } else {
+            (h * (1. - split.0)).clamp(90., h - 284.)
+        };
+        let mut upper = rect;
+        upper.max.y = rect.top() + top;
+        self.arrangement(ui, upper, ink);
+        let grip = Rect::from_min_size(upper.left_bottom(), vec2(rect.width(), 6.));
+        let handle = ui
+            .interact(
+                grip,
+                ui.make_persistent_id("editor_height"),
+                egui::Sense::drag(),
+            )
+            .on_hover_cursor(egui::CursorIcon::ResizeVertical);
+        if handle.dragged() {
+            split.0 = (split.0 - handle.drag_delta().y / h).clamp(0.26, 0.9);
+        }
+        if handle.double_clicked() {
+            split.1 = !split.1;
+        }
+        ui.painter().hline(
+            grip.x_range(),
+            grip.center().y,
+            (
+                2.,
+                if handle.hovered() {
+                    ink.focus
+                } else {
+                    ink.line
+                },
+            ),
+        );
+        Rect::from_min_max(grip.left_bottom(), rect.max)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

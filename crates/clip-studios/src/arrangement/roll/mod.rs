@@ -13,7 +13,7 @@ use super::{
     surface::{Axis, text},
 };
 use clip_timeline::{Clock, Id, Kind, Note, Sequence};
-use egui::{Align2, PointerButton, Rect, Response, Sense, Ui, UiBuilder, pos2, vec2};
+use egui::{Align2, PointerButton, Rect, Response, Sense, Ui, UiBuilder, pos2};
 use expression::Lane;
 use harmony::Harmony;
 use nesting::Subdivision;
@@ -158,6 +158,7 @@ impl Board<'_> {
 }
 impl Studio {
     pub(super) fn open_roll(&mut self, id: Id) {
+        self.close_spectrum();
         if let Some(t) = self
             .doc
             .project()
@@ -186,42 +187,12 @@ impl Studio {
             self.roll.close();
             return self.arrangement(ui, rect, ink);
         }
-        let h = rect.height();
-        let top = if self.roll.expanded || h < 450. {
-            super::arrange::RULER + 5.
-        } else {
-            (h * (1. - self.roll.fraction)).clamp(90., h - 284.)
-        };
-        let mut upper = rect;
-        upper.max.y = rect.top() + top;
-        self.arrangement(ui, upper, ink);
-        let grip = Rect::from_min_size(upper.left_bottom(), vec2(rect.width(), 6.));
-        let handle = ui
-            .interact(grip, ui.make_persistent_id("roll_height"), Sense::drag())
-            .on_hover_cursor(egui::CursorIcon::ResizeVertical);
-        if handle.dragged() {
-            self.roll.fraction = (self.roll.fraction - handle.drag_delta().y / h).clamp(0.26, 0.9);
+        let mut split = (self.roll.fraction, self.roll.expanded);
+        let pane = self.split_lane(ui, rect, ink, &mut split);
+        (self.roll.fraction, self.roll.expanded) = split;
+        if self.roll.active() == Some(id) {
+            self.piano(ui, pane, id, ink);
         }
-        if handle.double_clicked() {
-            self.roll.expanded = !self.roll.expanded;
-        }
-        ui.painter().hline(
-            grip.x_range(),
-            grip.center().y,
-            (
-                2.,
-                if handle.hovered() {
-                    ink.focus
-                } else {
-                    ink.line
-                },
-            ),
-        );
-        if self.roll.active() != Some(id) {
-            return;
-        }
-        let pane = Rect::from_min_max(grip.left_bottom(), rect.max);
-        self.piano(ui, pane, id, ink);
     }
     fn piano(&mut self, ui: &mut Ui, rect: Rect, id: Id, ink: Ink) {
         let data = self.doc.snapshot();

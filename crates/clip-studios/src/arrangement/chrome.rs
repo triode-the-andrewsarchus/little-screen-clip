@@ -39,9 +39,15 @@ impl Studio {
         if key(none, Key::A) {
             self.automation.toggle_draw();
         }
+        if key(none, Key::D) {
+            self.toggle_spectrum();
+        }
         if let Some(track) = self.roll.active() {
             self.note_keys(ctx, track);
         } else {
+            if self.spectrum.open {
+                self.spectrum_keys(ctx);
+            }
             self.edit_keys(ctx);
         }
     }
@@ -79,6 +85,8 @@ impl Studio {
             self.doc.cancel();
         } else if self.player.is_some() || self.live.recording() {
             self.stop();
+        } else if self.spectrum.open {
+            self.close_spectrum();
         } else if self.roll.active().is_some() {
             self.roll.close();
         } else if self.selection.take().is_none() && self.clip.take().is_none() {
@@ -385,6 +393,18 @@ impl Studio {
             .clicked()
         {
             self.automation.toggle_draw();
+        }
+        if (self.spectrum.open
+            || self
+                .track
+                .and_then(|id| self.doc.project().track(id))
+                .is_some_and(|t| t.kind == Kind::Audio))
+            && ui
+                .selectable_label(self.spectrum.open, "Spectrum")
+                .on_hover_text("Edit a time and frequency selection  ·  D")
+                .clicked()
+        {
+            self.toggle_spectrum();
         }
         if ink
             .icon(ui, Icon::ZoomFit, "Fit all  ·  F", false, true)
