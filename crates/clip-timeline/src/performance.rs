@@ -1,8 +1,10 @@
 //! Translate the same timeline gestures used by the piano roll into device,
 //! instrument and Standard MIDI File messages. Nothing here opens a port.
 mod control;
+mod live;
 mod schedule;
 use crate::{Curve, Event, Note, Track, Tuning};
+pub use live::LiveNotes;
 pub use schedule::{Change, Message, Output, Schedule};
 
 const MAX_EVENTS: usize = 1_000_000;
@@ -36,9 +38,9 @@ impl Stream {
         }
         Ok(())
     }
-    fn zone(&mut self, beat: f64, range: u8) -> Result<(), String> {
-        self.rpn(beat, 0, 6, 15)?;
-        for ch in 1..=15 {
+    fn zone(&mut self, beat: f64, master: u8, range: u8) -> Result<(), String> {
+        self.rpn(beat, master, 6, 15)?;
+        for ch in (0..16).filter(|&ch| ch != master) {
             self.rpn(beat, ch, 0, range)?;
         }
         Ok(())
@@ -113,8 +115,8 @@ struct Member {
     range: f64,
 }
 impl Member {
-    fn new(channel: u8, note: &Note, tuning: &Tuning, range: u8) -> Self {
-        let pitch = tuning.pitch(note.key);
+    fn new(channel: u8, key: u8, tuning: &Tuning, range: u8) -> Self {
+        let pitch = tuning.pitch(key);
         let key = pitch.round().clamp(0., 127.) as u8;
         Self {
             channel,
@@ -123,16 +125,20 @@ impl Member {
             range: f64::from(range),
         }
     }
-    fn sample(&self, n: &Note, t: f64) -> Result<State, String> {
-        let pitch = self.residual + f64::from(n.cents + n.pitch.at(t, 0.)) / 100.;
+    fn bend(&self, adjustment: f64) -> Result<u16, String> {
+        let pitch = self.residual + adjustment;
         if pitch.abs() > self.range + 1e-8 {
             return Err("Note pitch exceeds the configured MPE bend range".into());
         }
+        Ok(((1. + pitch / self.range) * 8192.)
+            .round()
+            .clamp(0., 16383.) as u16)
+    }
+    fn sample(&self, n: &Note, t: f64) -> Result<State, String> {
+        let adjustment = f64::from(n.cents + n.pitch.at(t, 0.)) / 100.;
         let u7 = |c: &Curve, default| (127. * c.at(t, default)).round().clamp(0., 127.) as u8;
         Ok(State {
-            bend: ((1. + pitch / self.range) * 8192.)
-                .round()
-                .clamp(0., 16383.) as u16,
+            bend: self.bend(adjustment)?,
             pressure: u7(&n.pressure, 0.),
             timbre: u7(&n.timbre, 0.5),
         })
@@ -158,7 +164,7 @@ fn filtered(track: &Track, accepts: impl Fn(&Note) -> bool) -> Result<Vec<Event>
     let expressive = s.mpe || !s.tuning.standard() || notes.iter().any(|n| n.expressive());
     let mut stream = Stream::default();
     if expressive && !notes.is_empty() {
-        stream.zone(s.start(), s.bend_range)?;
+        stream.zone(s.start(), 0, s.bend_range)?;
     }
     stream.0.extend(s.events.iter().cloned());
     // Bound work even when long, constant gestures collapse to a few bytes.
@@ -182,7 +188,7 @@ fn filtered(track: &Track, accepts: impl Fn(&Note) -> bool) -> Result<Vec<Event>
             .position(|&end| end <= n.beat + 1e-10)
             .ok_or(POLY_LIMIT)?;
         until[slot] = n.end();
-        let member = Member::new(slot as u8 + 1, n, &s.tuning, s.bend_range);
+        let member = Member::new(slot as u8 + 1, n.key, &s.tuning, s.bend_range);
         stream.expression(n, &member)?;
         stream.keys(n, member.channel, member.key)?;
     }

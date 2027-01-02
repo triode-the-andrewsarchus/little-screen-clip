@@ -85,6 +85,46 @@ impl Renderer {
         Ok(())
     }
 
+    /// Only the same patch may inherit voices. In particular, never index
+    /// samples from a replaced instrument with the old layer numbers.
+    pub fn same_input(&self, session: &Session, id: Id) -> bool {
+        let Some((old, new)) = self
+            .session
+            .project
+            .track(id)
+            .zip(session.project.track(id))
+        else {
+            return false;
+        };
+        old.sequence.tuning == new.sequence.tuning
+            && old.sequence.layers == new.sequence.layers
+            && old.sequence.layers.iter().all(|layer| {
+                self.session
+                    .media
+                    .get(&layer.source)
+                    .zip(session.media.get(&layer.source))
+                    .is_some_and(|(a, b)| std::sync::Arc::ptr_eq(a, b))
+            })
+            && old.rack.iter().any(crate::Slot::instrument)
+                == new.rack.iter().any(crate::Slot::instrument)
+    }
+
+    /// Move active voices and pedal state into a rebuilt mix. Rebuilding a
+    /// fader or editing the score must not synthesize a second note-on.
+    pub fn inherit_input(&mut self, previous: &mut Self, id: Id) -> Result<(), String> {
+        let current = self.source_index(id)?;
+        let old = previous.source_index(id)?;
+        if self.w.rate == previous.w.rate
+            && self.graph.active[current]
+            && previous.graph.active[old]
+            && self.same_input(&previous.session, id)
+            && previous.rows[old].live.is_some()
+        {
+            self.rows[current].live = previous.rows[old].live.take();
+        }
+        Ok(())
+    }
+
     pub fn push_input(&mut self, id: Id, message: &[u8]) -> Result<(), String> {
         let i = self.source_index(id)?;
         if !self.graph.active[i] {
