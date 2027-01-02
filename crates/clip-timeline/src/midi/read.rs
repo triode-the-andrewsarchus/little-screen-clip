@@ -326,6 +326,7 @@ struct Part {
     sequence: Sequence,
     pending: HashMap<(u8, u8), VecDeque<usize>>,
     expression: Option<Expression>,
+    upper_zone: bool,
 }
 
 impl Part {
@@ -338,6 +339,19 @@ impl Part {
             sequence,
             pending: HashMap::new(),
             expression: zone.map(Expression::new),
+            upper_zone: zone.is_some_and(|zone| zone.master == 15),
+        }
+    }
+
+    fn sequence_channel(&self, channel: u8) -> u8 {
+        // Channel 0 holds the timeline's MPE master. Move the upper zone's
+        // channel-zero member to 15 to keep its notes and controllers distinct.
+        if self.upper_zone && channel == 0 {
+            15
+        } else {
+            self.expression
+                .as_ref()
+                .map_or(channel, |expression| expression.export_channel(channel))
         }
     }
 
@@ -388,9 +402,7 @@ impl Part {
                     )
                 });
                 if !consumed {
-                    let status = self.expression.as_ref().map_or(channel, |expr| {
-                        midly::num::u4::from(expr.export_channel(ch))
-                    });
+                    let status = midly::num::u4::from(self.sequence_channel(ch));
                     let data = channel_bytes(status, message)?;
                     self.sequence.events.push(Event { beat, data });
                 }
@@ -408,6 +420,7 @@ impl Part {
             .entry((note.channel, note.key))
             .or_default()
             .push_back(index);
+        note.channel = self.sequence_channel(note.channel);
         self.sequence.notes.push(note);
     }
 
@@ -432,5 +445,40 @@ impl Part {
         }
         self.sequence.events.retain(|event| !event.data.is_empty());
         self.sequence
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::midi::file_event;
+
+    #[test]
+    fn import_maps_channel_zero_according_to_upper_zone_membership() {
+        for (members, tracks, channel, pitch) in [(14, 2, 0, 69.), (15, 1, 15, 70.)] {
+            let events = [
+                (0, [0xbf, 101, 0]),
+                (0, [0xbf, 100, 6]),
+                (0, [0xbf, 6, members]),
+                (0, [0xe0 | 15, 0, 96]),
+                (0, [0xb0, 1, 30]),
+                (96, [0x90, 69, 77]),
+                (192, [0x80, 69, 0]),
+            ];
+            let events: Vec<_> = events
+                .iter()
+                .map(|(tick, data)| (*tick, file_event(data).unwrap()))
+                .collect();
+            let mut project = Project::new("Upper zone", 48_000);
+            let cancel = AtomicBool::new(false);
+            read_track(&mut project, "Upper".into(), &events, 96., &cancel).unwrap();
+
+            assert_eq!(project.tracks.len(), tracks);
+            let seq = &project.tracks[0].sequence;
+            let note = &seq.notes[0];
+            assert_eq!(note.channel, channel);
+            assert!(seq.events.iter().any(|e| e.data == [0xb0 | channel, 1, 30]));
+            assert_eq!(crate::pitch::Bends::new(seq).pitch(seq, note, 1.5), pitch);
+        }
     }
 }

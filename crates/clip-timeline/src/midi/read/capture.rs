@@ -154,6 +154,34 @@ mod tests {
     }
 
     #[test]
+    fn capture_keeps_master_and_member_channels_distinct() {
+        for (mode, master, member, saved_master, saved_member, pitch) in [
+            (InputMode::Upper, 15, 0, 0, 15, 76.),
+            (InputMode::Lower, 0, 15, 0, 15, 76.),
+            (InputMode::Midi, 15, 0, 15, 0, 70.),
+        ] {
+            let mut project = Project::new("Channel mapping", 48_000);
+            let id = project.add_track(Kind::Instrument, "Monitor");
+            let mut take = Capture::new(mode, 12);
+            take.push(0., &[0xb0 | master, 1, 90]).unwrap();
+            take.push(0., &[0xb0 | member, 1, 30]).unwrap();
+            take.push(1., &[0x90 | member, 69, 77]).unwrap();
+            take.push(1.25, &[0xe0 | master, 0, 96]).unwrap();
+            take.push(1.5, &[0xe0 | member, 0, 96]).unwrap();
+            take.push(2., &[0x80 | member, 69, 0]).unwrap();
+            take.place(&mut project, id, 3.).unwrap();
+
+            let seq = &project.track(id).unwrap().sequence;
+            assert_eq!(seq.events[0].data, [0xb0 | saved_master, 1, 90]);
+            assert_eq!(seq.events[1].data, [0xb0 | saved_member, 1, 30]);
+            assert_eq!(seq.events[2].data, [0xe0 | saved_master, 0, 96]);
+            let note = &seq.notes[0];
+            assert_eq!((note.channel, note.end()), (saved_member, 2.));
+            assert_eq!(crate::pitch::Bends::new(seq).pitch(seq, note, 1.75), pitch);
+        }
+    }
+
+    #[test]
     fn invalid_packets_cannot_poison_the_take_and_stop_closes_held_notes() {
         let mut p = Project::new("Test", 48000);
         let id = p.add_track(Kind::Instrument, "Overdub");
