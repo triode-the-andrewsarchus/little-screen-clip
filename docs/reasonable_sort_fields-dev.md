@@ -878,7 +878,7 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
   - [x] Comics & Graphic Novels (CBZ, CBR, CB7)
     - [x] Page count (image files inside archive)
     - [x] Series / Comic title Reads a unique [ComicInfo.xml](https://github.com/anansi-project/comicinfo/blob/main/DOCUMENTATION.md) up to 1 MiB. Ambiguous bundles still show page counts.
-    - [x] Issue number Numeric labels sort by value, including fractional issues.
+    - [x] Issue number Numeric labels sort by value, including fractional issues. Variants follow the issue (2, 2A, 2B, 2.5, 10), then named specials.
     - [x] Publication volume
     - [x] Writer
     - [x] Penciller / Artist

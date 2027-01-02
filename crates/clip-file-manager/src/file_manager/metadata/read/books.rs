@@ -110,15 +110,10 @@ fn comic(bytes: &[u8], out: &mut Summary) {
         else {
             continue;
         };
-        if matches!(field, Field::Issue | Field::ComicVolume)
-            && let Ok(n) = value.parse::<f64>()
-            && n.is_finite()
-        {
-            if field != Field::ComicVolume || n >= 0. {
-                out.measurement(field, n, value.into());
-            }
-        } else {
-            out.text(field, value);
+        // ComicInfo uses -1 for an unknown volume. Negative issue numbers are valid.
+        if field == Field::ComicVolume && value.parse::<f64>().is_ok_and(|n| n < 0.) {
+            continue;
         }
+        out.text(field, value);
     }
 }

@@ -2898,6 +2898,34 @@ RW 4096 FLAT "no-such-file" 0"#,
     }
 
     #[test]
+    fn numbered_editions_keep_variants_next_to_their_issue() {
+        let labels = [
+            "-1",
+            "0",
+            "#1",
+            "2",
+            "02A",
+            "2B",
+            "2.12",
+            "2.5",
+            "10",
+            "Annual 2",
+            "Annual 10",
+        ];
+        for key in [Field::Issue, Field::ComicVolume, Field::SeriesIndex] {
+            let rows = labels.map(|label| {
+                let mut row = Summary::default();
+                row.text(key, label);
+                assert_eq!(row.cell(key), label);
+                row
+            });
+            for pair in rows.windows(2) {
+                assert!(pair[0].value(key) < pair[1].value(key), "{key:?} {pair:?}");
+            }
+        }
+    }
+
+    #[test]
     fn credits_use_a_unique_record_and_keep_nonnumeric_issue_labels() {
         let row = packed(
             "pages.cbz",
@@ -2911,7 +2939,10 @@ RW 4096 FLAT "no-such-file" 0"#,
         );
         assert_eq!(row.count(Field::Pages), Some(1));
         assert_eq!(row.cell(Field::Series), "S");
-        assert_eq!(row.value(Field::Issue), Some(&Value::Signed(2_500_000)));
+        assert!(matches!(
+            row.value(Field::Issue),
+            Some(Value::Numbered(2_500_000, _))
+        ));
         assert_eq!(row.cell(Field::Issue), "02.5");
         for field in [
             Field::ComicVolume,
@@ -2925,9 +2956,10 @@ RW 4096 FLAT "no-such-file" 0"#,
         ] {
             assert!(row.value(field).is_some(), "{field:?}");
         }
-        let special = "<ComicInfo><Number>Holiday</Number></ComicInfo>";
+        let special = "<ComicInfo><Number>Holiday</Number><Volume>-1</Volume></ComicInfo>";
         let row = packed("extra.cbz", &[("ComicInfo.xml", special)]);
         assert_eq!(row.cell(Field::Issue), "Holiday");
+        assert!(row.value(Field::ComicVolume).is_none());
         let both = packed(
             "issues.cbz",
             &[

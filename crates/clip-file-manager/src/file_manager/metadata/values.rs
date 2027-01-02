@@ -19,6 +19,8 @@ struct Cell {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Value {
     Text(String),
+    // Keep numbered editions ahead of unnumbered specials when ascending.
+    Numbered(i64, Natural),
     Natural(Natural),
     Number(u64),
     Signed(i64),
@@ -29,7 +31,7 @@ pub(super) enum Value {
 /// Use filename ordering for numeric runs in versions and episode identifiers,
 /// including components too large for a machine integer.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Natural(String);
+pub(super) struct Natural(Box<str>);
 
 impl Ord for Natural {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
@@ -39,6 +41,31 @@ impl Ord for Natural {
 impl PartialOrd for Natural {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
+    }
+}
+
+// Signed millionths cover sub-second exposures, coordinates and fractional issues.
+fn millionths(value: f64) -> Option<i64> {
+    let scaled = value * 1e6;
+    (scaled.is_finite() && scaled.abs() < i64::MAX as f64).then(|| scaled.round() as i64)
+}
+
+// An issue can be 2, 2A, 2.25 or "Annual 2". Parse the decimal prefix
+// once, then use natural ordering within each issue and for named specials.
+fn edition(label: &str) -> Value {
+    let text = label.strip_prefix('#').unwrap_or(label).trim_start();
+    let digits = |ch: char| ch.is_ascii_digit();
+    let mut suffix = text
+        .strip_prefix(['+', '-'])
+        .unwrap_or(text)
+        .trim_start_matches(digits);
+    if let Some(fraction) = suffix.strip_prefix('.') {
+        suffix = fraction.trim_start_matches(digits);
+    }
+    let prefix = &text[..text.len() - suffix.len()];
+    match prefix.parse().ok().and_then(millionths) {
+        Some(index) => Value::Numbered(index, Natural(suffix.trim_start().into())),
+        None => Value::Natural(Natural(label.into())),
     }
 }
 
@@ -103,10 +130,8 @@ impl Summary {
                 | Field::BuildNumber
                 | Field::MinimumOs
                 | Field::HardwareVersion
-                | Field::Episode
-                | Field::SeriesIndex
-                | Field::Issue
-                | Field::ComicVolume => Value::Natural(Natural(key)),
+                | Field::Episode => Value::Natural(Natural(key.into_boxed_str())),
+                Field::SeriesIndex | Field::Issue | Field::ComicVolume => edition(&key),
                 _ => Value::Text(key),
             };
             self.put(field, value, text);
@@ -230,10 +255,8 @@ impl Summary {
     }
 
     pub fn measurement(&mut self, field: Field, value: f64, display: String) {
-        // Signed millionths cover sub-second exposures and geographic coordinates.
-        let scaled = value * 1e6;
-        if scaled.is_finite() && scaled.abs() < i64::MAX as f64 {
-            self.put(field, Value::Signed(scaled.round() as i64), display);
+        if let Some(scaled) = millionths(value) {
+            self.put(field, Value::Signed(scaled), display);
         }
     }
 
