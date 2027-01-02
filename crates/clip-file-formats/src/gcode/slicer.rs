@@ -18,6 +18,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("total filament used [g]", "Total filament (g)"),
     ("filament used [cm3]", "Filament (cm³)"),
     ("filament_type", "Material"),
+    ("filament_diameter", "Filament diameter (mm)"),
     ("filament_colour", "Filament colors"),
     ("filament_color", "Filament colors"),
     ("filament used [m]", "Length (m)"),
@@ -72,8 +73,14 @@ pub(super) fn read(source: &str) -> Vec<(&'static str, String)> {
         // A semicolon separates extruders in a profile but separates annotations
         // in an estimate. Keep multi-spool lists intact.
         if comment.contains(';')
-            && let Some((key @ ("Filament colors" | "Material" | "Nozzle (°C)" | "Bed (°C)"), v)) =
-                annotation(comment.trim())
+            && let Some((
+                key @ ("Filament colors"
+                | "Material"
+                | "Filament diameter (mm)"
+                | "Nozzle (°C)"
+                | "Bed (°C)"),
+                v,
+            )) = annotation(comment.trim())
             && !v.is_empty()
             && !v.contains('=')
         {
@@ -106,6 +113,7 @@ pub struct Job {
     pub slots: Option<usize>,
     pub length_m: Option<f64>,
     pub volume_ml: Option<f64>,
+    pub volume_estimated: bool,
     pub grams: Option<f64>,
     pub infill: Option<f64>,
     pub nozzle_c: Option<f64>,
@@ -216,6 +224,12 @@ impl Job {
         .into_iter()
         .find_map(|tag| sum(&fields, tag));
         info.volume_ml = sum(&fields, "Filament (cm³)");
+        if info.volume_ml.is_none() {
+            info.volume_ml = info
+                .length_m
+                .and_then(|length| filament_volume(&fields, length));
+            info.volume_estimated = info.volume_ml.is_some();
+        }
         info.bounds =
             [("Min X", "Max X"), ("Min Y", "Max Y"), ("Min Z", "Max Z")].map(|(lo, hi)| {
                 let length = number(get(hi))? - number(get(lo))?;
@@ -223,6 +237,23 @@ impl Job {
             });
         info
     }
+}
+
+// A profile can list several diameters, while a plate only names the
+// filaments it used. Without a reliable slot mapping, require one gauge.
+// One metre of filament with a cross section of 1 mm² occupies 1 cm³.
+fn filament_volume(fields: &[(&str, &str)], length_m: f64) -> Option<f64> {
+    let mut gauges = fields
+        .iter()
+        .filter(|(key, _)| *key == "Filament diameter (mm)")
+        .flat_map(|(_, text)| text.split([',', ';']))
+        .map(number);
+    let diameter = gauges.next()??;
+    if diameter <= 0. || !gauges.all(|n| n == Some(diameter)) {
+        return None;
+    }
+    let volume = length_m * std::f64::consts::FRAC_PI_4 * diameter.powi(2);
+    (volume.is_finite() && volume > 0.).then_some(volume)
 }
 
 fn values(text: &str) -> impl Iterator<Item = &str> {
@@ -277,6 +308,31 @@ fn length_m(text: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::super::Document;
+
+    #[test]
+    fn filament_volume_uses_a_uniform_diameter_only_when_no_total_was_saved() {
+        for diameter in ["", "0", "NaN", "-1", "1.75, 2.85", "1.75, unknown", "1e300"] {
+            let job = super::Job::from_annotations(
+                [("Length (m)", "1.5"), ("Filament diameter (mm)", diameter)].into_iter(),
+            );
+            assert_eq!(job.volume_ml, None, "{diameter}");
+        }
+        let job = super::Job::from_annotations(
+            [("Length (m)", "1.5"), ("Filament diameter (mm)", "2")].into_iter(),
+        );
+        assert_eq!(job.volume_ml, Some(1.5 * std::f64::consts::PI));
+        assert!(job.volume_estimated);
+        let saved = super::Job::from_annotations(
+            [
+                ("Filament (mm)", "1000"),
+                ("Filament diameter (mm)", "2"),
+                ("Filament (cm³)", "3.2"),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(saved.volume_ml, Some(3.2));
+        assert!(!saved.volume_estimated);
+    }
 
     #[test]
     fn read_both_ends_without_stitching_incomplete_lines() {

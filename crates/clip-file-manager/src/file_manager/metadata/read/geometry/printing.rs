@@ -59,11 +59,16 @@ pub(super) fn settings(job: gcode::SlicerJob, out: &mut Summary) {
         (Field::SpanZ, job.bounds[2], "mm"),
     ] {
         if let Some(x) = value {
+            let estimate = if key == Field::MaterialVolume && job.volume_estimated {
+                "≈"
+            } else {
+                ""
+            };
             out.measurement(
                 key,
                 x,
                 format!(
-                    "{} {unit}",
+                    "{estimate}{} {unit}",
                     format!("{x:.4}")
                         .trim_end_matches('0')
                         .trim_end_matches('.')

@@ -377,17 +377,8 @@ pub(super) fn settings<R: std::io::Read + std::io::Seek>(
         && let Ok(json) = serde_json::from_slice::<serde_json::Value>(&data)
     {
         for (key, name) in SETTINGS {
-            if let Some(value) = json.get(*key) {
-                if let Some(values) = value.as_array() {
-                    let items = values
-                        .iter()
-                        .take(16)
-                        .filter_map(setting)
-                        .collect::<Vec<_>>();
-                    details.add(name, items.join(", "));
-                } else if let Some(value) = setting(value) {
-                    details.add(name, value);
-                }
+            if let Some(value) = json.get(*key).and_then(setting) {
+                details.add(name, value);
             }
         }
     }
@@ -398,6 +389,7 @@ pub(super) fn settings<R: std::io::Read + std::io::Seek>(
             let line = line.trim_start_matches([' ', ';']);
             if let Some((key, value)) = line.split_once('=')
                 && let Some((_, name)) = SETTINGS.iter().find(|(k, _)| *k == key.trim())
+                && (key.trim() != "filament_diameter" || value.len() <= 512)
             {
                 details.add(name, value);
             }
@@ -412,7 +404,7 @@ const SETTINGS: &[(&str, &str)] = &[
     ("printer_settings_id", "Printer profile"),
     ("print_settings_id", "Print profile"),
     ("filament_type", "Filament"),
-    ("filament_colour", "Filament color"),
+    ("filament_colour", "Filament colors"),
     ("filament_settings_id", "Filament profile"),
     ("layer_height", "Layer height (mm)"),
     ("first_layer_height", "First layer height"),
@@ -438,12 +430,39 @@ const SETTINGS: &[(&str, &str)] = &[
     ("bottom_shell_layers", "Bottom layers"),
     ("ironing_type", "Ironing"),
 ];
+// Never mistake a partial list for a uniform profile. In particular,
+// volume estimates need every recorded filament diameter to agree.
 fn setting(v: &serde_json::Value) -> Option<String> {
+    use serde_json::Value;
+    let Value::Array(values) = v else {
+        return scalar(v);
+    };
+    if values.len() > 16 {
+        return None;
+    }
+    let items = values.iter().map(scalar).collect::<Option<Vec<_>>>()?;
+    let text = items.join(", ");
+    (text.len() <= 512).then_some(text)
+}
+
+fn scalar(v: &serde_json::Value) -> Option<String> {
     match v {
-        serde_json::Value::String(s) => Some(s.chars().take(160).collect()),
+        serde_json::Value::String(s) if s.len() <= 160 => Some(s.clone()),
         serde_json::Value::Number(_) | serde_json::Value::Bool(_) => Some(v.to_string()),
         _ => None,
     }
+}
+
+#[test]
+fn profile_lists_are_complete_or_omitted() {
+    use serde_json::json;
+    assert_eq!(
+        setting(&json!([1.75, "1.75"])).as_deref(),
+        Some("1.75, 1.75")
+    );
+    assert_eq!(setting(&json!([1.75, null])), None);
+    assert_eq!(setting(&json!(vec![1.75; 17])), None);
+    assert_eq!(setting(&json!(vec!["a".repeat(120); 5])), None);
 }
 
 fn plate_settings(doc: &Document<'_>, details: &mut Details) {

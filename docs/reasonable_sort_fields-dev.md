@@ -543,7 +543,7 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Plate / Bed model count Printable 3MF build items, including multiple placements of one definition.
     - [x] Filament material type (PLA, PETG, ABS, TPU, PC, PA-CF)
     - [x] Filament color / Spool slot count (multi-color / AMS / MMU) Declared colors and profile slots, not a count of physical spools.
-    - [x] Filament length / Material volume required (meters, cm³)
+    - [x] Filament length / Material volume required (meters, cm³) A saved volume takes priority. When length and a single nominal filament diameter are available, Files marks the calculated volume with ≈.
     - [x] Total filament weight (grams)
     - [x] Layer height in mm
     - [x] Infill density percentage

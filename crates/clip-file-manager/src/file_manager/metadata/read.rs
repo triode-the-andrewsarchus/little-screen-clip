@@ -449,11 +449,11 @@ mod tests {
                 ),
                 (
                     "Metadata/project_settings.config",
-                    r#"{"printer_model":"Unit","layer_height":"0.1","filament_type":["PETG","PLA"],"nozzle_temperature":["205","220"],"sparse_infill_density":"15%"}"#,
+                    r##"{"printer_model":"Unit","layer_height":"0.1","filament_type":["PETG","PLA"],"filament_colour":["#112233","#445566"],"filament_diameter":["1.75","1.75"],"bed_temperature":52,"nozzle_temperature":["205","220"],"sparse_infill_density":"15%"}"##,
                 ),
                 (
                     "Metadata/slice_info.config",
-                    r#"<config><plate><metadata key="prediction" value="532"/><filament type="PLA" used_g="2.3"/><filament type="PETG" used_g="1.4"/></plate></config>"#,
+                    r##"<config><plate><metadata key="prediction" value="532"/><metadata key="layer_count" value="100"/><filament type="PLA" used_g="2.3" color="#445566" used_m="1.5"/><filament type="PETG" used_g="1.4" color="#112233" used_m="0.5"/></plate></config>"##,
                 ),
             ],
         );
@@ -475,6 +475,11 @@ mod tests {
         assert_eq!(built.cell(Field::PrintTime), "0:08:52");
         assert_eq!(built.cell(Field::NozzleC), "220 °C");
         assert_eq!(built.cell(Field::MassG), "3.7 g");
+        assert_eq!(built.cell(Field::FilamentColors), "#112233, #445566");
+        assert_eq!(built.cell(Field::BedC), "52 °C");
+        assert_eq!(built.count(Field::Layers), Some(100));
+        assert_eq!(built.cell(Field::FilamentLength), "2 m");
+        assert_eq!(built.cell(Field::MaterialVolume), "≈4.8106 cm³");
         assert_eq!(built.cell(Field::Infill), "15 %");
         for ext in ["ctb", "photon", "pws", "pwma"] {
             let resin = fixture_summary(&format!("reef.{ext}"));
