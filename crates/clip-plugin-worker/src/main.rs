@@ -1,9 +1,10 @@
-//! Single-use, headless native plug-in process. Only the host creates the
+//! Single-instance native plug-in process. Only the host creates the
 //! sandbox. Even discovery can run foreign code, so a successful exit AND
 //! validation of the entire reply are required before using any output.
 #![deny(unsafe_code)]
 
 mod audio;
+mod editor;
 mod vst2;
 
 use std::{
@@ -14,10 +15,12 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
+use base64::prelude::*;
 use manguebyte_host::any::Library;
 use serde::{Deserialize, Serialize};
 
 const HEADER_BYTES: usize = 512 * 1024;
+const STATE_LIMIT: usize = 4 * 1024 * 1024;
 const PARAM_LIMIT: usize = 512;
 const BLOCK: usize = 512;
 const MOUNT: &str = "/plugin";
@@ -43,6 +46,25 @@ struct Request {
     #[serde(default)]
     position: i64,
     tempo: Option<f64>,
+    #[serde(default, deserialize_with = "decode_state")]
+    state: Option<Vec<u8>>,
+    #[serde(skip)]
+    editor: bool,
+}
+
+fn decode_state<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<Vec<u8>>, D::Error> {
+    use serde::de::Error;
+    let Some(raw) = Option::<String>::deserialize(de)? else {
+        return Ok(None);
+    };
+    if raw.len() > STATE_LIMIT.div_ceil(3) * 4 {
+        return Err(Error::custom("State too large"));
+    }
+    let bytes = BASE64_STANDARD.decode(raw).map_err(Error::custom)?;
+    if bytes.is_empty() || bytes.len() > STATE_LIMIT {
+        return Err(Error::custom("Invalid state size"));
+    }
+    Ok(Some(bytes))
 }
 
 fn default_rate() -> u32 {
@@ -106,7 +128,15 @@ fn run(input: &mut impl BufRead, out: &mut impl Write, started: &mut bool) -> Re
         )?;
     }
 
-    let req = request(&mut *input)?;
+    let mut req = request(&mut *input)?;
+    req.editor = std::env::args_os().nth(1).is_some_and(|s| s == "--editor");
+    if req.editor {
+        ensure!(req.frames == 0, "Editor does not accept PCM input");
+        ensure!(
+            std::env::var("DISPLAY").as_deref() == Ok(":91"),
+            "Missing private display"
+        );
+    }
     ensure!(
         !req.path.symlink_metadata()?.is_symlink(),
         "Expected a plug-in mount"
@@ -126,7 +156,11 @@ fn run(input: &mut impl BufRead, out: &mut impl Write, started: &mut bool) -> Re
             // read-only at the validated path. As required by manguebyte
             // 0.2.0 Library::load, we assume its constructors, destructors,
             // exports, and all objects reached through them obey the chosen
-            // Linux plug-in ABI. A path cannot prove this assumption. A
+            // Linux ABI (clap_entry, GetPluginFactory or lv2_descriptor,
+            // including callbacks and thread rules) for the full library
+            // lifetime. Loading and teardown must both be sound. 'lib'
+            // outlives all plug-in instances created by audio::process,
+            // including their editors. A path cannot prove this assumption. A
             // violation can compromise this entire sandboxed process,
             // including its reply, which the host treats as untrusted.
             #[allow(unsafe_code)]
@@ -140,13 +174,18 @@ fn run(input: &mut impl BufRead, out: &mut impl Write, started: &mut bool) -> Re
 fn request(input: impl BufRead) -> Result<Request> {
     let mut line = Vec::new();
     input
-        .take(HEADER_BYTES as u64)
+        .take((HEADER_BYTES + STATE_LIMIT.div_ceil(3) * 4) as u64)
         .read_until(b'\n', &mut line)?;
     ensure!(
         line.pop() == Some(b'\n'),
         "Missing or oversized control line"
     );
     let req: Request = serde_json::from_slice(&line)?;
+    let state_len = req.state.as_ref().map_or(0, |v| v.len().div_ceil(3) * 4);
+    ensure!(
+        line.len() < HEADER_BYTES + state_len,
+        "Oversized control line"
+    );
     ensure!(
         req.path.parent() == Some(Path::new(MOUNT)),
         "Expected a mounted plug-in"

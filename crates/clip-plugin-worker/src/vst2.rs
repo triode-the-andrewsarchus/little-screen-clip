@@ -5,7 +5,7 @@ use effekt::{
         AudioBuffer, Event, EventBody, EventList, MidiData, Plugin, PluginCore, PluginScanner,
         ProcessContext, ProcessStatus, TransportInfo, buffer::BusRange, info::ParameterFlags,
     },
-    vst2::Vst2Scanner,
+    vst2::{Vst2Plugin, Vst2Scanner},
 };
 
 pub fn process(stream: &mut Stream<'_>) -> Result<()> {
@@ -13,27 +13,14 @@ pub fn process(stream: &mut Stream<'_>) -> Result<()> {
     let scanner = Vst2Scanner::new();
     let list = scanner.scan_path(&req.path)?;
     let mut plugin = scanner.load(list.first().context("No VST2 plug-in found")?)?;
+    if let Some(state) = &req.state {
+        plugin.load_state(state)?;
+    }
     let layout = plugin
         .supported_layouts()
         .first()
         .context("No VST2 audio layout")?
         .clone();
-    let mut parameters = Vec::new();
-    for index in 0..plugin.parameter_count().min(PARAM_LIMIT) {
-        let p = plugin.parameter_info(index)?;
-        if !p
-            .flags
-            .intersects(ParameterFlags::READ_ONLY | ParameterFlags::HIDDEN)
-        {
-            parameters.push(Parameter {
-                id: index as u32,
-                name: label(&p.name),
-                min: p.min,
-                max: p.max,
-                default: p.default,
-            });
-        }
-    }
     let inputs = layout.total_input_channels() as usize;
     let outputs = layout.total_output_channels() as usize;
     let mut reply = Reply {
@@ -42,13 +29,28 @@ pub fn process(stream: &mut Stream<'_>) -> Result<()> {
         ara: false,
         inputs,
         outputs,
-        parameters,
+        parameters: controls(&plugin)?,
         frames: req.frames,
         latency: 0,
     };
     reply.configure(req, |id, v| Ok(plugin.set_parameter(id as usize, v)?))?;
+    if req.editor {
+        return crate::editor::run(
+            stream,
+            &reply.parameters,
+            crate::editor::Instance::Legacy(&mut plugin),
+        );
+    }
     plugin.activate(layout, req.rate.into(), BLOCK)?;
-    let result = stream.render(reply, |block, start, messages, locks| {
+    let result = render(&mut plugin, stream, reply);
+    plugin.deactivate();
+    result
+}
+
+fn render(plugin: &mut Vst2Plugin, stream: &mut Stream<'_>, reply: Reply) -> Result<()> {
+    let req = stream.req;
+    let (inputs, outputs) = (reply.inputs, reply.outputs);
+    stream.render(reply, |block, start, messages, locks| {
         for &(_, id, value) in locks {
             plugin.set_parameter(id as usize, value)?;
         }
@@ -88,9 +90,7 @@ pub fn process(stream: &mut Stream<'_>) -> Result<()> {
         left.copy_from_slice(&l[..n]);
         right.copy_from_slice(&r[..n]);
         Ok(plugin.latency_samples())
-    });
-    plugin.deactivate();
-    result
+    })
 }
 
 fn midi_events(start: u32, messages: &[Message]) -> Result<EventList> {
@@ -108,4 +108,24 @@ fn midi_events(start: u32, messages: &[Message]) -> Result<EventList> {
         });
     }
     Ok(events)
+}
+
+fn controls(plugin: &impl PluginCore) -> Result<Vec<Parameter>> {
+    let mut parameters = Vec::new();
+    for index in 0..plugin.parameter_count().min(PARAM_LIMIT) {
+        let p = plugin.parameter_info(index)?;
+        if !p
+            .flags
+            .intersects(ParameterFlags::READ_ONLY | ParameterFlags::HIDDEN)
+        {
+            parameters.push(Parameter {
+                id: index as u32,
+                name: label(&p.name),
+                min: p.min,
+                max: p.max,
+                default: p.default,
+            });
+        }
+    }
+    Ok(parameters)
 }

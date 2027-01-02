@@ -152,7 +152,7 @@ fn transport_locks_and_notes_share_the_same_sample_clock() {
     let mut blocks = Vec::new();
     Stream {
         req: &req,
-        input: &mut io::repeat(0),
+        input: &mut io::BufReader::new(io::repeat(0)),
         out: &mut io::sink(),
         started: &mut false,
     }
@@ -164,4 +164,16 @@ fn transport_locks_and_notes_share_the_same_sample_clock() {
     assert_eq!(req.transport(0), (24000, Some(1.)));
     assert_eq!(req.transport(500).0, 24500);
     assert_eq!(blocks, [(0, 500, 0, 0), (500, 1, 1, 2), (501, 399, 1, 1)]);
+}
+
+#[test]
+fn opaque_state_is_bounded_separately_from_settings() {
+    let raw = vec![0xab; STATE_LIMIT];
+    let encoded = BASE64_STANDARD.encode(&raw);
+    let decoded = read(json!({"state":encoded})).unwrap();
+    assert_eq!(decoded.state.unwrap().len(), raw.len());
+    let beyond = BASE64_STANDARD.encode(vec![0; STATE_LIMIT + 1]);
+    assert!(read(json!({"state":beyond})).is_err());
+    assert!(read(json!({"state":"bad%"})).is_err());
+    assert!(read(json!({"state":""})).is_err());
 }

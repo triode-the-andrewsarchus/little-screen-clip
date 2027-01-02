@@ -3,13 +3,13 @@ use manguebyte_core::{AudioBuffer, ParamId};
 use manguebyte_dsp::{ProcessContext, Transport, event::EventBuffer};
 use manguebyte_host::any::{Library, Notice, Plugin};
 use manguebyte_midi::MidiMessage;
-use std::io::{Read, Write};
+use std::io::{BufRead, Write};
 
 use crate::{BLOCK, HEADER_BYTES, Lock, Message, Parameter, Reply, Request, label};
 
 pub struct Stream<'a> {
     pub req: &'a Request,
-    pub input: &'a mut dyn Read,
+    pub input: &'a mut dyn BufRead,
     pub out: &'a mut dyn Write,
     pub started: &'a mut bool,
 }
@@ -18,8 +18,18 @@ pub fn process(lib: &Library, stream: &mut Stream<'_>) -> Result<()> {
     let req = stream.req;
     let entry = lib.plugins().first().context("No loadable plug-in found")?;
     let mut plugin = lib.create(&entry.id)?;
+    if let Some(state) = &req.state {
+        plugin.load_state(state)?;
+    }
     let mut reply = describe(lib, &plugin, req.frames);
     reply.configure(req, |id, v| Ok(plugin.set_param(ParamId(id), v)?))?;
+    if req.editor {
+        return crate::editor::run(
+            stream,
+            &reply.parameters,
+            crate::editor::Instance::Native(&mut plugin),
+        );
+    }
     let mut processor = plugin.activate(req.rate.into(), BLOCK)?;
     let mut events = EventBuffer::with_capacity(BLOCK);
     let result = stream.render(reply, |block, start, messages, locks| {
@@ -43,25 +53,30 @@ pub fn process(lib: &Library, stream: &mut Stream<'_>) -> Result<()> {
             ..Default::default()
         };
         processor.process_with(block, &ProcessContext::new(&events, &transport));
-        for notice in plugin.pump() {
-            match notice {
-                // The initial block establishes latency. Some CLAP plug-ins
-                // request a restart as part of that initial report.
-                Notice::RestartRequested if start != 0 => anyhow::bail!("Plug-in requires restart"),
-                Notice::ProcessFailed(_) => anyhow::bail!("Plug-in rejected audio block"),
-                _ => {}
-            }
-        }
-        ensure!(plugin.failed_blocks() == 0, "Plug-in rejected audio block");
-        ensure!(
-            plugin.lost_events() == 0 && plugin.undeliverable_events() == 0,
-            "Plug-in could not receive all events"
-        );
+        monitor(&mut plugin, start)?;
         Ok(plugin.latency())
     });
     drop(processor);
     plugin.deactivate()?;
     result
+}
+
+fn monitor(plugin: &mut Plugin, start: u32) -> Result<()> {
+    for notice in plugin.pump() {
+        match notice {
+            // The initial block establishes latency. Some CLAP plug-ins
+            // request a restart as part of that initial report.
+            Notice::RestartRequested if start != 0 => anyhow::bail!("Plug-in requires restart"),
+            Notice::ProcessFailed(_) => anyhow::bail!("Plug-in rejected audio block"),
+            _ => {}
+        }
+    }
+    ensure!(plugin.failed_blocks() == 0, "Plug-in rejected audio block");
+    ensure!(
+        plugin.lost_events() == 0 && plugin.undeliverable_events() == 0,
+        "Plug-in could not receive all events"
+    );
+    Ok(())
 }
 
 fn describe(lib: &Library, plugin: &Plugin, frames: usize) -> Reply {
