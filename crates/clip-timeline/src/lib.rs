@@ -3,6 +3,7 @@
 
 pub mod audacity;
 pub mod stretch;
+pub mod wave;
 
 mod automation;
 mod edit;
