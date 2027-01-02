@@ -5,6 +5,8 @@ pub(super) mod ara;
 mod channel;
 mod sandbox;
 mod snapshot;
+mod touch;
+pub(super) use touch::Gesture;
 mod wine;
 
 use base64::prelude::*;
@@ -23,6 +25,7 @@ use std::{
 #[derive(Clone, Debug)]
 pub struct Authorized {
     module: Arc<Module>,
+    touch: Arc<touch::Surface>,
     device: Arc<Device>,
 }
 
@@ -54,6 +57,7 @@ fn describe(module: Module, rate: u32, cancel: &AtomicBool) -> Result<Authorized
     }
     Ok(Authorized {
         module: Arc::new(module),
+        touch: Arc::default(),
         device: Arc::new(device),
     })
 }

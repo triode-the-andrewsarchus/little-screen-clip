@@ -1,7 +1,7 @@
 //! A private editor connection belongs to one bounded background job. Only
 //! one request and one frame can be in flight. Never wait on X11 from egui.
 use super::input::Input;
-use crate::arrangement::bridge::{Authorized, Frame};
+use crate::arrangement::bridge::{Authorized, Frame, Gesture};
 use clip_timeline::Slot;
 use egui::{Color32, ColorImage, Context, TextureHandle, TextureOptions, Ui, vec2};
 use little_clip_core::{BackgroundJobs, jobs::task::Task};
@@ -73,6 +73,8 @@ pub(super) struct Editor {
     receive: Receiver<Update>,
     image: Option<TextureHandle>,
     input: Input,
+    gesture: Gesture,
+    touching: bool,
     busy: bool,
     committing: bool,
     pub visible: bool,
@@ -85,6 +87,7 @@ impl Editor {
         let (send, stream) = mpsc::sync_channel::<Request>(1);
         let (result, receive) = mpsc::sync_channel(1);
         let slot = s.clone();
+        let gesture = auth.gesture(s.id);
         let ctx = ctx.clone();
         let worker = Task::start_unbounded(&EDITORS, move |cancel| {
             let mut editor = auth.editor(&slot, rate, cancel)?;
@@ -118,6 +121,8 @@ impl Editor {
             receive,
             image: None,
             input: Input::default(),
+            gesture,
+            touching: false,
             busy: false,
             visible: false,
             committing: false,
@@ -139,6 +144,7 @@ impl Editor {
         let mut settings = None;
         if let Ok(update) = self.receive.try_recv() {
             self.busy = false;
+            self.gesture.sample(&update.values, self.touching);
             if let Some(image) = update.image {
                 match &mut self.image {
                     Some(handle) => handle.set(image, TextureOptions::LINEAR),
@@ -157,20 +163,20 @@ impl Editor {
                 settings = Some(self.known.clone());
             }
         }
-        if !std::mem::take(&mut self.visible) && self.input.held() {
+        if !std::mem::take(&mut self.visible) {
             self.input.release();
         }
-        if self.pending() || self.busy {
+        if self.pending() || self.busy || !self.input.events.is_empty() {
             self.submit(false);
             ctx.request_repaint_after(Duration::from_millis(24));
         }
         Ok(settings)
     }
     fn submit(&mut self, capture: bool) {
-        if self.busy || (!capture && self.input.events.is_empty()) {
+        let snapshot = self.input.edited && !self.input.held();
+        if self.busy || (!capture && !snapshot && self.input.events.is_empty()) {
             return;
         }
-        let snapshot = self.input.edited && !self.input.held();
         let req = Request {
             width: self.width,
             events: std::mem::take(&mut self.input.events),
@@ -180,6 +186,7 @@ impl Editor {
             self.last = Instant::now();
             self.busy = true;
             self.committing = snapshot;
+            self.touching = !snapshot && self.input.edited;
             if snapshot {
                 self.input.edited = false;
             }

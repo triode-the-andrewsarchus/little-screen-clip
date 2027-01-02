@@ -94,6 +94,7 @@ struct Node {
     schedule: Schedule,
     stream: Option<Stream>,
     input: Option<Box<LiveNotes>>,
+    gesture_revision: u64,
 }
 
 impl Node {
@@ -128,6 +129,7 @@ impl Node {
             });
         Ok(Self {
             auth: auth.clone(),
+            gesture_revision: 0,
             slot: slot.clone(),
             time,
             schedule,
@@ -142,6 +144,10 @@ impl Node {
         tempo: f64,
         cancel: &AtomicBool,
     ) -> Result<(), String> {
+        if !matches!(self.time.mode, Mode::Bounce) {
+            self.auth
+                .apply_gesture(&self.slot, &mut self.gesture_revision, &mut self.schedule)?;
+        }
         self.schedule.prepare(location.frame, frames.len())?;
         if let Some(live) = &mut self.input {
             live.flush(&mut self.schedule.midi)?;
@@ -242,6 +248,61 @@ mod tests {
         s.project.tracks[0].rack[0].bypass = true;
         run(s, Mode::Bounce).unwrap();
     }
+    #[test]
+    #[ignore = "requires bwrap, clip-plugin-worker and installed native CLAP effect"]
+    fn touching_a_native_knob_reaches_playback_but_not_an_offline_mix() -> Result<(), String> {
+        let cancel = &AtomicBool::new(false);
+        let chosen = super::super::bridge::probe(
+            std::path::Path::new("/usr/lib/clap/ZaMaximX2.clap"),
+            48000,
+            cancel,
+        )?;
+        let mut s = Session::new("", 48000);
+        s.append(
+            Audio::planar(48000, vec![vec![0.1; 8192]; 2])?,
+            "Signal",
+            0.,
+            None,
+        );
+        let id = s.project.allocate();
+        let slot = chosen.slot(id);
+        let mut panel = chosen.gesture(id);
+        let mut editor = chosen.editor(&slot, 48000, cancel)?;
+        s.project.tracks[0].rack.push(slot);
+        let mut runtime = Runtime::default();
+        runtime.approved.insert(id, chosen);
+        let mut playing =
+            runtime.renderer(s.clone(), 48000, 0., Mode::Monitor(None), Racks::new())?;
+        let before = editor.poll(0, &[], true, true, cancel)?;
+        panel.sample(&before.parameters, false);
+        let mut live = [[0.; 2]; 2048];
+        playing.read(&mut live, cancel)?;
+        let dry = live[2047][0];
+
+        editor.poll(0, &[[0, 214, 66], [1, 1, 0]], false, true, cancel)?;
+        editor.poll(0, &[[0, 214, 28]], false, true, cancel)?;
+        let changed = editor.poll(0, &[], false, true, cancel)?;
+        panel.sample(&changed.parameters, true);
+        assert_ne!(before.parameters, changed.parameters);
+        playing.read(&mut live, cancel)?;
+        assert!(live[2047][0] > dry * 1.1, "{} vs {dry}", live[2047][0]);
+
+        let mut mix = runtime.renderer(s, 48000, 0., Mode::Bounce, Racks::new())?;
+        mix.read(&mut live, cancel)?;
+        assert_eq!(live[2047][0], dry);
+        mix.finish(cancel)?;
+        drop(panel);
+        playing.read(&mut live, cancel)?;
+        assert!(
+            (live[2047][0] - dry).abs() < 0.001,
+            "{} vs {dry}",
+            live[2047][0]
+        );
+        playing.finish(cancel)?;
+        editor.poll(0, &[[2, 1, 0]], true, false, cancel)?;
+        editor.finish(cancel)
+    }
+
     #[test]
     #[ignore = "requires bwrap, clip-plugin-worker and installed native CLAP effect"]
     fn graph_and_bounce_use_the_same_real_worker_path() -> Result<(), String> {

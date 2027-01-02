@@ -87,7 +87,11 @@ impl Input {
         }
     }
     pub fn held(&self) -> bool {
-        self.buttons != 0 || !self.keys.is_empty()
+        self.buttons != 0
+            || self
+                .keys
+                .iter()
+                .any(|key| !matches!(*key, 0xffe1 | 0xffe3 | 0xffe9))
     }
     fn event(&mut self, e: &Event, target: &Target) {
         let Target {
@@ -151,7 +155,9 @@ impl Input {
                 self.release();
             }
             for e in &i.events {
-                if self.events.len() > 1020 {
+                // Reserve key-up and button-up for everything we accepted, even
+                // when a burst fills a packet before the next editor tick.
+                if self.events.len() + self.keys.len() + self.buttons.count_ones() as usize > 1014 {
                     self.release();
                     break;
                 }
@@ -167,6 +173,19 @@ impl Input {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fine_drag_can_commit_before_shift_is_released() {
+        let mut input = Input::default();
+        input.key(0xffe1, true);
+        input.button(1, true);
+        assert!(input.held());
+        input.button(1, false);
+        assert!(!input.held());
+        input.key(0x20, true);
+        assert!(input.held());
+        input.release();
+        assert_eq!(&input.events[4..], &[[4, 0x20, 0], [4, 0xffe1, 0]]);
+    }
     #[test]
     fn pointer_scale_clamping_coalescing_and_release() {
         let rect = Rect::from_min_size(egui::pos2(30., 20.), egui::vec2(444., 200.));
