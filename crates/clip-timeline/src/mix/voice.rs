@@ -1,8 +1,10 @@
 //! A small velocity-sensitive sample rack plus a reference tone for an
 //! unassigned instrument. Drum mapping is independent of the notes on the roll.
+mod live;
+pub use live::Monitor;
 mod phase;
 use super::{BLOCK, Frame, Window, sampler::Sampler};
-use crate::{Bank, Clock, Layer, Note, Sequence, pitch::Bends};
+use crate::{Bank, Clock, Layer, Note, Sequence, Tuning, pitch::Bends};
 use std::f64::consts::TAU;
 
 struct Voice {
@@ -119,12 +121,7 @@ struct Context<'a> {
 impl Context<'_> {
     fn step(&self, n: &Note, beat: f64, layer: Option<&Layer>, rate: f64) -> f64 {
         let pitch = self.bends.pitch(self.seq, n, beat);
-        if let Some(l) = layer {
-            let root = self.seq.tuning.pitch(l.root);
-            (rate / self.w.rate) * 2f64.powf(((pitch - root) + l.cents as f64 / 100.) / 12.)
-        } else {
-            (440. / self.w.rate) * 2f64.powf((pitch - 69.) / 12.)
-        }
+        pitch_step(&self.seq.tuning, pitch, layer, rate, self.w.rate)
     }
 }
 
@@ -166,16 +163,15 @@ impl Voice {
             pos += step;
             if layer.is_none() {
                 values[i] = [reference(
-                    note,
-                    beat,
                     phase[i],
                     step,
                     frame - self.start,
                     self.stop - frame,
                     w.rate,
+                    note.timbre.at(note.phase(beat), 0.),
                 ); 2];
             }
-            levels[i] = note.velocity * (0.72 + 0.28 * note.pressure.at(note.phase(beat), 1.));
+            levels[i] = voice_level(note.velocity, note.pressure.at(note.phase(beat), 1.));
         }
         self.position = Some(pos);
         if let Some(audio) = source {
@@ -188,9 +184,7 @@ impl Voice {
                 self.stop = w.at + b as i64;
             }
         }
-        let pan = layer.map_or([1.; 2], |l| {
-            [l.gain * (1. - l.pan.max(0.)), l.gain * (1. + l.pan.min(0.))]
-        });
+        let pan = layer_pan(layer);
         for i in a..b {
             out[i][0] += values[i][0] * levels[i] * pan[0];
             out[i][1] += values[i][1] * levels[i] * pan[1];
@@ -199,22 +193,39 @@ impl Voice {
     }
 }
 
-fn reference(
-    n: &Note,
-    beat: f64,
-    phase: f64,
-    step: f64,
-    elapsed: i64,
-    remaining: i64,
-    rate: f64,
-) -> f32 {
+fn pitch_step(
+    tuning: &Tuning,
+    pitch: f64,
+    layer: Option<&Layer>,
+    source_rate: f64,
+    output_rate: f64,
+) -> f64 {
+    if let Some(l) = layer {
+        let root = tuning.pitch(l.root);
+        (source_rate / output_rate) * 2f64.powf(((pitch - root) + l.cents as f64 / 100.) / 12.)
+    } else {
+        (440. / output_rate) * 2f64.powf((pitch - 69.) / 12.)
+    }
+}
+
+fn layer_pan(layer: Option<&Layer>) -> Frame {
+    layer.map_or([1.; 2], |l| {
+        [l.gain * (1. - l.pan.max(0.)), l.gain * (1. + l.pan.min(0.))]
+    })
+}
+
+fn voice_level(velocity: f32, pressure: f32) -> f32 {
+    velocity * (0.72 + 0.28 * pressure)
+}
+
+fn reference(phase: f64, step: f64, elapsed: i64, remaining: i64, rate: f64, timbre: f32) -> f32 {
     if step >= 0.5 {
         return 0.;
     }
     let edge = (elapsed.min(remaining) as f64 / (rate * 0.003)).min(1.) as f32;
     let angle = TAU * phase.fract();
     let bright = if step < 0.24 {
-        n.timbre.at(n.phase(beat), 0.) * (2. * angle).sin() as f32 * 0.35
+        timbre * (2. * angle).sin() as f32 * 0.35
     } else {
         0.
     };

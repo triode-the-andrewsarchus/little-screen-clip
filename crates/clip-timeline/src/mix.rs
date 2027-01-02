@@ -16,6 +16,7 @@ use std::{
     collections::HashMap,
     sync::atomic::{AtomicBool, Ordering},
 };
+pub use voice::Monitor;
 use voice::Voices;
 
 pub type Frame = [f32; 2];

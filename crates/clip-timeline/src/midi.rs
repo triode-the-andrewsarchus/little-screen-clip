@@ -35,7 +35,7 @@ fn framed_sysex(data: &[u8]) -> bool {
     matches!(data, [0xf0, payload @ .., 0xf7] if payload.iter().all(|b| *b < 0x80))
 }
 
-fn file_event(data: &[u8]) -> Result<TrackEventKind<'_>, String> {
+pub(crate) fn file_event(data: &[u8]) -> Result<TrackEventKind<'_>, String> {
     if data.len() <= SYSEX_LIMIT && framed_sysex(data) {
         return Ok(TrackEventKind::SysEx(&data[1..]));
     }
