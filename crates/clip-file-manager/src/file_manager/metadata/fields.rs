@@ -742,6 +742,15 @@ fields! {
     Plugins => "Plugins" [104.0],
     GameGraphics => "Graphics" [108.0],
     GameSounds => "Sounds & music" [148.0],
+    WhitePlayer => "White" [142.0],
+    BlackPlayer => "Black" [142.0],
+    WhiteElo => "White Elo" [110.0],
+    BlackElo => "Black Elo" [110.0],
+    Tournament => "Event" [152.0],
+    EventDate => "Event date" [114.0],
+    GameResult => "Result" [100.0],
+    Eco => "ECO" [93.0],
+    Plies => "Half-moves" [118.0],
     Filename => "Filename",
 }
 

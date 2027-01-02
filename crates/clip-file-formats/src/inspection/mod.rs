@@ -45,7 +45,7 @@ pub use design::{
     pixelmator_previews, read_layered_design,
 };
 mod games;
-pub use games::{FamilyInventory, family_inventory};
+pub use games::{ChessInventory, FamilyInventory, chess_inventory, family_inventory};
 pub mod graph;
 pub mod models;
 pub mod notation;

@@ -102,3 +102,62 @@ fn publish(info: levels::Properties, out: &mut Summary) {
         out.bytes(Field::Unpacked, n)
     }
 }
+
+pub(super) fn chess(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
+    let bytes = snapshot(input.file, 4 << 20)?;
+    let game = clip_file_formats::inspection::chess_inventory(&bytes, input.cancel)?;
+    let tag = |key: &str| {
+        game.tags
+            .get(key)
+            .copied()
+            .filter(|v| !v.is_empty() && *v != "?")
+    };
+    for (field, key) in [
+        (Field::WhitePlayer, "White"),
+        (Field::BlackPlayer, "Black"),
+        (Field::Tournament, "Event"),
+        (Field::Eco, "ECO"),
+    ] {
+        if let Some(text) = tag(key) {
+            out.text(field, text.replace("\\\"", "\"").replace("\\\\", "\\"));
+        }
+    }
+    for (field, key) in [(Field::WhiteElo, "WhiteElo"), (Field::BlackElo, "BlackElo")] {
+        if let Some(elo) = tag(key).and_then(|s| s.parse::<u32>().ok()) {
+            out.number(field, elo);
+        }
+    }
+    if let Some(result) = game.result {
+        out.text(Field::GameResult, result);
+    }
+    if let Some(plies) = game.plies {
+        out.number(Field::Plies, plies);
+    }
+    if let Some(date) = tag("EventDate")
+        .and_then(pgn_date)
+        .or_else(|| tag("Date").and_then(pgn_date))
+    {
+        out.text(Field::EventDate, date);
+    }
+    Ok(())
+}
+
+fn pgn_date(value: &str) -> Option<String> {
+    let mut parts = value.split('.');
+    let year = parts.next()?.parse::<u16>().ok()?;
+    let mut shown = format!("{year:04}");
+    let Some(month) = parts
+        .next()
+        .and_then(|s| s.parse::<u32>().ok())
+        .filter(|n| (1..=12).contains(n))
+    else {
+        return Some(shown);
+    };
+    shown.push_str(&format!("-{month:02}"));
+    if let Some(day) = parts.next().and_then(|s| s.parse::<u32>().ok())
+        && chrono::NaiveDate::from_ymd_opt(year.into(), month, day).is_some()
+    {
+        shown.push_str(&format!("-{day:02}"));
+    }
+    Some(shown)
+}

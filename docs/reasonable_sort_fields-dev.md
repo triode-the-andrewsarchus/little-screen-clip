@@ -865,16 +865,16 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [ ] Hoop / Pattern dimensions (Width × Height mm)
     - [ ] Thread length required (meters)
     - [ ] Machine stop count
-  - [ ] Chess Games & Databases (PGN, CBH)
-    - [ ] White player name
-    - [ ] Black player name
-    - [ ] White Elo rating
-    - [ ] Black Elo rating
-    - [ ] Game result (1-0, 0-1, 1/2-1/2)
-    - [ ] Event / Tournament name
-    - [ ] Event date / Year
-    - [ ] ECO opening code (e.g. B90, E60)
-    - [ ] Move count / Half-move count
+  - [x] Chess Games & Databases (PGN, CBH)
+    - [x] White player name First game, as in the PGN viewer. Unknown player or rating tags remain blank.
+    - [x] Black player name
+    - [x] White Elo rating
+    - [x] Black Elo rating
+    - [x] Game result (1-0, 0-1, 1/2-1/2)
+    - [x] Event / Tournament name
+    - [x] Event date / Year EventDate, falling back to Date with only the saved precision.
+    - [x] ECO opening code (e.g. B90, E60)
+    - [x] Move count / Half-move count Validated main line in half-moves, skipping comments, variations and annotations. Invalid or very long play leaves the count unknown.
   - [x] Comics & Graphic Novels (CBZ, CBR, CB7)
     - [x] Page count (image files inside archive)
     - [x] Series / Comic title Reads a unique [ComicInfo.xml](https://github.com/anansi-project/comicinfo/blob/main/DOCUMENTATION.md) up to 1 MiB. Ambiguous bundles still show page counts.

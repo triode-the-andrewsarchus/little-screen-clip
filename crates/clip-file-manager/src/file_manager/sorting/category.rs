@@ -115,7 +115,7 @@ categories! {
     Bibliography => "Bibliographies" [References, Earliest, Latest, WithDoi],
     Genealogy => "Genealogy" [People, Families, Sources],
     Text => "Text & code" [Language, Lines, Words, Reading, NonBlank, Blank, Encoding, Bom, Endings, IndentStyle, IndentSize, MaxColumns, HasShebang, LogEntries, FirstLog, LastLog, Warnings, Errors, CodeLines, CommentLines, CodeMarkers, Complexity, Functions, TypeDecls, Exports, Tests, Assertions, Imports, DocRatio, StructRoot, Nodes, StructKeys, StructDepth, SchemaUri, SchemaCheck, FrontMatter, FrontKeys],
-    Chess => "Chess" [],
+    Chess => "Chess" [WhitePlayer, BlackPlayer, WhiteElo, BlackElo, GameResult, Tournament, EventDate, Eco, Plies],
     Cartridge => "Game ROMs" [Console, Title, Market, Maker],
     World => "Game worlds" [Title, Version, Regions, Chunks, MediaFormat, SpawnX, SpawnZ, GameMode, Generator, Seed, WorldDimensions, PackId, PackVersion, MinEngine],
     Level => "Level geometry" [MediaFormat, Title, Entities, Vertices, Faces, Shape, Regions, Resources, BlockVolume, BlockPalette, BlockEntities, GameEngine, Version, BrushCount, LightmapScale, BakedLights, CollisionHulls, PhysicsSolids, NavAreas, NavSurface, RootNode, Dependencies],

@@ -197,6 +197,7 @@ fn read_tags(
         Category::Vm | Category::Disk | Category::VirtualDisk | Category::Archive => {
             storage::read(input, out)
         }
+        Category::Chess => games::chess(input, out),
         Category::World | Category::Level | Category::GameResource => games::read(input, out),
         Category::Image
         | Category::Layered
@@ -2187,6 +2188,43 @@ fn should_work() {
         );
         assert_eq!(palette.cell(Field::Title), "Series");
         assert_eq!(palette.value(Field::Colors), Some(&Value::Number(2)));
+    }
+
+    #[test]
+    fn pgn_columns_follow_the_first_main_line_and_keep_partial_dates() {
+        let game = record(
+            "match.pgn",
+            r#"[Event "Spring Open"]
+[White "B. Player"]
+[WhiteElo "1400"]
+[Black "A. Player"]
+[BlackElo "2222"]
+[Date "2025.01.04"]
+[EventDate "2024.12.??"]
+[ECO "C50"]
+
+1.e4(1. d4)e5 2. Nf3$1 { Comment } Nc6 3.Bc4 1/2-1/2
+
+[Event "Later"]
+1.d4 *"#,
+        );
+        assert_eq!(game.cell(Field::WhitePlayer), "B. Player");
+        assert_eq!(game.cell(Field::BlackPlayer), "A. Player");
+        assert_eq!(game.count(Field::WhiteElo), Some(1400));
+        assert_eq!(game.count(Field::BlackElo), Some(2222));
+        assert_eq!(game.cell(Field::Tournament), "Spring Open");
+        assert_eq!(game.cell(Field::EventDate), "2024-12");
+        assert_eq!(game.cell(Field::Eco), "C50");
+        assert_eq!(game.cell(Field::GameResult), "1/2-1/2");
+        assert_eq!(game.count(Field::Plies), Some(5));
+        let bad = record(
+            "unknown.pgn",
+            "[White \"?\"]\n[Date \"2023.??.??\"]\n[Result \"*\"]\n1. e4 Qe8",
+        );
+        assert_eq!(bad.cell(Field::EventDate), "2023");
+        assert_eq!(bad.cell(Field::GameResult), "*");
+        assert!(bad.value(Field::Plies).is_none());
+        assert!(bad.value(Field::WhitePlayer).is_none());
     }
 
     #[test]

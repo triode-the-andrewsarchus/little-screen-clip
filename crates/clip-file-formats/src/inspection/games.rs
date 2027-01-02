@@ -192,7 +192,12 @@ fn mainline(text: &str) -> Result<String, String> {
                 _ if comment => (),
                 '{' => comment = true,
                 ';' => break,
-                '(' => nesting += 1,
+                '(' => {
+                    if nesting == 0 {
+                        out.push(' ');
+                    }
+                    nesting += 1;
+                }
                 ')' => {
                     nesting = nesting
                         .checked_sub(1)
@@ -226,12 +231,12 @@ fn first_game(text: &str) -> Result<Game<'_>, String> {
             }
             let (key, value) = line
                 .trim_matches(['[', ']'])
-                .split_once(' ')
+                .split_once(char::is_whitespace)
                 .ok_or("Malformed PGN tag")?;
             if key.len() > 128 || value.len() > 4096 || tags.len() >= 256 {
                 return Err("Oversized PGN header".into());
             }
-            tags.insert(key, value.trim_matches('"'));
+            tags.insert(key, value.trim().trim_matches('"'));
         } else {
             moves.push_str(line);
             moves.push('\n');
@@ -244,23 +249,108 @@ fn first_game(text: &str) -> Result<Game<'_>, String> {
     })
 }
 
+/// A multi-game PGN uses the same first main line as the board viewer.
+/// Invalid or over-budget play does not discard the explicit game headers.
+pub struct ChessInventory<'a> {
+    pub tags: HashMap<&'a str, &'a str>,
+    pub plies: Option<usize>,
+    pub result: Option<String>,
+}
+
+pub fn chess_inventory<'a>(
+    bytes: &'a [u8],
+    cancel: &AtomicBool,
+) -> Result<ChessInventory<'a>, String> {
+    if bytes.len() > 4 << 20 || cancel.load(Ordering::Relaxed) {
+        return Err("Oversized or cancelled chess record".into());
+    }
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| "Expected UTF-8 PGN")?
+        .trim_start_matches('\u{feff}');
+    let game = first_game(text)?;
+    let mut result = game.tags.get("Result").map(|v| v.to_string());
+    let mut plies = 0;
+    let valid = game.start().and_then(|start| {
+        walk(&game, start, cancel, |_, _, _, _| {
+            plies += 1;
+            plies <= MAX_ROWS
+        })
+    });
+    if cancel.load(Ordering::Relaxed) {
+        return Err("PGN cancelled".into());
+    }
+    if let Ok(Some(end)) = &valid
+        && result.is_none()
+    {
+        result = Some(end.to_string());
+    }
+    Ok(ChessInventory {
+        tags: game.tags,
+        result,
+        plies: (valid.is_ok() && plies <= MAX_ROWS).then_some(plies),
+    })
+}
+
+impl Game<'_> {
+    fn start(&self) -> Result<Board, String> {
+        match self.tags.get("FEN") {
+            Some(f) => Board::from_fen(f, false).map_err(|_| "Invalid starting FEN".into()),
+            None => Ok(Board::default()),
+        }
+    }
+}
+
+// Validate the legal main line once per reader. Inventory needs no boards
+// or move labels and counts each successful half-move just once.
+fn walk(
+    game: &Game<'_>,
+    mut board: Board,
+    token: &AtomicBool,
+    mut visit: impl FnMut(&Board, &str, cozy_chess::Move, u16) -> bool,
+) -> Result<Option<&'static str>, String> {
+    for raw in mainline(&game.moves)?.split_whitespace() {
+        if token.load(Ordering::Relaxed) {
+            return Err("PGN cancelled".into());
+        }
+        let word = raw.split('$').next().unwrap_or_default();
+        let mv = word
+            .rsplit('.')
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches(['!', '?']);
+        if mv.is_empty() {
+            continue;
+        }
+        if let Some(end) = ["1-0", "0-1", "1/2-1/2", "*"]
+            .into_iter()
+            .find(|e| *e == mv)
+        {
+            return Ok(Some(end));
+        }
+        if !mv.is_ascii() || mv.len() > 16 {
+            return Err("Invalid algebraic move".into());
+        }
+        let action = parse_san_move(&board, mv).map_err(|_| format!("Illegal PGN move {mv}"))?;
+        let number = board.fullmove_number();
+        board.try_play(action).map_err(|_| "Illegal PGN position")?;
+        if !visit(&board, mv, action, number) {
+            break;
+        }
+    }
+    Ok(None)
+}
+
 fn pgn(text: &str, token: &AtomicBool) -> Result<Report, String> {
-    let Game {
-        tags,
-        moves,
-        multiple,
-    } = first_game(text)?;
-    let mut board = match tags.get("FEN") {
-        Some(f) => Board::from_fen(f, false).map_err(|_| "Invalid starting FEN")?,
-        None => Board::default(),
-    };
+    let game = first_game(text)?;
+    let tags = &game.tags;
+    let board = game.start()?;
     let tag = |name, default| tags.get(name).copied().unwrap_or(default);
     let mut report = Report::new(format!(
         "{}  ·  {}",
         tag("White", "White"),
         tag("Black", "Black")
     ));
-    report.limited = multiple;
+    report.limited = game.multiple;
     report.summary = format!(
         "{}   {}   {}   ·   Main line",
         tag("Event", ""),
@@ -269,51 +359,28 @@ fn pgn(text: &str, token: &AtomicBool) -> Result<Report, String> {
     );
     report.row("Starting position", "", board.to_string());
     let mut boards = vec![position(&board)];
-    for raw in mainline(&moves)?.split_whitespace() {
-        if token.load(Ordering::Relaxed) {
-            return Err("PGN cancelled".into());
+    walk(&game, board, token, |board, mv, action, number| {
+        let turn = if board.side_to_move() == Color::Black {
+            "."
+        } else {
+            "..."
+        };
+        if !report.row(
+            format!("{number}{turn} {mv}"),
+            action.to_string(),
+            board.to_string(),
+        ) {
+            return false;
         }
-        let mv = raw
-            .rsplit('.')
-            .next()
-            .unwrap_or("")
-            .trim_end_matches(['!', '?']);
-        if mv.starts_with('$') || mv.is_empty() {
-            continue;
-        }
-        if matches!(mv, "1-0" | "0-1" | "1/2-1/2" | "*") {
-            break;
-        }
-        if !apply_move(&mut board, mv, &mut report)? {
-            break;
-        }
-        boards.push(position(&board));
-    }
+        boards.push(position(board));
+        true
+    })?;
     if boards.len() < 2 && tags.is_empty() {
         return Err("No PGN moves found".into());
     }
     report.visual = Visual::Board(boards);
     Ok(report)
 }
-fn apply_move(board: &mut Board, mv: &str, report: &mut Report) -> Result<bool, String> {
-    if !mv.is_ascii() || mv.len() > 16 {
-        return Err("Invalid algebraic move".into());
-    }
-    let action = parse_san_move(board, mv).map_err(|_| format!("Illegal PGN move {mv}"))?;
-    let number = board.fullmove_number();
-    let turn = if board.side_to_move() == Color::White {
-        "."
-    } else {
-        "..."
-    };
-    board.try_play(action).map_err(|_| "Illegal PGN position")?;
-    Ok(report.row(
-        format!("{number}{turn} {mv}"),
-        action.to_string(),
-        board.to_string(),
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
