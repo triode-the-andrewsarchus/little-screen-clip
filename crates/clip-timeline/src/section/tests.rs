@@ -16,6 +16,7 @@ fn example() -> Arc<Session> {
         start: 0.,
         end: 2.,
         lane: "Marks".into(),
+        band: [None; 2],
         title: "Span".into(),
     });
     p.add_track(Kind::Instrument, "Gesture");

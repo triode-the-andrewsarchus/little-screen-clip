@@ -56,12 +56,21 @@ pub fn export(project: &Project, cancel: &AtomicBool) -> Result<Vec<u8>, String>
         bytes += port.name.len();
     }
     check_budget(count, bytes)?;
+    encode(project, &messages, &ports, cancel)
+}
+
+fn encode(
+    project: &Project,
+    messages: &[(&str, performance::Performance)],
+    ports: &[Option<Port>],
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, String> {
     let mut smf = Smf::new(Header::new(
         Format::Parallel,
         Timing::Metrical(u15::new(PPQ)),
     ));
     smf.tracks.push(conductor(project, cancel)?);
-    for ((name, part), port) in messages.iter().zip(&ports) {
+    for ((name, part), port) in messages.iter().zip(ports) {
         check_cancel(cancel)?;
         smf.tracks
             .push(instrument(name, &part.events, port.as_ref(), cancel)?);
@@ -161,7 +170,7 @@ fn add_markers<'a>(
         }
         let at = beat + (marker.start - seconds) / period;
         let text = marker.title.as_bytes();
-        let meta = if marker.lane == "MIDI Cues" {
+        let meta = if matches!(&marker.lane, crate::LabelLane::Named(name) if name == "MIDI Cues") {
             MetaMessage::CuePoint(text)
         } else {
             MetaMessage::Marker(text)

@@ -21,8 +21,10 @@ fn saves_trimmed_stereo_with_shared_blocks_and_labels() {
     copy.id = second;
     copy.start = 2.;
     track.clips.push(copy);
+    let lane = session.project.add_label_track("Marker lane");
     session.project.labels.push(Label {
-        lane: "Marker lane".into(),
+        lane,
+        band: [None; 2],
         start: 0.5,
         end: 0.7,
         title: "São Paulo".into(),
@@ -67,7 +69,11 @@ fn saves_trimmed_stereo_with_shared_blocks_and_labels() {
         assert_eq!(track.clips[0].duration, 1.);
         assert_eq!(track.clips[0].envelope.at(0.5, 1.), 0.5);
         assert_eq!(track.clips[1].start, 2.);
-        assert_eq!(index.project.labels, session.project.labels);
+        let saved = &index.project.labels[0];
+        assert_eq!(index.project.lane_name(&saved.lane), "Marker lane");
+        let mut expected = session.project.labels[0].clone();
+        expected.lane = saved.lane.clone();
+        assert_eq!(index.project.labels, [expected]);
     }
 }
 
@@ -256,4 +262,50 @@ fn copy_retains_both_sides_of_stretched_envelope_jumps_and_track_fader_ramps() {
         .points
         .insert(2, Point::new(0.75, 0.8));
     assert!(check_copy(&session, 4).unwrap_err().contains("envelope"));
+}
+
+#[test]
+fn identical_names_empty_tracks_and_partial_spectral_labels_keep_their_places() {
+    let mut session = Session::new("Labels", 48000);
+    let above = session.project.add_label_track("Band");
+    session.append(
+        Audio::planar(48000, vec![vec![0.; 480]]).unwrap(),
+        "Room",
+        0.,
+        None,
+    );
+    session.project.add_label_track("Empty");
+    let below = session.project.add_label_track("Band");
+    for (lane, band) in [
+        (below, [None, Some(760.)]),
+        (above, [Some(120.), Some(360.)]),
+    ] {
+        session.project.labels.push(Label {
+            start: 0.,
+            end: 0.01,
+            title: "Noise".into(),
+            lane,
+            band,
+        });
+    }
+    let cancel = AtomicBool::new(false);
+    for format in [3, 4] {
+        let mut db = Connection::open_in_memory().unwrap();
+        write_copy(&mut db, &session, format, &cancel).unwrap();
+        let project = audacity::load(db, "", &cancel).unwrap().project;
+        let names: Vec<_> = project
+            .label_tracks
+            .iter()
+            .map(|t| (t.name.as_str(), t.after))
+            .collect();
+        assert_eq!(names, [("Band", 0), ("Empty", 1), ("Band", 1)]);
+        assert_eq!(project.labels.len(), 2);
+        for (i, n) in [(0, 0), (1, 2)] {
+            assert_eq!(
+                project.labels[i].lane,
+                crate::LabelLane::Track(project.label_tracks[n].id)
+            );
+            assert_eq!(project.labels[i].band, session.project.labels[1 - i].band);
+        }
+    }
 }

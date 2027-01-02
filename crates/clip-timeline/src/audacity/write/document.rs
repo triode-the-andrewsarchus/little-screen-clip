@@ -2,7 +2,7 @@
 // WaveTrack.cpp, WaveClip.cpp and Sequence.cpp describe the project tags.
 use std::{collections::HashMap, sync::atomic::AtomicBool};
 
-use crate::{Audio, Clip, Label, Project, Session, Track};
+use crate::{Audio, Clip, Label, LabelLane, Project, Session, Track};
 
 use super::{
     Result,
@@ -23,8 +23,14 @@ pub(super) fn encode(
     let mut writer = Document::new();
     writer.element("project", |writer| {
         project_attributes(writer, &session.project, format)?;
-        for track in tracks {
+        let mut lanes = label_lanes(&session.project, cancel)?
+            .into_iter()
+            .peekable();
+        for (index, track) in tracks.iter().enumerate() {
             check_cancel(cancel)?;
+            while let Some(lane) = lanes.next_if(|l| l.after <= index) {
+                label_track(writer, lane, cancel)?;
+            }
             match track {
                 TrackPlan::Audio(plan) => {
                     audio_track(writer, session, plan, format, blocks, cancel)?
@@ -36,7 +42,10 @@ pub(super) fn encode(
                 } => note_track(writer, track, *offset, data)?,
             }
         }
-        labels(writer, &session.project.labels, cancel)
+        for lane in lanes {
+            label_track(writer, lane, cancel)?;
+        }
+        Ok(())
     })?;
     Ok((writer.dictionary, writer.body))
 }
@@ -237,40 +246,73 @@ fn control_point(writer: &mut Document, time: f64, gain: f64) -> Result<()> {
     })
 }
 
-fn labels(writer: &mut Document, labels: &[Label], cancel: &AtomicBool) -> Result<()> {
-    let mut lane_indices = HashMap::<&str, usize>::new();
-    let mut lanes: Vec<(&str, Vec<&Label>)> = Vec::new();
-    for label in labels {
-        check_cancel(cancel)?;
-        let lane = *lane_indices.entry(&label.lane).or_insert_with(|| {
-            let next = lanes.len();
-            lanes.push((&label.lane, Vec::new()));
-            next
+struct Lane<'a> {
+    name: &'a str,
+    after: usize,
+    labels: Vec<&'a Label>,
+}
+
+fn label_lanes<'a>(project: &'a Project, cancel: &AtomicBool) -> Result<Vec<Lane<'a>>> {
+    let mut indices = HashMap::new();
+    let mut lanes = Vec::new();
+    for track in &project.label_tracks {
+        indices.insert(LabelLane::Track(track.id), lanes.len());
+        lanes.push(Lane {
+            name: &track.name,
+            after: track.after,
+            labels: vec![],
         });
-        lanes[lane].1.push(label);
     }
-    for (name, mut lane) in lanes {
-        lane.sort_by(|a, b| a.start.total_cmp(&b.start));
-        writer.element("labeltrack", |writer| {
-            writer.attrs([
-                ("name", Text(name)),
-                ("height", Int(73)),
-                ("numlabels", Int(lane.len() as i32)),
-            ])?;
-            for label in lane {
-                check_cancel(cancel)?;
-                writer.element("label", |writer| {
-                    writer.attrs([
-                        ("t", Number(label.start)),
-                        ("t1", Number(label.end)),
-                        ("title", Text(&label.title)),
-                    ])
-                })?;
+    for label in &project.labels {
+        check_cancel(cancel)?;
+        let index = match indices.get(&label.lane) {
+            Some(&i) => i,
+            None => {
+                let i = lanes.len();
+                indices.insert(label.lane.clone(), i);
+                lanes.push(Lane {
+                    name: project.lane_name(&label.lane),
+                    after: project.tracks.len(),
+                    labels: vec![],
+                });
+                i
             }
-            Ok(())
-        })?;
+        };
+        lanes[index].labels.push(label);
     }
-    Ok(())
+    if lanes.len() > crate::MAX_TRACKS {
+        return Err("Too many label tracks for an Audacity copy".into());
+    }
+    lanes.sort_by_key(|l| l.after);
+    Ok(lanes)
+}
+
+fn label_track(writer: &mut Document, mut lane: Lane<'_>, cancel: &AtomicBool) -> Result<()> {
+    lane.labels.sort_by(|a, b| a.start.total_cmp(&b.start));
+    writer.element("labeltrack", |writer| {
+        writer.attrs([
+            ("name", Text(lane.name)),
+            ("height", Int(73)),
+            ("numlabels", Int(lane.labels.len() as i32)),
+        ])?;
+        for label in lane.labels {
+            check_cancel(cancel)?;
+            writer.element("label", |writer| {
+                writer.attrs([
+                    ("t", Number(label.start)),
+                    ("t1", Number(label.end)),
+                    ("title", Text(&label.title)),
+                ])?;
+                for (name, value) in ["selLow", "selHigh"].into_iter().zip(label.band) {
+                    if let Some(hz) = value {
+                        writer.attrs([(name, Number(hz))])?;
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    })
 }
 
 enum Field<'a> {

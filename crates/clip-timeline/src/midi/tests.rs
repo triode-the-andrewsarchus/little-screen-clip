@@ -67,6 +67,7 @@ fn tempo_meter_cue_program_and_sysex_round_trip() {
         end: 3.0,
         title: "Cue".into(),
         lane: "MIDI Cues".into(),
+        band: [None; 2],
     });
     let id = project.add_track(Kind::Instrument, "One");
     let mut note = Note::new(project.allocate(), 1.0, 0.5, 60, 100.0 / 127.0);

@@ -227,14 +227,22 @@ struct Reader<'a> {
 
 impl Reader<'_> {
     fn labels(&mut self, node: &Element) -> Result<()> {
-        let lane = node.attr("name").unwrap_or("Labels");
+        let project = &mut self.index.project;
+        if project.label_tracks.len() >= MAX_TRACKS {
+            return Err("Too many Audacity label tracks".into());
+        }
+        let lane = project.add_label_track(node.attr("name").unwrap_or("Labels"));
         for l in node.named("label") {
+            check(self.cancel)?;
             let start = l.number("t", 0.)?;
-            self.index.project.labels.push(Label {
+            let low = l.number("selLow", -1.)?;
+            let high = l.number("selHigh", -1.)?;
+            project.labels.push(Label {
                 start,
                 end: l.number("t1", start)?,
                 title: l.attr("title").unwrap_or("").into(),
-                lane: lane.to_owned(),
+                lane: lane.clone(),
+                band: [(low >= 0.).then_some(low), (high >= 0.).then_some(high)],
             });
         }
         Ok(())
@@ -477,7 +485,7 @@ mod tests {
         assert_eq!(c.source_time(0.), 0.25);
         assert_eq!(c.cents, -31.);
         assert_eq!(c.envelope.at(0.45, 0.), 0.5);
-        assert_eq!(p.labels[0].lane, "Verse");
+        assert_eq!(p.lane_name(&p.labels[0].lane), "Verse");
         assert_eq!(p.labels[0].end, 0.7);
         assert_eq!(i.sources.keys().next().unwrap().rate, 44100);
         assert_eq!(p.warnings.len(), 1);

@@ -199,6 +199,7 @@ impl Metadata {
                 end: time,
                 title,
                 lane: lane.into(),
+                band: [None; 2],
             });
         }
         Ok(())

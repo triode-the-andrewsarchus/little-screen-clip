@@ -9,12 +9,57 @@ pub const MAX_TIME: f64 = 30. * 86400.;
 pub const MAX_TRACKS: usize = 512;
 pub const MAX_CHANNELS: usize = 32;
 
+/// Named lanes support MIDI cues and early saved sessions. Imported and
+/// user-created label tracks have their own identity, even when names repeat.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum LabelLane {
+    Named(String),
+    Track(Id),
+}
+
+impl From<&str> for LabelLane {
+    fn from(value: &str) -> Self {
+        Self::Named(value.to_owned())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LabelTrack {
+    pub id: Id,
+    pub name: String,
+    /// Number of preceding audio and instrument rows in the source document.
+    pub after: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Label {
     pub start: f64,
     pub end: f64,
     pub title: String,
-    pub lane: String,
+    pub lane: LabelLane,
+    /// Independent low and high bounds in Hz. An open end is unbounded.
+    #[serde(default)]
+    pub band: [Option<f64>; 2],
+}
+
+impl Label {
+    fn valid(&self, tracks: &HashSet<Id>) -> bool {
+        let [lo, hi] = self.band;
+        valid_time(self.start)
+            && valid_time(self.end)
+            && self.start <= self.end
+            && self
+                .band
+                .iter()
+                .flatten()
+                .all(|f| f.is_finite() && *f >= 0.)
+            && lo.zip(hi).is_none_or(|(a, b)| a <= b)
+            && match &self.lane {
+                LabelLane::Named(_) => true,
+                LabelLane::Track(id) => tracks.contains(id),
+            }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -243,6 +288,8 @@ pub struct Project {
     pub clock: Clock,
     pub tracks: Vec<Track>,
     pub labels: Vec<Label>,
+    #[serde(default)]
+    pub label_tracks: Vec<LabelTrack>,
     pub master: f32,
     pub warnings: Vec<String>,
     #[serde(default)]
@@ -266,6 +313,7 @@ impl Project {
             clock: Clock::default(),
             tracks: vec![],
             labels: vec![],
+            label_tracks: vec![],
             master: 1.,
             warnings: vec![],
             tags: Default::default(),
@@ -281,6 +329,25 @@ impl Project {
     }
     pub fn allocated(&self, id: Id) -> bool {
         id != 0 && id < self.next
+    }
+    pub fn add_label_track(&mut self, name: impl Into<String>) -> LabelLane {
+        let id = self.allocate();
+        self.label_tracks.push(LabelTrack {
+            id,
+            name: name.into(),
+            after: self.tracks.len(),
+        });
+        LabelLane::Track(id)
+    }
+    pub fn lane_name<'a>(&'a self, lane: &'a LabelLane) -> &'a str {
+        match lane {
+            LabelLane::Named(name) => name,
+            LabelLane::Track(id) => self
+                .label_tracks
+                .iter()
+                .find(|t| t.id == *id)
+                .map_or("Labels", |t| t.name.as_str()),
+        }
     }
     pub fn add_track(&mut self, kind: Kind, name: impl Into<String>) -> Id {
         let id = self.allocate();
@@ -341,23 +408,30 @@ impl Project {
         if !(1..=1 << 60).contains(&self.next)
             || self.tracks.len() > MAX_TRACKS
             || self.labels.len() > 200_000
+            || self.label_tracks.len() > MAX_TRACKS
         {
             return Err("Timeline exceeds project limits".into());
-        }
-        if self
-            .labels
-            .iter()
-            .any(|l| !valid_time(l.start) || !valid_time(l.end) || l.end < l.start)
-        {
-            return Err("Invalid label range".into());
         }
         self.validate_renders()?;
         self.validate_tracks()?;
         self.render_order().map(drop)
     }
 
-    fn validate_tracks(&self) -> Result<(), String> {
+    fn label_ids(&self) -> Result<HashSet<Id>, String> {
         let mut ids = HashSet::new();
+        for track in &self.label_tracks {
+            if !self.allocated(track.id) || !ids.insert(track.id) {
+                return Err("Duplicate or invalid label track".into());
+            }
+        }
+        if self.labels.iter().any(|l| !l.valid(&ids)) {
+            return Err("Invalid label range, frequency or lane".into());
+        }
+        Ok(ids)
+    }
+
+    fn validate_tracks(&self) -> Result<(), String> {
+        let mut ids = self.label_ids()?;
         let mut claim = |id| {
             if self.allocated(id) && ids.insert(id) && ids.len() <= 200_000 {
                 Ok(())
