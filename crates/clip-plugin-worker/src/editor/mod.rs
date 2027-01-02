@@ -174,9 +174,7 @@ fn respond(
         parameters,
         state,
     };
-    *stream.started = true;
-    serde_json::to_writer(&mut *stream.out, &reply)?;
-    stream.out.write_all(b"\n")?;
+    stream.header(&reply, 8 * 1024 * 1024)?;
     if let Some(bytes) = pixels {
         stream.out.write_all(&bytes)?;
     }

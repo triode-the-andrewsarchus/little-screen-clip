@@ -36,14 +36,7 @@ pub fn process(lib: &Library, stream: &mut Stream<'_>) -> Result<()> {
         for &(_, id, value) in locks {
             plugin.set_param(ParamId(id), value)?;
         }
-        events.clear();
-        for &(pos, status, a, b) in messages {
-            let msg = MidiMessage::from_bytes(&[status, a, b]).context("Invalid MIDI message")?;
-            ensure!(
-                events.push_midi(pos - start, msg).is_ok(),
-                "Too many MIDI events in block"
-            );
-        }
+        prepare_events(&mut events, start, messages)?;
         let (position, beats) = req.transport(start);
         let transport = Transport {
             playing: req.frames != 0,
@@ -59,6 +52,18 @@ pub fn process(lib: &Library, stream: &mut Stream<'_>) -> Result<()> {
     drop(processor);
     plugin.deactivate()?;
     result
+}
+
+fn prepare_events(events: &mut EventBuffer, start: u32, messages: &[Message]) -> Result<()> {
+    events.clear();
+    for &(pos, status, a, b) in messages {
+        let msg = MidiMessage::from_bytes(&[status, a, b]).context("Invalid MIDI message")?;
+        ensure!(
+            events.push_midi(pos - start, msg).is_ok(),
+            "Too many MIDI events in block"
+        );
+    }
+    Ok(())
 }
 
 fn monitor(plugin: &mut Plugin, start: u32) -> Result<()> {
@@ -123,6 +128,17 @@ fn describe(lib: &Library, plugin: &Plugin, frames: usize) -> Reply {
 }
 
 impl Stream<'_> {
+    // A partial reply is never followed by another JSON error line.
+    // The host must discard it when the child fails.
+    pub fn header(&mut self, reply: &impl serde::Serialize, limit: usize) -> Result<()> {
+        let line = serde_json::to_vec(reply)?;
+        ensure!(line.len() < limit, "Oversized plug-in reply");
+        *self.started = true;
+        self.out.write_all(&line)?;
+        self.out.write_all(b"\n")?;
+        Ok(())
+    }
+
     pub fn render(
         &mut self,
         mut reply: Reply,
@@ -155,17 +171,11 @@ impl Stream<'_> {
             messages = &messages[end..];
             pack(data, block.channel(0), block.channel(reply.outputs - 1))?;
 
-            ensure!(
-                start == 0 || latency == reply.latency,
-                "Latency changed during render"
-            );
             if start == 0 {
                 reply.latency = latency;
-                let line = serde_json::to_vec(&reply)?;
-                ensure!(line.len() < HEADER_BYTES, "Oversized plug-in metadata");
-                *self.started = true;
-                self.out.write_all(&line)?;
-                self.out.write_all(b"\n")?;
+                self.header(&reply, HEADER_BYTES)?;
+            } else {
+                ensure!(latency == reply.latency, "Latency changed during render");
             }
             if !probe {
                 self.out.write_all(data)?;
