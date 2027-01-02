@@ -3,7 +3,7 @@
 //! a temporary MIDI file or rounding timestamps to an arbitrary PPQ.
 use super::{Part, Zone};
 use crate::{
-    Event, Id, Kind, Project,
+    Event, Id, Kind, Note, Project, Sequence,
     midi::{EVENT_LIMIT, FILE_LIMIT, file_event},
 };
 use midly::TrackEventKind;
@@ -79,6 +79,61 @@ impl Capture {
         Ok(())
     }
 
+    /// A small, read-only pitch layer for the live roll. Display identities
+    /// sort after authored notes. Keep long takes and SysEx out of the frame
+    /// loop. The complete event stream is still available to `place`.
+    pub fn preview(&self, now: f64, track: &Sequence) -> Sequence {
+        let seq = &self.part.sequence;
+        let mut layer = Sequence {
+            tuning: track.tuning.clone(),
+            scale: track.scale.clone(),
+            mpe: seq.mpe,
+            ..Sequence::default()
+        };
+        let end = self.last.map_or(now, |last| last.max(now));
+        let mut points = 4096_usize;
+        for (i, n) in seq.notes.iter().rev().take(256).enumerate() {
+            let id = Id::MAX - 1 - i as u64;
+            let mut note = Note::new(id, n.beat, n.length, n.key, n.velocity);
+            note.channel = n.channel;
+            // The upper-zone master/member swap is its own inverse.
+            let input = self.part.sequence_channel(n.channel);
+            let index = seq.notes.len() - 1 - i;
+            if n.length == 0.
+                && self
+                    .part
+                    .pending
+                    .get(&(input, n.key))
+                    .is_some_and(|q| q.binary_search(&index).is_ok())
+            {
+                note.length = end - n.beat;
+            }
+            let curve = &n.pitch.points;
+            let start = curve.len().saturating_sub(points);
+            note.pitch.shape = n.pitch.shape;
+            note.pitch.points.extend_from_slice(&curve[start..]);
+            points -= note.pitch.points.len();
+            super::normalize_gate(&mut note, 1. / 9600.);
+            layer.notes.push(note);
+        }
+        layer.notes.reverse();
+        layer.events.extend(
+            seq.events
+                .iter()
+                .rev()
+                .take(4096)
+                .filter(|e| {
+                    matches!(
+                        e.data.as_slice(),
+                        [0xe0..=0xef, _, _] | [0xb0..=0xbf, 6 | 38 | 100 | 101 | 121, _]
+                    )
+                })
+                .cloned(),
+        );
+        layer.events.reverse();
+        layer
+    }
+
     /// Overlay the performance without changing the existing tuning, drum
     /// layers, grid, controller messages or channel configuration.
     pub fn place(mut self, project: &mut Project, track: Id, end: f64) -> Result<Vec<Id>, String> {
@@ -124,6 +179,28 @@ impl Capture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pending_notes_follow_the_record_clock_and_match_the_saved_bend() {
+        let mut take = Capture::new(InputMode::Lower, 48);
+        take.push(1., &[0x91, 60, 100]).unwrap();
+        take.push(1.5, &[0xe1, 0, 65]).unwrap();
+        take.push(1.75, &[0xe0, 0, 80]).unwrap();
+        let mut project = Project::new("", 48_000);
+        let id = project.add_track(Kind::Instrument, "Take");
+        let layer = take.preview(2., &project.tracks[0].sequence);
+        let note = &layer.notes[0];
+        assert_eq!(note.end(), 2.);
+        let p = crate::pitch::Bends::new(&layer);
+        assert_eq!(p.pitch(&layer, note, 1.25), 60.);
+        assert_eq!(p.pitch(&layer, note, 1.9), 61.25);
+        take.push(2., &[0x81, 60, 73]).unwrap();
+        assert_eq!(take.preview(3., &layer).notes[0].length, 1.);
+        take.place(&mut project, id, 3.).unwrap();
+        let saved = &project.tracks[0].sequence;
+        assert_eq!(saved.notes[0].pitch, note.pitch);
+        assert_eq!(saved.notes[0].release, 73);
+    }
 
     #[test]
     fn captured_mpe_respects_both_ends_of_the_zone_and_records_controllers() {

@@ -329,6 +329,17 @@ struct Part {
     upper_zone: bool,
 }
 
+fn normalize_gate(note: &mut Note, tick: f64) {
+    if note.length <= 0. {
+        note.length = tick;
+    }
+    for curve in [&mut note.pitch, &mut note.pressure, &mut note.timbre] {
+        for point in &mut curve.points {
+            point.time = ((point.time - note.beat) / note.length).clamp(0., 1.);
+        }
+    }
+}
+
 impl Part {
     fn new(zone: Option<Zone>) -> Self {
         let sequence = Sequence {
@@ -431,14 +442,7 @@ impl Part {
             project.warn("Unterminated MIDI notes were closed at the end of their track");
         }
         for note in &mut self.sequence.notes {
-            if note.length <= 0.0 {
-                note.length = tick;
-            }
-            for curve in [&mut note.pitch, &mut note.pressure, &mut note.timbre] {
-                for point in &mut curve.points {
-                    point.time = ((point.time - note.beat) / note.length).clamp(0.0, 1.0);
-                }
-            }
+            normalize_gate(note, tick);
         }
         if let Some(expression) = self.expression {
             self.sequence.bend_range = expression.bend_range.clamp(1, 96);
