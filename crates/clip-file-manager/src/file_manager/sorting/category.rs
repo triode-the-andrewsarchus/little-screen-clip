@@ -126,7 +126,7 @@ categories! {
     Disk => "Filesystem images" [Filesystem, Partitions, VolumeName, Capacity, BlockSize, MediaFormat, Allocated, PartitionTable, Bootable, EfiPartition, ElTorito],
     VirtualDisk => "Virtual disks" [Capacity, BlockSize, MediaFormat, Allocated, Allocation, Version, HardwareVersion, Snapshots],
     Vm => "VM definitions" [Title, Guest, Cpus, Memory, Systems, HardwareVersion, Snapshots],
-    Archive => "Archives" [PackageCount, Unpacked, Ratio],
+    Archive => "Archives" [PackageCount, Unpacked, Ratio, Directories, Compression, Encrypted, Cipher, Multipart, SolidArchive, Integrity, HasComment, ArchiveComment],
     Torrent => "Torrents" [ContentName, Payload, PackageCount, PieceSize, Pieces, MediaFormat, TrackerOrigin, TrackerTiers, Private, TorrentCreated, SavedWith, InfoSha1, InfoSha256],
     Binary => "Binary files" [],
     Other => "Other files" [],

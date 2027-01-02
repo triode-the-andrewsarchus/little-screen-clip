@@ -849,14 +849,14 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
   - [x] Uncompressed / Extracted content size
   - [x] Ratio of uncompressed size to archive size
   - [x] Contained file count
-  - [ ] Contained directory count
-  - [ ] Encryption / Password protection status (boolean)
-  - [ ] Encryption cipher (ZipCrypto, AES-128, AES-256)
-  - [ ] Compression method / Algorithm (Deflate, LZMA, LZMA2, BZip2, Zstandard, PPMd)
+  - [x] Contained directory count Counts explicit directory entries in complete, bounded inventories. Omitted links and partial scans suppress totals.
+  - [x] Encryption / Password protection status (boolean) ZIP member flags, including mixed archives. No password prompts or payload reads.
+  - [x] Encryption cipher (ZipCrypto, AES-128, AES-256) Reports saved ZIP methods, including the strength in the WinZip AES extra field.
+  - [x] Compression method / Algorithm (Deflate, LZMA, LZMA2, BZip2, Zstandard, PPMd) ZIP member methods, TAR and the first compressed stream header. Large streams can still show their method when counts are over budget.
   - [ ] Multi-part / Split archive status (is part of `.001`, `.part1.rar` volume set)
-  - [ ] Archive comment presence and text
+  - [x] Archive comment presence and text ZIP archive-level comment, separate from per-entry notes. Text uses the normal cell length limit.
   - [ ] Solid archive status (boolean)
-  - [ ] Integrity check algorithm (CRC32, Adler32, SHA-256)
+  - [x] Integrity check algorithm (CRC32, Adler32, SHA-256) Identifies the saved check, without verifying member contents. Includes ZIP CRC and AES authentication metadata, TAR header sums and first-frame compressed stream checks.
 
 - [ ] Specialized Craft & Niche Formats
   - [x] Machine Embroidery & Sewing (DST, PES, JEF, EXP, VP3)

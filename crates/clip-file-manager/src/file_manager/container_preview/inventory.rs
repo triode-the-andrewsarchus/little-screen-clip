@@ -3,6 +3,7 @@ pub(in crate::file_manager) mod comic;
 mod compressed;
 pub(in crate::file_manager) mod extract;
 mod packed;
+pub(in crate::file_manager) mod properties;
 use std::{
     collections::BTreeSet,
     fs::File,
@@ -200,44 +201,6 @@ pub(super) fn read_archive(
     result.archive_source = Some(source.clone());
     Ok(result)
 }
-/// Only use a complete inventory. The normal strip can still show partial
-/// cards when the smaller budget used for sorting runs out.
-pub(in crate::file_manager) fn totals(
-    file: &mut File,
-    path: &Path,
-    cancel: &AtomicBool,
-) -> Result<(usize, u64), String> {
-    if compressed::supported(path) && file.metadata().map_err(|e| e.to_string())?.len() > 4 << 20 {
-        return Err("Compressed stream exceeds the metadata budget".into());
-    }
-    let members = Members {
-        display_limit: Some(ARCHIVE_ENTRIES),
-        decoded_limit: Some(4 << 20),
-        ..Default::default()
-    };
-    let inventory = scan(file, path, cancel, members)?;
-    if !inventory.verified
-        || inventory.omitted != 0
-        || inventory.children.len() != inventory.observed
-    {
-        return Err("Incomplete archive inventory".into());
-    }
-    let mut count = 0;
-    let mut sum = 0u64;
-    for entry in inventory.children {
-        if let Child::Member {
-            directory: false,
-            size,
-            ..
-        } = entry
-        {
-            count += 1;
-            sum = sum.checked_add(size).ok_or("Invalid total member size")?;
-        }
-    }
-    Ok((count, sum))
-}
-
 fn scan(
     file: &mut File,
     path: &Path,
@@ -253,7 +216,7 @@ fn scan(
         .unwrap_or("")
         .to_ascii_lowercase();
     let mut listing = match extension.as_str() {
-        "zip" | "appx" | "msix" => zip(file, cancel, members),
+        "zip" | "appx" | "msix" => zip(file, cancel, members, None),
         "7z" | "rar" | "cab" | "cpio" | "lha" | "lzh" => {
             packed::load(file, &extension, cancel, members)
         }
@@ -269,7 +232,12 @@ fn scan(
     Ok(listing)
 }
 
-fn zip(input: &mut File, cancel: &AtomicBool, mut members: Members) -> Result<Inventory, String> {
+fn zip(
+    input: &mut File,
+    cancel: &AtomicBool,
+    mut members: Members,
+    mut properties: Option<&mut properties::Facts>,
+) -> Result<Inventory, String> {
     let mut archive = little_clip_core::zip_content::archive_file(
         input.try_clone().map_err(|e| e.to_string())?,
         ARCHIVE_SIZE,
@@ -277,10 +245,16 @@ fn zip(input: &mut File, cancel: &AtomicBool, mut members: Members) -> Result<In
     if archive.len() > ARCHIVE_ENTRIES {
         return Err("Archive exceeds the 4,096-member inventory limit".into());
     }
+    if let Some(facts) = &mut properties {
+        facts.zip_comment(archive.comment());
+    }
     for index in 0..archive.len() {
         checkpoint(cancel)?;
         // Raw access reads central-directory metadata without decompressing payloads.
         let member = archive.by_index_raw(index).map_err(|e| e.to_string())?;
+        if let Some(facts) = &mut properties {
+            facts.zip_member(&member);
+        }
         let payload = members.add_zip(&member)?;
         drop(member);
         if let Some(size) = payload {

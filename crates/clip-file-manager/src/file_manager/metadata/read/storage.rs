@@ -6,19 +6,7 @@ use clip_file_formats::inspection::{appliance, storage, torrent_info};
 pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     match input.family {
         Category::Torrent => torrent(input, out)?,
-        Category::Archive => {
-            let (count, size) = super::super::super::container_preview::inventory::totals(
-                input.file,
-                &input.entry.path,
-                input.cancel,
-            )?;
-            out.number(Field::PackageCount, count);
-            out.bytes(Field::Unpacked, size);
-            if input.entry.size_bytes > 0 {
-                let ratio = size as f64 / input.entry.size_bytes as f64;
-                out.measurement(Field::Ratio, ratio, format!("{ratio:.2}×"));
-            }
-        }
+        Category::Archive => archive(input, out)?,
         Category::Vm => {
             let vm = appliance::machine(input.file, input.ext, input.cancel)?;
             out.number(Field::Systems, vm.systems);
@@ -105,6 +93,45 @@ fn torrent(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     }
     if let Some(private) = info.private {
         out.flag(Field::Private, private);
+    }
+    Ok(())
+}
+
+fn archive(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
+    let info = crate::file_manager::container_preview::inventory::properties::read(
+        input.file,
+        &input.entry.path,
+        input.ext,
+        input.cancel,
+    )?;
+    if let Some(counts) = info.totals {
+        out.number(Field::PackageCount, counts.files);
+        out.number(Field::Directories, counts.directories);
+        out.bytes(Field::Unpacked, counts.size);
+        if input.entry.size_bytes > 0 {
+            let ratio = counts.size as f64 / input.entry.size_bytes as f64;
+            out.measurement(Field::Ratio, ratio, format!("{ratio:.2}×"));
+        }
+    }
+    for (key, flag) in [
+        (Field::Encrypted, info.encrypted),
+        (Field::Multipart, info.multipart),
+        (Field::SolidArchive, info.solid),
+    ] {
+        if let Some(value) = flag {
+            out.flag(key, value);
+        }
+    }
+    if let Some(comment) = info.comment {
+        out.flag(Field::HasComment, !comment.is_empty());
+        out.text(Field::ArchiveComment, comment);
+    }
+    for (key, values) in [
+        (Field::Compression, info.methods),
+        (Field::Cipher, info.ciphers),
+        (Field::Integrity, info.checks),
+    ] {
+        out.text(key, values.into_iter().collect::<Vec<_>>().join(", "));
     }
     Ok(())
 }

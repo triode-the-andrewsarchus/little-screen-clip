@@ -775,6 +775,13 @@ fields! {
     TrackerTiers => "Tracker tiers" [136.0],
     TorrentCreated => "Torrent created" [189.0],
     Private => "Private",
+    Directories => "Folders",
+    Cipher => "Cipher" [127.0],
+    Multipart => "Multi-part" [119.0],
+    ArchiveComment => "Archive comment" [173.0],
+    HasComment => "Has comment" [123.0],
+    SolidArchive => "Solid",
+    Integrity => "Integrity check" [151.0],
     Filename => "Filename",
 }
 

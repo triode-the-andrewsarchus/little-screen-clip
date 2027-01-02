@@ -2531,12 +2531,66 @@ RW 4096 FLAT "no-such-file" 0"#,
     }
 
     #[test]
+    fn archive_stream_counts_are_only_published_for_complete_inventories() {
+        use std::io::Write;
+        let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gzip.write_all(b"plain words").unwrap();
+        let gzip = gzip.finish().unwrap();
+        let s = record("sample.gz", &gzip);
+        assert_eq!(s.cell(Field::Compression), "Deflate");
+        assert_eq!(s.cell(Field::Integrity), "CRC32");
+        assert_eq!(s.count(Field::Unpacked), Some(11));
+        let mut large = gzip;
+        large.resize((4 << 20) + 1, 0);
+        let s = record("large.gz", &large);
+        assert_eq!(s.cell(Field::Integrity), "CRC32");
+        assert!(s.value(Field::PackageCount).is_none());
+        assert!(s.value(Field::Unpacked).is_none());
+        assert!(s.value(Field::Ratio).is_none());
+    }
+
+    #[test]
+    fn zip_fields_read_only_encryption_headers() {
+        // A dummy payload deliberately cannot be opened. Keep the local and
+        // central headers in sync and change only the metadata under test.
+        use std::io::{Cursor, Write};
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let mut options = zip::write::FullFileOptions::default();
+        options
+            .add_extra_field(0xfafa, [2, 0, b'A', b'E', 3, 8, 0], false)
+            .unwrap();
+        zip.start_file("sample.txt", options).unwrap();
+        zip.write_all(b"test").unwrap();
+        let mut data = zip.finish().unwrap().into_inner();
+        let central = data.windows(4).position(|b| b == b"PK\x01\x02").unwrap();
+        for i in [6, central + 8] {
+            data[i] |= 1;
+        }
+        let legacy = record("legacy.zip", &data);
+        assert_eq!(legacy.cell(Field::Cipher), "ZipCrypto");
+        for i in [8, central + 10] {
+            data[i] = 99;
+        }
+        for i in [30 + 10, central + 46 + 10] {
+            assert_eq!(&data[i..i + 2], &[0xfa, 0xfa]);
+            data[i..i + 2].copy_from_slice(&0x9901u16.to_le_bytes());
+        }
+        let modern = record("modern.zip", &data);
+        assert_eq!(modern.cell(Field::Encrypted), "Yes");
+        assert_eq!(modern.cell(Field::Cipher), "AES-256");
+        assert_eq!(modern.cell(Field::Compression), "Deflate");
+        assert_eq!(modern.cell(Field::Integrity), "HMAC-SHA1");
+        assert_eq!(modern.count(Field::Unpacked), Some(4));
+    }
+
+    #[test]
     fn archive_totals_exclude_directory_entries_and_use_numeric_sizes() {
         use std::io::Write;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("bundle.zip");
         let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
         let options = zip::write::SimpleFileOptions::default();
+        zip.set_comment("Archive sample").unwrap();
         zip.add_directory("set/", options).unwrap();
         for name in ["set/a", "set/b"] {
             zip.start_file(name, options).unwrap();
@@ -2547,6 +2601,14 @@ RW 4096 FLAT "no-such-file" 0"#,
         assert_eq!(s.value(Field::Unpacked), Some(&Value::Number(8000)));
         assert_eq!(s.value(Field::PackageCount), Some(&Value::Number(2)));
         assert!(s.cell(Field::Ratio).ends_with('×'));
+        assert_eq!(s.count(Field::Directories), Some(1));
+        assert_eq!(s.cell(Field::ArchiveComment), "Archive sample");
+        assert_eq!(s.cell(Field::HasComment), "Yes");
+        assert_eq!(s.cell(Field::Integrity), "CRC32");
+        assert_eq!(s.cell(Field::Compression), "Deflate");
+        assert_eq!(s.cell(Field::Encrypted), "No");
+        assert_eq!(s.cell(Field::Multipart), "No");
+        assert_eq!(s.cell(Field::SolidArchive), "No");
         let iso = fixture_summary("harbor.iso");
         assert_eq!(iso.cell(Field::Filesystem), "ISO 9660");
         assert_eq!(iso.value(Field::BlockSize), Some(&Value::Number(2048)));
