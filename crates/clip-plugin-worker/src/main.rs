@@ -3,6 +3,7 @@
 //! validation of the entire reply are required before using any output.
 #![deny(unsafe_code)]
 
+mod ara;
 mod audio;
 mod editor;
 mod vst2;
@@ -33,6 +34,7 @@ type Lock = (u32, u32, f64);
 enum Mode {
     #[default]
     Render,
+    Ara,
     Editor,
     Stream,
 }
@@ -59,6 +61,7 @@ struct Request {
     #[serde(skip)]
     mode: Mode,
     latency: Option<u32>,
+    region: Option<ara::Region>,
 }
 
 fn decode_state<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<Vec<u8>>, D::Error> {
@@ -116,6 +119,7 @@ fn main() -> ExitCode {
     {
         Some("--stream") => Mode::Stream,
         Some("--editor") => Mode::Editor,
+        Some("--ara") => Mode::Ara,
         _ => Mode::Render,
     };
     // A streaming client accepts only raw sample packets, even on failure.
@@ -155,7 +159,7 @@ fn run(
     let mut req = request(&mut *input)?;
     req.mode = mode;
     ensure!(
-        mode == Mode::Render || req.frames == 0,
+        matches!(mode, Mode::Render | Mode::Ara) || req.frames == 0,
         "Expected initialization without PCM"
     );
     if mode == Mode::Editor {
@@ -169,6 +173,13 @@ fn run(
         "Expected a plug-in mount"
     );
 
+    ensure!(
+        req.region.is_some() == (mode == Mode::Ara),
+        "Expected region data only for ARA"
+    );
+    if mode == Mode::Ara {
+        return ara::process(&req, input, out, started);
+    }
     let mut stream = audio::Stream {
         req: &req,
         input,

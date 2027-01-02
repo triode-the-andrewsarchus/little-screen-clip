@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 anyhow = "1"
+bytemuck = "1"
 base64.workspace = true
 x11rb = { workspace = true, features = ["xtest"] }
 libc = "0.2"
@@ -21,6 +22,9 @@ manguebyte-midi = "0.2"
 rustix = { workspace = true, features = ["stdio"] }
 serde.workspace = true
 serde_json.workspace = true
+
+[build-dependencies]
+cc = "1"
 
 [lints]
 workspace = true
