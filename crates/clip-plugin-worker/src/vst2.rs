@@ -34,7 +34,7 @@ pub fn process(stream: &mut Stream<'_>) -> Result<()> {
         latency: 0,
     };
     reply.configure(req, |id, v| Ok(plugin.set_parameter(id as usize, v)?))?;
-    if req.editor {
+    if req.mode == crate::Mode::Editor {
         return crate::editor::run(
             stream,
             &reply.parameters,
@@ -50,7 +50,7 @@ pub fn process(stream: &mut Stream<'_>) -> Result<()> {
 fn render(plugin: &mut Vst2Plugin, stream: &mut Stream<'_>, reply: Reply) -> Result<()> {
     let req = stream.req;
     let (inputs, outputs) = (reply.inputs, reply.outputs);
-    stream.render(reply, |block, start, messages, locks| {
+    stream.render(reply, |block, start, messages, locks, transport| {
         for &(_, id, value) in locks {
             plugin.set_parameter(id as usize, value)?;
         }
@@ -70,15 +70,14 @@ fn render(plugin: &mut Vst2Plugin, stream: &mut Stream<'_>, reply: Reply) -> Res
             &ib[..usize::from(inputs != 0)],
             &ob,
         );
-        let (position, beats) = req.transport(start);
         let mut context = ProcessContext {
             sample_rate: req.rate.into(),
             max_block_size: BLOCK,
             transport: Some(TransportInfo {
-                song_position_samples: Some(position),
-                song_position_beats: beats,
-                tempo_bpm: req.tempo,
-                playing: req.frames != 0,
+                song_position_samples: transport.position_samples,
+                song_position_beats: transport.position_beats,
+                tempo_bpm: transport.tempo_bpm,
+                playing: transport.playing,
                 ..Default::default()
             }),
             output_events: &mut EventList::new(),

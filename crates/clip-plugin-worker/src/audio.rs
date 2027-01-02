@@ -3,7 +3,8 @@ use manguebyte_core::{AudioBuffer, ParamId};
 use manguebyte_dsp::{ProcessContext, Transport, event::EventBuffer};
 use manguebyte_host::any::{Library, Notice, Plugin};
 use manguebyte_midi::MidiMessage;
-use std::io::{BufRead, Write};
+use serde::Deserialize;
+use std::io::{BufRead, Read, Write};
 
 use crate::{BLOCK, HEADER_BYTES, Lock, Message, Parameter, Reply, Request, label};
 
@@ -23,7 +24,7 @@ pub fn process(lib: &Library, stream: &mut Stream<'_>) -> Result<()> {
     }
     let mut reply = describe(lib, &plugin, req.frames);
     reply.configure(req, |id, v| Ok(plugin.set_param(ParamId(id), v)?))?;
-    if req.editor {
+    if req.mode == crate::Mode::Editor {
         return crate::editor::run(
             stream,
             &reply.parameters,
@@ -32,21 +33,16 @@ pub fn process(lib: &Library, stream: &mut Stream<'_>) -> Result<()> {
     }
     let mut processor = plugin.activate(req.rate.into(), BLOCK)?;
     let mut events = EventBuffer::with_capacity(BLOCK);
-    let result = stream.render(reply, |block, start, messages, locks| {
+    let result = stream.render(reply, |block, start, messages, locks, transport| {
         for &(_, id, value) in locks {
             plugin.set_param(ParamId(id), value)?;
         }
         prepare_events(&mut events, start, messages)?;
-        let (position, beats) = req.transport(start);
-        let transport = Transport {
-            playing: req.frames != 0,
-            position_samples: Some(position),
-            position_beats: beats,
-            tempo_bpm: req.tempo,
-            ..Default::default()
-        };
-        processor.process_with(block, &ProcessContext::new(&events, &transport));
-        monitor(&mut plugin, start)?;
+        processor.process_with(block, &ProcessContext::new(&events, transport));
+        monitor(
+            &mut plugin,
+            transport.position_samples == Some(req.position),
+        )?;
         Ok(plugin.latency())
     });
     drop(processor);
@@ -66,12 +62,12 @@ fn prepare_events(events: &mut EventBuffer, start: u32, messages: &[Message]) ->
     Ok(())
 }
 
-fn monitor(plugin: &mut Plugin, start: u32) -> Result<()> {
+fn monitor(plugin: &mut Plugin, first: bool) -> Result<()> {
     for notice in plugin.pump() {
         match notice {
             // The initial block establishes latency. Some CLAP plug-ins
             // request a restart as part of that initial report.
-            Notice::RestartRequested if start != 0 => anyhow::bail!("Plug-in requires restart"),
+            Notice::RestartRequested if !first => anyhow::bail!("Plug-in requires restart"),
             Notice::ProcessFailed(_) => anyhow::bail!("Plug-in rejected audio block"),
             _ => {}
         }
@@ -141,49 +137,179 @@ impl Stream<'_> {
 
     pub fn render(
         &mut self,
-        mut reply: Reply,
-        mut process: impl FnMut(&mut AudioBuffer<f32>, u32, &[Message], &[Lock]) -> Result<u32>,
+        reply: Reply,
+        mut process: impl FnMut(
+            &mut AudioBuffer<f32>,
+            u32,
+            &[Message],
+            &[Lock],
+            &Transport,
+        ) -> Result<u32>,
     ) -> Result<()> {
-        let mut messages = self.req.midi.as_slice();
-        let mut locks = self.req.locks.as_slice();
-        let mut bytes = [0; BLOCK * 8];
+        let req = self.req;
+        let mut expected = req.latency;
         let mut block = AudioBuffer::new(2, BLOCK);
-        // A probe exercises the processor with one silent block.
-        let probe = self.req.frames == 0;
-        let total = if probe { BLOCK } else { self.req.frames };
-        let mut start = 0;
-        while start < total {
-            // Start a fresh block on every automation point. VST2 and LV2
-            // have no in-block offsets for changes to scalar controls.
-            let count = locks.partition_point(|x| x.0 as usize == start);
-            let (changes, later) = locks.split_at(count);
-            locks = later;
-            let until = locks.first().map_or(total, |x| x.0 as usize);
-            let n = BLOCK.min(until - start);
-            let data = &mut bytes[..8 * n];
+        // The transport and DSP buffers outlive every packet. Event offsets
+        // are local to the enclosing packet or one-shot render.
+        let (inputs, outputs) = (reply.inputs, reply.outputs);
+        let run = |data: &mut [u8], part: &Part<'_>, clock: &mut Transport| {
+            block.set_num_frames(data.len() / 8);
+            unpack(data, &mut block, inputs)?;
+            let latency = process(&mut block, part.start, part.midi, part.locks, clock)?;
+            ensure!(
+                latency == *expected.get_or_insert(latency),
+                "Latency changed during render"
+            );
+            clock.advance(block.num_frames(), req.rate.into());
+            pack(data, block.channel(0), block.channel(outputs - 1))?;
+            Ok::<u32, anyhow::Error>(latency)
+        };
+        if req.mode == crate::Mode::Stream {
+            self.packets(&reply, run)
+        } else {
+            self.one_shot(reply, run)
+        }
+    }
+
+    fn packets(
+        &mut self,
+        reply: &Reply,
+        mut run: impl FnMut(&mut [u8], &Part<'_>, &mut Transport) -> Result<u32>,
+    ) -> Result<()> {
+        let req = self.req;
+        let mut bytes = [0; BLOCK * 8];
+        let mut transport = req.transport();
+        let mut line = Vec::new();
+        while let Some(packet) = Packet::read(self.input, &mut line)? {
+            packet.prepare(reply, &mut transport, req.rate)?;
+            let data = &mut bytes[..packet.frames * 8];
+            self.input.read_exact(data)?;
+            for part in parts(packet.frames, &packet.midi, &packet.locks) {
+                let offset = part.start as usize * 8;
+                run(
+                    &mut data[offset..offset + part.len * 8],
+                    &part,
+                    &mut transport,
+                )?;
+            }
+            // A rejected sub-block must not leak a partial packet.
+            self.out.write_all(data)?;
+            self.out.flush()?;
+        }
+        Ok(())
+    }
+
+    fn one_shot(
+        &mut self,
+        mut reply: Reply,
+        mut run: impl FnMut(&mut [u8], &Part<'_>, &mut Transport) -> Result<u32>,
+    ) -> Result<()> {
+        let req = self.req;
+        let mut bytes = [0; BLOCK * 8];
+        let mut transport = req.transport();
+        let probe = req.frames == 0;
+        let total = if probe { BLOCK } else { req.frames };
+        for part in parts(total, &req.midi, &req.locks) {
+            let data = &mut bytes[..part.len * 8];
             if !probe {
                 self.input.read_exact(data)?;
             }
-            block.set_num_frames(n);
-            unpack(data, &mut block, reply.inputs)?;
-            let end = messages.partition_point(|e| (e.0 as usize) < start + n);
-            let latency = process(&mut block, start as u32, &messages[..end], changes)?;
-            messages = &messages[end..];
-            pack(data, block.channel(0), block.channel(reply.outputs - 1))?;
-
-            if start == 0 {
+            let latency = run(data, &part, &mut transport)?;
+            if part.start == 0 {
                 reply.latency = latency;
                 self.header(&reply, HEADER_BYTES)?;
-            } else {
-                ensure!(latency == reply.latency, "Latency changed during render");
             }
             if !probe {
                 self.out.write_all(data)?;
             }
-            start += n;
         }
         Ok(())
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Packet {
+    frames: usize,
+    #[serde(default)]
+    midi: Vec<Message>,
+    #[serde(default)]
+    locks: Vec<Lock>,
+    tempo: Option<f64>,
+}
+
+impl Packet {
+    fn read(input: &mut dyn BufRead, line: &mut Vec<u8>) -> Result<Option<Self>> {
+        line.clear();
+        if input.take(HEADER_BYTES as u64).read_until(b'\n', line)? == 0 {
+            return Ok(None);
+        }
+        ensure!(
+            line.pop() == Some(b'\n'),
+            "Incomplete or oversized packet header"
+        );
+        let packet: Self = serde_json::from_slice(line)?;
+        ensure!((1..=BLOCK).contains(&packet.frames), "Invalid packet size");
+        crate::validate_events(packet.frames, packet.tempo, &packet.midi, &packet.locks)?;
+        Ok(Some(packet))
+    }
+
+    fn prepare(&self, reply: &Reply, transport: &mut Transport, rate: u32) -> Result<()> {
+        ensure!(reply.midi || self.midi.is_empty(), "No MIDI input");
+        reply.check_changes(&[], &self.locks)?;
+        let pos = transport
+            .position_samples
+            .context("Missing transport position")?;
+        ensure!(
+            pos.checked_add(self.frames as i64).is_some(),
+            "Transport position overflow"
+        );
+        if let Some(tempo) = self.tempo {
+            transport.tempo_bpm = Some(tempo);
+            transport
+                .position_beats
+                .get_or_insert(pos as f64 / f64::from(rate) * tempo / 60.);
+        }
+        Ok(())
+    }
+}
+
+// Split each render or packet at parameter changes for VST2 and LV2,
+// which cannot assign in-block offsets to scalar controls.
+struct Part<'a> {
+    start: u32,
+    len: usize,
+    midi: &'a [Message],
+    locks: &'a [Lock],
+}
+
+fn parts<'a>(
+    frames: usize,
+    mut midi: &'a [Message],
+    mut locks: &'a [Lock],
+) -> impl Iterator<Item = Part<'a>> {
+    let mut start = 0;
+    std::iter::from_fn(move || {
+        if start == frames {
+            return None;
+        }
+        let (changes, later) = locks.split_at(locks.partition_point(|x| x.0 as usize == start));
+        locks = later;
+        let end = locks
+            .first()
+            .map_or(frames, |x| x.0 as usize)
+            .min(start + BLOCK);
+        let (now, later) = midi.split_at(midi.partition_point(|x| (x.0 as usize) < end));
+        midi = later;
+        let part = Part {
+            start: start as u32,
+            len: end - start,
+            midi: now,
+            locks: changes,
+        };
+        start = end;
+        Some(part)
+    })
 }
 
 fn unpack(data: &[u8], block: &mut AudioBuffer<f32>, inputs: usize) -> Result<()> {

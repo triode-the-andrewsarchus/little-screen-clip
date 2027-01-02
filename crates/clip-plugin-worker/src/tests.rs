@@ -82,7 +82,7 @@ fn probe_runs_silent_block_and_returns_header_only() {
         out: &mut out,
         started: &mut false,
     }
-    .render(reply(&req), |block, _, _, _| {
+    .render(reply(&req), |block, _, _, _, _| {
         assert_eq!(block.channel(0), [0.; BLOCK]);
         Ok(37)
     })
@@ -105,7 +105,7 @@ fn mono_downmix_and_note_events_survive_a_short_final_block() {
         out: &mut out,
         started: &mut false,
     }
-    .render(reply(&req), |block, start, events, _| {
+    .render(reply(&req), |block, start, events, _, _| {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].0 - start, if start == 0 { 511 } else { 0 });
         for x in block.channel_mut(0) {
@@ -133,7 +133,7 @@ fn reject_short_input_and_nonfinite_samples() {
             out: &mut out,
             started: &mut false,
         }
-        .render(reply(&req), |block, _, _, _| {
+        .render(reply(&req), |block, _, _, _, _| {
             block.channel_mut(0)[0] = sample;
             Ok(0)
         });
@@ -156,13 +156,13 @@ fn transport_locks_and_notes_share_the_same_sample_clock() {
         out: &mut io::sink(),
         started: &mut false,
     }
-    .render(reply(&req), |block, start, events, locks| {
+    .render(reply(&req), |block, start, events, locks, clock| {
+        assert_eq!(clock.position_samples, Some(24000 + i64::from(start)));
         blocks.push((start, block.num_frames(), events.len(), locks.len()));
         Ok(0)
     })
     .unwrap();
-    assert_eq!(req.transport(0), (24000, Some(1.)));
-    assert_eq!(req.transport(500).0, 24500);
+    assert_eq!(req.transport().position_beats, Some(1.));
     assert_eq!(blocks, [(0, 500, 0, 0), (500, 1, 1, 2), (501, 399, 1, 1)]);
 }
 
@@ -176,4 +176,72 @@ fn opaque_state_is_bounded_separately_from_settings() {
     assert!(read(json!({"state":beyond})).is_err());
     assert!(read(json!({"state":"bad%"})).is_err());
     assert!(read(json!({"state":""})).is_err());
+}
+
+#[test]
+fn streaming_packets_keep_position_and_reset_event_offsets_without_headers() {
+    let mut req = read(json!({"position":24000,"tempo":120,"latency":5})).unwrap();
+    req.mode = Mode::Stream;
+    let mut input = Vec::new();
+    for (n, tempo) in [(512, 120), (3, 90)] {
+        let line = json!({"frames":n,"tempo":tempo,"midi":[[n-1,144,60,64]],"locks":[[1,77,1.0]]});
+        writeln!(input, "{line}").unwrap();
+        input.extend(0.25f32.to_le_bytes().repeat(2 * n));
+    }
+    let mut out = Vec::new();
+    let mut blocks = Vec::new();
+    Stream {
+        req: &req,
+        input: &mut input.as_slice(),
+        out: &mut out,
+        started: &mut true,
+    }
+    .render(reply(&req), |_, start, notes, locks, clock| {
+        blocks.push((
+            start,
+            notes.len(),
+            locks.len(),
+            clock.position_samples.unwrap(),
+            clock.tempo_bpm.unwrap(),
+        ));
+        Ok(5)
+    })
+    .unwrap();
+    assert_eq!(out, 0.25f32.to_le_bytes().repeat(2 * 515));
+    assert_eq!(
+        blocks,
+        [
+            (0, 0, 0, 24000, 120.),
+            (1, 1, 1, 24001, 120.),
+            (0, 0, 0, 24512, 90.),
+            (1, 1, 1, 24513, 90.)
+        ]
+    );
+}
+
+#[test]
+fn streaming_failure_emits_no_partial_audio_or_json() {
+    let mut req = read(json!({"latency":10})).unwrap();
+    req.mode = Mode::Stream;
+    for line in [
+        json!({"frames":0}),
+        json!({"frames":513}),
+        json!({"frames":3}),
+        json!({"frames":2,"locks":[[1,55,0.]]}),
+        json!({"frames":2,"midi":[[2,144,60,50]]}),
+        json!({"frames":2,"locks":[[1,77,0.]]}),
+    ] {
+        let mut bytes = format!("{line}\n").into_bytes();
+        bytes.extend([0; 16]);
+        let mut out = Vec::new();
+        let result = Stream {
+            req: &req,
+            input: &mut bytes.as_slice(),
+            out: &mut out,
+            started: &mut true,
+        }
+        .render(reply(&req), |_, start, _, _, _| Ok(10 + start));
+        assert!(result.is_err());
+        assert!(out.is_empty());
+    }
 }

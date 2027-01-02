@@ -29,6 +29,14 @@ const MOUNT: &str = "/plugin";
 type Message = (u32, u8, u8, u8);
 type Lock = (u32, u32, f64);
 
+#[derive(Clone, Copy, PartialEq, Default)]
+enum Mode {
+    #[default]
+    Render,
+    Editor,
+    Stream,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
@@ -49,7 +57,8 @@ struct Request {
     #[serde(default, deserialize_with = "decode_state")]
     state: Option<Vec<u8>>,
     #[serde(skip)]
-    editor: bool,
+    mode: Mode,
+    latency: Option<u32>,
 }
 
 fn decode_state<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<Vec<u8>>, D::Error> {
@@ -100,8 +109,18 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     let mut out = BufWriter::new(File::from(fd));
-    let mut started = false;
-    match run(&mut io::stdin().lock(), &mut out, &mut started) {
+    let mode = match std::env::args_os()
+        .nth(1)
+        .as_deref()
+        .and_then(|s| s.to_str())
+    {
+        Some("--stream") => Mode::Stream,
+        Some("--editor") => Mode::Editor,
+        _ => Mode::Render,
+    };
+    // A streaming client accepts only raw sample packets, even on failure.
+    let mut started = mode == Mode::Stream;
+    match run(mode, &mut io::stdin().lock(), &mut out, &mut started) {
         Ok(()) if out.flush().is_ok() => ExitCode::SUCCESS,
         Err(error) if !started => {
             let error: String = error.to_string().chars().take(512).collect();
@@ -112,7 +131,12 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(input: &mut impl BufRead, out: &mut impl Write, started: &mut bool) -> Result<()> {
+fn run(
+    mode: Mode,
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+    started: &mut bool,
+) -> Result<()> {
     use rustix::process::{DumpableBehavior, Resource, Rlimit, getrlimit, setrlimit};
     rustix::stdio::dup2_stdout(io::stderr())?;
     rustix::thread::set_no_new_privs(true)?;
@@ -129,9 +153,12 @@ fn run(input: &mut impl BufRead, out: &mut impl Write, started: &mut bool) -> Re
     }
 
     let mut req = request(&mut *input)?;
-    req.editor = std::env::args_os().nth(1).is_some_and(|s| s == "--editor");
-    if req.editor {
-        ensure!(req.frames == 0, "Editor does not accept PCM input");
+    req.mode = mode;
+    ensure!(
+        mode == Mode::Render || req.frames == 0,
+        "Expected initialization without PCM"
+    );
+    if mode == Mode::Editor {
         ensure!(
             std::env::var("DISPLAY").as_deref() == Ok(":91"),
             "Missing private display"
@@ -196,21 +223,30 @@ fn request(input: impl BufRead) -> Result<Request> {
         req.position.checked_add(req.frames as i64).is_some(),
         "Transport position overflow"
     );
-    if let Some(tempo) = req.tempo {
+    ensure!(req.parameters.len() <= PARAM_LIMIT, "Too many parameters");
+    validate_events(req.frames, req.tempo, &req.midi, &req.locks)?;
+    Ok(req)
+}
+
+fn validate_events(
+    frames: usize,
+    tempo: Option<f64>,
+    midi: &[Message],
+    locks: &[Lock],
+) -> Result<()> {
+    if let Some(tempo) = tempo {
         ensure!((1.0..=999.0).contains(&tempo), "Invalid tempo");
     }
-    ensure!(req.locks.len() <= 8192, "Too many parameter changes");
+    ensure!(locks.len() <= 8192, "Too many parameter changes");
     ensure!(
-        req.locks.is_sorted_by_key(|x| x.0)
-            && req.locks.last().is_none_or(|x| (x.0 as usize) < req.frames),
+        locks.is_sorted_by_key(|x| x.0) && locks.last().is_none_or(|x| (x.0 as usize) < frames),
         "Automation out of order or range"
     );
-    ensure!(req.parameters.len() <= PARAM_LIMIT, "Too many parameters");
-    ensure!(req.midi.len() <= 16_384, "Too many MIDI events");
+    ensure!(midi.len() <= 16_384, "Too many MIDI events");
     let mut prev = 0;
-    for &(pos, status, a, b) in &req.midi {
+    for &(pos, status, a, b) in midi {
         ensure!(
-            pos >= prev && (pos as usize) < req.frames,
+            pos >= prev && (pos as usize) < frames,
             "MIDI event out of order or range"
         );
         ensure!(
@@ -219,7 +255,7 @@ fn request(input: impl BufRead) -> Result<Request> {
         );
         prev = pos;
     }
-    Ok(req)
+    Ok(())
 }
 
 fn label(name: &str) -> String {
@@ -227,12 +263,16 @@ fn label(name: &str) -> String {
 }
 
 impl Request {
-    fn transport(&self, offset: u32) -> (i64, Option<f64>) {
-        let position = self.position + i64::from(offset);
-        let beats = self
-            .tempo
-            .map(|tempo| position as f64 / f64::from(self.rate) * tempo / 60.);
-        (position, beats)
+    fn transport(&self) -> manguebyte_dsp::Transport {
+        manguebyte_dsp::Transport {
+            playing: self.frames != 0 || self.mode == Mode::Stream,
+            position_samples: Some(self.position),
+            position_beats: self
+                .tempo
+                .map(|bpm| self.position as f64 / f64::from(self.rate) * bpm / 60.),
+            tempo_bpm: self.tempo,
+            ..Default::default()
+        }
     }
 }
 
@@ -255,8 +295,16 @@ impl Reply {
         for p in &mut self.parameters {
             p.default = p.default.clamp(p.min, p.max);
         }
-        let changes = req.locks.iter().map(|&(_, id, value)| (id, value));
-        for (id, value) in req.parameters.iter().copied().chain(changes) {
+        self.check_changes(&req.parameters, &req.locks)?;
+        for &(id, value) in &req.parameters {
+            set(id, value)?;
+        }
+        Ok(())
+    }
+
+    fn check_changes(&self, parameters: &[(u32, f64)], locks: &[Lock]) -> Result<()> {
+        let changes = locks.iter().map(|&(_, id, value)| (id, value));
+        for (id, value) in parameters.iter().copied().chain(changes) {
             let p = self
                 .parameters
                 .iter()
@@ -266,9 +314,6 @@ impl Reply {
                 (p.min..=p.max).contains(&value),
                 "Parameter outside its range"
             );
-        }
-        for &(id, value) in &req.parameters {
-            set(id, value)?;
         }
         Ok(())
     }
