@@ -712,6 +712,10 @@ fields! {
     SeriesDescription => "Series description" [176.0],
     BodyPart => "Body part",
     Contrast => "Contrast",
+    ContextTokens => "Context tokens" [132.0],
+    AttentionHeads => "Attention heads" [136.0],
+    EmbeddingSize => "Embedding size" [132.0],
+    Vocabulary => "Vocabulary",
     Filename => "Filename",
 }
 

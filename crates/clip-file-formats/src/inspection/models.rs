@@ -13,8 +13,59 @@ pub struct Inventory {
     pub parameters: u128,
     pub types: std::collections::BTreeSet<String>,
     pub nodes: usize,
+    pub config: Transformer,
 }
+/// Explicit architecture configuration only. Never estimate these values
+/// from similarly named weights or a runtime's default context limit.
+#[derive(Default, Debug)]
+pub struct Transformer {
+    pub context: Option<u64>,
+    pub heads: Option<u64>,
+    pub layers: Option<u64>,
+    pub embedding: Option<u64>,
+    pub vocabulary: Option<u64>,
+}
+impl Transformer {
+    fn set(&mut self, key: &str, value: &str) {
+        let target = match key {
+            "max_position_embeddings" | "context_length" | "n_ctx" => &mut self.context,
+            "num_attention_heads" | "attention.head_count" | "n_head" => &mut self.heads,
+            "num_hidden_layers" | "block_count" | "n_layer" => &mut self.layers,
+            "hidden_size" | "embedding_length" | "n_embd" => &mut self.embedding,
+            "vocab_size" => &mut self.vocabulary,
+            _ => return,
+        };
+        if let Ok(n) = value.trim().parse::<u64>()
+            && n != 0
+        {
+            *target = Some(n);
+        }
+    }
+}
+
 impl Inventory {
+    fn property(&mut self, key: &str, value: &str) {
+        match key {
+            "architecture" | "model_type" if self.architecture.is_empty() => {
+                self.architecture = value.chars().take(128).collect()
+            }
+            "config" | "config.json" | "transformers_config" if value.len() <= 64 << 10 => {
+                if let Ok(obj) =
+                    serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(value)
+                {
+                    for (name, v) in obj {
+                        if let Some(n) = v.as_u64() {
+                            self.config.set(&name, &n.to_string());
+                        } else if let Some(s) = v.as_str() {
+                            self.config.set(&name, s);
+                        }
+                    }
+                }
+            }
+            _ => self.config.set(key, value),
+        }
+    }
+
     fn tensor(&mut self, dtype: &str, count: u64) {
         self.tensors += 1;
         self.parameters += u128::from(count);
@@ -137,9 +188,7 @@ fn safe(r: &mut Reader<'_>) -> R<Report> {
         obj.len() - usize::from(obj.contains_key("__metadata__"))
     ));
     if let Some(meta) = obj.remove("__metadata__") {
-        if !meta.is_object() {
-            return Err("Invalid tensor metadata".into());
-        }
+        let fields = meta.as_object().ok_or("Invalid tensor metadata")?;
         if let Some(stats) = r.stats.as_deref_mut() {
             if let Some(arch) = [
                 "modelspec.architecture",
@@ -150,6 +199,11 @@ fn safe(r: &mut Reader<'_>) -> R<Report> {
             .find_map(|k| meta.get(k)?.as_str())
             {
                 stats.architecture = arch.chars().take(128).collect();
+            }
+            for (name, value) in fields {
+                if let Some(s) = value.as_str() {
+                    stats.property(name, s);
+                }
             }
         } else {
             report.row("Metadata", "Embedded fields", meta.to_string());
@@ -267,6 +321,67 @@ mod tests {
         let doc = run("gguf", &buf, 44).unwrap();
         assert_eq!(doc.rows.last().unwrap().name, "w");
     }
+    #[test]
+    fn configuration_follows_the_declared_architecture_even_when_it_comes_last() {
+        let mut data = b"GGUF\x03\0\0\0".to_vec();
+        data.extend(0u64.to_le_bytes());
+        data.extend(7u64.to_le_bytes());
+        fn string(data: &mut Vec<u8>, s: &str) {
+            data.extend((s.len() as u64).to_le_bytes());
+            data.extend(s.as_bytes());
+        }
+        for (key, n) in [
+            ("llama.context_length", 8192u32),
+            ("llama.attention.head_count", 32),
+            ("llama.block_count", 36),
+            ("llama.embedding_length", 2048),
+            ("other.context_length", 512),
+        ] {
+            string(&mut data, key);
+            data.extend(4u32.to_le_bytes());
+            data.extend(n.to_le_bytes());
+        }
+        string(&mut data, "tokenizer.ggml.tokens");
+        data.extend(9u32.to_le_bytes());
+        data.extend(8u32.to_le_bytes());
+        data.extend(2u64.to_le_bytes());
+        string(&mut data, "<s>");
+        string(&mut data, "</s>");
+        string(&mut data, "general.architecture");
+        data.extend(8u32.to_le_bytes());
+        string(&mut data, "llama");
+        let mut file = tempfile::tempfile().unwrap();
+        assert!(
+            run("gguf", &data, 0)
+                .unwrap()
+                .summary
+                .ends_with("context 8192")
+        );
+        file.write_all(&data).unwrap();
+        file.rewind().unwrap();
+        let cfg = inventory(&mut file, "gguf", &false.into()).unwrap().config;
+        assert_eq!(
+            (
+                cfg.context,
+                cfg.heads,
+                cfg.layers,
+                cfg.embedding,
+                cfg.vocabulary
+            ),
+            (Some(8192), Some(32), Some(36), Some(2048), Some(2))
+        );
+    }
+
+    #[test]
+    fn onnx_model_properties_do_not_require_external_configuration() {
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(b"\x3a\x07\x0a\x05\x22\x03Foo\x72\x10\x0a\x0bvocab_sizeX\x12\x01x\x72\x10\x0a\x0avocab_size\x12\x0232").unwrap();
+        file.rewind().unwrap();
+        let cfg = inventory(&mut file, "onnx", &false.into()).unwrap().config;
+        assert_eq!(cfg.vocabulary, Some(32));
+        assert!(cfg.heads.is_none());
+    }
+
     #[test]
     fn inventory_reads_shape_and_type_without_following_external_references() {
         // Graph with two initializers, packed and unpacked dimensions.

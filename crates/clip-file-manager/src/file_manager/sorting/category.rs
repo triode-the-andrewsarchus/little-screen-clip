@@ -98,7 +98,7 @@ categories! {
     Spreadsheet => "Spreadsheets" [Sheets, Rows, Columns, Formulas, Website, Title, Author, Language, SavedWith, Subject, Keywords, Authored, Saved, Revision, EditTime, Encrypted, SignaturePart, SheetNames, FilledCells, WorkbookCells, Charts, Delimiter, HeaderHint],
     Table => "Tabular datasets" [Rows, Columns, Batches],
     Database => "Databases" [Tables, Indexes, Views, Rows],
-    Model => "AI models" [Architecture, Parameters, Quantization, Tensors, Nodes],
+    Model => "AI models" [Architecture, Parameters, Quantization, Tensors, Nodes, ContextTokens, AttentionHeads, Layers, EmbeddingSize, Vocabulary],
     Diagram => "Diagrams" [DiagramFamily, Renderer, Pages, Nodes, Links, LayoutDirection, Subgraphs, Participants, Entities, Tables, Signals, Connectors, Cables, Elements, Strokes, Masters],
     Book => "Books, comics & PDFs" [Title, Author, Pages, Language, Chapters, Publisher, BookId, TocDepth, Illustrations, TextLayer, Series, Issue, ComicVolume, Writer, Penciller, Colorist, Letterer, CoverArtist, Imprint, AgeRating],
     Presentation => "Presentations" [Title, Author, Slides, Words, Language, SavedWith, Website, TextChars, NonSpaces, Reading, Subject, Keywords, Authored, Saved, Revision, EditTime, Encrypted, SignaturePart, HiddenSlides, Aspect, SlideTheme, SpeakerNotes, MediaClips],

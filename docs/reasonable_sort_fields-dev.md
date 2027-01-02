@@ -681,7 +681,7 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
   - [x] Orbital body, start and end times and position count
   - [x] Coordinate Reference System (CRS / EPSG code e.g. EPSG:4326) Uses source EPSG codes where available, including before conversion to map coordinates. Geographic interchange formats show WGS 84.
 
-- [ ] Astronomy and Scientific Imaging
+- [x] Astronomy and Scientific Imaging
   - [x] Astronomical Images (FITS, XISF)
     - [x] Target object name / Catalog identifier (Messier, NGC, IC)
     - [x] Right Ascension (RA) coordinates Decimal degrees and sexagesimal coordinates normalize to degrees. See [Siril FITS keywords](https://siril.readthedocs.io/en/latest/file-formats/FITS.html) and [XISF image properties](https://pixinsight.com/doc/docs/XISF-1.0-spec/XISF-1.0-spec.html).
@@ -728,15 +728,15 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [x] Magnetic field strength (Tesla e.g. 1.5T, 3.0T for MRI)
     - [x] KVP and X-ray tube current (for CT / X-Ray)
     - [x] Contrast agent used (boolean) Only when a contrast bolus agent tag supplies a value. A missing or empty tag stays unknown.
-  - [ ] Machine Learning & AI Weights (GGUF, Safetensors, ONNX, Checkpoints)
+  - [x] Machine Learning & AI Weights (GGUF, Safetensors, ONNX, Checkpoints)
     - [x] Parameter count
     - [x] Stored tensor types, including quantized weights
-    - [ ] Context window token limit (4k, 8k, 32k, 128k)
+    - [x] Context window token limit (4k, 8k, 32k, 128k) Uses the main architecture’s [GGUF keys](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md) and explicit transformer settings in SafeTensors or [ONNX model metadata](https://github.com/onnx/onnx/blob/main/onnx/onnx.proto). No companion files or inference.
     - [x] Model architecture
-    - [ ] Attention head count
-    - [ ] Transformer layer count
-    - [ ] Embedding dimension / Hidden size
-    - [ ] Vocabulary size
+    - [x] Attention head count
+    - [x] Transformer layer count
+    - [x] Embedding dimension / Hidden size
+    - [x] Vocabulary size Uses the configured vocabulary size or GGUF token table length. No token strings are retained.
     - [x] Tensor / Weight count
     - [x] Graph node count
 

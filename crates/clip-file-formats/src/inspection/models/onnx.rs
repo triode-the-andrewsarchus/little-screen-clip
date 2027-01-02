@@ -1,6 +1,16 @@
 use super::*;
 use prost::Message;
 
+// ModelProto.metadata_props is a sequence of short StringStringEntryProto
+// records. Don't visit graph, tensor or node annotations for model settings.
+#[derive(Message)]
+struct Property {
+    #[prost(string, tag = "1")]
+    key: String,
+    #[prost(string, tag = "2")]
+    value: String,
+}
+
 // Decode only the names and edges of a node. Large attributes remain opaque.
 #[derive(Message)]
 struct Node {
@@ -149,11 +159,18 @@ fn field(r: &mut Reader<'_>) -> R<(u64, Wire)> {
 
 // Bound each protobuf message separately and seek directly over weight fields.
 fn fields(r: &mut Reader<'_>, graph: bool, report: &mut Report) -> R<()> {
+    let mut property_budget = 512 * 1024;
     while r.position < r.end {
         let (id, wire) = field(r)?;
         if let Wire::Bytes(size) = wire {
             if graph {
                 graph_item(r, id, size, report)?
+            } else if id == 14 && r.stats.is_some() && size <= 65536 && size <= property_budget {
+                property_budget -= size;
+                let p: Property = message(r, size)?;
+                if let Some(stats) = r.stats.as_deref_mut() {
+                    stats.property(&p.key, &p.value);
+                }
             } else {
                 model_field(r, id, size, report)?
             }

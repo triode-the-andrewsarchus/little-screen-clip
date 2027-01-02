@@ -3,10 +3,16 @@ fn string(r: &mut Reader<'_>) -> R<String> {
     let n = r.u64()?;
     String::from_utf8(r.bytes(n, 1 << 20)?).map_err(|e| e.to_string())
 }
-fn array(r: &mut Reader<'_>) -> R<String> {
+fn array(r: &mut Reader<'_>, key: &str) -> R<String> {
     let ty = r.u32()? as usize;
     let n = r.u64()?;
     if ty == 8 && n <= 2_000_000 {
+        if key == "tokenizer.ggml.tokens"
+            && n > 0
+            && let Some(stats) = r.stats.as_deref_mut()
+        {
+            stats.config.vocabulary = Some(n);
+        }
         for _ in 0..n {
             let size = r.u64()?;
             r.skip(size)?;
@@ -21,10 +27,10 @@ fn array(r: &mut Reader<'_>) -> R<String> {
     }
     Ok(format!("{n} entries"))
 }
-fn value(r: &mut Reader<'_>) -> R<String> {
+fn value(r: &mut Reader<'_>, key: &str) -> R<String> {
     match r.u32()? {
         8 => string(r),
-        9 => array(r),
+        9 => array(r, key),
         ty => scalar(r, ty),
     }
 }
@@ -94,11 +100,14 @@ pub(super) fn read(r: &mut Reader<'_>) -> R<Report> {
 
 fn metadata(r: &mut Reader<'_>, fields: u64, report: &mut Report) -> R<(String, String, u64)> {
     let mut arch = String::new();
-    let mut context = String::new();
+    // Keys may precede general.architecture. Keep the small candidate
+    // configurations separate so a vision encoder or draft model cannot
+    // override the main transformer's counts.
+    let mut configs = std::collections::BTreeMap::<String, Transformer>::new();
     let mut alignment = 32;
     for _ in 0..fields {
         let key = string(r)?;
-        let s = value(r)?;
+        let s = value(r, &key)?;
         match key.as_str() {
             "general.architecture" => arch = s.clone(),
             "general.alignment" => {
@@ -108,12 +117,30 @@ fn metadata(r: &mut Reader<'_>, fields: u64, report: &mut Report) -> R<(String, 
                     .filter(|v| v.is_power_of_two() && *v <= 1 << 20)
                     .ok_or("Invalid GGUF alignment")?
             }
-            key if key.ends_with(".context_length") => context = format!(" · context {s}"),
-            _ => (),
+            _ => {
+                if let Some((prefix, setting)) = key.split_once('.')
+                    && prefix.len() <= 128
+                    && (configs.len() < 64 || configs.contains_key(prefix))
+                {
+                    configs
+                        .entry(prefix.to_owned())
+                        .or_default()
+                        .set(setting, &s);
+                }
+            }
         }
         if r.stats.is_none() {
             report.row(key, &s, "Model metadata");
         }
+    }
+    let mut config = configs.remove(&arch).unwrap_or_default();
+    let context = config
+        .context
+        .map(|n| format!(" · context {n}"))
+        .unwrap_or_default();
+    if let Some(stats) = r.stats.as_deref_mut() {
+        config.vocabulary = config.vocabulary.or(stats.config.vocabulary);
+        stats.config = config;
     }
     Ok((arch, context, alignment))
 }
