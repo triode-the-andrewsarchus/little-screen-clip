@@ -104,6 +104,31 @@ impl Settings {
         }
     }
 
+    /// Steady-state input versus gain reduction for linked channels. Excludes
+    /// detector filtering, drive, makeup and dry/wet. Feedback models need the
+    /// fixed point of the same gain computer that processes samples.
+    pub fn transfer(self, external: bool) -> impl Fn(f32) -> f32 {
+        let c = Controls::new(self, 48_000.);
+        let feedback = if external { 0. } else { c.feedback };
+        move |level| {
+            let level = f64::from(level);
+            let mut hi = c.reduction(level, feedback).0;
+            if feedback == 0. || hi == 0. {
+                return hi as f32;
+            }
+            let mut lo = 0.;
+            for _ in 0..18 {
+                let mid = (lo + hi) * 0.5;
+                if c.reduction(level - feedback * mid, feedback).0 > mid {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            hi as f32
+        }
+    }
+
     pub fn valid(&self) -> bool {
         [
             (self.threshold_db, -80.0..=0.0),
@@ -294,6 +319,15 @@ struct Controls {
 }
 
 impl Controls {
+    fn reduction(&self, level: f64, feedback: f64) -> (f64, f64) {
+        let over = soft_knee(level - self.threshold_db, self.knee_db);
+        let ratio = 1. + (self.ratio - 1.) * (1. + self.ratio_bend * over / (over + 12.));
+        let feedforward = 1. - ratio.recip();
+        // Compensate for the smaller overshoot at a feedback detector.
+        let slope = feedforward / (1. - feedback * feedforward);
+        ((slope * over).min(120.), slope)
+    }
+
     fn new(settings: Settings, rate: f64) -> Self {
         let profile = settings.model.profile();
         let release = f64::from(settings.release_ms);
@@ -396,16 +430,7 @@ impl Channel {
         self.peak_power = power.max(self.peak_power * rates.peak_decay).max(FLOOR);
         self.rms_power = lerp(self.rms_power, power, rates.rms).max(FLOOR);
         let level = 10.0 * lerp(self.peak_power, self.rms_power, controls.rms_weight).log10();
-        let over = soft_knee(level - controls.threshold_db, controls.knee_db);
-
-        let ratio =
-            1.0 + (controls.ratio - 1.0) * (1.0 + controls.ratio_bend * over / (over + 12.0));
-        let feedforward_slope = 1.0 - ratio.recip();
-        // The partially fed back detector sees a smaller overshoot. Scaling
-        // the slope preserves the intended closed-loop ratio and bounds the
-        // effective per-sample correction even at high ratios and fast attack.
-        let slope = feedforward_slope / (1.0 - feedback * feedforward_slope);
-        let target = (slope * over).min(120.0);
+        let (target, slope) = controls.reduction(level, feedback);
         // A detector tail can keep the release target up after the input stops.
         // Feed the slower memory only while the signal is present.
         let signal = (power / self.rms_power).min(1.0);
@@ -487,6 +512,32 @@ mod tests {
             attack_ms: 10.0,
             knee_db: 0.0,
             ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn displayed_reduction_follows_the_detectors_including_the_soft_knee() {
+        for model in [
+            Model::Clean,
+            Model::Bus,
+            Model::Fet,
+            Model::Optical,
+            Model::VariMu,
+        ] {
+            let s = Settings {
+                knee_db: 7.,
+                ..curve(model)
+            };
+            let transfer = s.transfer(false);
+            for db in [-24., -20., -3.] {
+                let mut compressor = Compressor::new(s, RATE);
+                let mut input = vec![[linear_gain(db) as f32; 2]; RATE as usize];
+                compressor.process(&mut input, None);
+                assert!(
+                    (compressor.reduction_db() - transfer(db as f32)).abs() < 0.02,
+                    "{model:?} at {db}"
+                );
+            }
         }
     }
 
