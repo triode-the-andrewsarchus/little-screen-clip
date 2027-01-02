@@ -120,7 +120,7 @@ fn midi_completion_waits_for_foreground_and_startup_viewers() {
     let mut app = test_workbench_app(Some(startup_viewer()), VecDeque::from([startup_viewer()]));
     let (ticket, _ticket_receiver) = BackgroundJobs::global().submit(Duration::from_secs(1), || ());
     let (result_tx, receiver) =
-        std::sync::mpsc::channel::<Result<Result<(MidiData, PathBuf), String>, JobError>>();
+        std::sync::mpsc::channel::<Result<Result<MidiLoad, String>, JobError>>();
     result_tx
         .send(Ok(Ok((
             MidiData {
@@ -135,6 +135,7 @@ fn midi_completion_waits_for_foreground_and_startup_viewers() {
                 notes: Vec::new(),
             },
             PathBuf::from("fixture.mid"),
+            vec![],
         ))))
         .unwrap();
     app.midi_load_job = Some((ticket, receiver));

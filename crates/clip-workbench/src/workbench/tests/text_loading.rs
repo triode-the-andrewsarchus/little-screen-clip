@@ -215,7 +215,7 @@ fn replacing_midi_load_cancels_queued_previous_job() {
     let worker_ran = Arc::clone(&ran);
     let (jobs, release, ticket, receiver) = queued_job_behind_blocker(move || {
         worker_ran.store(true, Ordering::Release);
-        Err::<(MidiData, PathBuf), String>("obsolete job ran".into())
+        Err::<MidiLoad, String>("obsolete job ran".into())
     });
     let mut app = test_workbench_app(None, VecDeque::new());
     app.midi_load_job = Some((ticket, receiver));
@@ -250,7 +250,7 @@ fn dropping_workbench_cancels_queued_midi_load() {
     let worker_ran = Arc::clone(&ran);
     let (jobs, release, ticket, receiver) = queued_job_behind_blocker(move || {
         worker_ran.store(true, Ordering::Release);
-        Err::<(MidiData, PathBuf), String>("obsolete job ran".into())
+        Err::<MidiLoad, String>("obsolete job ran".into())
     });
     let mut app = test_workbench_app(None, VecDeque::new());
     app.midi_load_job = Some((ticket, receiver));

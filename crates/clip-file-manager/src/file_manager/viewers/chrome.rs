@@ -61,6 +61,7 @@ impl Viewers {
                 self.pad_audio || state.has_session_edits()
             }
             Some(ViewerSession::Shared(Studio::Timeline(state))) => state.has_unsaved_changes(),
+            Some(ViewerSession::Shared(Studio::Midi(state))) => state.timeline_dirty(),
             Some(ViewerSession::Shared(Studio::Text(state))) => state.dirty(),
             Some(ViewerSession::Signals(state)) => state.session_dirty(),
             Some(ViewerSession::Tags(state)) => state.dirty(),

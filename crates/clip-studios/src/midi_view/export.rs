@@ -3,7 +3,7 @@ use crate::ui_ext::StatusMessage;
 
 impl MidiViewerState {
     pub fn export_pending(&self) -> bool {
-        self.export_job.is_some()
+        self.timeline.pending() || self.export_job.is_some()
     }
     pub fn copy_selection(&mut self, now: f64) -> bool {
         self.copy_selection_on(

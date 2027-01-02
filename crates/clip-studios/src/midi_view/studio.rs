@@ -3,7 +3,35 @@ use super::*;
 type CopyAction<'a> = dyn FnMut(&mut MidiViewerState, f64) + 'a;
 
 impl MidiViewerState {
+    fn open_timeline(&mut self) {
+        use crate::arrangement::handoff::{Position, Source};
+        self.pause();
+        self.pending_play = false;
+        if self.timeline.exists() {
+            self.timeline.resume();
+            return;
+        }
+        let (Some(bytes), Some(path)) = (&self.original, &self.path) else {
+            return;
+        };
+        let bytes = bytes.clone();
+        let name = self.title.clone();
+        let position = Position {
+            directory: path
+                .parent()
+                .unwrap_or(std::path::Path::new("."))
+                .to_owned(),
+            name: name.clone(),
+            cursor: self.playhead_sec,
+            range: self.selected_region,
+        };
+        self.timeline.start(position, move |cancel| {
+            clip_timeline::midi::import(&bytes, &name, cancel).map(|p| Source::Midi(Box::new(p)))
+        });
+    }
+
     pub fn tick(&mut self, ctx: &egui::Context) {
+        self.timeline.tick(ctx);
         let now = crate::ui_ext::feedback_time();
         self.poll_export(now, ctx);
         self.update_playback();
@@ -20,6 +48,9 @@ impl MidiViewerState {
         palette: &little_clip_core::palette::AppPalette,
         close: &mut bool,
     ) {
+        if self.timeline.show(ui, palette) {
+            return;
+        }
         self.render_ui_with_copy_dispatch(
             ui,
             palette,
@@ -93,6 +124,55 @@ impl MidiViewerState {
         false
     }
 
+    fn score_summary(&self) -> String {
+        let data = &self.data;
+        let note = if data.total_notes == 1 {
+            "note"
+        } else {
+            "notes"
+        };
+        let track = if data.track_count == 1 {
+            "track"
+        } else {
+            "tracks"
+        };
+        format!(
+            "{} {note} • {:.1}s • {:.0} BPM • {} {track}",
+            data.total_notes, data.duration_sec, data.bpm, data.track_count
+        )
+    }
+
+    fn readout(&self) -> Option<String> {
+        if let Some((s, e)) = self.selected_region {
+            let solo = self
+                .solo_track
+                .map(|i| {
+                    let track = self
+                        .data
+                        .track_names
+                        .get(i)
+                        .map(String::as_str)
+                        .unwrap_or("Track");
+                    format!(" • Solo: {track}")
+                })
+                .unwrap_or_default();
+            return Some(format!(
+                "Selection: {:.2}s - {:.2}s ({:.2}s{solo}) • [Ctrl+C] Copy • [Space] Play • [Esc] Clear",
+                s.min(e),
+                s.max(e),
+                (e - s).abs()
+            ));
+        }
+        let note = self.hovered_note.as_ref()?;
+        Some(format!(
+            "Note: {} (MIDI {}) • Velocity: {} • Time: {:.2}s",
+            note.full_name(),
+            note.key,
+            note.velocity,
+            note.start_sec
+        ))
+    }
+
     fn copy_button(
         &self,
         ui: &mut egui::Ui,
@@ -138,10 +218,7 @@ impl MidiViewerState {
         egui::Frame::NONE
             .fill(bg)
             .show(ui, |ui| {
-                let total_notes = self.data.total_notes;
                 let duration_sec = self.data.duration_sec;
-                let bpm = self.data.bpm;
-                let track_count = self.data.track_count;
                 let playhead_sec = self.playhead_sec;
                 let is_playing = self.is_playing;
                 let zoom_pct = ((duration_sec / self.view_duration_sec.max(0.01)) * 100.0).round() as u32;
@@ -155,10 +232,7 @@ impl MidiViewerState {
                 let mut toggled_solo_track = None;
                 let mut zoom_action = None;
 
-                let info_text = format!(
-                    "{} notes • {:.1}s • {:.0} BPM • {} tracks",
-                    total_notes, duration_sec, bpm, track_count
-                );
+                let info_text = self.score_summary();
 
                 let mut shell = StudioShell::new(&self.title, Icon::Midi, palette, close)
                     .with_badge(info_text, None)
@@ -169,34 +243,18 @@ impl MidiViewerState {
                     ).with_icon(Icon::Midi))
                     .with_footer_hints("Click grid: Seek | Drag: Select region | [Ctrl+C]: Copy slice | Space: Play | Esc: Clear/Close");
 
-                if let Some((s, e)) = self.selected_region {
-                    let min_s = s.min(e);
-                    let max_s = s.max(e);
-                    let solo_suffix = if let Some(st) = self.solo_track {
-                        let name = self.data.track_names.get(st).map(|s| s.as_str()).unwrap_or("Track");
-                        format!(" • Solo: {name}")
-                    } else {
-                        String::new()
-                    };
-                    shell = shell.with_footer_readout(format!(
-                        "Selection: {:.2}s - {:.2}s ({:.2}s{}) • [Ctrl+C] Copy • [Space] Play • [Esc] Clear",
-                        min_s,
-                        max_s,
-                        max_s - min_s,
-                        solo_suffix
-                    ));
-                } else if let Some(ref note) = self.hovered_note {
-                    shell = shell.with_footer_readout(format!(
-                        "Note: {} (MIDI {}) • Velocity: {} • Time: {:.2}s",
-                        note.full_name(),
-                        note.key,
-                        note.velocity,
-                        note.start_sec
-                    ));
+                if let Some(text) = self.readout() {
+                    shell = shell.with_footer_readout(text);
                 }
-
-                let zoom_in_header = ui.available_width() >= 760.0;
+                let editable = copy_dispatch.is_some() && self.original.is_some();
+                let zoom_in_header = ui.available_width() >= if editable { 850.0 } else { 760.0 };
+                let mut timeline = false;
                 let clicked_hatch = shell.render_header(ui, |ui| {
+                    if editable {
+                        timeline = ui.add_enabled(!self.export_pending(), egui::Button::new("Timeline"))
+                            .on_hover_text("Edit notes, expression and timing in a multitrack timeline")
+                            .clicked();
+                    }
                     if zoom_in_header {
                         zoom_action = ui_ext::zoom_control_bar(ui, zoom_pct, palette);
                     }
@@ -317,6 +375,10 @@ if ui.add_enabled(has_sel, x_btn).on_hover_text("Clear selection [Esc]").clicked
 
                 if shell.is_closed() {
                     self.stop();
+                }
+                if timeline {
+                    self.open_timeline();
+                    return;
                 }
                 if play_clicked {
                     self.play_selection();

@@ -316,11 +316,17 @@ impl AudioPreviewState {
                 .with_badge(&meta.format, Some(hex_to_c32(&palette.harmonies.base)));
         }
 
+        let mut action = None;
+        let ready = self.session_edit_job.is_none() && !self.file_write_pending();
+        let has_timeline = self.timeline.exists();
         let clicked = shell.render_header_with_title_actions(
             ui,
             |ui| self.render_volume_control(ui, palette),
-            |_ui| {},
+            |ui| action = super::timeline::action(ui, ready, has_timeline, has_separated_stems),
         );
+        if let Some(add) = action {
+            self.open_timeline(has_separated_stems, add, current);
+        }
 
         let now = ctx.input(|i| i.time);
         crate::ui_ext::StatusToast::render_opt_overlay(

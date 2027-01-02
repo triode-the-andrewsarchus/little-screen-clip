@@ -80,6 +80,7 @@ mod prepared_slice;
 mod selection;
 mod session_edit;
 mod studio;
+mod timeline;
 mod tracker_view;
 pub use tracker_view::show_tracker_preview;
 
@@ -704,6 +705,7 @@ pub struct AudioPreviewState {
     channel_tools: ChannelToolsState,
     session_edit_job: Option<session_edit::SessionEditJob>,
     editor_job: Option<editor::AudioEditorJob>,
+    timeline: crate::arrangement::handoff::Handoff,
 
     // Audio Playback Engine (rodio)
     player: Option<Player>,
@@ -1084,6 +1086,7 @@ impl AudioPreviewState {
             channel_tools: ChannelToolsState::default(),
             session_edit_job: None,
             editor_job: None,
+            timeline: Default::default(),
             player: None,
             player_factory: crate::ui_ext::new_shared_audio_player,
             is_playing: false,
@@ -1160,14 +1163,16 @@ impl AudioPreviewState {
 
     /// Reports an accepted export that must finish before the studio closes.
     pub fn file_write_pending(&self) -> bool {
-        self.save_job.is_some()
+        self.timeline.pending()
+            || self.save_job.is_some()
             || self.image_copy_job.is_some()
             || self.slice_copy_job.is_some()
             || self.stem_write_pending()
     }
     /// Reports temporary channel/region edits, which persist only through export.
     pub fn has_session_edits(&self) -> bool {
-        self.session_audio_edits() != SessionAudioEdits::default()
+        self.timeline.dirty()
+            || self.session_audio_edits() != SessionAudioEdits::default()
             || self
                 .undo_stack
                 .iter()

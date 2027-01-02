@@ -109,6 +109,12 @@ enum InstrumentType {
 impl MidiData {
     /// Reads and parses a MIDI file from disk.
     pub fn parse_file<P: AsRef<Path>>(path: P) -> Result<Self, String> {
+        Self::read_source(path).map(|(data, _)| data)
+    }
+
+    /// Retain the exact performance for editing. The compact presentation
+    /// omits expression, automation and the tempo map.
+    pub fn read_source<P: AsRef<Path>>(path: P) -> Result<(Self, Vec<u8>), String> {
         let bytes = crate::kernel_interface::read_content_bounded(path.as_ref(), 32 * 1024 * 1024)
             .map_err(|e| format!("Failed to read MIDI file: {}", e))?;
         let title = path
@@ -117,7 +123,7 @@ impl MidiData {
             .and_then(|s| s.to_str())
             .unwrap_or("MIDI")
             .to_string();
-        Self::parse_bytes(&bytes, title)
+        Ok((Self::parse_bytes(&bytes, title)?, bytes))
     }
 
     /// Parses raw Standard MIDI File (`.mid`) byte payload.

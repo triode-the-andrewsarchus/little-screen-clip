@@ -4,7 +4,8 @@ mod bridge;
 mod chrome;
 mod document;
 mod files;
-mod input;
+pub(crate) mod handoff;
+pub(crate) mod input;
 mod inspector;
 mod output;
 mod pads;
@@ -27,6 +28,7 @@ use surface::{Ink, View};
 
 pub struct Studio {
     doc: Document,
+    return_to: Option<&'static str>,
     runtime: signal::Runtime,
     rack: rack::Rack,
     files: Files,
@@ -70,6 +72,7 @@ impl Studio {
         let warning = session.project.warnings.first().cloned();
         Self {
             doc: Document::new(session),
+            return_to: None,
             runtime: Default::default(),
             rack: Default::default(),
             files: Files::new(source, directory),

@@ -376,7 +376,8 @@ enum SpreadsheetLoadResult {
     Sheet(SpreadsheetData, Option<PathBuf>),
     OpenMap(PathBuf),
 }
-type MidiLoadReceiver = little_clip_core::jobs::JobReceiver<Result<(MidiData, PathBuf), String>>;
+type MidiLoad = (MidiData, PathBuf, Vec<u8>);
+type MidiLoadReceiver = little_clip_core::jobs::JobReceiver<Result<MidiLoad, String>>;
 
 pub(crate) enum OfficeLoadResult {
     Pdf {

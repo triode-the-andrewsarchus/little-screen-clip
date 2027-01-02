@@ -206,6 +206,8 @@ type SynthesizedTrack = (Option<usize>, Arc<[u8]>);
 /// Interactive UI state for piano roll inspection and MIDI playback.
 pub struct MidiViewerState {
     pub path: Option<PathBuf>,
+    timeline: crate::arrangement::handoff::Handoff,
+    original: Option<Arc<Vec<u8>>>,
     pub title: String,
     pub data: Arc<MidiData>,
     pub is_playing: bool,
@@ -298,6 +300,15 @@ fn clamp_label_center(center: f32, height: f32, clip_top: f32, clip_bottom: f32)
 
 impl MidiViewerState {
     /// Builds the viewer after a background file parse has completed.
+    pub fn from_source(path: PathBuf, data: MidiData, bytes: Vec<u8>) -> Self {
+        let mut state = Self::from_parsed_file(path, data);
+        state.original = Some(Arc::new(bytes));
+        state
+    }
+    pub fn timeline_dirty(&self) -> bool {
+        self.timeline.dirty()
+    }
+
     pub fn from_parsed_file(path: PathBuf, data: MidiData) -> Self {
         let title = path
             .file_name()
@@ -339,6 +350,8 @@ impl MidiViewerState {
             synth_rx: None,
             synth_ticket: None,
             export_job: None,
+            timeline: Default::default(),
+            original: None,
             data,
         }
     }

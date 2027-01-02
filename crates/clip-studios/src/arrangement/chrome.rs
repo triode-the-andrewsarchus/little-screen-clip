@@ -122,50 +122,59 @@ impl Studio {
             row: self.track,
         }));
     }
+    fn history_actions(&mut self, ui: &mut Ui, ink: Ink) {
+        if ink
+            .icon(
+                ui,
+                Icon::Save,
+                "Save timeline  ·  Ctrl S",
+                false,
+                !self.writes_pending(),
+            )
+            .clicked()
+        {
+            self.save();
+        }
+        if ink
+            .icon(
+                ui,
+                Icon::Undo,
+                "Undo  ·  Ctrl Z",
+                false,
+                self.doc.can_undo(),
+            )
+            .clicked()
+        {
+            self.doc.undo();
+        }
+        if ink
+            .icon(
+                ui,
+                Icon::Redo,
+                "Redo  ·  Ctrl Shift Z",
+                false,
+                self.doc.can_redo(),
+            )
+            .clicked()
+        {
+            self.doc.redo();
+        }
+        ui.separator();
+    }
     pub(super) fn chrome(&mut self, ui: &mut Ui, palette: &AppPalette, ink: Ink, close: &mut bool) {
         let w = ui.available_width();
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 5.;
-            self.file_menu(ui);
-            if w > 605. {
-                if ink
-                    .icon(
-                        ui,
-                        Icon::Save,
-                        "Save timeline  ·  Ctrl S",
-                        false,
-                        !self.writes_pending(),
-                    )
+            if let Some(name) = self.return_to
+                && w > 690.
+                && ui.add_enabled(!self.writes_pending(), egui::Button::new(name))
+                    .on_hover_text("Return to the original editor. The timeline and its undo history stay here.")
                     .clicked()
-                {
-                    self.save();
-                }
-                if ink
-                    .icon(
-                        ui,
-                        Icon::Undo,
-                        "Undo  ·  Ctrl Z",
-                        false,
-                        self.doc.can_undo(),
-                    )
-                    .clicked()
-                {
-                    self.doc.undo();
-                }
-                if ink
-                    .icon(
-                        ui,
-                        Icon::Redo,
-                        "Redo  ·  Ctrl Shift Z",
-                        false,
-                        self.doc.can_redo(),
-                    )
-                    .clicked()
-                {
-                    self.doc.redo();
-                }
-                ui.separator();
+            {
+                *close = true;
             }
+            self.file_menu(ui);
+            if w > 605. { self.history_actions(ui, ink); }
             let label = &self.doc.project().title;
             let title = if label.is_empty() { "Untitled" } else { label };
             let mark = if self.doc.dirty() { " •" } else { "" };

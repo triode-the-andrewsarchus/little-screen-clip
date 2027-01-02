@@ -165,6 +165,7 @@ impl AudioPreviewState {
     }
 
     pub fn stop(&mut self) {
+        self.timeline.stop();
         self.playback_load = None;
         self.preview_stop_time = None;
         self.preview_slice_range = None;

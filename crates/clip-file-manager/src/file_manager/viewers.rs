@@ -66,7 +66,7 @@ enum Loaded {
         Option<Box<super::reference::Viewer>>,
     ),
     Sheet(little_clip_core::presentation::spreadsheet::SpreadsheetData),
-    Midi(little_clip_core::presentation::midi::MidiData),
+    Midi(little_clip_core::presentation::midi::MidiData, Vec<u8>),
     Handwritten,
     OfficePdf {
         pdf_path: PathBuf,
@@ -1686,9 +1686,11 @@ fn load_scoped(
             super::font_strip::viewer::Viewer::load(path, cancelled).map(Loaded::Font)
         }
         Kind::Image { max_bytes } => load_image(path, max_bytes, cancelled),
-        Kind::Timeline => clip_studios::arrangement::open(path, &Default::default(), scope, cancelled)
+        Kind::Timeline => {
+            clip_studios::arrangement::open(path, &Default::default(), scope, cancelled)
                 .map(Box::new)
-                .map(Loaded::Timeline),
+                .map(Loaded::Timeline)
+        }
         Kind::Audio => {
             let source = FileSource::capture(path)?;
             let metadata =
@@ -1699,9 +1701,8 @@ fn load_scoped(
         Kind::Document(Format::Spreadsheet) => {
             little_clip_core::presentation::spreadsheet::load_spreadsheet(path).map(Loaded::Sheet)
         }
-        Kind::Midi => {
-            little_clip_core::presentation::midi::MidiData::parse_file(path).map(Loaded::Midi)
-        }
+        Kind::Midi => little_clip_core::presentation::midi::MidiData::read_source(path)
+            .map(|(data, source)| Loaded::Midi(data, source)),
         Kind::OfficeDoc => match little_clip_core::document::prepare_office_preview(path)? {
             little_clip_core::document::PreparedOfficePreview::Pdf {
                 pdf_path,
@@ -1959,9 +1960,9 @@ fn session(
         Loaded::Sheet(data) => {
             ViewerSession::Shared(Studio::Sheet(SpreadsheetViewerState::new(data, Some(path))))
         }
-        Loaded::Midi(data) => {
-            ViewerSession::Shared(Studio::Midi(MidiViewerState::from_parsed_file(path, data)))
-        }
+        Loaded::Midi(data, source) => ViewerSession::Shared(Studio::Midi(
+            MidiViewerState::from_source(path, data, source),
+        )),
         Loaded::OfficePdf {
             pdf_path,
             workspace,

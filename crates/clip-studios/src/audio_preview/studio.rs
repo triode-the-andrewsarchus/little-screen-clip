@@ -3,6 +3,7 @@ use super::*;
 impl AudioPreviewState {
     pub fn tick(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|input| input.time);
+        self.timeline.tick(ctx);
         self.poll_editor_jobs(ctx, now);
         self.poll_digital_decode(ctx);
         if self.active_mode == AudioToolMode::ChannelTools {
@@ -111,6 +112,9 @@ impl AudioPreviewState {
         close_requested: &mut bool,
         mut start_stem_separation: impl FnMut(&mut Self),
     ) {
+        if self.timeline.show(ui, palette) {
+            return;
+        }
         let mode_before_frame = self.active_mode;
         if !self.handle_studio_shortcuts_with_start(
             ctx,

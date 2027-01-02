@@ -637,33 +637,8 @@ fn midi_viewer_tracks_selection_and_solo_for_export() {
         ],
     };
 
-    let mut state = MidiViewerState {
-        path: None,
-        title: "Test Score".to_string(),
-        data: Arc::new(midi),
-        is_playing: false,
-        playhead_sec: 0.0,
-        playback_start_instant: None,
-        playback_start_offset: 0.0,
-        player: None,
-        wav_cache: None,
-        view_start_sec: 0.0,
-        view_duration_sec: 5.0,
-        user_panned_during_playback: false,
-        hovered_note: None,
-        status_toast: StatusToast::new(),
-        playback_status: StatusToast::new(),
-        selected_region: None,
-        solo_track: None,
-        drag_start_time: None,
-        is_dragging_selection: false,
-        play_stop_time: None,
-        is_synthesizing: false,
-        pending_play: false,
-        synth_rx: None,
-        synth_ticket: None,
-        export_job: None,
-    };
+    let mut state = MidiViewerState::from_data(midi, None, "Test Score".into());
+    state.view_duration_sec = 5.;
 
     // Test solo toggling
     state.toggle_solo(1);
@@ -1209,33 +1184,8 @@ fn test_midi_viewer_render_ui_tracks_and_legend() {
         ],
     };
 
-    let mut state = MidiViewerState {
-        path: None,
-        title: "Multi-Track Score".to_string(),
-        data: Arc::new(midi),
-        is_playing: false,
-        playhead_sec: 0.0,
-        playback_start_instant: None,
-        playback_start_offset: 0.0,
-        player: None,
-        wav_cache: None,
-        view_start_sec: 0.0,
-        view_duration_sec: 5.0,
-        user_panned_during_playback: false,
-        hovered_note: None,
-        status_toast: StatusToast::new(),
-        playback_status: StatusToast::new(),
-        selected_region: None,
-        solo_track: None,
-        drag_start_time: None,
-        is_dragging_selection: false,
-        play_stop_time: None,
-        is_synthesizing: false,
-        pending_play: false,
-        synth_rx: None,
-        synth_ticket: None,
-        export_job: None,
-    };
+    let mut state = MidiViewerState::from_data(midi, None, "Multi-Track Score".into());
+    state.view_duration_sec = 5.;
     let palette = little_clip_core::palette::AppPalette::default();
     let ctx = egui::Context::default();
 

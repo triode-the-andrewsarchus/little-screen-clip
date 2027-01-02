@@ -82,6 +82,7 @@ impl Studio {
                 .as_ref()
                 .or(self.files.source.as_ref())
                 .and_then(|s| s.path().file_stem())
+                .or_else(|| std::path::Path::new(&p.title).file_stem())
                 .unwrap_or_else(|| std::ffi::OsStr::new("Untitled"));
             let mut file = name.to_owned();
             file.push(" - edit.");

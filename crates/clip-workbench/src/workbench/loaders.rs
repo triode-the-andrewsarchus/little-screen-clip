@@ -220,7 +220,7 @@ impl WorkbenchApp {
         self.prepare_preview_load();
         let (ticket, receiver) = BackgroundJobs::global()
             .submit(Duration::from_secs(30), move || {
-                MidiData::parse_file(&path).map(|data| (data, path))
+                MidiData::read_source(&path).map(|(data, bytes)| (data, path, bytes))
             });
         self.midi_load_job = Some((ticket, receiver));
         self.status_msg.clear();
@@ -240,9 +240,9 @@ impl WorkbenchApp {
         };
         self.midi_load_job = None;
         match result {
-            Ok(Ok((data, path))) => {
+            Ok(Ok((data, path, bytes))) => {
                 self.replace_viewer(Some(ViewerSession::Shared(Studio::Midi(
-                    MidiViewerState::from_parsed_file(path, data),
+                    MidiViewerState::from_source(path, data, bytes),
                 ))));
                 ctx.request_repaint();
             }

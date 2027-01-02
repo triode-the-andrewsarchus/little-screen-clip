@@ -158,6 +158,7 @@ impl MidiViewerState {
     }
 
     pub fn stop(&mut self) {
+        self.timeline.stop();
         self.playback_status.clear();
         if let Some(player) = &self.player {
             player.stop();
