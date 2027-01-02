@@ -131,6 +131,17 @@ impl Authorized {
     }
 }
 
+#[derive(Clone, Copy, Serialize)]
+pub struct Location {
+    pub frame: i64,
+    pub beat: f64,
+    pub bar: i64,
+    pub downbeat: f64,
+    pub meter: [u8; 2],
+    pub cycle: Option<(f64, f64)>,
+    pub recording: bool,
+}
+
 pub struct Stream(Channel);
 
 impl Stream {
@@ -142,6 +153,7 @@ impl Stream {
         midi: &[(u32, u8, u8, u8)],
         locks: &[(u32, u32, f64)],
         tempo: f64,
+        location: Option<Location>,
         cancel: &AtomicBool,
     ) -> Result<(), String> {
         #[derive(Serialize)]
@@ -150,6 +162,7 @@ impl Stream {
             midi: &'a [(u32, u8, u8, u8)],
             locks: &'a [(u32, u32, f64)],
             tempo: f64,
+            location: Option<Location>,
         }
         let frames = audio.len();
         if !(1..=512).contains(&frames) || midi.len() > 16384 || locks.len() > 8192 {
@@ -162,6 +175,7 @@ impl Stream {
                     midi,
                     locks,
                     tempo,
+                    location,
                 },
                 deadline,
             )?;

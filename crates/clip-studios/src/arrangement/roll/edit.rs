@@ -434,7 +434,29 @@ impl Studio {
             .project
             .add_track(clip_timeline::Kind::Instrument, "Audition");
         let id = s.project.allocate();
+        let mut runtime = super::super::signal::Runtime {
+            low_latency: self.runtime.low_latency,
+            ..Default::default()
+        };
+        let rack = t
+            .rack
+            .iter()
+            .map(|slot| {
+                let mut copy = slot.clone();
+                copy.id = s.project.allocate();
+                if let Some(a) = self.runtime.approved(slot) {
+                    runtime.approved.insert(copy.id, a.clone());
+                }
+                copy.automation.clear();
+                copy
+            })
+            .collect();
         let row = s.project.track_mut(track).unwrap();
+        row.rack = rack;
+        row.eq = t.eq;
+        row.pan = t.pan;
+        row.sequence.mpe = t.sequence.mpe;
+        row.sequence.bend_range = t.sequence.bend_range;
         row.sequence.tuning = t.sequence.tuning.clone();
         row.sequence.layers = layers;
         row.gain = t.gain.min(1.);
@@ -444,6 +466,7 @@ impl Studio {
         self.audition = Some(Playback::play(
             Plan {
                 session: Arc::new(s),
+                runtime,
                 range: (0., 0.36),
                 repeat: false,
                 include_tails: false,

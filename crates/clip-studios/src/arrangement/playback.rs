@@ -1,8 +1,9 @@
 //! The display, render and device clocks are independent. Only the consumer
 //! moves the playhead. A late worker yields silence, never a blocking wait.
+use super::signal::{Mode, Runtime};
 use clip_timeline::{
     Id, Session,
-    mix::{BLOCK, Frame, Renderer},
+    mix::{BLOCK, Frame, Racks, Renderer},
 };
 use little_clip_core::{BackgroundJobs, jobs::task::Task};
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -20,6 +21,7 @@ static MIX: LazyLock<BackgroundJobs> =
 
 pub(super) struct Plan {
     pub session: Arc<Session>,
+    pub runtime: Runtime,
     pub range: (f64, f64),
     pub repeat: bool,
     pub include_tails: bool,
@@ -38,11 +40,23 @@ impl Plan {
         }
         Ok((start, end))
     }
-    fn renderer(&self, rate: u32, start: i64, cancel: &AtomicBool) -> Result<Renderer, String> {
+    fn renderer(
+        &self,
+        rate: u32,
+        start: i64,
+        running: Racks,
+        cancel: &AtomicBool,
+    ) -> Result<Renderer, String> {
         if cancel.load(Ordering::Relaxed) {
             return Err("Playback stopped".into());
         }
-        Renderer::new((*self.session).clone(), rate, start as f64 / rate as f64)
+        self.runtime.renderer(
+            (*self.session).clone(),
+            rate,
+            start as f64 / rate as f64,
+            Mode::Monitor(self.repeat.then_some(self.range)),
+            running,
+        )
     }
 }
 
@@ -269,7 +283,8 @@ impl ClockedRender {
             .map_err(|_| "Playback command failed")?
             .take();
         if let Some(revised) = update {
-            self.renderer = revised.renderer(self.rate, self.pos, cancel)?;
+            self.renderer =
+                revised.renderer(self.rate, self.pos, self.renderer.take_racks(), cancel)?;
             self.plan = revised;
         }
         let (start, end) = self.plan.frames(self.rate, self.renderer.end_frame())?;
@@ -278,7 +293,9 @@ impl ClockedRender {
                 return Ok(None);
             }
             self.pos = start;
-            self.renderer = self.plan.renderer(self.rate, self.pos, cancel)?;
+            self.renderer =
+                self.plan
+                    .renderer(self.rate, self.pos, self.renderer.take_racks(), cancel)?;
         }
         let block = render_block(&mut self.renderer, self.pos, end, status, cancel)?;
         self.pos += block.count as i64;
@@ -296,7 +313,7 @@ fn produce(
     let (mut tx, reader) = audio_queue(rate, status.clone());
     let mut attach = Some(reader);
     let mut playback = ClockedRender {
-        renderer: plan.renderer(rate, pos, cancel)?,
+        renderer: plan.renderer(rate, pos, Racks::new(), cancel)?,
         plan,
         rate,
         pos,

@@ -44,6 +44,9 @@ impl Document {
     pub fn id(&self) -> u64 {
         self.current.id
     }
+    pub fn editing(&self) -> bool {
+        self.gesture.is_some()
+    }
     pub fn dirty(&self) -> bool {
         self.id() != self.saved
     }

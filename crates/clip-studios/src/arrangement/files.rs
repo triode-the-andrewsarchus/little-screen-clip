@@ -4,7 +4,7 @@ use super::{
     output::{Destination, Format, Pending},
 };
 use crate::file_source::FileSource;
-use clip_timeline::{mix::Renderer, native};
+use clip_timeline::native;
 use clip_ui::buttons::ButtonRole;
 use egui::{ComboBox, Ui};
 use little_clip_core::{
@@ -118,11 +118,13 @@ impl Studio {
             self.warning = Some(e);
             return;
         }
-        self.files.pending = Some(
-            dest.start(self.doc.snapshot(), self.doc.id(), |s, r, t, _| {
-                Renderer::new(s, r, t)
-            }),
-        );
+        let runtime = self.runtime.clone();
+        self.files.pending =
+            Some(
+                dest.start(self.doc.snapshot(), self.doc.id(), move |s, r, t, _| {
+                    runtime.renderer(s, r, t, super::signal::Mode::Bounce, Default::default())
+                }),
+            );
         self.status = "Saving…".into();
         self.warning = None;
     }

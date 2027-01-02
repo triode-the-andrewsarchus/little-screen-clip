@@ -155,6 +155,7 @@ impl Destination {
                 let levels = wave::export(&mut mix, frames, depth, file, &cancel, |done| {
                     progress.store(done * 100 / frames, Ordering::Relaxed)
                 })?;
+                mix.finish(&cancel)?;
                 let peak = 20. * levels.peak.max(1e-6).log10();
                 detail = format!(
                     " · {peak:.1} dBFS peak · {} samples over full scale",

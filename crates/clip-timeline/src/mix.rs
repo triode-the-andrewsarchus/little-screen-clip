@@ -82,7 +82,9 @@ impl Row {
         delay: usize,
     ) -> Result<Self, String> {
         let instrument = rack.as_ref().is_some_and(|p| p.instrument());
-        let monitor = track.kind == Kind::Instrument && !instrument;
+        let monitor = track.kind == Kind::Instrument
+            && !instrument
+            && !track.rack.iter().any(crate::Slot::instrument);
         let mono = track.kind == Kind::Audio
             && track
                 .clips

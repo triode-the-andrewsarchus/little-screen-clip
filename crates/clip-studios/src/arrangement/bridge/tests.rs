@@ -81,17 +81,17 @@ fn native_stream_and_cancel() -> Result<(), String> {
         let mut stream = authorized.stream(&slot, 48000, 0, 120., cancel)?;
         let mut audio = [[0.1, 0.08]; 512];
         let p = &slot.device.parameters[1];
-        stream.process(&mut audio, &[], &[(511, p.id, p.max)], 120., cancel)?;
+        stream.process(&mut audio, &[], &[(511, p.id, p.max)], 120., None, cancel)?;
         assert_eq!(audio[0], [0., 0.]);
         assert!(audio[511][0] > 0.);
         let mut short = [[0.1, 0.08]; 1];
-        stream.process(&mut short, &[], &[], 123., cancel)?;
+        stream.process(&mut short, &[], &[], 123., None, cancel)?;
         stream.finish(cancel)?;
         let mut stream = authorized.stream(&slot, 48000, 0, 120., cancel)?;
         let dry = audio;
         assert!(
             stream
-                .process(&mut audio, &[], &[], 120., &AtomicBool::new(true))
+                .process(&mut audio, &[], &[], 120., None, &AtomicBool::new(true))
                 .is_err()
         );
         assert_eq!(audio, dry);
@@ -127,7 +127,7 @@ fn private_editor_pointer_capture_and_state() -> Result<(), String> {
         slot.values.extend(after.parameters);
         let mut stream = authorized.stream(&slot, 48000, 0, 120., cancel)?;
         let mut samples = [[0.1; 2]; 512];
-        stream.process(&mut samples, &[], &[], 120., cancel)?;
+        stream.process(&mut samples, &[], &[], 120., None, cancel)?;
         assert!(samples[511][0] > 0.11, "{}", slot.format);
         stream.finish(cancel)?;
         Ok(())
@@ -149,7 +149,7 @@ fn sealed_module_survives_replacement_and_idle_read_can_be_cancelled() -> Result
     let approved = probe(&copy, 48000, &cancel)?;
     fs::write(&copy, b"changed after authorization").unwrap();
     let mut stream = approved.stream(&approved.slot(1), 48000, 0, 120., &cancel)?;
-    stream.process(&mut [[0.1; 2]; 512], &[], &[], 120., &cancel)?;
+    stream.process(&mut [[0.1; 2]; 512], &[], &[], 120., None, &cancel)?;
     // No new packet: the worker is waiting for stdin. Neither a blocking
     // pipe read nor an abandoned child can be allowed to hold up stop.
     let start = Instant::now();

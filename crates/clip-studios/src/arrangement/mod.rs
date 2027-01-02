@@ -10,6 +10,7 @@ mod output;
 mod pads;
 mod playback;
 mod roll;
+mod signal;
 mod surface;
 pub use input::{Opened, open, project_path};
 
@@ -25,6 +26,7 @@ use surface::{Ink, View};
 
 pub struct Studio {
     doc: Document,
+    runtime: signal::Runtime,
     files: Files,
     view: View,
     status: String,
@@ -66,6 +68,7 @@ impl Studio {
         let warning = session.project.warnings.first().cloned();
         Self {
             doc: Document::new(session),
+            runtime: Default::default(),
             files: Files::new(source, directory),
             view: View::default(),
             status: String::new(),
@@ -129,6 +132,7 @@ impl Studio {
     fn plan(&self) -> Plan {
         Plan {
             session: self.doc.snapshot(),
+            runtime: self.runtime.clone(),
             range: self.selection.unwrap_or_else(|| self.duration()),
             repeat: self.repeat,
             include_tails: self.selection.is_none(),
@@ -169,7 +173,7 @@ impl Studio {
             let level = self.peaks.entry(id).or_default();
             *level = (*level * 0.87).max(player.peak((id != 0).then_some(id)));
         }
-        if self.playing_revision != self.doc.id() && self.drag.is_none() {
+        if self.playing_revision != self.doc.id() && self.drag.is_none() && !self.doc.editing() {
             self.playing_revision = self.doc.id();
             self.refresh_playback();
         }
