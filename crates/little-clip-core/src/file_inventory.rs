@@ -22,6 +22,9 @@ pub enum FormatHint {
     IqCapture {
         pair_revision: Option<u64>,
     },
+    GameCompanion {
+        revision: u64,
+    },
     Colmap {
         group_revision: u64,
     },
@@ -103,10 +106,49 @@ impl Entry {
                     | FormatHint::NxPart
                     | FormatHint::PhaseOneCapture,
                 ) => None,
-                None => file_format::Format::for_path(&self.path),
+                None | Some(FormatHint::GameCompanion { .. }) => {
+                    file_format::Format::for_path(&self.path)
+                }
             })
             .flatten()
     }
+    /// Only exact local siblings from the same directory enumeration qualify.
+    /// No paths named inside a project or a map participate in this lookup.
+    fn game_companion(&self) -> Option<(PathBuf, usize)> {
+        if self.path.file_name().is_some_and(|n| n == "project.godot") {
+            Some((self.path.with_file_name("export_presets.cfg"), 512 << 10))
+        } else if self
+            .path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("bsp"))
+        {
+            Some((self.path.with_extension("nav"), 4 << 20))
+        } else {
+            None
+        }
+    }
+
+    pub fn game_companion_revision(&self) -> Option<u64> {
+        if let Some(FormatHint::GameCompanion { revision }) = self.recognized_format {
+            Some(revision)
+        } else {
+            None
+        }
+    }
+
+    /// Small, optional game metadata. A replaced, inaccessible or oversize
+    /// companion must never prevent inspection of the primary document.
+    pub fn game_companion_bytes(&self) -> Option<Vec<u8>> {
+        let expected = self.game_companion_revision()?;
+        let (path, limit) = self.game_companion()?;
+        let mut file = crate::kernel_interface::open_content(&path, false).ok()?;
+        if index_revision(&file)? != expected {
+            return None;
+        }
+        let (bytes, _) = crate::file_source::read_held_snapshot(&mut file, limit).ok()?;
+        (index_revision(&file)? == expected).then_some(bytes)
+    }
+
     pub fn sigmf_pair_revision(&self) -> Option<u64> {
         match self.recognized_format? {
             FormatHint::IqCapture { pair_revision } => pair_revision,
@@ -374,18 +416,22 @@ fn collect_directory(
             .then_with(|| a.path.file_name().cmp(&b.path.file_name()))
     });
     colmap_revisions(&mut entries);
+    if held.is_none() && catalog.is_none() {
+        game_companions(&mut entries);
+    }
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for entry in &entries {
         entry.path.hash(&mut hasher);
         entry.revision.hash(&mut hasher);
-        if let Some(pair) = entry.sigmf_pair_revision() {
-            pair.hash(&mut hasher);
-        }
-        if let Some(package) = entry.package_revision() {
-            package.hash(&mut hasher);
-        }
-        if let Some(world) = entry.minecraft_world {
-            world.hash(&mut hasher);
+        for revision in [
+            entry.sigmf_pair_revision(),
+            entry.package_revision(),
+            entry.minecraft_world,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            revision.hash(&mut hasher);
         }
     }
     skipped.hash(&mut hasher);
@@ -416,6 +462,35 @@ fn collect_directory(
         object,
         mount,
     })
+}
+
+// Only inspect names already enumerated and sorted above. In particular,
+// no extra open/stat calls during the directory scan.
+fn game_companions(entries: &mut [Entry]) {
+    let start = entries.partition_point(|entry| entry.directory);
+    let files = &mut entries[start..];
+    let ordinary = |e: &Entry| e.regular_file && e.system.is_none() && !e.symlink;
+    for i in 0..files.len() {
+        let entry = &files[i];
+        if entry.recognized_format.is_some() || !ordinary(entry) {
+            continue;
+        }
+        let Some((sidecar, _)) = entry.game_companion() else {
+            continue;
+        };
+        let Ok(j) =
+            files.binary_search_by(|other| other.path.file_name().cmp(&sidecar.file_name()))
+        else {
+            continue;
+        };
+        if ordinary(&files[j])
+            && let Some(id) = files[j].identity
+        {
+            files[i].recognized_format = Some(FormatHint::GameCompanion {
+                revision: identity_revision(id),
+            });
+        }
+    }
 }
 
 // A change to any camera, pose or point file invalidates all three previews.
@@ -545,9 +620,13 @@ fn package_marker(
 }
 
 fn index_revision(file: &std::fs::File) -> Option<u64> {
+    Some(identity_revision(identity(&file.metadata().ok()?)))
+}
+
+fn identity_revision(id: Identity) -> u64 {
     let mut revision = std::collections::hash_map::DefaultHasher::new();
-    identity(&file.metadata().ok()?).hash(&mut revision);
-    Some(revision.finish())
+    id.hash(&mut revision);
+    revision.finish()
 }
 
 fn directory_hint(path: &Path) -> Option<FormatHint> {

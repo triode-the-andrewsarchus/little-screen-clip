@@ -1,6 +1,8 @@
 //! Passive level-package inspection. Only map and image resources are read.
 //! Never extract files, mount game data, interpret scripts or resolve base games.
 mod mesh;
+mod navigation;
+pub use navigation::navigation;
 mod package;
 #[cfg(test)]
 mod tests;

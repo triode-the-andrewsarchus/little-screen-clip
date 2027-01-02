@@ -23,6 +23,14 @@ pub(super) fn world(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
 }
 pub(super) fn read(input: Input<'_>, out: &mut Summary) -> Result<(), String> {
     let info = levels::inventory(input.file, input.ext, input.cancel)?;
+    if info.engine == "Source"
+        && let Some(bytes) = input.entry.game_companion_bytes()
+        && let Some((regions, area)) =
+            levels::navigation(&bytes, input.entry.size_bytes, input.cancel)
+    {
+        out.number(Field::NavAreas, regions);
+        out.measurement(Field::NavSurface, area, format!("≈{area:.1} u²"));
+    }
     publish(info, out);
     Ok(())
 }

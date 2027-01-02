@@ -76,7 +76,8 @@ fn key(entry: &Entry) -> Key {
         entry
             .package_revision()
             .or(entry.minecraft_world)
-            .or_else(|| entry.sigmf_pair_revision()),
+            .or_else(|| entry.sigmf_pair_revision())
+            .or_else(|| entry.game_companion_revision()),
     )
 }
 fn jobs() -> &'static little_clip_core::BackgroundJobs {

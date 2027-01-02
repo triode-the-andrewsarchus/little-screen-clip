@@ -770,7 +770,7 @@ The [format tracker](file_types-dev.csv) uses the Files group name in `Category`
     - [ ] Gameplay duration / Recorded tick count (DEM)
     - [ ] Demo player name / Server name (DEM)
     - [x] Lightmap resolution / Baked lighting presence Finest explicit lightmap scale in VMF units per luxel, or presence of compiled lighting data.
-    - [ ] NavMesh / Navigation surface area
+    - [x] NavMesh / Navigation surface area Source maps paired with a same-stem, same-directory `.nav` from the same listing. Supports the [base v15–16 layout](https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/game/server/nav_file.cpp) up to 4 MiB with a matching BSP size. Sums two triangles per navigation patch in squared Hammer units. Skips custom layouts, incomplete files and symlinks.
     - [x] Physics collision hull count [GoldSrc](https://github.com/ValveSoftware/halflife/blob/master/utils/common/bspfile.h) collision roots per model and [Source](https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/public/bspfile.h) physics solids have distinct columns. Skips compressed physics data.
   - [ ] Game Engine Projects & Scene Packages (Godot, Unity, Unreal Engine, Roblox)
     - [ ] Target engine version (Unreal 5.x, Godot 4.x, Unity 202x)

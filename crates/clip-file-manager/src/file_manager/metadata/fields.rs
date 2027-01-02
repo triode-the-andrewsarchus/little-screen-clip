@@ -733,6 +733,8 @@ fields! {
     BakedLights => "Baked lighting" [136.0],
     CollisionHulls => "Collision hulls" [138.0],
     PhysicsSolids => "Physics solids" [132.0],
+    NavAreas => "Nav regions" [118.0],
+    NavSurface => "Nav surface" [130.0],
     Filename => "Filename",
 }
 

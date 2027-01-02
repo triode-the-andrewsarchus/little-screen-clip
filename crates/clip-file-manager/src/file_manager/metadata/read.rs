@@ -1858,6 +1858,33 @@ fn should_work() {
     }
 
     #[test]
+    fn companion_nav_is_identity_checked_and_part_of_the_metadata_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let map = dir.path().join("arena.bsp");
+        let nav = dir.path().join("arena.nav");
+        let bsp = include_bytes!("../../../../clip-file-formats/tests/fixtures/valve/atrium.bsp");
+        std::fs::write(&map, bsp).unwrap();
+        let single = entry(&map);
+        let mut bytes = Vec::new();
+        for n in [0xfeed_faceu32, 16, 0, bsp.len() as u32] {
+            bytes.extend(n.to_le_bytes());
+        }
+        bytes.extend([0; 12]); // no places, areas or ladders
+        std::fs::write(&nav, &bytes).unwrap();
+        let paired = entry(&map);
+        assert_ne!(super::super::key(&single), super::super::key(&paired));
+        assert_eq!(
+            load(&paired, &false.into()).unwrap().count(Field::NavAreas),
+            Some(0)
+        );
+        let other = dir.path().join("old.nav");
+        std::fs::rename(&nav, &other).unwrap();
+        std::os::unix::fs::symlink(other, &nav).unwrap();
+        assert!(paired.game_companion_bytes().is_none());
+        assert!(entry(&map).game_companion_revision().is_none());
+    }
+
+    #[test]
     fn valve_map_headers_and_top_level_shader_values_drive_columns() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../clip-file-formats/tests/fixtures/valve");
