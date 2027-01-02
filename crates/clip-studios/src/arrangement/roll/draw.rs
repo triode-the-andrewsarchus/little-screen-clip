@@ -313,6 +313,7 @@ impl Score<'_> {
             }
             line.push(center);
         }
+        connect_bends(&mut path, &line, d);
         ui.painter().add(Shape::mesh(path));
         if self.ghost {
             return;
@@ -356,6 +357,25 @@ impl Score<'_> {
     }
 }
 
+// A stepped channel bend gives two vertices the same x. The triangles
+// between those samples have zero area. Draw a narrow spine, leaving the
+// note edges and the time of the jump unchanged.
+fn connect_bends(path: &mut Mesh, line: &[egui::Pos2], half: f32) {
+    for (i, pair) in line.windows(2).enumerate() {
+        let [a, b] = [pair[0], pair[1]];
+        if (b.x - a.x).abs() > 1. || (b.y - a.y).abs() < half {
+            continue;
+        }
+        let x = (a.x + b.x) * 0.5;
+        let width = (half * 0.3).clamp(1., 2.5);
+        let color = path.vertices[2 * i + 2].color;
+        path.add_colored_rect(
+            Rect::from_two_pos(pos2(x - width, a.y), pos2(x + width, b.y)),
+            color,
+        );
+    }
+}
+
 pub(super) fn knots(out: &mut Vec<f64>, layer: Layer<'_>, note: &Note, lo: f64, hi: f64) {
     if out.len() > 8192 {
         return;
@@ -381,5 +401,32 @@ pub(super) fn knots(out: &mut Vec<f64>, layer: Layer<'_>, note: &Note, lo: f64, 
         for point in points[left..].iter().take_while(|p| p.time < hi).take(2048) {
             out.extend([point.time - 1e-10, point.time]);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stepped_channel_bends_stay_connected_without_widening_the_whole_note() {
+        let mut mesh = Mesh::default();
+        let line = [
+            pos2(0., 12.),
+            pos2(35., 12.),
+            pos2(35., 48.),
+            pos2(60., 21.),
+        ];
+        for p in line {
+            for dy in [-5., 5.] {
+                mesh.colored_vertex(p + vec2(0., dy), egui::Color32::RED);
+            }
+        }
+        connect_bends(&mut mesh, &line, 5.);
+        let bridge = &mesh.vertices[8..];
+        assert_eq!(bridge.len(), 4);
+        assert!(bridge.iter().all(|v| (v.pos.x - 35.).abs() <= 1.5));
+        assert!(bridge.iter().any(|v| v.pos.y == 12.));
+        assert!(bridge.iter().any(|v| v.pos.y == 48.));
     }
 }
