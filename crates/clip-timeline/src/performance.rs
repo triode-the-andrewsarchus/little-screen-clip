@@ -46,7 +46,7 @@ impl Stream {
     fn keys(&mut self, n: &Note, ch: u8, key: u8) -> Result<(), String> {
         let velocity = (n.velocity * 127.).round().clamp(1., 127.) as u8;
         self.push(n.beat, &[0x90 | ch, key, velocity])?;
-        self.push(n.end(), &[0x80 | ch, key, 0])
+        self.push(n.end(), &[0x80 | ch, key, n.release])
     }
     fn expression(&mut self, n: &Note, member: &Member) -> Result<(), String> {
         let mut last = None;

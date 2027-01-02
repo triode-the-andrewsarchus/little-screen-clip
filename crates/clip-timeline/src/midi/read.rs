@@ -361,13 +361,15 @@ impl Part {
                 note.channel = ch;
                 self.start(note);
             }
-            MidiMessage::NoteOff { key, .. } | MidiMessage::NoteOn { key, .. } => {
+            MidiMessage::NoteOff { key, vel } | MidiMessage::NoteOn { key, vel } => {
                 if let Some(index) = self
                     .pending
                     .get_mut(&(ch, key.as_int()))
                     .and_then(VecDeque::pop_front)
                 {
-                    self.sequence.notes[index].length = beat - self.sequence.notes[index].beat;
+                    let gate = &mut self.sequence.notes[index];
+                    gate.length = beat - gate.beat;
+                    gate.release = vel.as_int();
                     if let Some(expression) = &mut self.expression {
                         expression.note_off(ch);
                     }

@@ -11,6 +11,9 @@ pub struct Note {
     pub key: u8,
     pub channel: u8,
     pub velocity: f32,
+    /// Note-off velocity (MPE Lift). Older projects had no release data.
+    #[serde(default)]
+    pub release: u8,
     pub cents: f32,
     /// Relative cents. All per-note curves have normalized time in 0..=1.
     pub pitch: Curve,
@@ -27,6 +30,7 @@ impl Note {
             key,
             channel: 0,
             velocity,
+            release: 0,
             cents: 0.,
             pitch: Curve::default(),
             pressure: Curve::default(),
@@ -80,6 +84,7 @@ impl Note {
             && valid_beat(self.end())
             && self.length >= 1e-9
             && self.key <= 127
+            && self.release <= 127
             && self.channel < 16
             && (0.0..=1.).contains(&self.velocity)
             && (-9600.0..=9600.).contains(&self.cents)

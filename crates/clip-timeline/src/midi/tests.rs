@@ -37,6 +37,8 @@ fn format_zero_separates_independent_channels_and_matches_retriggered_notes() {
     assert_eq!(melodic.notes[0].length, 0.5);
     assert_eq!(melodic.notes[1].beat, 0.25);
     assert_eq!(melodic.notes[1].length, 0.5);
+    assert_eq!(melodic.notes[0].release, 0);
+    assert_eq!(melodic.notes[1].release, 11);
     assert_eq!(drum.notes[0].channel, 9);
     assert_eq!(drum.notes[0].length, 0.75);
     assert!(
@@ -169,6 +171,7 @@ fn expressive_export_round_trips_a_zone_that_starts_after_beat_zero() {
     let id = project.add_track(Kind::Instrument, "MPE");
     let mut first = Note::new(project.allocate(), 1.0, 2.0, 69, 1.0);
     first.cents = 50.0;
+    first.release = 93;
     first.pressure.set(crate::Point::new(0.0, 1.0));
     first.timbre.set(crate::Point::new(0.0, 0.25));
     let mut second = Note::new(project.allocate(), 1.5, 1.0, 71, 1.0);
@@ -185,6 +188,7 @@ fn expressive_export_round_trips_a_zone_that_starts_after_beat_zero() {
         panic!("expected two notes");
     };
     assert_ne!(first.channel, second.channel);
+    assert_eq!(first.release, 93);
     assert!((first.pitch.at(0.0, 0.0) - 50.0).abs() < 0.5);
     assert!((second.pitch.at(0.0, 0.0) + 25.0).abs() < 0.5);
     assert_eq!(first.pressure.at(0.0, 0.0), 1.0);

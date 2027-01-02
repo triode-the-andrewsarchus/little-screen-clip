@@ -126,8 +126,8 @@ fn write_row(
 }
 
 fn write_note(data: &mut String, seconds: f64, length: f64, note: &Note) -> Result<(), String> {
-    if note.expressive() || !note.locks.is_empty() || note.velocity == 0.0 {
-        return Err("Audacity note export cannot preserve per-note expression, parameter locks or silent notes".into());
+    if note.release != 0 || note.expressive() || !note.locks.is_empty() || note.velocity == 0.0 {
+        return Err("Audacity note export cannot preserve release velocity, per-note expression, parameter locks or silent notes".into());
     }
     // PortSMF rounds saved durations to four decimal places.
     if length < 0.0001 {

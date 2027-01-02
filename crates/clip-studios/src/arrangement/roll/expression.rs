@@ -7,6 +7,7 @@ use egui::{
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Lane {
     Velocity,
+    Lift,
     Pitch,
     Pressure,
     Timbre,
@@ -15,9 +16,24 @@ impl Lane {
     fn title(self) -> &'static str {
         match self {
             Self::Velocity => "Velocity",
+            Self::Lift => "Lift",
             Self::Pitch => "Pitch bend",
             Self::Pressure => "Pressure",
             Self::Timbre => "Timbre",
+        }
+    }
+    fn stem(self, n: &Note) -> Option<(f64, f32)> {
+        match self {
+            Self::Velocity => Some((n.beat, n.velocity)),
+            Self::Lift => Some((n.end(), n.release as f32 / 127.)),
+            _ => None,
+        }
+    }
+    fn write_value(self, n: &mut Note, value: u8) {
+        if self == Self::Lift {
+            n.release = value;
+        } else {
+            n.velocity = value.max(1) as f32 / 127.;
         }
     }
     fn curve(self, n: &Note) -> &Curve {
@@ -25,7 +41,7 @@ impl Lane {
             Self::Pitch => &n.pitch,
             Self::Pressure => &n.pressure,
             Self::Timbre => &n.timbre,
-            Self::Velocity => unreachable!(),
+            Self::Velocity | Self::Lift => unreachable!(),
         }
     }
     fn curve_mut(self, n: &mut Note) -> &mut Curve {
@@ -33,7 +49,7 @@ impl Lane {
             Self::Pitch => &mut n.pitch,
             Self::Pressure => &mut n.pressure,
             Self::Timbre => &mut n.timbre,
-            Self::Velocity => unreachable!(),
+            Self::Velocity | Self::Lift => unreachable!(),
         }
     }
 }
@@ -80,8 +96,8 @@ impl Plot<'_> {
         } else {
             self.ink.soft.gamma_multiply(0.46)
         };
-        if self.lane == Lane::Velocity {
-            let pt = pos2(r.left(), self.y(n.velocity));
+        if let Some((beat, amount)) = self.lane.stem(n) {
+            let pt = pos2(self.b.x(beat), self.y(amount));
             p.vline(pt.x, pt.y..=r.bottom(), (3., color));
             p.circle_filled(pt, 3.2, color);
             if selected {
@@ -113,13 +129,13 @@ impl Plot<'_> {
         selected: Option<&'a Note>,
     ) -> Option<&'a Note> {
         let distance = |n: &Note| {
-            let x = self.b.x(n.beat);
-            let z = if self.lane == Lane::Velocity {
-                x
+            if let Some((at, _)) = self.lane.stem(n) {
+                (self.b.x(at) - pos.x).abs()
             } else {
-                self.b.x(n.end())
-            };
-            (x - pos.x).max(pos.x - z).max(0.)
+                (self.b.x(n.beat) - pos.x)
+                    .max(pos.x - self.b.x(n.end()))
+                    .max(0.)
+            }
         };
         if let Some(n) = selected
             && distance(n) <= 4.
@@ -194,7 +210,7 @@ impl Studio {
             || resp.drag_stopped()
             || resp.secondary_clicked();
         match plot.lane {
-            Lane::Velocity => self.velocities(ui, s, &plot, pos, active),
+            Lane::Velocity | Lane::Lift => self.velocities(ui, s, &plot, pos, active),
             _ => self.expression_edit(ui, s, &plot, pos, active),
         }
     }
@@ -209,13 +225,19 @@ impl Studio {
                 .width(99.)
                 .selected_text(lane.title())
                 .show_ui(ui, |ui| {
-                    for l in [Lane::Velocity, Lane::Pitch, Lane::Pressure, Lane::Timbre] {
+                    for l in [
+                        Lane::Velocity,
+                        Lane::Lift,
+                        Lane::Pitch,
+                        Lane::Pressure,
+                        Lane::Timbre,
+                    ] {
                         ui.selectable_value(lane, l, l.title());
                     }
                 })
                 .response
                 .accessible_name("Note expression lane");
-            if *lane != Lane::Velocity
+            if !matches!(*lane, Lane::Velocity | Lane::Lift)
                 && ui
                     .small_button("Reset")
                     .on_hover_text("Clear this curve on selected notes")
@@ -249,14 +271,27 @@ impl Studio {
             panel.weak("Select a note");
             return;
         };
+        self.note_fields(&mut panel, id, n);
+    }
+    fn note_fields(&mut self, panel: &mut Ui, id: Id, n: &Note) {
         let mut cents = n.cents;
-        let mut velocity = (n.velocity * 127.).round() as u8;
+        let lane = self.roll.lane;
+        let lift = lane == Lane::Lift;
+        let (mut velocity, title, help) = if lift {
+            (n.release, "Lift ", "Note-off velocity")
+        } else {
+            ((n.velocity * 127.).round() as u8, "V ", "Note velocity")
+        };
         let mut length = n.length;
         let mut vel_changed = false;
         panel.horizontal_wrapped(|ui| {
             vel_changed = ui
-                .add(DragValue::new(&mut velocity).prefix("V ").range(1..=127))
-                .on_hover_text("Note velocity")
+                .add(
+                    DragValue::new(&mut velocity)
+                        .prefix(title)
+                        .range(u8::from(!lift)..=127),
+                )
+                .on_hover_text(help)
                 .changed();
             ui.add(
                 DragValue::new(&mut cents)
@@ -284,8 +319,10 @@ impl Studio {
                 .filter(|note| self.roll.selected.contains(&note.id))
             {
                 if vel_changed {
-                    note.velocity = velocity as f32 / 127.;
-                    self.roll.velocity = note.velocity;
+                    lane.write_value(note, velocity);
+                    if !lift {
+                        self.roll.velocity = note.velocity;
+                    }
                 }
                 if cents != n.cents {
                     note.cents = cents;
@@ -298,13 +335,22 @@ impl Studio {
         }
     }
     fn velocities(&mut self, ui: &Ui, s: &Sequence, plot: &Plot<'_>, pos: Pos2, active: bool) {
-        self.roll.detail =
-            "Drag velocity stems, or sweep across several. Shift edits the selection together."
-                .into();
+        let lift = plot.lane == Lane::Lift;
+        let level = plot.value(pos.y);
+        let raw = (level * 127.).round() as u8;
+        self.roll.detail = format!(
+            "{} {}   ·   Sweep stems or hold Shift for the selection",
+            if lift {
+                "Lift at note end"
+            } else {
+                "Velocity at onset"
+            },
+            raw
+        );
         if !active {
             return;
         }
-        let vel = plot.value(pos.y).max(1. / 127.);
+        let vel = raw.max(1) as f32 / 127.;
         let (first, all) = ui.input(|i| (i.pointer.primary_pressed(), i.modifiers.shift));
         let target = plot.target(pos, s, self.roll.primary(s));
         if first
@@ -317,18 +363,20 @@ impl Studio {
         let (lo, hi) = (from.min(pos.x), from.max(pos.x));
         if let Some(t) = self.doc.track(plot.b.id) {
             for n in &mut t.sequence.notes {
-                let x = plot.b.x(n.beat);
+                let x = plot.b.x(plot.lane.stem(n).unwrap().0);
                 let matches = if all {
                     self.roll.selected.contains(&n.id)
                 } else {
                     target.is_some_and(|v| v.id == n.id) || (lo < hi && x >= lo && x <= hi)
                 };
                 if matches {
-                    n.velocity = vel;
+                    plot.lane.write_value(n, raw);
                 }
             }
         }
-        self.roll.velocity = vel;
+        if !lift {
+            self.roll.velocity = vel;
+        }
         self.roll.stroke = Some(Stroke {
             note: 0,
             prior: Point::new(0., pos.x),
@@ -426,6 +474,17 @@ impl Stroke {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn release_stems_follow_the_gate_end_regardless_of_bends() {
+        let mut note = Note::new(123, 1.25, 0.5, 42, 1.);
+        note.pitch.set(Point::new(1., 250.));
+        note.release = 84;
+        assert_eq!(Lane::Lift.stem(&note), Some((1.75, 84. / 127.)));
+        note.length = 1.25;
+        assert_eq!(Lane::Lift.stem(&note).unwrap().0, 2.5);
+        assert_eq!(Lane::Velocity.stem(&note), Some((1.25, 1.)));
+        assert_eq!(note.detune(note.end()), 250.);
+    }
     #[test]
     fn pencil_replaces_only_the_crossed_segment_and_handle_moves_instead_of_copying() {
         let mut curve = Curve::default();
